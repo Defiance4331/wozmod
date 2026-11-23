@@ -6,6 +6,11 @@ All notable changes to wozmod are listed here, newest first. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Above 60 FPS, a Musou attack used up more of the Musou gauge the higher the frame rate, so the gauge emptied far
+  sooner and a higher-level officer's bigger gauge bought no extra Musou. It now costs the same at every frame rate.
+
 ## [0.3.0] - 2026-11-22
 
 ### Added

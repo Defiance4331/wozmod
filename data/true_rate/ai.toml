@@ -166,6 +166,20 @@ class = "a"
 what = "musou charge while holding the charge button (0x464660 with 0.125 a call), once per stock character update"
 code = "{call:0x464660}"
 
+# 0x467A60 calls 0x4648A0 (at 0x467AAE) every update. While a Musou is on (+0x17EC & 2), or in the other state it tests
+# at 0x4648BA, it spends 1 of the unit's Musou gauge a call through 0x464830, which returns 1 once the gauge is at or
+# below 0; on that return (or with +0xF4C set) the Musou motion chain tests 0x430090 and 0x430280, which take the
+# character step +0x1904, decide whether the Musou goes on. Only the spend is a count of calls: between stock updates
+# the gauge is stored back unchanged through 0x45F3B0 and test cx, cx sets the flags, so the chain tests still run
+# every tick and still see an empty gauge.
+[[site]]
+va = 0x464879
+stock = "662b4c240c"
+kind = "gate"
+when = "once"
+class = "a"
+what = "Musou gauge spend while a Musou runs (0x464830, 1 a call from 0x4648A0), once per stock character update"
+
 # 0x467A60 runs the special sequence of chr+0x17F0 (players, and characters with +0x17EC & 0x40 and +0xEFD = 0xB):
 # 0x464A00, 0x464ED0 and 0x465BC0 count chr+0x17C8 by one a call and start its effects, sounds and motions on
 # counts (== 0, == 10, >= +0x17F8 ...), so each runs once per stock update.
