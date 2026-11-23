@@ -282,6 +282,8 @@ FontForge, Cairo and NumPy, and the proven ffmpeg lives in `work/release-assets/
 
 Publishing the draft then closes each issue that a commit since the previous release names on a
 `Reported in #N` line, with a comment that links the release (`.github/workflows/close-issues.yml`).
+Step 3 first checks that this version's `CHANGELOG.md` section links exactly those issues, so a fix the changelog
+announces is never left open and none is closed unannounced.
 
 ### Build the Windows zip on Linux
 
