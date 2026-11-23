@@ -79,3 +79,12 @@ def table_lookup(blob: bytes, key: bytes) -> bytes | None:
             return blob[en:blob.index(b"\0", en)]
         i = (i + 1) & mask
     raise ValueError("the table has no empty slot")
+
+
+def table_part(blob: bytes, slot: int) -> bytes | None:
+    """The English table_blob holds for part slot slot (build.PART_TABLES in order), or None where it holds none,
+    found as english_runtime.c part() finds it: the slot list starts at the table's second word, with its count."""
+    at = struct.unpack_from("<I", blob, 4)[0]
+    count = struct.unpack_from("<I", blob, at)[0]
+    offset = struct.unpack_from("<I", blob, at + 4 + 4 * slot)[0] if 0 <= slot < count else 0
+    return blob[offset:blob.index(b"\0", offset)] if offset else None

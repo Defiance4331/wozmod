@@ -19,3 +19,12 @@ def test_runtime_table_finds_every_row_and_nothing_else(rows: dict[bytes, bytes]
     blob = runtime.table_blob(rows)
     assert {key: runtime.table_lookup(blob, key) for key in rows} == rows
     assert other in rows or runtime.table_lookup(blob, other) is None
+
+
+@given(st.dictionaries(KEYS, KEYS, max_size=8), st.lists(st.none() | KEYS, max_size=8))
+@settings(max_examples=100)
+def test_part_slots_read_back_as_written(rows: dict[bytes, bytes], names: list[bytes | None]) -> None:
+    # Bug: a reader that skips the slot count word gives each officer in tools/voice_reference.py its neighbour's
+    # name part; one that reads past the last slot takes the override slot list after it for a name.
+    blob = runtime.table_blob(rows, names, [1])
+    assert [runtime.table_part(blob, i) for i in range(len(names) + 1)] == [*names, None]
