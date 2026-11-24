@@ -14,7 +14,7 @@ from synthetic import pe_image
 from wozmod.runtime.true_rate import Site
 
 CODE = {  # VA: bytes, the program below
-    0x401000: "e8fb000000 c3",                  # the per-pass body: call f1
+    0x401000: "e8fb000000 c3",                  # the scene loop: call f1
     0x401100: "a300304000"                      # f1: mov [0x403000], eax
               "d95910"                          # fstp dword ptr [ecx+0x10]
               "c744240401000000"                # mov dword ptr [esp+4], 1
@@ -37,16 +37,25 @@ FUNCTIONS = {0x401000: 0x401005, 0x401100: 0x401135, 0x401200: 0x401207, 0x40140
 SITES = [Site(va=0x40111E, stock=bytes.fromhex("e8dd000000"), kind="gate", klass="c", what="", when="once",
               code="{call:0x401200}"),
          Site(va=0x401123, stock=bytes.fromhex("ff050c304000"), kind="gate", klass="c", what="")]
-LAYOUT = frame_tie.Roots(body=(0x401000, 0x401006), scene_table=0, scene_count=0, copy=(0, 0),
-                         main_loop=frozenset())
+LAYOUT = frame_tie.Roots(loop=(0x401000, 0x401006))
+
+
+def blank() -> bytearray:
+    """A .text of int3 at 0x401000 and a .data of zeros at 0x402000."""
+    image = pe_image(0x1600, (b".text", 0x1000, 0x1000, 0x1000, 0x400), (b".data", 0x200, 0x2000, 0x200, 0x1400))
+    image[0x400:0x1400] = b"\xcc" * 0x1000
+    return image
+
+
+def put(image: bytearray, code: dict[int, str]) -> None:
+    for va, hexes in code.items():
+        raw = bytes.fromhex(hexes.replace(" ", ""))
+        image[0x400 + va - 0x401000:0x400 + va - 0x401000 + len(raw)] = raw
 
 
 def program() -> tuple[frame_tie.Image, frame_tie.Dump]:
-    image = pe_image(0x1600, (b".text", 0x1000, 0x1000, 0x1000, 0x400), (b".data", 0x200, 0x2000, 0x200, 0x1400))
-    image[0x400:0x1400] = b"\xcc" * 0x1000
-    for va, code in CODE.items():
-        raw = bytes.fromhex(code.replace(" ", ""))
-        image[0x400 + va - 0x401000:0x400 + va - 0x401000 + len(raw)] = raw
+    image = blank()
+    put(image, CODE)
     struct.pack_into("<II", image, 0x1400, 0x401300, 0x401542)  # 0x402000: pointers to f3 and into 0x401540
     dump = "".join(f"F {lo:x}\nB {lo:x} {hi:x}\n" for lo, hi in FUNCTIONS.items())
     return frame_tie.Image.load(bytes(image)), frame_tie.parse_dump(dump)
@@ -77,6 +86,63 @@ def test_a_verdict_applies_by_va_or_function_and_only_open_candidates_need_one(t
     assert [c.va for c in gone] == [0x401542, 0x401700]
 
 
+def test_a_row_that_names_no_open_candidate_is_stale(tmp_path):
+    """Bug: a reachability rule calls unreachable an instruction the oracle saw run, and its measured row is left
+    behind unread (the scene change's record copy 0x40165A ran in an event, outside the per-pass body), or a
+    function's row outlives its last open candidate."""
+    image, dump = program()
+    result = frame_tie.census(image, dump, SITES, LAYOUT)
+    ledger = tmp_path / "verdicts.tsv"
+    ledger.write_text("key\tverdict\tevidence\tnote\n0x401400\tper-tick\t\t\nfn:0x401400\tunexercised\t\t\n"
+                      "0x401300\tper-tick\t\t\nfn:0x401100\tunexercised\t\t\n", encoding="utf-8")
+    assert frame_tie.stale(result.candidates, frame_tie.read_ledger(ledger)) == ["0x401400", "fn:0x401400"]
+
+
+def test_an_exception_handler_counts_only_when_the_function_that_registers_it_is_reached():
+    """Bugs: every code address an exception table holds is taken as an indirect-call target, so the handlers of code
+    that never runs in a battle read reachable (the CRT startup's scope tables led to WinMain and every scene's
+    setup); or a handler is never released, so the handlers of a function the battle runs read no-pass. Covers an
+    SEH scope table (_except_handler4's, pushed by its function) and a C++ FuncInfo (read by a stub the function
+    pushes)."""
+    image = blank()
+    put(image, {
+        0x401000: "e8fb000000 ff11 c3",       # the scene loop: call 0x401100 (A); call dword ptr [ecx]; ret
+        0x401100: "6800204000 6800164000 c3",  # A: push scope table 1; push stub 1 (its frame's handlers); ret
+        0x401200: "6820204000 6880164000 c3",  # B, nothing reaches it: push scope table 2; push stub 2; ret
+        0x401300: "a300304000 c3",             # scope table 1's handler: mov [0x403000], eax
+        0x401340: "a304304000 c3",             # scope table 2's handler
+        0x401380: "a308304000 c3",             # FuncInfo 1's unwind action
+        0x4013c0: "a30c304000 c3",             # FuncInfo 2's unwind action
+        0x401600: "b840204000 e9f6000000",     # stub 1: mov eax, FuncInfo 1; jmp 0x401700 (the frame handler)
+        0x401680: "8b542408 b860204000 e972000000",  # stub 2, a cookie check first: mov edx, [esp+8]; mov eax,
+                                                      # FuncInfo 2; jmp 0x401700
+        0x401700: "c3",
+    })
+    dword = lambda va, *v: struct.pack_into(f"<{len(v)}I", image, 0x1400 + va - 0x402000, *v)  # noqa: E731
+    dword(0x402000, 0xFFFFFFFE, 0, 0xFFFFFFE0, 0, 0xFFFFFFFE, 0, 0x401300)  # scope table: header, one entry
+    dword(0x402020, 0xFFFFFFFE, 0, 0xFFFFFFE0, 0, 0xFFFFFFFE, 0, 0x401340)
+    dword(0x402040, 0x19930522, 1, 0x402080, 0, 0, 0, 0, 0, 0)              # FuncInfo: one state, its unwind map
+    dword(0x402060, 0x19930522, 1, 0x402090, 0, 0, 0, 0, 0)
+    dword(0x402080, 0xFFFFFFFF, 0x401380)                                    # unwind map: to state -1, action
+    dword(0x402090, 0xFFFFFFFF, 0x4013C0)
+    entries = (0x401000, 0x401100, 0x401200, 0x401300, 0x401340, 0x401380, 0x4013C0, 0x401600, 0x401680, 0x401700)
+    dump = frame_tie.parse_dump("".join(f"F {va:x}\nB {va:x} {va:x}\n" for va in entries))
+    result = frame_tie.census(frame_tie.Image.load(bytes(image)), dump, [], LAYOUT)
+    assert {c.va: c.klass for c in result.candidates} == {
+        0x401300: "open", 0x401340: "no-pass", 0x401380: "open", 0x4013C0: "no-pass"}
+
+
+def test_the_entry_point_the_pe_header_names_is_no_call_target():
+    """Bug: Ghidra's reference from the header's entry point counts as a code pointer, so the CRT startup (and from
+    it WinMain and every scene's setup) reads reachable from the battle's first indirect call."""
+    image = blank()
+    put(image, {0x401000: "ff11 c3",            # the scene loop: call dword ptr [ecx]; ret
+                0x401100: "a300304000 c3"})     # the entry point: mov [0x403000], eax
+    dump = frame_tie.parse_dump("F 401000\nB 401000 401002\nF 401100\nB 401100 401105\nT 401100 400118\n")
+    result = frame_tie.census(frame_tie.Image.load(bytes(image)), dump, [], LAYOUT)
+    assert {c.va: c.klass for c in result.candidates} == {0x401100: "no-pass"}
+
+
 def test_the_oracle_calls_stock_paced_only_what_runs_no_more_often_a_period_at_the_high_rate():
     """Bugs: the ratio is inverted, or taken over windows (ticks) instead of 60 Hz periods, so a site gated once a
     period reads per tick at 240; a few runs settle a site as stock-paced; a site writing only the stack is kept."""
@@ -99,27 +165,27 @@ def test_the_oracle_calls_stock_paced_only_what_runs_no_more_often_a_period_at_t
 @pytest.mark.skipif(not (os.environ.get("WOZMOD_GAME") and os.environ.get("WOZMOD_GHIDRA")),
                     reason="needs WOZMOD_GAME and WOZMOD_GHIDRA (census.txt from tools/ghidra/DumpCensus.java)")
 def test_every_open_candidate_in_the_stock_exe_has_a_verdict():
-    """Bug: a catalogue site is removed or narrowed, or the census rules change, and the candidates it covered are
-    left with no verdict, so a frame-tied write ships unjudged (issue 20 and the Musou drain were two such)."""
+    """Bugs: a catalogue site is removed or narrowed, or the census rules change, and the candidates it covered are
+    left with no verdict, so a frame-tied write ships unjudged (issue 20 and the Musou drain were two such); or a
+    reachability rule calls unreachable an instruction the oracle saw run, and its row goes stale."""
     if not (Path(os.environ["WOZMOD_GHIDRA"]) / frame_tie.DUMP).exists():
         pytest.skip(f"no {frame_tie.DUMP} in WOZMOD_GHIDRA")
     result = frame_tie.load_census()
-    gone = frame_tie.missing(result.candidates, frame_tie.read_ledger())
+    rows = frame_tie.read_ledger()
+    gone, old = frame_tie.missing(result.candidates, rows), frame_tie.stale(result.candidates, rows)
     assert not gone, f"{len(gone)} open candidates without a verdict, first {[hex(c.va) for c in gone[:10]]}"
+    assert not old, f"{len(old)} rows name no open candidate, first {old[:10]}"
 
 
 def test_a_switch_table_whose_unused_first_entry_is_no_address_still_reaches_its_cases():
     """Bug: the table reader stops at entry 0, which MSVC's memcpy leaves to the bytes before it (the index, masked
     with and eax, 3, is never 0 there), so every case reads unreachable (no-pass); memcpy's body did in the stock exe."""
-    image = pe_image(0x1600, (b".text", 0x1000, 0x1000, 0x1000, 0x400), (b".data", 0x200, 0x2000, 0x200, 0x1400))
-    image[0x400:0x1400] = b"\xcc" * 0x1000
-    code = {0x401000: "e8fb000000 c3",                    # the per-pass body: call 0x401100
+    image = blank()
+    code = {0x401000: "e8fb000000 c3",                    # the scene loop: call 0x401100
             0x401100: "83e003 ff248510114000",            # and eax, 3; jmp [eax*4 + 0x401110]
             0x401110: "cccccccc 00124000 00124000 00124000",  # the table: entry 0 no address
             0x401200: "a300304000 c3"}                    # a case: mov [0x403000], eax
-    for va, hexes in code.items():
-        raw = bytes.fromhex(hexes.replace(" ", ""))
-        image[0x400 + va - 0x401000:0x400 + va - 0x401000 + len(raw)] = raw
+    put(image, code)
     dump = frame_tie.parse_dump("F 401000\nB 401000 401005\nF 401100\nB 401100 401109\nF 401200\nB 401200 401205\n")
     result = frame_tie.census(frame_tie.Image.load(bytes(image)), dump, [], LAYOUT)
     assert {c.va: c.klass for c in result.candidates} == {0x401200: "open"}

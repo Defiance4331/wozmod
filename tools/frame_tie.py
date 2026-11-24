@@ -3,7 +3,8 @@
 frame rate makes N/60 times as fast (data/true_rate/) can be shown found.
 
     uv run python tools/frame_tie.py census [--json OUT]    # counts per class; OUT: every candidate with its class
-    uv run python tools/frame_tie.py check                  # exit 1 when an open candidate has no verdict
+    uv run python tools/frame_tie.py check                  # exit 1 when an open candidate has no verdict, or a
+                                                            # row names no open candidate
     uv run python tools/frame_tie.py oracle ...             # drive a running --test game (see `oracle --help`)
 
 The exe is WOZMOD_GAME's and the Ghidra dump WOZMOD_GHIDRA's census.txt (tools/ghidra/DumpCensus.java), from
@@ -23,9 +24,10 @@ The classes (first that applies):
   no-way-in    code only the linear sweep found, and nothing reachable leads to it: no branch, call, switch table
                or code pointer (a value the image holds that lands on one of its instruction starts makes it
                reachable, and it is classed as any other code)
-  no-pass      not reachable from what the main loop runs each pass in the battle (scene 2) or an event (scene 6),
-               following direct calls and jumps, switch tables, and from any indirect call every code pointer the image
-               holds: load, init and other scenes' code
+  no-pass      not reachable from what the main loop runs while the true rate can be on (its scene loop: a battle's
+               or an event's passes and the scene changes around them, see Roots), following direct calls and jumps,
+               switch tables, from any indirect call every code pointer the image holds, and the exception handlers
+               of the functions reached: startup, and handlers whose function never runs there
   gated        reachable only through a call that a gate site runs on a 60 Hz period
   idempotent   or/and/bts/btr with an immediate: running it again changes nothing
   constant     stores a constant (an immediate, or a register or x87 value made constant in the same block)
@@ -67,26 +69,23 @@ VERDICTS = {
 }
 CLASSES = ("covered", "thread-block", "no-way-in", "no-pass", "gated", "idempotent", "constant", "open")
 
-# What the main loop (0x4014F0) runs each pass while a scene lasts: its per-pass body (the do-while from 0x4016C0
-# to its test at 0x401848, with the scene-change exit at 0x4017FA inside it), and the scene record's step, after-step and draw
-# (table 0x6CE0C8, 9 dwords a scene, copied to 0x7C8524: +12 step, +16 after the step, +20 draw) for the battle
-# (scene 2) and an event (scene 6), the only scenes the true rate runs in (runtime: tr_pump).
+# What the main loop (0x4014F0) runs while the true rate can be on: its scene loop, from the top of a scene's passes
+# (0x401533) to the loop's exit (0x401876), flow followed only inside. The runtime sets the rate at the message pump
+# (tr_pump, hooked at 0x5C9FD0), which each pass reaches from its frame end (0x4010B0 -> sync_frame 0x5D9920), after
+# the record's step (+12), after-step (+16) and draw (+20); the forced switch to scene 9 (0x4017FA) pumps too. From a
+# pump that saw scene 2 or 6 (the battle, an event), the rest of the pass runs at N: when the scene changed, that is
+# the old record's end (+8, +28, +32), the switch on the scene number at 0x40153F with its arms, the copy of the new
+# record (table 0x6CE0C8, 9 dwords a scene) into 0x7C8524, the new record's start (+4, +24), and its first pass up to
+# its own pump. About 25 functions write the scene number 0x7C8518 and the indirect calls reach them, so the switch can
+# read any scene: every record's fields can run at N. The loop reaches them by its calls through the copy, which take
+# every code pointer, the table's among them.
 @dataclass(frozen=True)
 class Roots:
-    body: tuple[int, int]                 # the main loop's per-pass instructions (flow followed only inside)
-    scene_table: int                      # 0 for none
-    scene_count: int
-    copy: tuple[int, int]                 # where the main loop keeps the current record's pointers
-    main_loop: frozenset[int]             # the functions that may read the table and the copy
-    stride: int = 36
-    fields: tuple[int, ...] = (12, 16, 20)
-    scenes: tuple[int, ...] = (2, 6)
+    loop: tuple[int, int]                 # the main loop's scene loop (flow followed only inside)
     entries: tuple[int, ...] = ()         # more roots
 
 
-GAME = Roots(body=(0x4016C0, 0x40184E), scene_table=0x6CE0C8, scene_count=11, copy=(0x7C8528, 0x7C8548),
-             main_loop=frozenset({0x4014F0, 0x4011B0, 0x401290}))  # the main loop, and two copies of a record into
-                                                                    # 0x7C8524 (rep movsd)
+GAME = Roots(loop=(0x401533, 0x401876))
 
 TEXT_LO = 0x401000
 
@@ -439,8 +438,7 @@ def _table(image: Image, code: Code, ins: Insn) -> list[int]:
     bound = None
     va = ins.va
     for _ in range(8):
-        prev = next((p for p in (va - k for k in range(1, 16)) if p in code.insns and p + code.insns[p].size == va),
-                    None)
+        prev = _prev(code, va)
         if prev is None:
             break
         m = re.match(r"(cmp|and) (\w+), (0x[0-9a-f]+|\d+)$", code.insns[prev].text)
@@ -460,6 +458,11 @@ def _table(image: Image, code: Code, ins: Insn) -> list[int]:
     return out
 
 
+def _prev(code: Code, va: int) -> int | None:
+    """The decoded instruction that ends at va."""
+    return next((p for p in (va - k for k in range(1, 16)) if p in code.insns and p + code.insns[p].size == va), None)
+
+
 _REGS: dict[str, int] = {}
 
 
@@ -471,30 +474,146 @@ def capstone_reg(name: str) -> int:
     return _REGS.get(name, -1)
 
 
-def scene_calls(code: Code, owners: "Owners", roots: Roots) -> set[int]:
-    """The main loop's indirect calls through its copy of a scene record, when the scene table and the copy's
-    pointers are read nowhere else (then the table's pointers are no indirect-call target but these calls'); else
-    none, and the table's pointers count as every other code pointer does."""
-    lo, hi = roots.scene_table, roots.scene_table + roots.stride * roots.scene_count
-    users = [ins for ins in code.insns.values()
-             if any(lo <= v < hi or roots.copy[0] <= v < roots.copy[1] for v in (*ins.pointers, *ins.disps))]
-    if not roots.scene_table or any(owners.of(ins.va)[0] not in roots.main_loop for ins in users):
-        return set()
-    calls = set()
-    for ins in users:
-        if ins.indirect == "call":
-            calls.add(ins.va)
-        elif ins.text.startswith("mov eax, dword ptr") and (nxt := code.insns.get(ins.va + ins.size)) \
-                and nxt.text == "call eax":
-            calls.add(nxt.va)
-    return calls
+@dataclass
+class Handlers:
+    """Exception handlers a function's frame registers, which run only while that function is active: the filters and
+    handlers of an SEH scope table (_except_handler4's: the function pushes the table, and the dispatcher reads it
+    from the registration on its stack), and the unwind and catch code of a C++ FuncInfo (read by its stub, which
+    ends mov eax, FuncInfo; jmp the frame handler, and which the function pushes, or loads into eax for
+    __EH_prolog3). Each is a root once the instruction that registers it is
+    reached, and no code pointer otherwise. A table counts only when nothing but its registration refers to it, and
+    a stub only when nothing but its function's push or mov eax holds it."""
+    registered: dict[int, list[int]] = field(default_factory=lambda: collections.defaultdict(list))
+    slots: set[int] = field(default_factory=set)                 # the tables' dwords that hold code addresses
+    operands: set[tuple[int, int]] = field(default_factory=set)  # (instruction, stub) registrations
+    scope_tables: int = 0
+    func_infos: int = 0
+    stubs: int = 0
 
 
-def code_pointers(image: Image, code: Code, dump: Dump, scenes: tuple[int, int]) -> dict[int, str]:
+FUNC_INFO_MAGIC = {0x19930520, 0x19930521, 0x19930522}
+
+
+def handlers(image: Image, code: Code) -> Handlers:
+    h = Handlers()
+    data = {va: struct.unpack_from(f"<{len(raw) // 4}I", raw) for va, raw in image.data_sections}
+
+    def dword(va: int) -> int | None:
+        for lo, ws in data.items():
+            if lo <= va < lo + 4 * len(ws) and not (va - lo) % 4:
+                return ws[(va - lo) // 4]
+        return None
+
+    in_data = lambda v: any(lo <= v < lo + 4 * len(ws) for lo, ws in data.items())  # noqa: E731
+    by_value: dict[int, list[int]] = collections.defaultdict(list)  # data address: instructions referring to it
+    held: dict[int, list[int]] = collections.defaultdict(list)      # code address: instructions holding it
+    for ins in code.insns.values():
+        for v in (*ins.pointers, *ins.disps):
+            if in_data(v):
+                by_value[v].append(ins.va)
+        for v in ins.pointers:
+            if v in code.insns:
+                held[v].append(ins.va)
+    pointed = {v for ws in data.values() for v in ws}
+    labels = sorted(set(by_value) | {v for v in pointed if in_data(v)})
+
+    def only(table: int, form) -> list[int]:
+        refs = by_value.get(table, [])
+        if table in pointed or not refs or not all(form(code.insns[va]) for va in refs):
+            return []
+        return refs
+
+    for k, table in enumerate(labels):
+        end = labels[k + 1] if k + 1 < len(labels) else table + 4096
+        pushed = only(table, lambda i, t=table: i.text == f"push {t:#x}")
+        if pushed and (slots := _scope_table(dword, table, end, code)):
+            h.scope_tables += 1
+            h.slots |= set(slots)
+            for va in pushed:
+                h.registered[va] += [dword(a) for a in slots]
+            continue
+        if dword(table) not in FUNC_INFO_MAGIC:
+            continue
+        refs = only(table, lambda i, t=table: i.text == f"mov eax, {t:#x}" and (n := code.insns.get(i.va + i.size))
+                    is not None and n.text.startswith("jmp "))
+        if not refs or (slots := _func_info(dword, table, code)) is None:
+            continue
+        h.func_infos += 1
+        h.slots |= set(slots)
+        for at in refs:
+            h.registered[at] += [dword(a) for a in slots]
+            stub = at  # the stub's entry: straight-line code back to what a function registers (a cookie check
+            for _ in range(16):  # may come first)
+                if stub in held or (p := _prev(code, stub)) is None or code.insns[p].flow != (stub,) \
+                        or code.insns[p].indirect:
+                    break
+                stub = p
+            holders = held.get(stub, [])
+            if holders and stub not in pointed and stub not in code.text_pointers and all(
+                    code.insns[va].text in (f"push {stub:#x}", f"mov eax, {stub:#x}") for va in holders):
+                h.stubs += 1
+                for va in holders:
+                    h.operands.add((va, stub))
+                    h.registered[va].append(stub)
+    return h
+
+
+def _s32(v: int) -> int:
+    return v - (1 << 32) if v & 0x80000000 else v
+
+
+def _scope_table(dword, table: int, end: int, code: Code) -> list[int]:
+    """The code-address dwords of an _except_handler4 scope table: a header (GS cookie offset, GS cookie xor, EH
+    cookie offset, EH cookie xor; the offsets negative) and entries (enclosing level: -2 or an earlier entry; filter:
+    0 or code; handler: code) up to the next address anything refers to, after which only zero padding may follow."""
+    head = [dword(table + 4 * k) for k in range(4)]
+    if None in head or not (-0x10000 <= _s32(head[0]) < 0 and -0x10000 <= _s32(head[2]) < 0):
+        return []
+    slots, at, n = [], table + 16, 0
+    while at + 12 <= end:
+        level, flt, hnd = dword(at), dword(at + 4), dword(at + 8)
+        if None in (level, flt, hnd) or not (_s32(level) == -2 or 0 <= _s32(level) < n) \
+                or not (flt == 0 or flt in code.insns) or hnd not in code.insns:
+            break
+        slots += ([at + 4] if flt else []) + [at + 8]
+        at, n = at + 12, n + 1
+    if not n or end - at >= 16 or any(dword(a) != 0 for a in range(at, end, 4)):
+        return []
+    return slots
+
+
+def _func_info(dword, table: int, code: Code) -> list[int] | None:
+    """The code-address dwords of a C++ FuncInfo: its unwind map's actions ({to state, action}, max state of them)
+    and its try blocks' catch handlers ({low, high, catch high, catches, handler array}; a handler is {adjectives,
+    type, catch object, address}). None when any field is out of shape."""
+    max_state, unwind, tries, try_map = (dword(table + 4 * k) for k in range(1, 5))
+    if None in (max_state, unwind, tries, try_map) or max_state > 0x10000 or tries > 0x1000:
+        return None
+    slots = []
+    for k in range(max_state):
+        to, action = dword(unwind + 8 * k), dword(unwind + 8 * k + 4)
+        if to is None or action is None or not -1 <= _s32(to) < max_state or not (action == 0 or action in code.insns):
+            return None
+        if action:
+            slots.append(unwind + 8 * k + 4)
+    for t in range(tries):
+        catches, array = dword(try_map + 20 * t + 12), dword(try_map + 20 * t + 16)
+        if catches is None or array is None or catches > 0x100:
+            return None
+        for c in range(catches):
+            if (at := dword(array + 16 * c + 12)) is None or at not in code.insns:
+                return None
+            slots.append(array + 16 * c + 12)
+    return slots
+
+
+def code_pointers(image: Image, code: Code, dump: Dump, h: Handlers) -> dict[int, str]:
     """Code addresses the image holds as values (each a possible indirect-call target), with where one was found:
     aligned dwords in the other sections, immediates and displacements of decoded instructions, and Ghidra's non-flow
     references to function entries. A value counts when it is a decoded instruction's start and no switch table's
-    target; pointers in scenes (the scene table, when scene_calls resolved its calls) are left out."""
+    target. Left out: exception tables' dwords and stub registrations (h: roots once registered), and references
+    from the PE headers (the loader's entry point and base of code: the loader runs the entry once, before any
+    scene, and code reads neither as a pointer)."""
     found: dict[int, str] = {}
     table_targets = {t for ts in code.tables.values() for t in ts}
     starts = code.insns
@@ -506,26 +625,18 @@ def code_pointers(image: Image, code: Code, dump: Dump, scenes: tuple[int, int])
     for va, raw in image.data_sections:
         for k in range(0, len(raw) - 3, 4):
             v = struct.unpack_from("<I", raw, k)[0]
-            if image.in_text(v) and not scenes[0] <= va + k < scenes[1]:
+            if image.in_text(v) and va + k not in h.slots:
                 take(v, "data")
     for ins in list(code.insns.values()):
         for v in ins.pointers:
-            if image.in_text(v):
+            if image.in_text(v) and (ins.va, v) not in h.operands:
                 take(v, "operand")
     for v in code.text_pointers:
         take(v, "text table")
-    for entry in dump.taken:
-        take(entry, "ghidra")
+    for entry, sources in dump.taken.items():
+        if any(src >= TEXT_LO and src not in h.slots and (src, entry) not in h.operands for src in sources):
+            take(entry, "ghidra")
     return found
-
-
-def pass_roots(image: Image, roots: Roots) -> list[int]:
-    out = list(roots.entries)
-    for scene in roots.scenes if roots.scene_table else ():
-        for off in roots.fields:
-            if v := image.dword(roots.scene_table + roots.stride * scene + off):
-                out.append(v)
-    return out
 
 
 @dataclass
@@ -559,11 +670,11 @@ def gates(sites: list[true_rate.Site], code: Code) -> Gates:
     return g
 
 
-def reach(code: Code, roots: list[int], body: tuple[int, int], pointers: dict[int, str], g: Gates,
-          cut: bool, resolved: set[int] = frozenset()) -> set[int]:
-    """Instructions reachable from roots and the main loop's per-pass body (whose flow is followed only inside it);
-    from the first indirect call or unresolved jump on (resolved: calls whose targets are known to be among the
-    roots), every code pointer is a root too. cut leaves out the gated call edges."""
+def reach(code: Code, roots: list[int], loop: tuple[int, int], pointers: dict[int, str],
+          registered: dict[int, list[int]], g: Gates, cut: bool) -> set[int]:
+    """Instructions reachable from roots and the main loop's scene loop (whose flow is followed only inside it); from
+    the first indirect call or unresolved jump on, every code pointer is a root too, and the handlers an instruction
+    registers (registered) are roots once it is reached. cut leaves out the gated call edges."""
     seen: set[int] = set()
     extra: dict[int, list[int]] = collections.defaultdict(list)
     for site, t in g.every:
@@ -571,7 +682,7 @@ def reach(code: Code, roots: list[int], body: tuple[int, int], pointers: dict[in
     for site, t in g.code_calls:
         if not cut:
             extra[site].append(t)
-    todo = list(roots) + [va for va in code.insns if body[0] <= va < body[1]]
+    todo = list(roots) + [va for va in code.insns if loop[0] <= va < loop[1]]
     pointers_in = False
     while todo:
         va = todo.pop()
@@ -580,14 +691,15 @@ def reach(code: Code, roots: list[int], body: tuple[int, int], pointers: dict[in
         seen.add(va)
         ins = code.insns[va]
         for t in ins.flow:
-            if not (body[0] <= va < body[1]) or body[0] <= t < body[1]:
+            if not (loop[0] <= va < loop[1]) or loop[0] <= t < loop[1]:
                 todo.append(t)
         if ins.call and not (cut and (va, ins.call) in g.gated):
             todo.append(ins.call)
         if va in code.tables:
             todo.extend(code.tables[va])
         todo.extend(extra.get(va, ()))
-        if ins.indirect and not pointers_in and va not in resolved and (ins.indirect == "call" or va not in code.tables):
+        todo.extend(registered.get(va, ()))
+        if ins.indirect and not pointers_in and (ins.indirect == "call" or va not in code.tables):
             pointers_in = True
             todo.extend(pointers)
     return seen
@@ -662,8 +774,7 @@ def _block_constant(code: Code, ins: Insn) -> bool:
         return False
     va = ins.va
     for _ in range(16):
-        prev = next((p for p in (va - k for k in range(1, 16)) if p in code.insns and p + code.insns[p].size == va),
-                    None)
+        prev = _prev(code, va)
         if prev is None:
             return False
         p = code.insns[prev]
@@ -686,13 +797,12 @@ def _block_constant(code: Code, ins: Insn) -> bool:
 def census(image: Image, dump: Dump, sites: list[true_rate.Site], layout: Roots = GAME) -> Census:
     code = decode(image, dump)
     owners = Owners(dump, code)
-    resolved = scene_calls(code, owners, layout)
-    table = (layout.scene_table, layout.scene_table + layout.stride * layout.scene_count) if resolved else (0, 0)
-    pointers = code_pointers(image, code, dump, table)
+    h = handlers(image, code)
+    pointers = code_pointers(image, code, dump, h)
     g = gates(sites, code)
-    roots = pass_roots(image, layout)
-    full = reach(code, roots, layout.body, pointers, g, cut=False, resolved=resolved)
-    pruned = reach(code, roots, layout.body, pointers, g, cut=True, resolved=resolved)
+    roots = list(layout.entries)
+    full = reach(code, roots, layout.loop, pointers, h.registered, g, cut=False)
+    pruned = reach(code, roots, layout.loop, pointers, h.registered, g, cut=True)
     ebp = frames(code, dump)
     span_lo = [s[0] for s in g.spans]
     stack = {x86.X86_REG_ESP, x86.X86_REG_SP}
@@ -750,9 +860,17 @@ def census(image: Image, dump: Dump, sites: list[true_rate.Site], layout: Roots 
             1 for i in code.insns.values() if i.indirect == "jmp" and i.va not in code.tables),
         "indirect calls": sum(1 for i in code.insns.values() if i.indirect == "call"),
         "code pointers in the image (indirect-call targets)": len(pointers),
+        "SEH scope tables (their filters and handlers roots once their function pushes the table)": h.scope_tables,
+        "C++ FuncInfo tables (their unwind and catch code roots once their stub runs)": h.func_infos,
+        "C++ handler stubs (roots once their function registers them)": h.stubs,
+        "code addresses held only by exception tables or stub registrations (no indirect-call target)": len(
+            {v for vs in h.registered.values() for v in vs} - set(pointers)),
+        "function entries only the PE headers refer to (no indirect-call target)": sum(
+            1 for srcs in dump.taken.values() if srcs and all(src < TEXT_LO for src in srcs)),
         "unaligned data dwords equal to a function entry (not taken)": _unaligned_entries(image, dump),
     }
-    return Census(out, holes, {"pass roots": len(roots), "scene calls resolved": len(resolved),
+    in_loop = sum(1 for va in code.insns if layout.loop[0] <= va < layout.loop[1])
+    return Census(out, holes, {"scene loop instructions": in_loop,
                                "reachable instructions": len(full),
                                "reachable without the gated calls": len(pruned)})
 
@@ -806,6 +924,14 @@ def missing(candidates: list[Candidate], rows: dict[str, Row]) -> list[Candidate
     return [c for c in candidates if c.klass == "open" and verdict(c, rows) is None]
 
 
+def stale(candidates: list[Candidate], rows: dict[str, Row]) -> list[str]:
+    """Rows that name no open candidate. A measured one means the census now calls unreachable, or mechanical, an
+    instruction the oracle saw run."""
+    opened = [c for c in candidates if c.klass == "open"]
+    keys = {f"{c.va:#x}" for c in opened} | {f"fn:{c.fn:#x}" for c in opened}
+    return [k for k in rows if k not in keys]
+
+
 # ---- inputs
 
 def inputs() -> tuple[bytes, str]:
@@ -841,7 +967,7 @@ def main(argv: list[str] | None = None) -> int:
     sub = ap.add_subparsers(dest="command", required=True)
     c = sub.add_parser("census", help="counts per class and the holes")
     c.add_argument("--json", type=Path, help="write every candidate with its class and verdict")
-    sub.add_parser("check", help="exit 1 when an open candidate has no verdict")
+    sub.add_parser("check", help="exit 1 when an open candidate has no verdict, or a row names no open candidate")
     args = ap.parse_args(argv)
     result = load_census(CACHE)
     rows = read_ledger()
@@ -866,11 +992,13 @@ def main(argv: list[str] | None = None) -> int:
                 encoding="utf-8")
         return 0
     if args.command == "check":
-        gone = missing(result.candidates, rows)
+        gone, old = missing(result.candidates, rows), stale(result.candidates, rows)
         for c in gone[:40]:
             print(f"no verdict: {c.va:#x} in {c.fn:#x}: {c.text}")
-        print(f"{len(gone)} open candidates without a verdict")
-        return 1 if gone else 0
+        for k in old[:40]:
+            print(f"stale row: {k} ({rows[k].verdict}) names no open candidate")
+        print(f"{len(gone)} open candidates without a verdict, {len(old)} rows naming no open candidate")
+        return 1 if gone or old else 0
     return 2
 
 
