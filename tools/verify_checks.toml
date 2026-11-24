@@ -100,6 +100,15 @@ text boxes; 963fc58 changed test_subtitle_contexts. The voice maps decide which 
 and 93's 28 copied battle quotes played Japanese under official subtitles until the copy rule (decisions ledger,
 text row 46), which only the subtitle contexts' Japanese-voice check sees."""
 
+
+[[row]]
+name = "every frame-tie candidate has a verdict"
+paths = ["data/true_rate/*", "data/frame_tie/*", "tools/frame_tie.py", "tools/ghidra/*"]
+run = ["tests/test_frame_tie.py::test_every_open_candidate_in_the_stock_exe_has_a_verdict"]
+from = """#20 (4bbb7f9, burning-area damage at 0x4433C6) and the Musou gauge drain (0x467AAE, runtime ledger row 46): two
+frame-tied steps the catalogue missed. The census (tools/frame_tie.py) lists every instruction that can change
+lasting state; a catalogue or census change that leaves an open candidate with no verdict goes red here."""
+
 # The slow tests that read a step's reference build (tests/conftest.py, the built fixture) instead of building the
 # step themselves. tools/verify.py ref runs them against the build it made, and so does a row's `ref`, with the row's
 # tests. A reader of several steps is listed under one of them; alone, `ref` of that step builds the others in it.

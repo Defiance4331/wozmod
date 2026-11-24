@@ -4037,6 +4037,9 @@ static void tr_apply(u32 rate)
     if (rate != 60 && vsync && monitor_refresh() + 1 >= rate)
         tr.limit = 1000;
     on = rate != 60 && tr_sites_on;
+#ifdef ENRT_TEST
+    rates_disarm_all();  /* the catalogue's bytes go over armed int3s */
+#endif
     for (i = 0; i < TR_SLOTS; i++) {
         double x = tr_slots[i].f64 ? *(const double *)tr_slots[i].va : *(const float *)tr_slots[i].va;
         double y = tr_transform(tr_slots[i].transform, x, tr.step_d);
@@ -4082,6 +4085,7 @@ static void tr_pump(void)
     cover_pump();
     watch_pump();
     calls_pump();
+    rates_pump();
     if (tr_sites_on != !!true_rate.sites && tr.rate != 60)
         tr_apply(60);
     tr_sites_on = !!true_rate.sites;
@@ -5420,6 +5424,9 @@ static int always(u32 id, struct frame *f, u32 *replace)
     case 126:
         if (tr.rate != 60)
             tr_tick(&tr);
+#ifdef ENRT_TEST
+        rates_window();
+#endif
         if (id == 117 && VOICE_MANAGER) {
             u32 waits[2];
 #ifdef ENRT_TEST
@@ -5436,6 +5443,10 @@ static int always(u32 id, struct frame *f, u32 *replace)
                   (hook 115), 0 makes the step alone the pass's tick */
         if (tr.rate != 60 && !f->arg[1])
             tr_tick(&tr);
+#ifdef ENRT_TEST
+        if (!f->arg[1])
+            rates_window();
+#endif
         return 1;
     case 30:
         *replace = read_loose(f);

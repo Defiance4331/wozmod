@@ -73,8 +73,8 @@ MAIN = "main"
 STEPS = ("text", "voices", "art")
 # The slow switches (tests/*.py skipif). A switch a tree adds and this list lacks makes release fail as narrowed.
 SWITCHES = ("ART_COMPOSE", "ART_WORDS", "ASR", "AUDIO", "CONTEXTS", "EVENT_TIMING", "FONT_FACE_SOURCE",
-            "FONT_GEOMETRY", "INSTALL_E2E", "LIPS", "MOVIE_CAPTIONS", "RELEASE_PINS", "RUNTIME_COMPILE", "SHOUT_BANKS",
-            "STOCK_PIECES", "TEXT_ROOM")
+            "FONT_GEOMETRY", "FRAME_TIE", "INSTALL_E2E", "LIPS", "MOVIE_CAPTIONS", "RELEASE_PINS", "RUNTIME_COMPILE",
+            "SHOUT_BANKS", "STOCK_PIECES", "TEXT_ROOM")
 ELSEWHERE = ("Linux only", "Windows only")  # how a system mark's skip starts (tests/conftest.py SYSTEM_MARKS)
 E2E = "tests/test_install_e2e.py"
 PYTEST = ("-q", "-p", "no:cacheprovider", "-rs")

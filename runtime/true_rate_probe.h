@@ -248,4 +248,261 @@ static void calls_pump(void)
         FlushInstructionCache(GetCurrentProcess(), 0, 0);
     }
 }
+/* Rate oracle: how often each listed instruction runs a 60 Hz period, at 60 and above, in the same scene (the host is
+   tools/frame_tie_oracle.py). The host drops wozmod/rates.bin (u32 count, then per site: u32 va, u8 length, u8 base,
+   u8 index, u8 scale (registers 0-7 as eax..edi, 8 none; base 9: no memory operand), u32 displacement, 16 stock
+   bytes; ascending va) into the
+   run's game folder and sets command 1; command 2 stops and puts every byte back.
+
+   A window is one tick: from one tick's start (the hooks that tick the true-rate clock) to the next. Each window arms
+   an int3 on every site that has never run and on per_window of the sites that have, at random; a site's int3 is
+   taken out at its first run in the window, so a window costs at most one exception a site. Per rate (0: 60, 1:
+   above) a site counts the windows it was armed in, the 60 Hz periods they completed and the windows it ran in, so
+   hits / periods is its runs a period (once a tick at most): about 1 at 60 for a site that runs every tick, and N/60
+   above for one that still runs every tick, 1 for one stepped once a period. A site that has never run counts every
+   window since the start; at its first run it takes those counts. Each run's written address is classed as on the
+   thread's stack or not (the address of the instruction's memory operand from the registers at the int3).
+
+   An armed site is checked against its stock bytes first (a hook or a catalogue site in place is skipped, state 3),
+   but for a catalogue gate or patch in place, which is armed in its thunk: a gate where its stock bytes run (after
+   the 13-byte test), a patch at its start. Every int3 is put back before the catalogue is written (tr_apply). */
+#define RATES_MAX 60000
+struct rate_site {
+    u32 va, at, windows[2], periods[2], hits[2], stack, heap, last;
+    u32 disp;
+    u8 len, base, index, scale, orig, state, hit, ran, bytes[15], thunked;  /* state: 0 out, 1 armed, 3 not stock;
+                                                                          thunked: in rate_thunked */
+};
+static struct {
+    char magic[16];
+    volatile u32 command, state, count, per_window, windows[2], periods[2], rotating, cursor, armings, skipped;
+    struct rate_site *site;  /* for the host */
+    u32 size;                /* sizeof (struct rate_site) */
+} rates = {"ENRT-RATES-BLK", 0, 0, 0, 256};
+static struct rate_site rate_site[RATES_MAX];
+static u32 rate_rot[RATES_MAX], rate_sub[RATES_MAX], rate_first[RATES_MAX], rate_thunked[TR_SITES + 1];
+static u32 rate_nsub, rate_nfirst, rate_nthunked, rate_open, rate_wr, rate_wtick, rate_rearm, rate_seed = 2463534242u;
+
+static int rate_find(u32 at)
+{
+    int lo = 0, hi = (int)rates.count - 1;
+    u32 k;
+    if (at < 0x401000 || at >= 0x6CC000) {  /* a thunk */
+        for (k = 0; k < rate_nthunked; k++)
+            if (rate_site[rate_thunked[k]].at == at)
+                return (int)rate_thunked[k];
+        return -1;
+    }
+    while (lo <= hi) {
+        int mid = (lo + hi) / 2;
+        if (rate_site[mid].va == at)
+            return rate_site[mid].at == at ? mid : -1;
+        if (rate_site[mid].va < at)
+            lo = mid + 1;
+        else
+            hi = mid - 1;
+    }
+    return -1;
+}
+
+static u32 rate_reg(const CONTEXT *c, u8 r)
+{
+    switch (r) {
+    case 0: return c->Eax;
+    case 1: return c->Ecx;
+    case 2: return c->Edx;
+    case 3: return c->Ebx;
+    case 4: return c->Esp;
+    case 5: return c->Ebp;
+    case 6: return c->Esi;
+    case 7: return c->Edi;
+    }
+    return 0;
+}
+
+static LONG CALLBACK rates_trap(EXCEPTION_POINTERS *e)
+{
+    u32 at = (u32)e->ExceptionRecord->ExceptionAddress, ea;
+    int i;
+    struct rate_site *s;
+    NT_TIB *tib = (NT_TIB *)NtCurrentTeb();
+    if (e->ExceptionRecord->ExceptionCode != EXCEPTION_BREAKPOINT || rates.state != 1)
+        return EXCEPTION_CONTINUE_SEARCH;
+    if ((i = rate_find(at)) < 0 && (i = rate_find(at - 1)) >= 0)
+        at -= 1;
+    if (i < 0)
+        return EXCEPTION_CONTINUE_SEARCH;
+    s = &rate_site[i];
+    if (s->state != 1 || *(volatile u8 *)at != 0xCC) {
+        /* another thread took this int3 first and put the byte back (or a window closed it): run the instruction */
+        e->ContextRecord->Eip = at;
+        return EXCEPTION_CONTINUE_EXECUTION;
+    }
+    *(volatile u8 *)at = s->orig;
+    FlushInstructionCache(GetCurrentProcess(), (void *)at, 1);
+    s->state = 0;
+    if (!s->hit) {
+        s->hit = 1;
+        if (!s->ran)
+            rate_first[rate_nfirst++] = (u32)i;
+    }
+    if (s->base != 9) {
+        ea = rate_reg(e->ContextRecord, s->base) + rate_reg(e->ContextRecord, s->index) * s->scale + s->disp;
+        if (ea >= (u32)tib->StackLimit && ea < (u32)tib->StackBase)
+            s->stack++;
+        else
+            s->heap++, s->last = ea;
+    }
+    e->ContextRecord->Eip = at;
+    return EXCEPTION_CONTINUE_EXECUTION;
+}
+
+/* Where a site is armed now: its own VA, or its catalogue thunk when the catalogue is in place over it. */
+static u32 rate_where(struct rate_site *s)
+{
+    u32 k;
+    for (k = 0; k < TR_SITES; k++)
+        if (tr_sites[k].va == s->va && tr_sites[k].kind && tr_thunk[k] && *(const u8 *)s->va == 0xE9
+            && *(const u32 *)(s->va + 1) == tr_thunk[k] - (s->va + 5))
+            return tr_thunk[k] + (tr_sites[k].kind == 2 ? 13 : 0);
+    return s->va;
+}
+
+static int rate_arm(u32 i)
+{
+    struct rate_site *s = &rate_site[i];
+    u32 k;
+    if (s->state == 1)
+        return 1;
+    s->at = rate_where(s);
+    if (s->at == s->va) {
+        for (k = 0; k < s->len && ((const u8 *)s->va)[k] == s->bytes[k]; k++)
+            ;
+        if (k < s->len) {
+            s->state = 3, rates.skipped++;
+            return 0;
+        }
+    } else if (!s->thunked) {
+        if (rate_nthunked > TR_SITES)
+            return 0;
+        s->thunked = 1;
+        rate_thunked[rate_nthunked++] = i;
+    }
+    s->orig = *(const u8 *)s->at;
+    s->state = 1;
+    *(volatile u8 *)s->at = 0xCC;
+    rates.armings++;
+    return 1;
+}
+
+static void rate_disarm(u32 i)
+{
+    struct rate_site *s = &rate_site[i];
+    if (s->state == 1 && *(volatile u8 *)s->at == 0xCC)
+        *(volatile u8 *)s->at = s->orig;
+    if (s->state == 1)
+        s->state = 0;
+}
+
+static void rates_disarm_all(void)
+{
+    u32 i;
+    if (rates.state != 1)
+        return;
+    for (i = 0; i < rates.count; i++) {
+        rate_disarm(i);
+        if (rate_site[i].state == 3)
+            rate_site[i].state = 0;  /* checked again at the next arming */
+    }
+    FlushInstructionCache(GetCurrentProcess(), 0, 0);
+    rate_open = 0, rate_nfirst = 0, rate_rearm = 1;
+}
+
+/* A tick starts (after tr_tick): the window before it closes, the next opens. */
+static void rates_window(void)
+{
+    u32 j, i, r, n;
+    if (rates.state != 1)
+        return;
+    if (rate_open) {
+        r = rate_wr;
+        rates.windows[r]++, rates.periods[r] += rate_wtick;
+        for (j = 0; j < rate_nsub; j++) {
+            struct rate_site *s = &rate_site[rate_sub[j]];
+            s->windows[r]++, s->periods[r] += rate_wtick, s->hits[r] += s->hit;
+            s->hit = 0;
+            rate_disarm(rate_sub[j]);
+        }
+        for (j = 0; j < rate_nfirst; j++) {
+            struct rate_site *s = &rate_site[rate_first[j]];
+            s->windows[0] = rates.windows[0], s->windows[1] = rates.windows[1];
+            s->periods[0] = rates.periods[0], s->periods[1] = rates.periods[1];
+            s->hits[r] = 1, s->hit = 0, s->ran = 1;
+            rate_rot[rates.rotating++] = rate_first[j];
+        }
+        rate_nfirst = 0;
+    }
+    if (rate_rearm) {
+        for (i = 0; i < rates.count; i++)
+            if (!rate_site[i].ran)
+                rate_arm(i);
+        rate_rearm = 0;
+    }
+    /* per_window consecutive sites from a random start: a fixed stride could arm a site on the same tick of every
+       60 Hz period (each 4th tick at 240), and count it as running every period or never */
+    n = rates.rotating < rates.per_window ? rates.rotating : rates.per_window;
+    rate_seed ^= rate_seed << 13, rate_seed ^= rate_seed >> 17, rate_seed ^= rate_seed << 5;
+    rates.cursor = rates.rotating ? rate_seed % rates.rotating : 0;
+    for (rate_nsub = j = 0; j < n; j++) {
+        i = rate_rot[rates.cursor++ % rates.rotating];
+        rate_site[i].hit = 0;
+        if (rate_arm(i))
+            rate_sub[rate_nsub++] = i;
+    }
+    FlushInstructionCache(GetCurrentProcess(), 0, 0);
+    rate_wr = tr.rate == 60 ? 0 : 1, rate_wtick = tr.rate == 60 ? 1 : tr.tick60;
+    rate_open = 1;
+}
+
+static void rates_pump(void)
+{
+    WCHAR name[MAX_PATH];
+    HANDLE file;
+    DWORD got, old;
+    u32 i, n;
+    static int handler;
+    if (rates.command == 1 && rates.state != 1) {
+        rates.state = 3;  /* failed unless started below */
+        file = CreateFileW(path(name, L"rates.bin"), GENERIC_READ, FILE_SHARE_READ, 0, OPEN_EXISTING, 0, 0);
+        if (file == INVALID_HANDLE_VALUE)
+            return;
+        if (ReadFile(file, &n, 4, &got, 0) && got == 4 && n <= RATES_MAX) {
+            for (i = 0; i < n; i++) {
+                u8 rec[28];
+                struct rate_site *s = &rate_site[i];
+                if (!ReadFile(file, rec, sizeof rec, &got, 0) || got != sizeof rec)
+                    break;
+                ZeroMemory(s, sizeof *s);
+                s->va = rec[0] | rec[1] << 8 | rec[2] << 16 | (u32)rec[3] << 24;
+                s->len = rec[4] > 15 ? 15 : rec[4], s->base = rec[5], s->index = rec[6], s->scale = rec[7];
+                s->disp = rec[8] | rec[9] << 8 | rec[10] << 16 | (u32)rec[11] << 24;
+                CopyMemory(s->bytes, rec + 12, 15);
+            }
+            if (i == n) {
+                if (!handler)
+                    AddVectoredExceptionHandler(1, rates_trap), handler = 1;
+                VirtualProtect((void *)0x401000, 0x2CB000, PAGE_EXECUTE_READWRITE, &old);
+                rates.count = n, rates.site = rate_site, rates.size = sizeof *rate_site;
+                rates.rotating = rates.cursor = rates.armings = rates.skipped = 0;
+                rates.windows[0] = rates.windows[1] = rates.periods[0] = rates.periods[1] = 0;
+                rate_open = rate_nsub = rate_nfirst = rate_nthunked = 0, rate_rearm = 1;
+                rates.state = 1;
+            }
+        }
+        CloseHandle(file);
+    } else if (rates.command == 2 && rates.state == 1) {
+        rates_disarm_all();
+        rates.state = 2;
+    }
+}
 #endif
