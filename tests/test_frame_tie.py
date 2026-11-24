@@ -1,4 +1,5 @@
-"""tools/frame_tie.py (the census of instructions that can change lasting state) and the oracle's verdict rule."""
+"""tools/frame_tie.py (the census of instructions that can change lasting state), the oracle's verdict rule and the
+reading pass's ledger writes (tools/frame_tie_read.py)."""
 
 from __future__ import annotations
 
@@ -10,6 +11,7 @@ import pytest
 
 import frame_tie
 import frame_tie_oracle
+import frame_tie_read
 from synthetic import pe_image
 from wozmod.runtime.true_rate import Site
 
@@ -141,6 +143,27 @@ def test_the_entry_point_the_pe_header_names_is_no_call_target():
     dump = frame_tie.parse_dump("F 401000\nB 401000 401002\nF 401100\nB 401100 401105\nT 401100 400118\n")
     result = frame_tie.census(frame_tie.Image.load(bytes(image)), dump, [], LAYOUT)
     assert {c.va: c.klass for c in result.candidates} == {0x401100: "no-pass"}
+
+def test_a_reading_covers_every_candidate_and_lands_only_on_per_tick_rows(tmp_path, monkeypatch):
+    """Bugs: a reader's fn: row overrides the VA row beside it, or a candidate the reader skipped passes unnoticed; a
+    reading verdict overwrites a row the oracle did not call per-tick, or drops the oracle's measurement."""
+    manifest = [["b001", "0x401100", "0x401100", "real"], ["b001", "0x401100", "0x401105", "real"],
+                ["b001", "0x401300", "0x401300", "real"]]
+    rows = [["0x401105", "frame-tied", "gameplay", "counts +1 a call", "0x401105"],
+            ["fn:0x401100", "recomputed", "none", "a copy", "line 3"]]
+    got, bad = frame_tie_read.resolve("b001", rows, manifest)
+    assert {va: r[1] for va, r in got.items()} == {"0x401100": "recomputed", "0x401105": "frame-tied"}
+    assert bad == ["b001: no verdict for 0x401300"]
+
+    ledger = tmp_path / "verdicts.tsv"
+    ledger.write_text("key\tverdict\tevidence\tnote\n0x401105\tper-tick\t60: 9/9\t\n0x401300\tunexercised\tnever ran\t\n",
+                      encoding="utf-8")
+    monkeypatch.setattr(frame_tie, "LEDGER", ledger)
+    frame_tie_read.write_ledger({"0x401105": ("frame-tied", "counts +1 a call [0x401105]")})
+    assert frame_tie.read_ledger(ledger)["0x401105"] == frame_tie.Row(
+        "0x401105", "frame-tied", "60: 9/9", "counts +1 a call [0x401105]")
+    with pytest.raises(ValueError, match="not a per-tick row"):
+        frame_tie_read.write_ledger({"0x401300": ("recomputed", "a copy [line 3]")})
 
 
 def test_the_oracle_calls_stock_paced_only_what_runs_no_more_often_a_period_at_the_high_rate():

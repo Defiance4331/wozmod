@@ -66,7 +66,16 @@ VERDICTS = {
     "stock-paced": "the oracle saw it run as often a 60 Hz period at 240 as at 60",
     "stack-only": "the oracle saw every write it made land on the stack: no lasting state",
     "unexercised": "it never ran in the oracle's scenarios",
+    # The reading pass over the per-tick rows (tools/frame_tie_read.py, recipe data/frame_tie/reading.md): the note
+    # carries the reason and, in brackets, the evidence.
+    "frame-tied": "read: it steps by an unscaled amount once a tick or a drawn frame, and players can see the result",
+    "rate-scaled": "read: its step comes from the game's time step or a catalogue site covers it",
+    "recomputed": "read: it stores a value computed afresh from current state; running it more often changes nothing",
+    "no-lasting-effect": "read: drawing or bookkeeping that is reset or consumed before anything players see reads it",
+    "per-event": "read: it runs once per event (a press, a hit, a motion start), not once a tick",
+    "pass-through": "read: a helper that stores what its callers hand it; too many callers to read each",
 }
+READ = ("frame-tied", "rate-scaled", "recomputed", "no-lasting-effect", "per-event", "pass-through")
 CLASSES = ("covered", "thread-block", "no-way-in", "no-pass", "gated", "idempotent", "constant", "open")
 
 # What the main loop (0x4014F0) runs while the true rate can be on: its scene loop, from the top of a scene's passes

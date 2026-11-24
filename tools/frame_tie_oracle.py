@@ -334,9 +334,14 @@ def verdicts(args) -> int:
     opened = [c for c in result.candidates if c.klass == "open"]
     rows = {}
     counts = collections.Counter()
+    read = {int(r.key, 16): r for r in frame_tie.read_ledger().values()
+            if r.verdict in frame_tie.READ and not r.key.startswith("fn:")}
+    notes = {}
     for c in opened:
         t = total.get(c.va)
         v, ev = classify(t) if t else ("unexercised", "not armed")
+        if v == "per-tick" and c.va in read:  # a reading verdict stands while the oracle still calls the row per-tick
+            v, notes[c.va] = read[c.va].verdict, read[c.va].note
         rows[c.va] = (v, ev)
         counts[v] += 1
     for v, n in sorted(counts.items()):
@@ -356,7 +361,7 @@ def verdicts(args) -> int:
                 continue
             for c in cs:
                 v, ev = rows[c.va]
-                lines.append(f"{c.va:#x}\t{v}\t{ev}\t")
+                lines.append(f"{c.va:#x}\t{v}\t{ev}\t{notes.get(c.va, '')}")
         frame_tie.LEDGER.parent.mkdir(parents=True, exist_ok=True)
         frame_tie.LEDGER.write_text("\n".join(lines) + "\n", encoding="utf-8")
         print(f"wrote {frame_tie.LEDGER}")
