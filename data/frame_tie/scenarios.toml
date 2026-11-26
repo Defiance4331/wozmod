@@ -1,0 +1,367 @@
+# The battles tools/frame_tie_play.py plays at 60 and at a high rate, to compare what players get and to run census
+# candidates the oracle has not seen run yet (coverage).
+#
+# Each scenario: `route` and `stage` as tools/run_check.py --to takes them (free-battle: a story chapter's stage id,
+# 0-39 or 72-131; battle: a Dream stage, 40-67 or 132-143), `officers` (Free Mode's team, by the select's name or
+# id), `setup` (game_harness.py actions run once the battle is up), `moves` (frame_tie_play.MOVES name -> weight:
+# how often the seeded play picks it), `scenes` (the sub-scenes the scene move plays) and `storm` (the weather held
+# at a storm). Each `note` says what the scenario is there to reach. No setup sends `unlock`: its new weapons, given
+# in a battle, leave a member switched in later with no weapon model, and the game ends at 0x6228BB (run
+# 2026-11-26_2226-ftp-sw-plain: five switches after unlock; none in 24 before it).
+
+[[scenario]]
+name = "free-melee"
+route = "free-battle"
+setup = ["keep life no-defeat", "spawn 120"]
+moves = { aim = 3, combo = 4, string = 3, charge = 2, special = 1, jump = 1, guard = 1, run = 1, "dash-attack" = 1, switch = 1 }
+note = "Free Mode's first chapter and team: attack strings landed on a spawned crowd, all three members in turn"
+
+[[scenario]]
+name = "free-idle"
+route = "free-battle"
+moves = { idle = 1 }
+note = "nothing pressed and nothing set: two launches of it show whether the battle itself plays the same twice"
+
+[[scenario]]
+name = "switching"
+route = "free-battle"
+setup = ["keep life no-defeat", "spawn 120"]
+moves = { switch = 3, combo = 2, aim = 1 }
+note = "the Next Character key every few seconds between attacks: whether switching alone ends the game"
+
+# ---- Every officer: 32 teams of three by the select's ids (0-95), each on its own Free Mode chapter, all three
+# members played in turn (switch). Musou with the gauge set full, True Musou with life set low, the horse where the
+# stage allows one, and the stage's own sub-scenes 1 to 3.
+
+[[scenario]]
+name = "team-00"
+route = "free-battle"
+stage = 72
+officers = ["0", "1", "2"]
+setup = ["keep life no-defeat", "spawn 120"]
+moves = { aim = 3, combo = 3, string = 3, charge = 2, special = 2, musou = 1, "true-musou" = 1, jump = 1, guard = 1, run = 1, "dash-attack" = 1, switch = 2, item = 1, horse = 1, "call-horse" = 0.5, camera = 0.5, scene = 0.5 }
+scenes = [1, 2, 3]
+note = "officers 0 to 2 on chapter 72"
+[[scenario]]
+name = "team-01"
+route = "free-battle"
+stage = 76
+officers = ["3", "4", "5"]
+setup = ["keep life no-defeat", "spawn 120"]
+moves = { aim = 3, combo = 3, string = 3, charge = 2, special = 2, musou = 1, "true-musou" = 1, jump = 1, guard = 1, run = 1, "dash-attack" = 1, switch = 2, item = 1, horse = 1, "call-horse" = 0.5, camera = 0.5, scene = 0.5 }
+scenes = [1, 2, 3]
+note = "officers 3 to 5 on chapter 76"
+[[scenario]]
+name = "team-02"
+route = "free-battle"
+stage = 80
+officers = ["6", "7", "8"]
+setup = ["keep life no-defeat", "spawn 120"]
+moves = { aim = 3, combo = 3, string = 3, charge = 2, special = 2, musou = 1, "true-musou" = 1, jump = 1, guard = 1, run = 1, "dash-attack" = 1, switch = 2, item = 1, horse = 1, "call-horse" = 0.5, camera = 0.5, scene = 0.5 }
+scenes = [1, 2, 3]
+note = "officers 6 to 8 on chapter 80"
+[[scenario]]
+name = "team-03"
+route = "free-battle"
+stage = 84
+officers = ["9", "10", "11"]
+setup = ["keep life no-defeat", "spawn 120"]
+moves = { aim = 3, combo = 3, string = 3, charge = 2, special = 2, musou = 1, "true-musou" = 1, jump = 1, guard = 1, run = 1, "dash-attack" = 1, switch = 2, item = 1, horse = 1, "call-horse" = 0.5, camera = 0.5, scene = 0.5 }
+scenes = [1, 2, 3]
+note = "officers 9 to 11 on chapter 84"
+[[scenario]]
+name = "team-04"
+route = "free-battle"
+stage = 88
+officers = ["12", "13", "14"]
+setup = ["keep life no-defeat", "spawn 120"]
+moves = { aim = 3, combo = 3, string = 3, charge = 2, special = 2, musou = 1, "true-musou" = 1, jump = 1, guard = 1, run = 1, "dash-attack" = 1, switch = 2, item = 1, horse = 1, "call-horse" = 0.5, camera = 0.5, scene = 0.5 }
+scenes = [1, 2, 3]
+note = "officers 12 to 14 on chapter 88"
+[[scenario]]
+name = "team-05"
+route = "free-battle"
+stage = 92
+officers = ["15", "16", "17"]
+setup = ["keep life no-defeat", "spawn 120"]
+moves = { aim = 3, combo = 3, string = 3, charge = 2, special = 2, musou = 1, "true-musou" = 1, jump = 1, guard = 1, run = 1, "dash-attack" = 1, switch = 2, item = 1, horse = 1, "call-horse" = 0.5, camera = 0.5, scene = 0.5 }
+scenes = [1, 2, 3]
+note = "officers 15 to 17 on chapter 92"
+[[scenario]]
+name = "team-06"
+route = "free-battle"
+stage = 96
+officers = ["18", "19", "20"]
+setup = ["keep life no-defeat", "spawn 120"]
+moves = { aim = 3, combo = 3, string = 3, charge = 2, special = 2, musou = 1, "true-musou" = 1, jump = 1, guard = 1, run = 1, "dash-attack" = 1, switch = 2, item = 1, horse = 1, "call-horse" = 0.5, camera = 0.5, scene = 0.5 }
+scenes = [1, 2, 3]
+note = "officers 18 to 20 on chapter 96"
+[[scenario]]
+name = "team-07"
+route = "free-battle"
+stage = 100
+officers = ["21", "22", "23"]
+setup = ["keep life no-defeat", "spawn 120"]
+moves = { aim = 3, combo = 3, string = 3, charge = 2, special = 2, musou = 1, "true-musou" = 1, jump = 1, guard = 1, run = 1, "dash-attack" = 1, switch = 2, item = 1, horse = 1, "call-horse" = 0.5, camera = 0.5, scene = 0.5 }
+scenes = [1, 2, 3]
+note = "officers 21 to 23 on chapter 100"
+[[scenario]]
+name = "team-08"
+route = "free-battle"
+stage = 104
+officers = ["24", "25", "26"]
+setup = ["keep life no-defeat", "spawn 120"]
+moves = { aim = 3, combo = 3, string = 3, charge = 2, special = 2, musou = 1, "true-musou" = 1, jump = 1, guard = 1, run = 1, "dash-attack" = 1, switch = 2, item = 1, horse = 1, "call-horse" = 0.5, camera = 0.5, scene = 0.5 }
+scenes = [1, 2, 3]
+note = "officers 24 to 26 on chapter 104"
+[[scenario]]
+name = "team-09"
+route = "free-battle"
+stage = 108
+officers = ["27", "28", "29"]
+setup = ["keep life no-defeat", "spawn 120"]
+moves = { aim = 3, combo = 3, string = 3, charge = 2, special = 2, musou = 1, "true-musou" = 1, jump = 1, guard = 1, run = 1, "dash-attack" = 1, switch = 2, item = 1, horse = 1, "call-horse" = 0.5, camera = 0.5, scene = 0.5 }
+scenes = [1, 2, 3]
+note = "officers 27 to 29 on chapter 108"
+[[scenario]]
+name = "team-10"
+route = "free-battle"
+stage = 112
+officers = ["30", "31", "32"]
+setup = ["keep life no-defeat", "spawn 120"]
+moves = { aim = 3, combo = 3, string = 3, charge = 2, special = 2, musou = 1, "true-musou" = 1, jump = 1, guard = 1, run = 1, "dash-attack" = 1, switch = 2, item = 1, horse = 1, "call-horse" = 0.5, camera = 0.5, scene = 0.5 }
+scenes = [1, 2, 3]
+note = "officers 30 to 32 on chapter 112"
+[[scenario]]
+name = "team-11"
+route = "free-battle"
+stage = 116
+officers = ["33", "34", "35"]
+setup = ["keep life no-defeat", "spawn 120"]
+moves = { aim = 3, combo = 3, string = 3, charge = 2, special = 2, musou = 1, "true-musou" = 1, jump = 1, guard = 1, run = 1, "dash-attack" = 1, switch = 2, item = 1, horse = 1, "call-horse" = 0.5, camera = 0.5, scene = 0.5 }
+scenes = [1, 2, 3]
+note = "officers 33 to 35 on chapter 116"
+[[scenario]]
+name = "team-12"
+route = "free-battle"
+stage = 120
+officers = ["36", "37", "38"]
+setup = ["keep life no-defeat", "spawn 120"]
+moves = { aim = 3, combo = 3, string = 3, charge = 2, special = 2, musou = 1, "true-musou" = 1, jump = 1, guard = 1, run = 1, "dash-attack" = 1, switch = 2, item = 1, horse = 1, "call-horse" = 0.5, camera = 0.5, scene = 0.5 }
+scenes = [1, 2, 3]
+note = "officers 36 to 38 on chapter 120"
+[[scenario]]
+name = "team-13"
+route = "free-battle"
+stage = 124
+officers = ["39", "40", "41"]
+setup = ["keep life no-defeat", "spawn 120"]
+moves = { aim = 3, combo = 3, string = 3, charge = 2, special = 2, musou = 1, "true-musou" = 1, jump = 1, guard = 1, run = 1, "dash-attack" = 1, switch = 2, item = 1, horse = 1, "call-horse" = 0.5, camera = 0.5, scene = 0.5 }
+scenes = [1, 2, 3]
+note = "officers 39 to 41 on chapter 124"
+[[scenario]]
+name = "team-14"
+route = "free-battle"
+stage = 128
+officers = ["42", "43", "44"]
+setup = ["keep life no-defeat", "spawn 120"]
+moves = { aim = 3, combo = 3, string = 3, charge = 2, special = 2, musou = 1, "true-musou" = 1, jump = 1, guard = 1, run = 1, "dash-attack" = 1, switch = 2, item = 1, horse = 1, "call-horse" = 0.5, camera = 0.5, scene = 0.5 }
+scenes = [1, 2, 3]
+note = "officers 42 to 44 on chapter 128"
+[[scenario]]
+name = "team-15"
+route = "free-battle"
+stage = 1
+officers = ["45", "46", "47"]
+setup = ["keep life no-defeat", "spawn 120"]
+moves = { aim = 3, combo = 3, string = 3, charge = 2, special = 2, musou = 1, "true-musou" = 1, jump = 1, guard = 1, run = 1, "dash-attack" = 1, switch = 2, item = 1, horse = 1, "call-horse" = 0.5, camera = 0.5, scene = 0.5 }
+scenes = [1, 2, 3]
+note = "officers 45 to 47 on chapter 1"
+[[scenario]]
+name = "team-16"
+route = "free-battle"
+stage = 4
+officers = ["48", "49", "50"]
+setup = ["keep life no-defeat", "spawn 120"]
+moves = { aim = 3, combo = 3, string = 3, charge = 2, special = 2, musou = 1, "true-musou" = 1, jump = 1, guard = 1, run = 1, "dash-attack" = 1, switch = 2, item = 1, horse = 1, "call-horse" = 0.5, camera = 0.5, scene = 0.5 }
+scenes = [1, 2, 3]
+note = "officers 48 to 50 on chapter 4"
+[[scenario]]
+name = "team-17"
+route = "free-battle"
+stage = 7
+officers = ["51", "52", "53"]
+setup = ["keep life no-defeat", "spawn 120"]
+moves = { aim = 3, combo = 3, string = 3, charge = 2, special = 2, musou = 1, "true-musou" = 1, jump = 1, guard = 1, run = 1, "dash-attack" = 1, switch = 2, item = 1, horse = 1, "call-horse" = 0.5, camera = 0.5, scene = 0.5 }
+scenes = [1, 2, 3]
+note = "officers 51 to 53 on chapter 7"
+[[scenario]]
+name = "team-18"
+route = "free-battle"
+stage = 10
+officers = ["54", "55", "56"]
+setup = ["keep life no-defeat", "spawn 120"]
+moves = { aim = 3, combo = 3, string = 3, charge = 2, special = 2, musou = 1, "true-musou" = 1, jump = 1, guard = 1, run = 1, "dash-attack" = 1, switch = 2, item = 1, horse = 1, "call-horse" = 0.5, camera = 0.5, scene = 0.5 }
+scenes = [1, 2, 3]
+note = "officers 54 to 56 on chapter 10"
+[[scenario]]
+name = "team-19"
+route = "free-battle"
+stage = 13
+officers = ["57", "58", "59"]
+setup = ["keep life no-defeat", "spawn 120"]
+moves = { aim = 3, combo = 3, string = 3, charge = 2, special = 2, musou = 1, "true-musou" = 1, jump = 1, guard = 1, run = 1, "dash-attack" = 1, switch = 2, item = 1, horse = 1, "call-horse" = 0.5, camera = 0.5, scene = 0.5 }
+scenes = [1, 2, 3]
+note = "officers 57 to 59 on chapter 13"
+[[scenario]]
+name = "team-20"
+route = "free-battle"
+stage = 16
+officers = ["60", "61", "62"]
+setup = ["keep life no-defeat", "spawn 120"]
+moves = { aim = 3, combo = 3, string = 3, charge = 2, special = 2, musou = 1, "true-musou" = 1, jump = 1, guard = 1, run = 1, "dash-attack" = 1, switch = 2, item = 1, horse = 1, "call-horse" = 0.5, camera = 0.5, scene = 0.5 }
+scenes = [1, 2, 3]
+note = "officers 60 to 62 on chapter 16"
+[[scenario]]
+name = "team-21"
+route = "free-battle"
+stage = 19
+officers = ["63", "64", "65"]
+setup = ["keep life no-defeat", "spawn 120"]
+moves = { aim = 3, combo = 3, string = 3, charge = 2, special = 2, musou = 1, "true-musou" = 1, jump = 1, guard = 1, run = 1, "dash-attack" = 1, switch = 2, item = 1, horse = 1, "call-horse" = 0.5, camera = 0.5, scene = 0.5 }
+scenes = [1, 2, 3]
+note = "officers 63 to 65 on chapter 19"
+[[scenario]]
+name = "team-22"
+route = "free-battle"
+stage = 22
+officers = ["66", "67", "68"]
+setup = ["keep life no-defeat", "spawn 120"]
+moves = { aim = 3, combo = 3, string = 3, charge = 2, special = 2, musou = 1, "true-musou" = 1, jump = 1, guard = 1, run = 1, "dash-attack" = 1, switch = 2, item = 1, horse = 1, "call-horse" = 0.5, camera = 0.5, scene = 0.5 }
+scenes = [1, 2, 3]
+note = "officers 66 to 68 on chapter 22"
+[[scenario]]
+name = "team-23"
+route = "free-battle"
+stage = 25
+officers = ["69", "70", "71"]
+setup = ["keep life no-defeat", "spawn 120"]
+moves = { aim = 3, combo = 3, string = 3, charge = 2, special = 2, musou = 1, "true-musou" = 1, jump = 1, guard = 1, run = 1, "dash-attack" = 1, switch = 2, item = 1, horse = 1, "call-horse" = 0.5, camera = 0.5, scene = 0.5 }
+scenes = [1, 2, 3]
+note = "officers 69 to 71 on chapter 25"
+[[scenario]]
+name = "team-24"
+route = "free-battle"
+stage = 28
+officers = ["72", "73", "74"]
+setup = ["keep life no-defeat", "spawn 120"]
+moves = { aim = 3, combo = 3, string = 3, charge = 2, special = 2, musou = 1, "true-musou" = 1, jump = 1, guard = 1, run = 1, "dash-attack" = 1, switch = 2, item = 1, horse = 1, "call-horse" = 0.5, camera = 0.5, scene = 0.5 }
+scenes = [1, 2, 3]
+note = "officers 72 to 74 on chapter 28"
+[[scenario]]
+name = "team-25"
+route = "free-battle"
+stage = 31
+officers = ["75", "76", "77"]
+setup = ["keep life no-defeat", "spawn 120"]
+moves = { aim = 3, combo = 3, string = 3, charge = 2, special = 2, musou = 1, "true-musou" = 1, jump = 1, guard = 1, run = 1, "dash-attack" = 1, switch = 2, item = 1, horse = 1, "call-horse" = 0.5, camera = 0.5, scene = 0.5 }
+scenes = [1, 2, 3]
+note = "officers 75 to 77 on chapter 31"
+[[scenario]]
+name = "team-26"
+route = "free-battle"
+stage = 34
+officers = ["78", "79", "80"]
+setup = ["keep life no-defeat", "spawn 120"]
+moves = { aim = 3, combo = 3, string = 3, charge = 2, special = 2, musou = 1, "true-musou" = 1, jump = 1, guard = 1, run = 1, "dash-attack" = 1, switch = 2, item = 1, horse = 1, "call-horse" = 0.5, camera = 0.5, scene = 0.5 }
+scenes = [1, 2, 3]
+note = "officers 78 to 80 on chapter 34"
+[[scenario]]
+name = "team-27"
+route = "free-battle"
+stage = 37
+officers = ["81", "82", "83"]
+setup = ["keep life no-defeat", "spawn 120"]
+moves = { aim = 3, combo = 3, string = 3, charge = 2, special = 2, musou = 1, "true-musou" = 1, jump = 1, guard = 1, run = 1, "dash-attack" = 1, switch = 2, item = 1, horse = 1, "call-horse" = 0.5, camera = 0.5, scene = 0.5 }
+scenes = [1, 2, 3]
+note = "officers 81 to 83 on chapter 37"
+[[scenario]]
+name = "team-28"
+route = "free-battle"
+stage = 103
+officers = ["84", "85", "86"]
+setup = ["keep life no-defeat", "spawn 120"]
+moves = { aim = 3, combo = 3, string = 3, charge = 2, special = 2, musou = 1, "true-musou" = 1, jump = 1, guard = 1, run = 1, "dash-attack" = 1, switch = 2, item = 1, horse = 1, "call-horse" = 0.5, camera = 0.5, scene = 0.5 }
+scenes = [1, 2, 3]
+note = "officers 84 to 86 on chapter 103"
+[[scenario]]
+name = "team-29"
+route = "free-battle"
+stage = 125
+officers = ["87", "88", "89"]
+setup = ["keep life no-defeat", "spawn 120"]
+moves = { aim = 3, combo = 3, string = 3, charge = 2, special = 2, musou = 1, "true-musou" = 1, jump = 1, guard = 1, run = 1, "dash-attack" = 1, switch = 2, item = 1, horse = 1, "call-horse" = 0.5, camera = 0.5, scene = 0.5 }
+scenes = [1, 2, 3]
+note = "officers 87 to 89 on chapter 125"
+[[scenario]]
+name = "team-30"
+route = "free-battle"
+stage = 107
+officers = ["90", "91", "92"]
+setup = ["keep life no-defeat", "spawn 120"]
+moves = { aim = 3, combo = 3, string = 3, charge = 2, special = 2, musou = 1, "true-musou" = 1, jump = 1, guard = 1, run = 1, "dash-attack" = 1, switch = 2, item = 1, horse = 1, "call-horse" = 0.5, camera = 0.5, scene = 0.5 }
+scenes = [1, 2, 3]
+note = "officers 90 to 92 on chapter 107"
+[[scenario]]
+name = "team-31"
+route = "free-battle"
+stage = 2
+officers = ["93", "94", "95"]
+setup = ["keep life no-defeat", "spawn 120"]
+moves = { aim = 3, combo = 3, string = 3, charge = 2, special = 2, musou = 1, "true-musou" = 1, jump = 1, guard = 1, run = 1, "dash-attack" = 1, switch = 2, item = 1, horse = 1, "call-horse" = 0.5, camera = 0.5, scene = 0.5 }
+scenes = [1, 2, 3]
+note = "officers 93 to 95 on chapter 2"
+
+# ---- Places and states the teams may not reach.
+
+[[scenario]]
+name = "dream-horse-event"
+route = "battle"
+stage = 40
+setup = ["keep life no-defeat", "spawn 120"]
+moves = { aim = 2, horse = 4, "call-horse" = 1, combo = 2, string = 1, musou = 1, scene = 2, switch = 1 }
+scenes = [1, 2]
+note = "Dream stage 40, where mount works: riding, attacks from the horse, and its event sub-scenes"
+
+[[scenario]]
+name = "storm"
+route = "free-battle"
+stage = 80
+setup = ["keep life no-defeat", "spawn 120"]
+moves = { aim = 3, combo = 3, string = 2, musou = 1, special = 1, run = 1, switch = 1 }
+storm = true
+note = "the weather held at a storm (0xC24480 = 3), for the lightning rolls of update_player_area_lights 0x51A740"
+
+[[scenario]]
+name = "fire"
+route = "free-battle"
+stage = 103
+setup = ["keep life no-defeat"]
+moves = { idle = 3, combo = 1, guard = 1 }
+note = "Wu 4-X (Battle of Wan Castle), standing in the burning area: the fire damage step (issue 20)"
+
+[[scenario]]
+name = "vs-tag"
+route = "vs-battle"
+moves = { combo = 4, string = 3, charge = 2, special = 2, musou = 1, jump = 1, guard = 1, run = 2, switch = 1 }
+note = """VS mode, tag team against the computer on stage 68: another battle mode and its rules. Coverage only: VS
+keeps no battle timer (0x801ECC stays 0), so its outcomes are not sampled"""
+
+# ---- Outcomes compare flags that are no gameplay: the instruction that writes each (frame_tie_play.py watch, run
+# 2026-11-27_0113-ftp-triage3, player 1's character at 0x9DE420) and why players see nothing of it. compare lists
+# them apart from the outcomes still to explain.
+[explained]
+"character+0x0120/u16" = "0x5077D6 stores the address of a stack temporary each character step (call 0x51E2D0): a stack address, no state"
+"character+0x0170/u16" = "0x41EA78 stores the pose's pointer into a ring of per-pass scratch, advanced each pose pass: no state"
+"character+0x0172/u16" = "the high half of the same ring pointer (0x41EA78)"
+"character+0x01e4/u16" = "0x41E040 stamps the pose with the pass count it was last posed on (4 a 60 Hz period at 240): a stamp, read only for equality"

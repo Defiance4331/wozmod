@@ -338,6 +338,41 @@ def kept_clock(record: dict) -> bool:
                                    and p["periods_per_s"] >= 57) for p in record["phases"])
 
 
+def ledger(opened: list[frame_tie.Candidate], total: dict[int, dict], rows: dict[str, frame_tie.Row]
+           ) -> tuple[list[str], collections.Counter]:
+    """The ledger's lines for the open candidates from the records' combined counts, and the count per verdict. A
+    reading verdict stands whatever the counts say; a row whose verdict stays keeps its note (a per-tick row left
+    unjudged says why), and a per-tick row with no note is one no reading has judged yet."""
+    lines = ["# The frame-tie ledger (tools/frame_tie.py): a verdict for every open census candidate, by VA or",
+             "# fn:VA (every open candidate of that function without its own row). Verdicts: frame_tie.VERDICTS.",
+             "key\tverdict\tevidence\tnote"]
+    verdict, notes = {}, {}
+    counts: collections.Counter = collections.Counter()
+    for c in opened:
+        t = total.get(c.va)
+        v, ev = classify(t) if t else ("unexercised", "not armed")
+        old = rows.get(f"{c.va:#x}")
+        if v != "unexercised" and old and old.verdict in frame_tie.READ:
+            v = old.verdict  # read code outranks a count: a row read per-event or frame-tied stays so when more
+            # play shows it running as often a period at both rates (it ran too rarely to settle before)
+        if old and old.verdict == v:
+            notes[c.va] = old.note
+        verdict[c.va] = (v, ev)
+        counts[v] += 1
+    by_fn = collections.defaultdict(list)
+    for c in opened:
+        by_fn[c.fn].append(c)
+    for fn in sorted(by_fn):
+        cs = by_fn[fn]
+        if {verdict[c.va][0] for c in cs} == {"unexercised"}:
+            lines.append(f"fn:{fn:#x}\tunexercised\t{len(cs)} candidates never ran\t")
+            continue
+        for c in cs:
+            v, ev = verdict[c.va]
+            lines.append(f"{c.va:#x}\t{v}\t{ev}\t{notes.get(c.va, '')}")
+    return lines, counts
+
+
 def verdicts(args) -> int:
     records = []
     for path in args.records:
@@ -346,39 +381,12 @@ def verdicts(args) -> int:
             records.append(record)
         else:
             print(f"left out {path}: a high-rate phase lost ticks or presents (the machine was busy)")
-    total = combine(records)
     result = frame_tie.load_census(frame_tie.CACHE)
     opened = [c for c in result.candidates if c.klass == "open"]
-    rows = {}
-    counts = collections.Counter()
-    read = {int(r.key, 16): r for r in frame_tie.read_ledger().values()
-            if r.verdict in frame_tie.READ and not r.key.startswith("fn:")}
-    notes = {}
-    for c in opened:
-        t = total.get(c.va)
-        v, ev = classify(t) if t else ("unexercised", "not armed")
-        if v == "per-tick" and c.va in read:  # a reading verdict stands while the oracle still calls the row per-tick
-            v, notes[c.va] = read[c.va].verdict, read[c.va].note
-        rows[c.va] = (v, ev)
-        counts[v] += 1
+    lines, counts = ledger(opened, combine(records), frame_tie.read_ledger())
     for v, n in sorted(counts.items()):
         print(f"{v:12} {n}")
     if args.write:
-        by_fn = collections.defaultdict(list)
-        for c in opened:
-            by_fn[c.fn].append(c)
-        lines = ["# The frame-tie ledger (tools/frame_tie.py): a verdict for every open census candidate, by VA or",
-                 "# fn:VA (every open candidate of that function without its own row). Verdicts: frame_tie.VERDICTS.",
-                 "key\tverdict\tevidence\tnote"]
-        for fn in sorted(by_fn):
-            cs = by_fn[fn]
-            kinds = {rows[c.va][0] for c in cs}
-            if kinds == {"unexercised"}:
-                lines.append(f"fn:{fn:#x}\tunexercised\t{len(cs)} candidates never ran\t")
-                continue
-            for c in cs:
-                v, ev = rows[c.va]
-                lines.append(f"{c.va:#x}\t{v}\t{ev}\t{notes.get(c.va, '')}")
         frame_tie.LEDGER.parent.mkdir(parents=True, exist_ok=True)
         frame_tie.LEDGER.write_text("\n".join(lines) + "\n", encoding="utf-8")
         print(f"wrote {frame_tie.LEDGER}")

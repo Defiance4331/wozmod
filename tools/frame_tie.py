@@ -4,7 +4,8 @@ frame rate makes N/60 times as fast (data/true_rate/) can be shown found.
 
     uv run python tools/frame_tie.py census [--json OUT]    # counts per class; OUT: every candidate with its class
     uv run python tools/frame_tie.py check                  # exit 1 when an open candidate has no verdict, or a
-                                                            # row names no open candidate
+                                                            # row names no open candidate; lists the per-tick
+                                                            # rows no reading has judged
     uv run python tools/frame_tie.py oracle ...             # drive a running --test game (see `oracle --help`)
 
 The exe is WOZMOD_GAME's and the Ghidra dump WOZMOD_GHIDRA's census.txt (tools/ghidra/DumpCensus.java), from
@@ -941,6 +942,12 @@ def stale(candidates: list[Candidate], rows: dict[str, Row]) -> list[str]:
     return [k for k in rows if k not in keys]
 
 
+def to_judge(rows: dict[str, Row]) -> list[str]:
+    """Per-tick rows no reading has judged: the oracle's new ones (a row left unjudged by a reading says why in its
+    note). `check` lists them; tools/frame_tie_read.py packets them for readers."""
+    return [k for k, r in rows.items() if r.verdict == "per-tick" and not r.note]
+
+
 # ---- inputs
 
 def inputs() -> tuple[bytes, str]:
@@ -1007,6 +1014,10 @@ def main(argv: list[str] | None = None) -> int:
         for k in old[:40]:
             print(f"stale row: {k} ({rows[k].verdict}) names no open candidate")
         print(f"{len(gone)} open candidates without a verdict, {len(old)} rows naming no open candidate")
+        judge = to_judge(rows)
+        for k in judge[:40]:
+            print(f"to judge: {k} per-tick, {rows[k].evidence}")
+        print(f"{len(judge)} per-tick rows no reading has judged (tools/frame_tie_read.py)")
         return 1 if gone or old else 0
     return 2
 
