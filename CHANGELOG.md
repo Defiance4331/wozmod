@@ -14,6 +14,9 @@ All notable changes to wozmod are listed here, newest first. The format follows
   lightning in storms struck more often, the True Musou close-up's camera swung in and circled too fast, effects
   on officers and projectile effects came too often or faded too soon, AI squads stuck on a wall gave up too soon,
   and some attacks' clones dashed too far and finished too soon.
+- Above 60 FPS, some particle effects in fights (repeating sparks and puffs) showed a quarter of their particles,
+  and projectile trails were a quarter of their length. Both now look as they do at 60 FPS, also on a machine that
+  draws fewer frames a second than its FRAME RATE setting.
 
 ## [0.3.0] - 2026-11-22
 

@@ -184,6 +184,15 @@ def test_the_oracle_calls_stock_paced_only_what_runs_no_more_often_a_period_at_t
     assert got == {name: want for name, (_, want) in cases.items()}
 
 
+def test_the_oracle_skip_range_includes_both_ends():
+    """Bug: --skip LO-HI went to the runtime's half-open range as it was, so the site at HI kept its fix while it was
+    being measured unfixed (0x423897-0x518530 left 0x518530 fixed)."""
+    assert frame_tie_oracle.skip_range("0x423897-0x518530") == (0x423897, 0x518531)
+    assert frame_tie_oracle.skip_range("0x4433C6") == (0x4433C6, 0x4433C7)
+    with pytest.raises(SystemExit):
+        frame_tie_oracle.skip_range("0x518530-0x423897")
+
+
 @pytest.mark.skipif(os.environ.get("WOZMOD_FRAME_TIE") != "1", reason="WOZMOD_FRAME_TIE=1: decodes all of .text")
 @pytest.mark.skipif(not (os.environ.get("WOZMOD_GAME") and os.environ.get("WOZMOD_GHIDRA")),
                     reason="needs WOZMOD_GAME and WOZMOD_GHIDRA (census.txt from tools/ghidra/DumpCensus.java)")

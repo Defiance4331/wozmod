@@ -144,8 +144,10 @@ def assemble(text: str) -> bytes:
     optional = struct.unpack_from("<H", image, 16)[0]
     header = 20 + optional
     for i in range(sections):
-        name, _, _, size, pointer = struct.unpack_from("<8sIIII", image, header + 40 * i)
+        name, _, _, size, pointer, _, _, relocations = struct.unpack_from("<8sIIIIIIH", image, header + 40 * i)
         if name.rstrip(b"\0") == b".text":
+            if relocations:  # a label this piece does not define, such as one past a {jmp:VA}, would branch to 0
+                raise CatalogueError(f"code refers to a label it does not define: {text.strip()[:80]!r}")
             return image[pointer:pointer + size]
     raise CatalogueError("assembler wrote no .text")
 

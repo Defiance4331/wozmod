@@ -5,15 +5,16 @@ only: it reads and writes the game's memory through /proc.
 
     uv run python tools/frame_tie_oracle.py arm RUN [--per-window K] [--classes C,...] [--only VA,...]
     uv run python tools/frame_tie_oracle.py sample RUN --out OUT.json [--rate 240] [--seconds S] [--cycles C]
-                                                 [--skip LO-HI] [--label TEXT] [--drive MODE] [--scene N]
+                                                 [--skip VA|LO-HI] [--label TEXT] [--drive MODE] [--scene N]
     uv run python tools/frame_tie_oracle.py stop RUN
     uv run python tools/frame_tie_oracle.py verdicts OUT.json... [--write]
 
 arm writes the sites (the candidates of --classes, default open, and REFERENCES, or --only) to the run's
 game/wozmod/rates.bin and starts the oracle. sample alternates the rate (60, then --rate) for --cycles cycles of --seconds each, checks that the
 battle kept its clock (ticks a second, 60 Hz periods a second, presents a second at each rate), and writes every
-site's counts so far, with the clock record, to OUT (cumulative since arm). --skip leaves catalogue sites in LO..HI
-stock (true_rate.skip_lo/skip_hi), to measure a site before its fix. verdicts sorts each open candidate by every
+site's counts so far, with the clock record, to OUT (cumulative since arm). --skip leaves the catalogue site at VA,
+or every site from LO to HI with both ends included, stock (true_rate.skip_lo/skip_hi), to measure a site before
+its fix. verdicts sorts each open candidate by every
 OUT given (VERDICTS in frame_tie.py) and with --write rewrites data/frame_tie/verdicts.tsv.
 """
 
@@ -36,9 +37,9 @@ import frame_tie
 RUNS = frame_tie.checkout.work() / "runtime-tests"
 # Instructions measured beside the candidates, known stepped every tick or once a 60 Hz period at a high rate.
 REFERENCES = {
-    0x4433C6: "burning-area count unit+0xCC (issue 20): every character step unfixed (--skip 0x4433C6-0x4433C7)",
+    0x4433C6: "burning-area count unit+0xCC (issue 20): every character step unfixed (--skip 0x4433C6)",
     0x464879: "Musou gauge spend 0x464830 (the drain), a catalogue gate since f2bef63: every character update in a "
-              "Musou unfixed (--skip 0x464879-0x46487A), once a 60 Hz period fixed",
+              "Musou unfixed (--skip 0x464879), once a 60 Hz period fixed",
     0x41773C: "Musou charge call, a catalogue gate (when once): once a 60 Hz period",
     0x412280: "character step entry, a catalogue patch: every tick",
 }
@@ -164,12 +165,22 @@ def snapshot(g: Game) -> list[dict]:
     return out
 
 
+def skip_range(text: str) -> tuple[int, int]:
+    """--skip VA or LO-HI (hex, both ends included) as the runtime's half-open [skip_lo, skip_hi): a site whose VA
+    is HI is left stock too."""
+    lo, _, hi = text.partition("-")
+    lo, hi = int(lo, 16), int(hi or lo, 16)
+    if hi < lo:
+        raise SystemExit(f"--skip {text}: HI below LO")
+    return lo, hi + 1
+
+
 def sample(args) -> int:
     g = Game(args.run)
     if g.u32(g.rates + 20) != 1:
         raise SystemExit("the oracle is not armed: run arm first")
     if args.skip:
-        lo, hi = (int(x, 16) for x in args.skip.split("-"))
+        lo, hi = skip_range(args.skip)
         g.set_rate(60)
         g.put(g.true_rate + 36, lo), g.put(g.true_rate + 40, hi)
     phases = []
@@ -382,7 +393,7 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--rate", type=int, default=240)
     s.add_argument("--seconds", type=float, default=20)
     s.add_argument("--cycles", type=int, default=2)
-    s.add_argument("--skip", help="LO-HI hex: catalogue sites left stock while sampling")
+    s.add_argument("--skip", help="VA or LO-HI hex, both ends included: catalogue sites left stock while sampling")
     s.add_argument("--label", default="")
     s.add_argument("--drive", choices=DRIVES, default="idle", help="what the player does while sampling")
     s.add_argument("--scene", type=int, default=0, help="the sub-scene the event drive plays")

@@ -218,6 +218,28 @@ def test_catalogue_code_assembles_without_stray_branches():
                     i += 2 if stream[i] == true_rate.TR_ABS else 5
 
 
+def test_a_gate_that_runs_its_stock_bytes_holds_no_relative_branch():
+    """Bug: a gate with no code copies its stock bytes into the thunk as they are, so a stock call or jump there
+    lands at its offset from the thunk instead (a gated call at 0x4856B4 crashed the game the first time it ran).
+    Such a gate says {call:VA} or {jmp:VA} in its code."""
+    capstone = pytest.importorskip("capstone")
+    md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_32)
+    for s in true_rate.load():
+        if s.kind == "gate" and not s.code:
+            for insn in md.disasm(s.stock, s.va):
+                assert not (insn.mnemonic == "call" or insn.mnemonic.startswith("j")) or "ptr" in insn.op_str, (
+                    f"{s.va:#x}: the gate runs its stock {insn.mnemonic} {insn.op_str} from the thunk")
+
+
+@pytest.mark.linux_only("the DLL is assembled with Fedora's MinGW cross tools, on the Linux machine that builds a release")
+def test_a_label_past_a_branch_out_is_refused():
+    """Bug: each piece between {jmp:VA} or {call:VA} is assembled alone, so a label defined in another piece was left
+    to the linker and the branch to it went to the next instruction (a mode test that always fell through)."""
+    with pytest.raises(true_rate.CatalogueError, match="does not define"):
+        true_rate.records("test eax, eax; jnz later; {jmp:0x401000}; later: nop", {})
+    assert true_rate.records("test eax, eax; jnz later; push 0x401000; ret; later: nop", {})
+
+
 @pytest.mark.skipif(not os.environ.get("WOZMOD_GAME"), reason="WOZMOD_GAME unset")
 def test_each_rewritten_span_is_whole_instructions_that_nothing_jumps_into():
     """A patch or gate replaces whole instructions, and no direct branch anywhere in the code lands inside its span

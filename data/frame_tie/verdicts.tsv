@@ -3420,7 +3420,6 @@ fn:0x480a00	unexercised	1 candidates never ran
 fn:0x480a50	unexercised	2 candidates never ran	
 fn:0x480a90	unexercised	2 candidates never ran	
 fn:0x480ca0	unexercised	8 candidates never ran	
-fn:0x480d90	unexercised	7 candidates never ran	
 fn:0x481080	unexercised	3 candidates never ran	
 fn:0x4810d0	unexercised	4 candidates never ran	
 fn:0x481290	unexercised	2 candidates never ran	
@@ -14340,7 +14339,7 @@ fn:0x64f9b0	unexercised	4 candidates never ran
 fn:0x64f9f0	unexercised	4 candidates never ran	
 fn:0x64fba0	unexercised	3 candidates never ran	
 0x64fc78	recomputed	60: 804/805 periods, high: 2792/792; writes stack 0 other 3598; fire-fight,fire-idle	Stores the container pointer handed in by the caller; no count depends on repeats. [0x64fc78 mov [ebp+0x20],esi; caller 0x6500d0 at 0x6503fc] {one reader}
-0x64fd22	frame-tied	60: 804/805 periods, high: 2795/792; writes stack 0 other 3601; fire-fight,fire-idle	emitter of modes other than 1 and 2 adds its per-stock-frame particle count every update, as the emitter the catalogue patches at 0x6534E0 did: probable, about 4 times the particles at 240 [0x64fc60 lines 44-56, twin of site 0x6534e0; one reader and the lead; finding F8] [2026-11-26 run ft-free1: modes other than 1 and 2 ran in a Free Mode fight, once a drawn frame; left unfixed: the per-particle rates can be set by the particle modifiers (0x6500d0, list +0x128), so the fix needs the key-list exception of 0x6534e0 with a way to reach that list] {one reader}
+0x64fd22	rate-scaled	60: 804/805 periods, high: 2795/792; writes stack 0 other 3601; fire-fight,fire-idle	emitter of modes other than 1 and 2 adds the particle's per-stock-frame rate each drawn-frame update: now times the update's stock frames (dt x 60), a key list's count (modifier types 5, 14, 15, 16) kept [site 0x64fc98; finding F8; the system is the caller's ebx (0x6500af) or esi (0x650401); 2026-11-26 runs f8-dream-*: every mode 0, 3..7 emitter seen was key-list driven] {one reader}
 0x64fdb0	unexercised	never ran	
 fn:0x64fff0	unexercised	2 candidates never ran	
 0x6500ee	recomputed	60: 788/789 periods, high: 2793/797; writes stack 0 other 3583; fire-fight,fire-idle	Only the list cursor at +0x108 is written, it is reset and walked each call. [0x6500d0 lines 195-322: cursor loops over lists; steps are passed on to callees] {one reader}

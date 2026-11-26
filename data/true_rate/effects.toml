@@ -119,6 +119,19 @@ transform = "scale"
 class = "a"
 what = "pooled effect life falls 0.135 a stock tick"
 
+# A slot with a trail (0x484F10 makes one, through 0x480CA0, for the projectile visuals whose kind 0x701E10 is 0xD:
+# ribbons of 16 points) adds the slot's position to its ring (0x480D90, trail i at 0x829730 + 0x120 i) when it lies
+# 1.0 or more from the last point, and otherwise drops one point (down to 1). Called every tick, the ring holds the
+# last 16 ticks of flight, so the ribbon would be a quarter as long at 240 and fall apart where a projectile moves
+# under 1.0 a tick. Sampled once a 60 Hz period it holds the stock 16 periods.
+[[site]]
+va = 0x4856B4
+stock = "e8d7b6ffff"
+kind = "gate"
+class = "c"
+what = "pooled effect trail point (0x480D90): a point, or a dropped one, per stock tick"
+code = "{call:0x480d90}"
+
 # ---- Effect instances (0x487500 and its inline copies in 0x488130, once a tick): the phase +0xC gains 1/60 s a tick,
 # or [0x140A238] x 1/60 when [0x140A2D0] is set. The 1/60 is a stock tick's length in both branches.
 [[site]]
@@ -566,24 +579,59 @@ code = "push ecx; mov ecx, 0x822d88; fld dword ptr [{frame_dt}]"
 # and 2 emit +0x5C x dt). The fraction is carried in +0x64 (0x652EB0). Before this, the emitter's modifiers (list at
 # +0x80, count +0x6C, type at +4, target field offset at +8; dispatch 0x75F1C0) run in list order and each one that
 # targets +0x5C replaces it: a curve (types 0..3, 0x659B30: a function of a source field such as age) gives a rate a
-# stock frame, as does the template's constant when nothing targets +0x5C. A key list (type 5, 0x659850, and type 14,
-# 0x6599B0, times a base) gives the sum of the keys in this update's window [age, age + dt): a count that already
-# follows real time (one-shot rings and sparks, e.g. Ma Chao's mounted charge, effect 0x72). So the last modifier that
-# targets +0x5C decides: a key list's count is kept, a rate takes the tick's share.
+# stock frame, as does the template's constant when nothing targets +0x5C. A key list (type 5, 0x659850; type 14,
+# 0x6599B0, times a base; types 15, 0x65A030, and 16, 0x65A2A0, the same over a source taken modulo a period, so the
+# keys repeat) gives the sum of the keys in this update's window [age, age + dt): a count that already follows real
+# time (one-shot rings and sparks, e.g. Ma Chao's mounted charge, effect 0x72; repeating puffs in Dream stage 40's
+# fights, type 16). So the last modifier that targets +0x5C decides: a key list's count is kept, a rate covers the
+# update's own time, dt (the argument, seconds: the frame time the containers above pass) x 60 stock frames. The
+# emitter updates once a drawn frame, so a rate scaled by the tick's share would fall short whenever the game presents
+# fewer frames than it ticks.
 [[site]]
 va = 0x6534E0
 stock = "d9465c eb29"
 kind = "patch"
 class = "a"
-what = """particle emitter (mode 0, 3..7) emits +0x5C particles a stock frame: times the tick's share, unless the last
-modifier that sets +0x5C is a key list (types 5, 14), whose count already covers this update's time"""
-code = """fld dword ptr [{step}]; mov ecx, dword ptr [esi+0x6c]; lea edx, [esi+0x80];
+what = """particle emitter (mode 0, 3..7) emits +0x5C particles a stock frame: times the update's stock frames (dt x 60),
+unless the last modifier that sets +0x5C is a key list (types 5, 14, 15, 16), whose count already covers this update's
+time"""
+code = """fld dword ptr [esp+0xc]; fmul dword ptr [0x6ce61c]; mov ecx, dword ptr [esi+0x6c]; lea edx, [esi+0x80];
 next: test ecx, ecx; jz rate; dec ecx;
 mov eax, dword ptr [edx]; lea eax, [eax+ecx*4]; add eax, edx; add eax, dword ptr [eax];
 cmp dword ptr [eax+8], 0x5c; jne next;
-cmp dword ptr [eax+4], 14; je count; cmp dword ptr [eax+4], 5; jne rate;
+mov eax, dword ptr [eax+4]; cmp eax, 5; je count; sub eax, 14; cmp eax, 2; ja rate;
 count: fstp st(0); fld1;
 rate: fmul dword ptr [esi+0x5c]; {jmp:0x65350e}"""
+
+# The second emitter class (0x64FC60, ecx the emitter, arguments a particle and dt) emits from each live particle of
+# its system: the particle's rate for emitter i (+0xC) is at particle +0x140 + 12 i, its carried fraction at +0x144 +
+# 12 i (stored at 0x64FD22). Modes other than 1 and 2 add the rate each update, a count per stock frame, like the
+# class above, and it too updates once a drawn frame, from the system's particle update 0x650040 (system in ebx) and
+# from the system update's loop at 0x6503FC (system in esi); it has no other caller, and neither the emitter nor the
+# particle points back at the system. Before it, 0x64EA40 runs the system's modifiers (list at system +0x128, count
+# +0x124, same entries as above) on the particle, so a key list that targets +0x140 + 12 i sets a count that already
+# covers this update's time. The system comes from the caller's register, saved at entry: ebx at [esp+8] for the
+# call returning to 0x6500AF, esi at [esp] for the one returning to 0x650401 (return address at [esp+0x94]).
+[[site]]
+va = 0x64FC98
+stock = "83e801 7532"
+kind = "patch"
+class = "a"
+what = """second particle emitter class (mode 0, 3..7) emits the particle's rate +0x140 + 12 i a stock frame: times the
+update's stock frames (dt x 60), unless the system's last modifier that sets that rate is a key list (types 5, 14,
+15, 16)"""
+code = """sub eax, 1; jnz scaled; push 0x64fc9d; ret;
+scaled: fld dword ptr [esp+0x9c]; fmul dword ptr [0x6ce61c];
+mov ebx, dword ptr [ebp+0xc]; lea ebx, [ebx+ebx*2]; lea ebx, [ebx*4+0x140];
+mov eax, dword ptr [esp+0x94]; mov ecx, dword ptr [esp+8]; cmp eax, 0x6500af; je system;
+mov ecx, dword ptr [esp]; cmp eax, 0x650401; jne rate;
+system: lea edx, [ecx+0x128]; mov ecx, dword ptr [ecx+0x124];
+next: test ecx, ecx; jz rate; dec ecx;
+mov eax, dword ptr [edx]; lea eax, [eax+ecx*4]; add eax, edx; add eax, dword ptr [eax];
+cmp dword ptr [eax+8], ebx; jne next;
+mov eax, dword ptr [eax+4]; cmp eax, 5; je count; sub eax, 14; cmp eax, 2; ja rate;
+count: fstp st(0); fld1;
+rate: fmul dword ptr [esp+0xc]; fstp dword ptr [esp+0xc]; {jmp:0x64fccf}"""
 
 # ---- Cloth and hair (ksg2 0x627540 and 0x41EA90 -> 0x627540, once a rendered frame per character; the solvers are
 # real-time accumulators). Their dt is chr+0xF14, a stock tick's length (1/60 s) written once when the character is
