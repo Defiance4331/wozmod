@@ -504,17 +504,30 @@ static u32 spawn_troops(u32 want, float inner, u32 *despawned, u32 *refused)
 #define CELL_FLAG ((u32 (*)(const void *, u32))0x4AD250)  /* map cell test; flag 8 refuses the horse call */
 #define PLAYER_HORSE(slot) (((u8 *const volatile *)0x7EAB8C)[slot])  /* the horse's unit */
 #define HORSE_REFUSED 0x40000000u  /* set in +0x17EC when the horse call found no horse or no room */
+/* A player's four sub-characters, 0xBE6E20 + 0x2200 * (4 * slot + i), live while +0x17E8 & 2: its afterimage
+   (state +0xEFD 6, spawned by attacks whose +0xF2A has 0x800, replaying the player's motions from the pose history
+   0x466200) and the member a switch takes out (state 10). Each takes the player's motions as its own. */
+#define SUB_CHR(slot, i) ((u8 *)0xBE6E20 + 0x2200 * (4 * (slot) + (i)))
 
 /* Mount player slot on its horse with the game's own call and mount, in the order its save restore uses
-   (0x441835-0x441874): 0 mounted, 5 no such player, 6 riding or held already, 7 no horse on this stage or
-   cell, 8 the call brought no horse, 9 the mount did not take. */
+   (0x441835-0x441874): 0 mounted, 4 a sub-character is on the field (retry), 5 no such player, 6 riding or held
+   already, 7 no horse on this stage or cell, 8 the call brought no horse, 9 the mount did not take.
+   That mount sets the riding motion 0x57 at once, and on a riding motion 0x4089E0 neither keeps nor dismisses the
+   afterimage (0x4097C6), so a live one replays 0x57 with no horse of its own and faults at 0x468DEA on [+0x1944].
+   The game's key mount asks for a free motion (0x419010) and reaches 0x57 only through the ground motions
+   0x55/0x56; the save restore mounts at load, before any sub-character. So this mount waits until none is live
+   (run 2026-11-27_0211-mount-b: an attack's afterimage, the op 0.9 s in, the fault 0.1 s later). */
 static u32 mount_player(u32 slot)
 {
     u8 *chr = CHR(slot), *unit, *horse;
+    u32 i;
     if (slot > 1 || !(CHR_U32(chr, 0x17E8) & 2) || chr[0xEEE] != slot)
         return 5;
     if (CHR_U32(chr, 0x1944) || CHR_U32(chr, 0x1948) || CHR_U32(chr, 0x193C) || CHR_U32(chr, 0x1940))
         return 6;
+    for (i = 0; i < 4; i++)
+        if (CHR_U32(SUB_CHR(slot, i), 0x17E8) & 2)
+            return 4;
     if (STAGE == 0x47 || BATTLE_FLAGS & 0xA000000 || CELL_FLAG(chr + 0x40, 8))
         return 7;
     CHR_U32(chr, 0x17EC) &= ~HORSE_REFUSED;
@@ -874,7 +887,14 @@ static void test_frame(void)
         }
         break;
     case 5:
-
+        /* Every officer at level 99 with four weapons: a save edit, refused while a battle is loaded. The battle
+           loaded the models of the team's weapons as they stood, and the game changes no weapon mid-battle; a
+           member switched in after the edit poses its new weapon, whose model was never loaded (null [chr+0x50C],
+           a fault at 0x6228BB). */
+        b->result = 5;
+        if (STAGE_DATA)
+            break;
+        b->result = 0;
         for (i = 0; i < OFFICERS; i++) {
             u32 tier, weapon[6] = {0, 0x10000};
             GAIN_EXP(i, MAX_EXP);

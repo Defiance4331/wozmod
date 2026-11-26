@@ -364,8 +364,8 @@ def _musou(p: Player, true: bool = False) -> None:
 
 
 def _switch(p: Player) -> None:
-    # the player's own key (Next Character, on release), not the harness's switch op: twice in two runs the op's
-    # switch was followed by an access violation at 0x6228BB (a character's null model record, from 0x41E15D)
+    # the player's own key (Next Character, on release), not the harness's switch op (the op's 0x6228BB crashes came
+    # from `unlock` sent in those battles, which the runtime now refuses there)
     p.keys("period")
     time.sleep(1.0)
 

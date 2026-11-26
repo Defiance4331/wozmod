@@ -1072,6 +1072,48 @@ def test_mount_refusal_gives_the_ops_own_reason_and_the_shared_ones(tmp_path, re
     os.close(fd)
 
 
+def answer_ops(fd: int, block: int, results: list[int]) -> list[tuple[int, int]]:
+    """Run each mailbox command as the game thread would, answering with the next result; the (op, arg) pairs seen."""
+    seen = []
+
+    def game():
+        for result in results:
+            while (command := struct.unpack("<I", os.pread(fd, 4, block + 28))[0]) == \
+                    struct.unpack("<I", os.pread(fd, 4, block + 32))[0]:
+                time.sleep(0.005)
+            seen.append(struct.unpack("<2I", os.pread(fd, 8, block + 36)))
+            os.pwrite(fd, struct.pack("<I", result), block + 44)
+            os.pwrite(fd, struct.pack("<I", command), block + 32)
+
+    threading.Thread(target=game, daemon=True).start()
+    return seen
+
+
+def test_mount_waits_while_the_players_afterimage_is_on_the_field(tmp_path):
+    """Bug: `mount` put the player on its horse while an attack's afterimage still replayed its motions; the
+    afterimage took the riding motion with no horse and the game crashed at 0x468DEA (run 2026-11-27_0211-mount-b).
+    The runtime now answers busy until none is live, and the harness resends instead of failing."""
+    block, memory = 0x100, tmp_path / "mem"
+    memory.write_bytes(bytes(0x400 + harness.CHARACTERS + harness.CHARACTER_SIZE))
+    fd = os.open(memory, os.O_RDWR)
+    seen = answer_ops(fd, block, [4, 4, 0])
+    assert harness.mount(fd, block, 0)["mounted"] == 0
+    assert seen == [(10, 0)] * 3
+    os.close(fd)
+
+
+def test_unlock_in_a_battle_is_refused_with_what_to_do_instead(tmp_path):
+    """Bug: `unlock` in a battle gave the team weapons whose models the battle never loaded, and the next member
+    switched in crashed the game at 0x6228BB (run 2026-11-26_2226-ftp-sw-plain). The runtime refuses it there."""
+    block, memory = 0x100, tmp_path / "mem"
+    memory.write_bytes(bytes(block + 48 + harness.TEST_INPUT))
+    fd = os.open(memory, os.O_RDWR)
+    answer_ops(fd, block, [5])
+    with pytest.raises(harness.Refused, match="before the battle loads"):
+        harness.test_command(fd, block, 5)
+    os.close(fd)
+
+
 def test_relative_teleport_offsets_x_and_z_from_where_the_player_stands(tmp_path):
     """Bug: the offset lands on the height (y) instead of z, or is sent as an absolute spot, so the player is set down
     far from where the agent asked."""

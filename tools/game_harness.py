@@ -707,7 +707,11 @@ def test_block(memory: int) -> int:
 
 # What an op's own results mean, where they differ from the shared ones in test_command.
 OP_REFUSALS = {
-    10: {5: "no player in that slot", 6: "already riding, or held by or linked to another character",
+    5: {5: "a battle is loaded, with the models of the weapons it started with: a member switched in with a new "
+           "weapon would crash the game; send unlock before the battle loads (keep life holds the player up)"},
+    10: {4: "a script or scene is playing, or the player's afterimage or switched-out member is still on the field "
+            "(it would take the riding motion with no horse); retry",
+         5: "no player in that slot", 6: "already riding, or held by or linked to another character",
          7: "this stage or this spot allows no horse; move and retry",
          8: "the game's horse call brought no horse (no free horse unit, or it refused here)",
          9: "the mount did not take"},
@@ -760,7 +764,8 @@ def keep(memory: int, block: int, names: list[str]) -> dict:
 
 
 def mount(memory: int, block: int, slot: int) -> dict:
-    """Put player slot on its horse (test op 10), and read back the horse it rides."""
+    """Put player slot on its horse (test op 10), and read back the horse it rides. The game holds the mount (busy,
+    resent for up to 10 s) while a script or scene plays or the player's afterimage or switched-out member lives."""
     if slot not in (0, 1):
         raise ValueError("mount takes player slot 0 or 1")
     test_command(memory, block, 10, slot, busy=10)
@@ -1048,7 +1053,7 @@ def perform(root: Path, request: dict) -> dict:
                 os.pwrite(memory.fileno(), struct.pack("<3I", 14, CRASHES[request["how"]], 0), block + 36)
                 os.pwrite(memory.fileno(), struct.pack("<I", (command + 1) & 0xFFFFFFFF), block + 28)
                 return {"crash": request["how"]}
-            if action == "unlock":
+            if action == "unlock":  # a save edit: refused in a battle (OP_REFUSALS)
                 test_command(memory.fileno(), block, 5)
                 return {"officers": "level 99, four weapons each"}
             if action == "wait":
