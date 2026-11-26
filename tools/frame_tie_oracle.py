@@ -48,24 +48,30 @@ SITE = struct.Struct("<12I8B15sB")  # struct rate_site
 SITE_FIELDS = ("va", "at", "w60", "w_hi", "p60", "p_hi", "h60", "h_hi", "stack", "heap", "last", "disp")
 
 
+def run_root(run: str) -> Path:
+    return Path(run) if run.startswith("/") else RUNS / run
+
+
+def game_pid(root: Path) -> int:
+    """The pid of the game the harness runs in root."""
+    want = f"MUSOU_HARNESS_ROOT={root}".encode()
+    for comm in Path("/proc").glob("[0-9]*/comm"):
+        try:
+            if comm.read_text(encoding="ascii").strip() == "OROCHI_Z.exe" and want in (comm.parent / "environ").read_bytes().split(b"\0"):
+                return int(comm.parent.name)
+        except OSError:
+            continue
+    raise SystemExit(f"no game for {root}")
+
+
 class Game:
-    def __init__(self, run: str):
-        self.root = Path(run) if run.startswith("/") else RUNS / run
-        self.pid = self._pid()
+    def __init__(self, run: str | None, pid: int | None = None):
+        self.root = run_root(run) if run else None
+        self.pid = pid or game_pid(self.root)
         self.fd = os.open(f"/proc/{self.pid}/mem", os.O_RDWR)
         self.rates = self.find(b"ENRT-RATES-BLK\0\0")
         self.true_rate = self.find(b"ENRT-TRUE-RATE\0\0")
         self.stats = self.find(b"ENRT-HFR-STATS\0\0")
-
-    def _pid(self) -> int:
-        want = f"MUSOU_HARNESS_ROOT={self.root}".encode()
-        for comm in Path("/proc").glob("[0-9]*/comm"):
-            try:
-                if comm.read_text(encoding="ascii").strip() == "OROCHI_Z.exe" and want in (comm.parent / "environ").read_bytes().split(b"\0"):
-                    return int(comm.parent.name)
-            except OSError:
-                continue
-        raise SystemExit(f"no game for {self.root}")
 
     def find(self, magic: bytes) -> int:
         with open(f"/proc/{self.pid}/maps", encoding="ascii") as maps:
