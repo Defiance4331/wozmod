@@ -313,6 +313,17 @@ transform = "inverse"
 class = "e"
 what = "motions with flag 0x100 move at 8 x step per step (a speed of 8 times the time scale): 8 / (60/N) x step"
 
+# The same move, repeated 0x38 bytes later, for a player's clone (+0x17EC & 0x40; 0x4038D0 gives its player).
+[[site]]
+va = 0x411EC1
+stock = "dd05c8e56c00"
+kind = "operand"
+operand = 2
+type = "f64"
+transform = "inverse"
+class = "e"
+what = "motions with flag 0x100, for a player's clone: 8 / (60/N) x step, as the player's own"
+
 # Projectiles and attack effects with an owner (0x42C230) step by the owner's character step (+0x1908, which now
 # holds the tick's share) times dt again.
 [[site]]
@@ -355,3 +366,84 @@ when = "once"
 class = "c"
 what = "the player's pose history for afterimage clones gets one entry a stock tick"
 code = "{call:0x466200}"
+
+# Clones (+0x17EC & 0x40, made by 0x4098A0 for players: state +0xEFD) step in 0x40AC70 and are moved by 0x40A330,
+# both inside the character step. Most states count +0xF08 up and +0xF04 down by the step. State 2 (a clone a motion
+# with flag 0x40000000 leaves behind, 0x405C00) counts both by 1 a call and fades out on +0xF04: the tick's share.
+[[site]]
+va = 0x40B25B
+stock = "d9e8 dcc1 d9c9 d99e080f0000"
+kind = "patch"
+class = "c"
+what = "clone state 2: age +0xF08 and life +0xF04 step by a stock tick a call: by the tick's share"
+code = "fld dword ptr [{step}]; fadd st(1), st(0); fxch st(1); fstp dword ptr [esi+0xf08]"
+
+# 0x40A330 moves a clone a fixed distance a call along the direction it was made with (+0x110): state 1 (attack
+# clones, motion flag 0x800000) 4 x the direction while +0xF08 < 25, state 0xF (attack-data type, 0x4306B0) +0xED4 x
+# 0.04 x the direction while +0xF08 < 25. +0xF08 counts real time, so the distance is the share of a tick.
+[[site]]
+va = 0x40A379
+stock = "dd05e0e56c00"
+kind = "operand"
+operand = 2
+type = "f64"
+transform = "scale"
+class = "a"
+what = "clone state 1 moves 4 x its direction a stock tick"
+
+[[site]]
+va = 0x40AA72
+stock = "dc0d50e66c00"
+kind = "operand"
+operand = 2
+type = "f64"
+transform = "scale"
+class = "a"
+what = "clone state 0xF moves +0xED4 x 0.04 x its direction a stock tick"
+
+# States 0xB (the special sequence's partners, 0x464A00 and 0x464ED0) and 0xE (0x40E6F0) count +0xF0C by one a call
+# (0x40AC70), and 0x40A330 acts on the count: 0xB moves +0xED4 / 10 x its direction a call while it is under 10 and
+# turns once when it is 10; 0xE sets motion 0x13B when it is 5. The count steps once per stock update, the move takes
+# the tick's share, and the two events run on the update that steps the count (0x40A330 runs before 0x40AC70), so
+# each runs once. State 0xC counts +0xF0C too, but nothing reads it.
+[[site]]
+va = 0x40BCAA
+stock = "d9860c0f0000 dc05c8e36c00 d99e0c0f0000"
+kind = "gate"
+when = "once"
+class = "c"
+what = "clone state 0xB count +0xF0C by one a call, once per stock character update"
+
+[[site]]
+va = 0x40BDAA
+stock = "d9860c0f0000 dc05c8e36c00 d99e0c0f0000"
+kind = "gate"
+when = "once"
+class = "c"
+what = "clone state 0xE count +0xF0C by one a call, once per stock character update"
+
+[[site]]
+va = 0x40A518
+stock = "d8bed40e0000"
+kind = "patch"
+class = "a"
+what = "clone state 0xB moves +0xED4 / 10 x its direction a stock tick: times the tick's share"
+code = "fdivr dword ptr [esi+0xed4]; fmul dword ptr [{step}]"
+
+[[site]]
+va = 0x40A762
+stock = "d9860c0f0000 dae9 dfe0 f6c444"
+kind = "gate"
+when = "once"
+class = "d"
+what = "clone state 0xB turns when +0xF0C is 10: on the update that steps the count (alt: not equal)"
+alt = "fstp st(0); xor eax, eax; test ah, 0x44"
+
+[[site]]
+va = 0x40AA26
+stock = "53 683b010000 56 e8aedfffff 83c40c"
+kind = "gate"
+when = "once"
+class = "d"
+what = "clone state 0xE sets motion 0x13B when +0xF0C is 5: on the update that steps the count"
+code = "push ebx; push 0x13b; push esi; {call:0x4089e0}; add esp, 0xc"

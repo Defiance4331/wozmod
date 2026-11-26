@@ -10,6 +10,10 @@ All notable changes to wozmod are listed here, newest first. The format follows
 
 - Above 60 FPS, a Musou attack used up more of the Musou gauge the higher the frame rate, so the gauge emptied far
   sooner and a higher-level officer's bigger gauge bought no extra Musou. It now costs the same at every frame rate.
+- Above 60 FPS, more things in battle ran faster the higher the frame rate. They now run as they do at 60 FPS:
+  lightning in storms struck more often, the True Musou close-up's camera swung in and circled too fast, effects
+  on officers and projectile effects came too often or faded too soon, AI squads stuck on a wall gave up too soon,
+  and some attacks' clones dashed too far and finished too soon.
 
 ## [0.3.0] - 2026-11-22
 

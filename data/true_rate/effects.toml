@@ -93,6 +93,32 @@ kind = "gate"
 class = "c"
 what = "screen tint/flash countdown 0x7EFBCC (clears 0x7EFBC8 at 0)"
 
+# ---- Effects attached to a character (0x41BD10, from the character step's 0x40DCD0): the effects of chr+0x1832 and
+# +0x1830 (0x41BA30, 0x41A4E0) spawn when (count + 1) & 15 is 0, count being the battle's ticks (0x9D12D4, +1 a tick
+# at 0x507631): every 16 ticks. They spawn on the tick that completes a 60 Hz period whose number p = 60 k / N (k =
+# count + 1) is a multiple of 16; a tick that completes none has bit 0 set. The far-character round robin (count % 6)
+# keeps the tick count.
+[[site]]
+va = 0x41BD1D
+stock = "8b3dd4129d00 83c701"
+kind = "patch"
+class = "c"
+what = "attached effects spawn every 16 ticks (0x9D12D4): every 16 periods of 60 Hz"
+code = """push eax; push edx; mov eax, dword ptr [0x9d12d4]; add eax, 1; mov edx, 60; mul edx; div dword ptr [{rate}];
+cmp edx, 60; jb 1f; or eax, 1; 1: mov edi, eax; pop edx; pop eax"""
+
+# ---- Pooled effects (0x485650, once a tick from the effect driver 0x48AC90): each live slot's life (+0xC from 1.0)
+# falls by 0.135 a call, and 0x484C30 frees the slot at 0.
+[[site]]
+va = 0x4856C5
+stock = "dc2590267000"
+kind = "operand"
+operand = 2
+type = "f64"
+transform = "scale"
+class = "a"
+what = "pooled effect life falls 0.135 a stock tick"
+
 # ---- Effect instances (0x487500 and its inline copies in 0x488130, once a tick): the phase +0xC gains 1/60 s a tick,
 # or [0x140A238] x 1/60 when [0x140A2D0] is set. The 1/60 is a stock tick's length in both branches.
 [[site]]
@@ -434,6 +460,17 @@ type = "f64"
 transform = "scale"
 class = "a"
 what = "light sway phase 0xC25290 +0.0238 rad a tick"
+
+# In storms (weather 0xC24480 = 3) 0x51A740 rolls 2 % twice a call (0x518530, its only caller) for each player, and
+# lightning (particles, flash and sound 0x60B) strikes when both pass. The rolls decide 60 times a second; on the other
+# ticks each says no, as a failed roll does, without drawing a random number.
+[[site]]
+va = 0x518530
+stock = "a18ca34001"
+kind = "gate"
+class = "d"
+what = "storm lightning percent roll (0x518530) decides 60 times a second"
+alt = "xor eax, eax; ret"
 
 [[site]]
 va = 0x51B682

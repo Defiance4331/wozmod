@@ -246,3 +246,39 @@ class = "d"
 what = "camera shake step: its random jitter and its countdown (controller +0x40) at the stock rate"
 code = "push ebx; {call:0x4fa290}"
 alt = "push ebx"
+
+# The True Musou close-up's camera (0x50D020, the view's timer 0x798520 counting 85 down by the view's dt). While the
+# timer is above 70, 0x42E870(camera, t = 85 - timer, 15) moves the eye a share f(t) = 1 / (15 sin((15 - t) pi / 30))
+# of the way to its point a call: 1/15 at t = 0, 0.64 at t = 14. At N each call takes the share that, over the calls
+# in a stock tick, makes up that tick's share: 1 - (1 - f(floor t))^(60/N). The eye is where stock has it at each
+# 60 Hz period.
+[[site]]
+va = 0x42EA9B
+stock = "d8642448 dc0d88e56c00"
+kind = "patch"
+class = "b"
+what = "True Musou close-up eye ease (0x42E870): its share is the share of the stock tick t lies in"
+code = """fld dword ptr [esp+0x48]; fld st(0); frndint; fcomi st(0), st(1); jbe 1f; fld1; fchs; faddp st(1), st(0);
+1: fstp st(1); fchs; faddp st(1), st(0); fmul qword ptr [0x6ce588]"""
+
+[[site]]
+va = 0x42EB19
+stock = "d84c2440 d95c2444"
+kind = "patch"
+class = "b"
+what = "True Musou close-up eye ease (0x42E870): share f a stock tick becomes 1 - (1 - f)^(60/N) a tick"
+code = """fld dword ptr [esp+0x40]; fld1; faddp st(1), st(0); fld dword ptr [{step}]; fxch st(1); fyl2x;
+fld st(0); frndint; fxch st(1); fsub st(0), st(1); f2xm1; fld1; faddp st(1), st(0); fscale; fstp st(1);
+fld1; fchs; faddp st(1), st(0); fmulp st(1), st(0); fstp dword ptr [esp+0x44]"""
+
+# From 70 to 15, 0x42EBA0(camera, t = 70 - timer, 55) turns the eye about its point by 240 degrees x (S(t) - S(t - 1))
+# / 55 a call, S(t) = 55 sin(t pi / 110): the turn of the stock tick before t, and sets its distance from S(t). At N a
+# call covers 60/N of a tick: it reads t as t - 1 + 60/N, so it turns by S(t - 1 + 60/N) - S(t - 1), and the last call
+# of each stock tick leaves the eye where stock does.
+[[site]]
+va = 0x42EBB4
+stock = "d98424c4000000"
+kind = "patch"
+class = "a"
+what = "True Musou orbit (0x42EBA0): the ease is read 1 - 60/N of a tick back, so a call turns by its share"
+code = "fld dword ptr [esp+0xc4]; fadd dword ptr [{step}]; fsub qword ptr [0x6ce3c8]"

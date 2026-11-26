@@ -109,6 +109,16 @@ kind = "gate"
 class = "c"
 what = "AI squads' health bar damage trail +0x84 drains one a tick toward the health +0x82"
 
+# 0x422F90 (the wall slide, from 0x423A10 once a tick for every character, outside the character step) counts
+# chr+0xF46 by one a call while a wall deflects the character, and 0x4486D0 re-homes the AI squad when it reaches
+# 180 (3 s).
+[[site]]
+va = 0x423897
+stock = "668386460f000001"
+kind = "gate"
+class = "c"
+what = "stuck-on-a-wall count chr+0xF46 (AI squads re-home at 180)"
+
 [[site]]
 va = 0x4486EA
 stock = "83c0ff 66894678"
