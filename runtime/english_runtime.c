@@ -5466,9 +5466,15 @@ static int always(u32 id, struct frame *f, u32 *replace)
 #endif
         return 1;
     case 127:  /* state 6 (the way into an event scene) after its step 0x4B2730: [esp+8] set runs the battle's ticks
-                  (hook 115), 0 makes the step alone the pass's tick */
-        if (tr.rate != 60 && !f->arg[1])
+                  (hook 115), 0 makes the step alone the pass's tick. That step also pays its tick from the frame
+                  clock's debt (0x5E8710 on the clock 0x7AB080, as each battle and event tick does): at stock nothing
+                  pays it, and the frame sync drops the debt once the event scene starts, but at N the event scene
+                  keeps the debt (data/true_rate/clock.toml, 0x5D999E), so its dispatcher ran the lead-in's whole
+                  time again in its first pass (288 ticks after 1.2 s; run 2026-11-27_1553-d3-s36). */
+        if (tr.rate != 60 && !f->arg[1]) {
             tr_tick(&tr);
+            ((void (__fastcall *)(void *))0x5E8710)((void *)0x7AB080);
+        }
 #ifdef ENRT_TEST
         if (!f->arg[1])
             rates_window();
