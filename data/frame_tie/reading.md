@@ -1,4 +1,4 @@
-# Reading recipe: is a per-tick instruction a frame-rate bug?
+# Reading recipe: is a census candidate a frame-rate bug?
 
 Every reader of the frame-tie census follows this file. `tools/frame_tie_read.py` builds the packets and merges the
 verdicts into `data/frame_tie/verdicts.tsv`.
@@ -15,6 +15,19 @@ An oracle ran the game at 60 and at 240 and counted, for each instruction that w
 periods it ran. A packet lists the instructions that ran more often at 240 ("per-tick" candidates; a ratio near 4
 means it runs every tick). Running every tick is not itself wrong. You decide, by reading the code, whether what the
 instruction writes is still right when it runs N/60 times as often.
+
+### Candidates that never ran
+
+Some packets list candidates no recorded battle ran ("none of which ran"): rare branches, rare modes, menus, error
+paths. They have no counts, so the reading has to say how often the code would run if a player reached it. Find its
+way in (the callers, the packet's line on the scenes that reach it, `disasm.py refs` for a function only a vtable or
+a function pointer holds) and judge by how often that path runs: once a tick or a drawn frame, once per event, or
+only outside the true rate.
+
+The true rate is on only in the passes of scene 2 (the battle) and scene 6 (an event). Every other scene (title,
+menus, camp, results, saving, the gallery) runs 60 updates a second; at most the first pass after a battle runs at
+N, once. A menu that opens from inside a battle (pause, options, the in-battle lists) runs in scene 2, so it runs
+at N. Call code `off-rate` only when its way in is shown to stay outside scenes 2 and 6.
 
 ## The game's own time values (already right at any rate)
 
@@ -43,6 +56,7 @@ Give each candidate one verdict. A function's candidates often share one.
 | `recomputed` | It stores a value computed afresh from current state: a copy, a transform, a clamp, a lookup, a pointer or list link, an initialisation, a flag set from a present condition. Running it more often gives the same result. Nothing of the stored value depends on how many times this code ran. | What it is computed from. |
 | `no-lasting-effect` | Drawing or bookkeeping that players cannot see as game pace: reference counts, render statistics, draw-call counters reset each frame, vertex and command buffers filled for the frame, a balanced push and pop within the call, scratch memory, memory allocator and file or sound stream bookkeeping driven by real time. | What the memory is and where it is reset or consumed. |
 | `per-event` | It runs once per event (a button press, a hit landing, an officer defeated, a motion starting, a scene loading), not once a tick, and the event's own rate does not depend on the tick rate. | The condition that makes it an event. If the event is itself tested by a per-tick chance roll or tick counter, the verdict is `frame-tied`. |
+| `off-rate` | It runs only outside the true rate: in scenes other than the battle (2) and an event (6), or before the main loop. | The caller chain or the scene that shows it. |
 | `pass-through` | A helper that stores what its caller hands it (a setter, a copy, a vector or matrix routine, a list insert) with more callers than you can read. The callers carry the verdict. | The number of callers, and which you checked. |
 | `unsure` | You cannot decide from the code within your budget. | What you would need to know. |
 
@@ -115,7 +129,7 @@ Write `work/frame-tie-reading/out/<packet>.names.tsv` with a row for each functi
 and that the packet showed without a name (six columns: `start`, `name`, `area`, `purpose`, `evidence`, `basis`):
 `start` is `0x` and six lowercase hex digits; `name` snake_case, at most 40 characters; `area` one of battle, camp,
 results, text, display, sound, input, menu, movie, save, unknown; `purpose` one plain sentence, at most 140
-characters; `evidence` is `handback:frame-tie-reading.md:1`; `basis` is `inferred`. Skip functions you could not
+characters; `evidence` is the hand-back line your brief names (the first pass used `handback:frame-tie-reading.md:1`); `basis` is `inferred`. Skip functions you could not
 make out.
 
 End with a reply of at most 12 lines: counts per verdict, every `frame-tied` and `unsure` key with one line each,

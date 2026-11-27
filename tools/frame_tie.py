@@ -75,8 +75,9 @@ VERDICTS = {
     "no-lasting-effect": "read: drawing or bookkeeping that is reset or consumed before anything players see reads it",
     "per-event": "read: it runs once per event (a press, a hit, a motion start), not once a tick",
     "pass-through": "read: a helper that stores what its callers hand it; too many callers to read each",
+    "off-rate": "read: it runs only where the game keeps 60 updates a second: scenes other than a battle or an event",
 }
-READ = ("frame-tied", "rate-scaled", "recomputed", "no-lasting-effect", "per-event", "pass-through")
+READ = ("frame-tied", "rate-scaled", "recomputed", "no-lasting-effect", "per-event", "pass-through", "off-rate")
 CLASSES = ("covered", "thread-block", "no-way-in", "no-pass", "gated", "idempotent", "constant", "open")
 
 # What the main loop (0x4014F0) runs while the true rate can be on: its scene loop, from the top of a scene's passes
@@ -617,16 +618,36 @@ def _func_info(dword, table: int, code: Code) -> list[int] | None:
     return slots
 
 
+# The C runtime's initialiser tables, [lo, hi): _cinit (0x6A2593) calls each entry once at startup, before the main
+# loop runs: __initterm_e (0x6A2500) on the C table, and its own loop on the C++ table (the static constructors).
+# Nothing else refers to them (startup_tables() checks it), so their entries are no indirect-call target.
+CINIT = 0x6A2593
+STARTUP_TABLES = ((0x6CDF78, 0x6CDF98), (0x6CC2FC, 0x6CDF74))
+
+
+def startup_tables(code: Code, dump: Dump) -> tuple[tuple[int, int], ...]:
+    """STARTUP_TABLES, once every instruction that refers into one of them is shown to lie in _cinit."""
+    body = dump.bodies.get(CINIT, [])
+    for ins in code.insns.values():
+        for v in (*ins.pointers, *ins.disps):
+            if any(lo <= v <= hi for lo, hi in STARTUP_TABLES) and not any(a <= ins.va <= b for a, b in body):
+                raise ValueError(f"{ins.va:#x} refers to {v:#x} in an initialiser table outside _cinit")
+    return STARTUP_TABLES
+
+
 def code_pointers(image: Image, code: Code, dump: Dump, h: Handlers) -> dict[int, str]:
     """Code addresses the image holds as values (each a possible indirect-call target), with where one was found:
     aligned dwords in the other sections, immediates and displacements of decoded instructions, and Ghidra's non-flow
     references to function entries. A value counts when it is a decoded instruction's start and no switch table's
-    target. Left out: exception tables' dwords and stub registrations (h: roots once registered), and references
+    target. Left out: exception tables' dwords and stub registrations (h: roots once registered), the initialiser
+    tables' dwords (STARTUP_TABLES: startup calls them, before any scene), and references
     from the PE headers (the loader's entry point and base of code: the loader runs the entry once, before any
     scene, and code reads neither as a pointer)."""
     found: dict[int, str] = {}
     table_targets = {t for ts in code.tables.values() for t in ts}
     starts = code.insns
+    startup = startup_tables(code, dump)
+    in_startup = lambda a: any(lo <= a < hi for lo, hi in startup)  # noqa: E731
 
     def take(v: int, where: str) -> None:
         if v in starts and v not in found and v not in table_targets:
@@ -635,7 +656,7 @@ def code_pointers(image: Image, code: Code, dump: Dump, h: Handlers) -> dict[int
     for va, raw in image.data_sections:
         for k in range(0, len(raw) - 3, 4):
             v = struct.unpack_from("<I", raw, k)[0]
-            if image.in_text(v) and va + k not in h.slots:
+            if image.in_text(v) and va + k not in h.slots and not in_startup(va + k):
                 take(v, "data")
     for ins in list(code.insns.values()):
         for v in ins.pointers:
@@ -644,7 +665,8 @@ def code_pointers(image: Image, code: Code, dump: Dump, h: Handlers) -> dict[int
     for v in code.text_pointers:
         take(v, "text table")
     for entry, sources in dump.taken.items():
-        if any(src >= TEXT_LO and src not in h.slots and (src, entry) not in h.operands for src in sources):
+        if any(src >= TEXT_LO and src not in h.slots and not in_startup(src) and (src, entry) not in h.operands
+               for src in sources):
             take(entry, "ghidra")
     return found
 
@@ -813,6 +835,8 @@ def census(image: Image, dump: Dump, sites: list[true_rate.Site], layout: Roots 
     roots = list(layout.entries)
     full = reach(code, roots, layout.loop, pointers, h.registered, g, cut=False)
     pruned = reach(code, roots, layout.loop, pointers, h.registered, g, cut=True)
+    if CINIT in full:
+        raise ValueError(f"_cinit {CINIT:#x} is reachable from the scene loop: its initialiser tables are roots too")
     ebp = frames(code, dump)
     span_lo = [s[0] for s in g.spans]
     stack = {x86.X86_REG_ESP, x86.X86_REG_SP}

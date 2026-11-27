@@ -134,6 +134,27 @@ def test_an_exception_handler_counts_only_when_the_function_that_registers_it_is
         0x401300: "open", 0x401340: "no-pass", 0x401380: "open", 0x4013C0: "no-pass"}
 
 
+def test_a_static_constructor_only_the_startup_initialiser_table_holds_is_no_call_target(monkeypatch):
+    """Bugs: the C++ initialiser table's dwords count as code pointers, so every static constructor (1,800 in the
+    stock exe, run once at startup) reads reachable from the battle's first indirect call; or the table is dropped
+    even though code other than _cinit reads it."""
+    image = blank()
+    put(image, {0x401000: "ff11 c3",                 # the scene loop: call dword ptr [ecx]; ret
+                0x401100: "a300304000 c3",           # a static constructor: mov [0x403000], eax
+                0x401200: "a304304000 c3",           # a method a vtable holds: mov [0x403004], eax
+                0x401300: "be00204000 c3"})          # _cinit: mov esi, 0x402000 (the table); ret
+    struct.pack_into("<III", image, 0x1400, 0x401100, 0, 0x401200)  # 0x402000: the table, its end, a vtable
+    monkeypatch.setattr(frame_tie, "CINIT", 0x401300)
+    monkeypatch.setattr(frame_tie, "STARTUP_TABLES", ((0x402000, 0x402004),))
+    dump = frame_tie.parse_dump("".join(f"F {va:x}\nB {va:x} {va + 5:x}\n" for va in (0x401000, 0x401100, 0x401200,
+                                                                                       0x401300)))
+    result = frame_tie.census(frame_tie.Image.load(bytes(image)), dump, [], LAYOUT)
+    assert {c.va: c.klass for c in result.candidates} == {0x401100: "no-pass", 0x401200: "open"}
+    put(image, {0x401000: "ff11 a100204000 c3"})      # the scene loop reads the table too: mov eax, [0x402000]
+    with pytest.raises(ValueError, match="outside _cinit"):
+        frame_tie.census(frame_tie.Image.load(bytes(image)), dump, [], LAYOUT)
+
+
 def test_the_entry_point_the_pe_header_names_is_no_call_target():
     """Bug: Ghidra's reference from the header's entry point counts as a code pointer, so the CRT startup (and from
     it WinMain and every scene's setup) reads reachable from the battle's first indirect call."""
@@ -144,9 +165,10 @@ def test_the_entry_point_the_pe_header_names_is_no_call_target():
     result = frame_tie.census(frame_tie.Image.load(bytes(image)), dump, [], LAYOUT)
     assert {c.va: c.klass for c in result.candidates} == {0x401100: "no-pass"}
 
-def test_a_reading_covers_every_candidate_and_lands_only_on_per_tick_rows(tmp_path, monkeypatch):
+def test_a_reading_covers_every_candidate_and_lands_only_on_rows_still_to_judge(tmp_path, monkeypatch):
     """Bugs: a reader's fn: row overrides the VA row beside it, or a candidate the reader skipped passes unnoticed; a
-    reading verdict overwrites a row the oracle did not call per-tick, or drops the oracle's measurement."""
+    reading verdict overwrites a row the oracle settled (stock-paced), or drops the oracle's measurement; a reading
+    of part of a function's fn: row relabels the candidates it left out, or a whole one splits the row needlessly."""
     manifest = [["b001", "0x401100", "0x401100", "real"], ["b001", "0x401100", "0x401105", "real"],
                 ["b001", "0x401300", "0x401300", "real"]]
     rows = [["0x401105", "frame-tied", "gameplay", "counts +1 a call", "0x401105"],
@@ -155,15 +177,40 @@ def test_a_reading_covers_every_candidate_and_lands_only_on_per_tick_rows(tmp_pa
     assert {va: r[1] for va, r in got.items()} == {"0x401100": "recomputed", "0x401105": "frame-tied"}
     assert bad == ["b001: no verdict for 0x401300"]
 
+    cand = lambda va, fn: frame_tie.Candidate(va, fn, True, "open", False, "", (0, 0, 0, 0, 0))  # noqa: E731
+    candidates = [cand(0x401105, 0x401100), cand(0x401300, 0x401300), cand(0x401500, 0x401500),
+                  cand(0x401505, 0x401500), cand(0x401600, 0x401600), cand(0x401605, 0x401600)]
     ledger = tmp_path / "verdicts.tsv"
-    ledger.write_text("key\tverdict\tevidence\tnote\n0x401105\tper-tick\t60: 9/9\t\n0x401300\tunexercised\tnever ran\t\n",
-                      encoding="utf-8")
+    ledger.write_text("key\tverdict\tevidence\tnote\n0x401105\tper-tick\t60: 9/9\t\n0x401300\tstock-paced\t60: 9/9\t\n"
+                      "fn:0x401500\tunexercised\t2 candidates never ran\t\n"
+                      "fn:0x401600\tunexercised\t2 candidates never ran\t\n", encoding="utf-8")
     monkeypatch.setattr(frame_tie, "LEDGER", ledger)
-    frame_tie_read.write_ledger({"0x401105": ("frame-tied", "counts +1 a call [0x401105]")})
-    assert frame_tie.read_ledger(ledger)["0x401105"] == frame_tie.Row(
-        "0x401105", "frame-tied", "60: 9/9", "counts +1 a call [0x401105]")
-    with pytest.raises(ValueError, match="not a per-tick row"):
-        frame_tie_read.write_ledger({"0x401300": ("recomputed", "a copy [line 3]")})
+    frame_tie_read.write_ledger({"0x401105": ("frame-tied", "counts +1 a call [0x401105]"),
+                                 "0x401500": ("per-event", "on a press [line 2]"),
+                                 "0x401600": ("recomputed", "a copy [line 3]"),
+                                 "0x401605": ("recomputed", "a copy [line 3]")}, candidates)
+    assert list(frame_tie.read_ledger(ledger).values()) == [
+        frame_tie.Row("0x401105", "frame-tied", "60: 9/9", "counts +1 a call [0x401105]"),
+        frame_tie.Row("0x401300", "stock-paced", "60: 9/9", ""),
+        frame_tie.Row("0x401500", "per-event", "never ran", "on a press [line 2]"),
+        frame_tie.Row("fn:0x401500", "unexercised", "1 candidates never ran", ""),
+        frame_tie.Row("fn:0x401600", "recomputed", "2 candidates never ran", "a copy [line 3]")]
+    with pytest.raises(ValueError, match="not a per-tick or unexercised row"):
+        frame_tie_read.write_ledger({"0x401300": ("recomputed", "a copy [line 3]")}, candidates)
+
+
+def test_the_oracle_keeps_a_reading_of_code_no_record_ran():
+    """Bug: rewriting the ledger from the records turns a reading verdict on code that still never ran back into
+    unexercised, or drops a function's fn: reading, so every static reading is lost on the next oracle run."""
+    cand = lambda va, fn: frame_tie.Candidate(va, fn, True, "open", False, "", (0, 0, 0, 0, 0))  # noqa: E731
+    opened = [cand(0x401100, 0x401100), cand(0x401105, 0x401100), cand(0x401200, 0x401200), cand(0x401300, 0x401300)]
+    rows = {"fn:0x401100": frame_tie.Row("fn:0x401100", "per-event", "2 candidates never ran", "on a press [l 2]"),
+            "0x401200": frame_tie.Row("0x401200", "recomputed", "never ran", "a copy [l 3]"),
+            "fn:0x401300": frame_tie.Row("fn:0x401300", "unexercised", "1 candidates never ran", "")}
+    lines, _ = frame_tie_oracle.ledger(opened, {}, rows)
+    assert lines[3:] == ["fn:0x401100\tper-event\t2 candidates never ran\ton a press [l 2]",
+                         "0x401200\trecomputed\tnot armed\ta copy [l 3]",
+                         "fn:0x401300\tunexercised\t1 candidates never ran\t"]
 
 
 def test_the_oracle_calls_stock_paced_only_what_runs_no_more_often_a_period_at_the_high_rate():

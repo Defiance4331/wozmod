@@ -362,17 +362,20 @@ def ledger(opened: list[frame_tie.Candidate], total: dict[int, dict], rows: dict
     lines = ["# The frame-tie ledger (tools/frame_tie.py): a verdict for every open census candidate, by VA or",
              "# fn:VA (every open candidate of that function without its own row). Verdicts: frame_tie.VERDICTS.",
              "key\tverdict\tevidence\tnote"]
-    verdict, notes = {}, {}
+    verdict, notes, whole = {}, {}, {}
     counts: collections.Counter = collections.Counter()
     for c in opened:
         t = total.get(c.va)
         v, ev = classify(t) if t else ("unexercised", "not armed")
-        old = rows.get(f"{c.va:#x}")
-        if v != "unexercised" and old and old.verdict in frame_tie.READ:
+        old = frame_tie.verdict(c, rows)  # its own row, or its function's fn: row
+        if old and old.verdict in frame_tie.READ:
             v = old.verdict  # read code outranks a count: a row read per-event or frame-tied stays so when more
-            # play shows it running as often a period at both rates (it ran too rarely to settle before)
+            # play shows it running as often a period at both rates (it ran too rarely to settle before), and a
+            # reading of code no record ran stays while none runs it
         if old and old.verdict == v:
             notes[c.va] = old.note
+            if old.key.startswith("fn:"):
+                whole[c.va] = old
         verdict[c.va] = (v, ev)
         counts[v] += 1
     by_fn = collections.defaultdict(list)
@@ -380,7 +383,11 @@ def ledger(opened: list[frame_tie.Candidate], total: dict[int, dict], rows: dict
         by_fn[c.fn].append(c)
     for fn in sorted(by_fn):
         cs = by_fn[fn]
-        if {verdict[c.va][0] for c in cs} == {"unexercised"}:
+        if all(c.va in whole for c in cs):  # one reading of the whole function, kept
+            old = whole[cs[0].va]
+            lines.append(f"{old.key}\t{old.verdict}\t{old.evidence}\t{old.note}")
+            continue
+        if {verdict[c.va][0] for c in cs} == {"unexercised"} and not any(notes.get(c.va) for c in cs):
             lines.append(f"fn:{fn:#x}\tunexercised\t{len(cs)} candidates never ran\t")
             continue
         for c in cs:

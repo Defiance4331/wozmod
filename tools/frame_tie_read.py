@@ -6,6 +6,7 @@ than at 60. Whether that is a bug takes reading: this tool hands readers one pac
 merges what they write. The recipe readers follow is data/frame_tie/reading.md.
 
     uv run python tools/frame_tie_read.py rows OUT.json... [--current OUT.json...] --out ROWS.tsv  # rows to judge
+    uv run python tools/frame_tie_read.py rows --unexercised --out ROWS.tsv     # or the candidates that never ran
     uv run python tools/frame_tie_read.py packets --rows ROWS.tsv [--only FILE] [--chars N] [--prefix b]
     uv run python tools/frame_tie_read.py sites 0x467A60 ...   # the catalogue sites in or around a function
     uv run python tools/frame_tie_read.py callers 0x45F3B0     # who calls it, and which calls a site covers
@@ -157,6 +158,41 @@ def label(fn: int, nm: dict[int, tuple[str, str]]) -> str:
 
 # ---- what the catalogue says about a function
 
+# The main loop's scene records (frame_tie.Roots): 9 dwords a scene, its number and then the record's entries. The
+# true rate is on only in the passes of scenes 2 and 6; the main loop (0x4014F0) itself runs in every scene.
+SCENE_TABLE, SCENES, MAIN_LOOP = 0x6CE0C8, 10, 0x4014F0
+RATE_SCENES = {2: "battle", 6: "event"}
+
+
+def scene_reach(g: Graph) -> dict[int, set[str]]:
+    """Function -> the scenes whose record reaches it by direct calls and jumps ('loop' for the main loop's own)."""
+    image = frame_tie.Image.load(frame_tie.inputs()[0])
+    roots = {str(k): [w for i in range(1, 9) if (w := image.dword(SCENE_TABLE + 4 * (9 * k + i)))]
+             for k in range(SCENES)}
+    roots["loop"] = [t for _, t in g.calls.get(MAIN_LOOP, [])]
+    out: dict[int, set[str]] = collections.defaultdict(set)
+    for scene, todo in roots.items():
+        seen: set[int] = set()
+        while todo:
+            f = todo.pop()
+            if f not in seen:
+                seen.add(f)
+                todo += [t for _, t in g.calls.get(f, [])]
+        for f in seen:
+            out[f].add(scene)
+    return out
+
+
+def scene_line(fn: int, reach: dict[int, set[str]]) -> str:
+    got = reach.get(fn, set())
+    if not got:
+        return ("scenes whose record reaches it by direct calls alone: none (its way in passes an indirect call: a "
+                "vtable or function pointer; `disasm.py refs` finds what holds an address)")
+    names = [f"{k} ({RATE_SCENES[int(k)]}, true rate on)" if k.isdigit() and int(k) in RATE_SCENES
+             else "the main loop (every scene)" if k == "loop" else k for k in sorted(got, key=lambda k: (len(k), k))]
+    return "scenes whose record reaches it by direct calls alone: " + ", ".join(names)
+
+
 def site_lines(fn: int, g: Graph, cat: list[Entry], nm, comments: bool = True) -> list[str]:
     lines = []
     import bisect
@@ -194,6 +230,9 @@ ROW_COLUMNS = ("va", "function", "name", "instruction", "runs_60", "runs_240", "
                "writes_other", "last_address", "scenarios")
 
 
+NEVER = "never ran"
+
+
 def band(t: dict) -> str:
     """How far the oracle's counts go: the packet orders functions by it (strong ratios first)."""
     r60 = t["h60"] / t["p60"] if t["p60"] else 0.0
@@ -225,8 +264,17 @@ def row_table(keys: list[str], cands: dict[int, frame_tie.Candidate], total: dic
 
 def rows(args) -> int:
     cands = {c.va: c for c in frame_tie.load_census(frame_tie.CACHE).candidates}
-    keys = [k for k in frame_tie.to_judge(frame_tie.read_ledger()) if not k.startswith("fn:")]
-    table = row_table(keys, cands, frame_tie_oracle.totals(args.records, args.current), names())
+    ledger_rows = frame_tie.read_ledger()
+    if args.unexercised:
+        # candidates no record ran, a reading's next work: no counts to show, so the reader reads how the code is reached
+        nm = names()
+        table = [{"va": f"{c.va:#x}", "function": f"{c.fn:#x}", "name": nm.get(c.fn, ("", ""))[0],
+                  "instruction": c.text, "band": NEVER, **dict.fromkeys(ROW_COLUMNS[4:7] + ROW_COLUMNS[8:], "")}
+                 for c in cands.values() if c.klass == "open"
+                 and (r := frame_tie.verdict(c, ledger_rows)) and r.verdict == "unexercised"]
+    else:
+        keys = [k for k in frame_tie.to_judge(ledger_rows) if not k.startswith("fn:")]
+        table = row_table(keys, cands, frame_tie_oracle.totals(args.records, args.current), names())
     with args.out.open("w", encoding="utf-8", newline="") as f:
         w = csv.DictWriter(f, ROW_COLUMNS, delimiter="\t", lineterminator="\n")
         w.writeheader()
@@ -253,19 +301,27 @@ def tier(rows: list[dict]) -> int:
     return best
 
 
-def function_packet(fn: int, rows: list[dict], g: Graph, dc: dict[int, str], cat: list[Entry], nm, bare: bool) -> str:
+def function_packet(fn: int, rows: list[dict], g: Graph, dc: dict[int, str], cat: list[Entry], nm, bare: bool,
+                    reach: dict[int, set[str]] | None = None) -> str:
     out = [f"\n######## FUNCTION {fn:#x}" + (f"  {nm[fn][0]}" if fn in nm else "")]
     if fn in nm and not bare:
         out.append(f"index: {nm[fn][1]}")
-    out.append("candidates (va | instruction | runs a period at 60 | at 240 | ratio | last address written | scenarios it ran in):")
-    for r in rows:
-        out.append(f"  {r['va']} | {r['instruction']} | {r['runs_60']} | {r['runs_240']} | {r['ratio']} | "
-                   f"{r['last_address']} | {r['scenarios'].count(',') + 1}")
+    if all(r["band"] == NEVER for r in rows):
+        out.append("candidates (va | instruction), none of which ran in any recorded battle:")
+        out += [f"  {r['va']} | {r['instruction']}" for r in rows]
+    else:
+        out.append("candidates (va | instruction | runs a period at 60 | at 240 | ratio | last address written | "
+                   "scenarios it ran in):")
+        for r in rows:
+            out.append(f"  {r['va']} | {r['instruction']} | {r['runs_60']} | {r['runs_240']} | {r['ratio']} | "
+                       f"{r['last_address']} | {r['scenarios'].count(',') + 1}")
     sl = site_lines(fn, g, cat, nm)
     out.append("catalogue sites in this function:" if sl else "catalogue sites in this function: none")
     out += sl
     out.append("callers:")
     out += caller_lines(fn, g, cat, nm)
+    if reach is not None:
+        out.append(scene_line(fn, reach))
     if fn in dc:
         out.append("decompile:")
         out.append(dc[fn].rstrip())
@@ -291,6 +347,7 @@ def packets(args) -> int:
     extra = load_rows(args.plant) if args.plant else {}
     g, dc, nm = graph(), decomp(), names()
     cat = catalogue(hidden_sites())
+    reach = scene_reach(g)
     if args.append_to:
         # planted functions only, added to packets that exist: FUNCTION=PACKET pairs
         where = dict(x.split("=") for x in args.append_to)
@@ -298,13 +355,13 @@ def packets(args) -> int:
             for f, rows in extra.items():
                 name = where[f"{f:#x}"]
                 with (WORK / "packets" / f"{name}.txt").open("a", encoding="utf-8") as out:
-                    out.write(function_packet(f, rows, g, dc, cat, nm, True))
+                    out.write(function_packet(f, rows, g, dc, cat, nm, True, reach))
                 m.write("".join(f"{name}\t{f:#x}\t{r['va']}\theld\n" for r in rows))
                 print(f"planted {f:#x} in {name}")
         return 0
     order = sorted(fns, key=lambda f: (tier(fns[f]), f)) if not args.by_address else sorted(fns)
-    texts = {f: function_packet(f, fns[f], g, dc, cat, nm, False) for f in order}
-    planted = {f: function_packet(f, extra[f], g, dc, cat, nm, True) for f in extra}
+    texts = {f: function_packet(f, fns[f], g, dc, cat, nm, False, reach) for f in order}
+    planted = {f: function_packet(f, extra[f], g, dc, cat, nm, True, reach) for f in extra}
     batches: list[list[int]] = [[]]
     size = 0
     for f in order:
@@ -403,21 +460,50 @@ def resolve(batch: str, rows: list[list[str]], manifest: list[list[str]]) -> tup
     return out, bad
 
 
-def write_ledger(final: dict[str, tuple[str, str]]) -> None:
-    """Put reading verdicts (VA -> verdict, note) on the ledger's per-tick rows; the oracle's evidence stays."""
+def write_ledger(final: dict[str, tuple[str, str]], candidates: list[frame_tie.Candidate]) -> None:
+    """Put reading verdicts (VA -> verdict, note) on the ledger's per-tick and unexercised rows; the oracle's evidence
+    stays. The candidates a fn: row covers keep that one row when the reading gave them all the same verdict and
+    note, and otherwise take rows of their own (the fn: row then covers those the reading left out)."""
+    rows = frame_tie.read_ledger()
+    covers: dict[str, list[str]] = collections.defaultdict(list)
+    for c in candidates:
+        if c.klass == "open" and f"{c.va:#x}" not in rows:
+            covers[f"fn:{c.fn:#x}"].append(f"{c.va:#x}")
     lines = frame_tie.LEDGER.read_text(encoding="utf-8").splitlines()
     done = 0
-    for i, line in enumerate(lines):
+
+    def checked(key: str, now: str) -> tuple[str, str]:
+        if now not in READ + ("per-tick", "unexercised"):
+            raise ValueError(f"{key} is {now} in the ledger, not a per-tick or unexercised row")
+        verdict, note = final[key]
+        if verdict not in READ + ("per-tick",) or "\t" in note:
+            raise ValueError(f"{key}: verdict {verdict!r} or a tab in its note")
+        return verdict, note
+
+    out = []
+    for line in lines:
         p = line.split("\t")
-        if len(p) == 4 and p[0] in final:
-            if p[1] not in READ + ("per-tick",):
-                raise ValueError(f"{p[0]} is {p[1]} in the ledger, not a per-tick row")
-            verdict, note = final[p[0]]
-            if verdict not in READ + ("per-tick",) or "\t" in note:
-                raise ValueError(f"{p[0]}: verdict {verdict!r} or a tab in its note")
-            lines[i] = "\t".join([p[0], verdict, p[2], note])
+        if len(p) != 4 or p[0].startswith("#") or p[0] == "key":
+            out.append(line)
+        elif p[0] in final:
+            verdict, note = checked(p[0], p[1])
+            out.append("\t".join([p[0], verdict, p[2], note]))
             done += 1
-    frame_tie.LEDGER.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        elif p[0].startswith("fn:") and (vas := [va for va in covers[p[0]] if va in final]):
+            got = {va: checked(va, p[1]) for va in vas}
+            if len(vas) == len(covers[p[0]]) and len(set(got.values())) == 1:
+                verdict, note = next(iter(got.values()))
+                out.append("\t".join([p[0], verdict, p[2], note]))
+            else:
+                out += [f"{va}\t{v}\t{NEVER if p[1] == 'unexercised' else p[2]}\t{n}" for va, (v, n) in got.items()]
+                left = len(covers[p[0]]) - len(vas)
+                if left:
+                    out.append("\t".join([p[0], p[1], f"{left} candidates never ran" if p[1] == "unexercised"
+                                           else p[2], p[3]]))
+            done += len(vas)
+        else:
+            out.append(line)
+    frame_tie.LEDGER.write_text("\n".join(out) + "\n", encoding="utf-8")
     print(f"wrote {done} of {len(final)} rows to {frame_tie.LEDGER}")
 
 
@@ -430,7 +516,7 @@ def ledger(args) -> int:
             if len(p) != 3:
                 raise ValueError(f"{args.table}:{n}: a row has 3 tab-separated columns")
             final[p[0]] = (p[1], p[2])
-    write_ledger(final)
+    write_ledger(final, frame_tie.load_census(frame_tie.CACHE).candidates)
     return 0
 
 
@@ -457,7 +543,8 @@ def merge(args) -> int:
     if bad_all:
         return 1
     if args.write:
-        write_ledger({va: (p[1], f"{p[3]} [{p[4]}]") for va, p in final.items() if p[1] != "unsure"})
+        write_ledger({va: (p[1], f"{p[3]} [{p[4]}]") for va, p in final.items() if p[1] != "unsure"},
+                     frame_tie.load_census(frame_tie.CACHE).candidates)
     return 0
 
 
@@ -480,6 +567,7 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("records", nargs="*")
     r.add_argument("--current", nargs="*", default=[], help="records played on the runtime as it stands")
     r.add_argument("--out", type=Path, required=True)
+    r.add_argument("--unexercised", action="store_true", help="the candidates no record ran, in place of per-tick rows")
     s = sub.add_parser("sites")
     s.add_argument("fn", type=hexa, nargs="+")
     c = sub.add_parser("callers")
