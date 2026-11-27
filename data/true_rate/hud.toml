@@ -509,3 +509,90 @@ kind = "gate"
 class = "c"
 what = "enlarged minimap revert timer 0xC2F8E8 + 0x308 player (240 ticks); the jne after it reads the flags"
 alt = "test al, al"
+
+# A second radar ring-marker set (0x565E10, entries at 0xC2F7C8) counts its clock [edi] +1 a call, starts a ring of
+# life 30 when the clock passes a multiple of 24, and counts each live ring's life down by one a call (0x565FE4, three
+# bytes between two branch targets). update_radar_block 0x567B80 calls it each tick: it runs once a stock tick, as
+# draw_minimap's rings do. Its ring positions, rebuilt from the radar each call, then follow it at 60 Hz, as stock.
+[[site]]
+va = 0x567FDC
+stock = "e82fdeffff"
+kind = "gate"
+when = "tick60"
+class = "c"
+what = "second radar ring set (clock, ring starts every 24, ring life 30) once a stock tick (0x565E10)"
+code = "{call:0x565e10}"
+
+# ---- The item roulette HUD of game modes 3 and 4 on stages 0x44, 0x46 and 0x47 (0x57F6B0, from draw_battle_hud at
+# 0x573DB4, once a draw). Its counts step one a frame: the roulette spin +0x24D1A (a tick sound at 29 and on every even
+# value above it, so the item a stop lands on follows the count), the hold after it +0x24D1E (at 0 the slot shows
+# item 0xB), the icon's fade phase +0x24D20, the banner blink (0x57BFA0, from 64) and the fade +0x24D14 (0x3C - n).
+# Each steps, and the sounds that mark its values play, on the frames that complete a 60 Hz period.
+[[site]]
+va = 0x57F0C3
+stock = "83c0ff 663d1e00"
+kind = "gate"
+when = "frame60"
+class = "c"
+what = "item roulette spin count +0x24D1A -1 a frame (0x57F010)"
+alt = "cmp ax, 0x1e"
+
+[[site]]
+va = 0x57F0EC
+stock = "e8bf3df9ff"
+kind = "gate"
+when = "frame60"
+class = "d"
+what = "item roulette's sound as its spin count reaches 29 (0x57F010)"
+code = "{call:0x512eb0}"
+
+[[site]]
+va = 0x57F15D
+stock = "e84e3df9ff"
+kind = "gate"
+when = "frame60"
+class = "d"
+what = "item roulette's tick sound on each even spin count (0x57F010)"
+code = "{call:0x512eb0}"
+
+[[site]]
+va = 0x57F190
+stock = "2c01 88842e1e4d0200"
+kind = "gate"
+when = "frame60"
+class = "c"
+what = "item roulette's hold +0x24D1E -1 a frame, then the slot shows item 0xB (0x57F010)"
+alt = "test al, al"
+
+[[site]]
+va = 0x57F3AD
+stock = "80842e204d020001"
+kind = "gate"
+when = "frame60"
+class = "c"
+what = "item roulette icon's fade phase +0x24D20 +1 a frame (0x57F010)"
+
+[[site]]
+va = 0x57BFEF
+stock = "8006ff 50 6a38"
+kind = "gate"
+when = "frame60"
+class = "c"
+what = "item roulette banner's blink count -1 a frame (0x57BFA0)"
+alt = "push eax; push 0x38"
+
+[[site]]
+va = 0x57F6F9
+stock = "8086144d0200ff"
+kind = "gate"
+when = "frame60"
+class = "c"
+what = "item roulette fade count +0x24D14 -1 a frame (0x57F6B0)"
+
+[[site]]
+va = 0x57F73C
+stock = "8086144d0200ff"
+kind = "gate"
+when = "frame60"
+class = "c"
+what = "item roulette fade count +0x24D14 -1 a frame, stage 0x47's branch (0x57F6B0)"

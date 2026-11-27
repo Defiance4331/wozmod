@@ -540,6 +540,18 @@ transform = "scale"
 class = "a"
 what = "player marker pulse time 0x854130 gains a stock tick's length (1/60 s)"
 
+# The same call steps the two partner markers' sprite frames (+0x10 of each, a float cell index) by 0.75 (0x6CE4A0,
+# f64, which others read) and wraps them to 0 past the sheet's cells (columns x rows at 0x7033AD, 0x70335D).
+[[site]]
+va = 0x49025C
+stock = "dd05a0e46c00"
+kind = "operand"
+operand = 2
+type = "f64"
+transform = "scale"
+class = "a"
+what = "partner marker sprite frame gains 0.75 cells a stock tick (0x490140)"
+
 # ---- Dropped items (0x4B5820, once a tick): each item's matrix is multiplied by a 2 degree turn about Y
 # (0x8A4AD8, built once at load by 0x4B46E0 from 0x6D1AE8 about 0x140A480). The turn is per stock tick: this tick's
 # turn is built from the angle times the tick's share, the same way.
@@ -1028,3 +1040,45 @@ type = "f32"
 transform = "scale"
 class = "e"
 what = "cloth step (0x4A5260) is a stock tick's length (1/60 s)"
+
+# The rotating screen overlay (0x483320, from the effects draw 0x483D00 while 0x790438 is 1 or 2, a hit sets 2) steps
+# once a drawn frame: its angle 0x833AF8 gains 1 degree (0x6D1B00, f64), and its size 0x833AF4 moves toward 48.0 by
+# at most 1.0 (the clamp between -1.0 at 0x6CE648 and fld1). Both take the frame's time in stock frames, frame_dt x
+# 60 (0x6CE61C), none on a frame that runs no tick.
+[[site]]
+va = 0x48332C
+stock = "dc05001b6d00"
+kind = "patch"
+class = "a"
+what = "screen overlay spin: 1 degree a drawn frame (0x483320)"
+code = "fld dword ptr [{frame_dt}]; fmul dword ptr [0x6ce61c]; fmul qword ptr [0x6d1b00]; faddp st(1), st(0)"
+
+[[site]]
+va = 0x4833A7
+stock = "d90548e66c00 d9442404 d8d1 dfe0 d9e8"
+kind = "patch"
+class = "a"
+what = "screen overlay size: toward 48 by at most 1.0 a drawn frame, the clamp's bounds (0x483320)"
+code = """fld dword ptr [{frame_dt}]; fmul dword ptr [0x6ce61c]; fchs; fld dword ptr [esp+4]; fcom st(1); fnstsw ax;
+fld dword ptr [{frame_dt}]; fmul dword ptr [0x6ce61c]"""
+
+# Sprite-sheet modes 3 of the particle UV tables (0x75F148: 0x6596C0 stores, 0x75F14C: 0x6596E0 returns; classes 2
+# to 4 of the particle steps call them each update, once a drawn frame) step the cell by one, mod columns x rows,
+# whatever the particle's dt: one cell a stock frame. Stepped on the drawn frames that complete a 60 Hz period.
+[[site]]
+va = 0x6596D0
+stock = "83c001 33d2"
+kind = "gate"
+when = "frame60"
+class = "c"
+what = "particle sprite-sheet cell +1 an update, mode 3 of table 0x75F148 (0x6596C0)"
+alt = "xor edx, edx"
+
+[[site]]
+va = 0x6596EC
+stock = "83c001 33d2"
+kind = "gate"
+when = "frame60"
+class = "c"
+what = "particle sprite-sheet cell +1 an update, mode 3 of table 0x75F14C (0x6596E0)"
+alt = "xor edx, edx"
