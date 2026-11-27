@@ -7,11 +7,13 @@ import json
 import os
 import struct
 
+import numpy as np
 import pytest
 
 import frame_tie
 import frame_tie_oracle
 import frame_tie_play as play
+import frame_tie_read
 
 
 def state(periods: int, units: dict[int, dict], ko: int = 0, character: bytes = bytes(play.CHARACTER_SIZE)
@@ -52,47 +54,110 @@ def test_a_unit_freed_and_taken_again_is_not_one_unit_changing():
     assert got["battle/units freed"] == 0 and got["battle/units taken"] == 0
 
 
-def record(at60: list[float], high: list[float], rate: int = 240) -> dict:
-    phases = [{"rate": 60, "cycle": k, "outcomes": {"x": v}} for k, v in enumerate(at60)]
-    phases += [{"rate": rate, "cycle": k, "outcomes": {"x": v}} for k, v in enumerate(high)]
+def phase(rate: int, cycle: int, changes: list[dict[str, float]]) -> dict:
+    """A phase of sample intervals of 15 periods with these changes, and its outcome rates a game second."""
+    total: dict[str, float] = {}
+    for c in changes:
+        for k, v in c.items():
+            total[k] = total.get(k, 0.0) + v
+    seconds = 15 * len(changes) / 60
+    return {"rate": rate, "cycle": cycle, "steps": [[15, c] for c in changes],
+            "outcomes": {k: v / seconds for k, v in total.items()}}
+
+
+def record(at60: list[list[float]], high: list[list[float]], rate: int = 240) -> dict:
+    """Each cycle's 60 and high-rate phases from outcome x's change in each interval."""
+    to = lambda values: [{"x": v} if v else {} for v in values]  # noqa: E731
+    phases = [phase(60, k, to(v)) for k, v in enumerate(at60)] + [phase(rate, k, to(v)) for k, v in enumerate(high)]
     return {"label": "s", "phases": phases}
 
 
-def test_an_outcome_is_flagged_only_when_every_cycle_differs_the_same_way():
-    """Bugs: a rate that ran 4 times as fast at 240 is missed, or one whose cycles disagree is flagged; an outcome
-    that stood still in every phase (zero against zero) is flagged; the ratio is inverted."""
-    flagged = lambda r: [f.outcome for f in play.judge(r)[0]]  # noqa: E731
-    assert flagged(record([10, 11, 9], [40, 42, 39])) == ["x"]
-    assert play.judge(record([10, 11, 9], [40, 42, 39]))[0][0].ratio == pytest.approx(42 / 11)
-    assert flagged(record([10, 11, 9], [2, 2.5, 2.4])) == ["x"]
-    assert flagged(record([10, 30, 9], [40, 42, 39])) == []  # one cycle's pair within 2x
-    assert flagged(record([10, 11], [40, 42])) == []  # too few cycles to judge
-    assert flagged(record([0, 0, 0], [0, 0, 0])) == []
-    assert flagged(record([0, 0, 0], [5, 0, 6])) == []  # one high phase like the 60 ones
-    assert flagged(record([0.1, 0.2, 0.1], [0.5, 0.6, 0.5])) == []  # under the floor everywhere
+def flagged(r: dict) -> list[str]:
+    return [f.outcome for f in play.judge(r)[0]]
+
+
+def test_a_rate_that_differs_over_the_pooled_cycles_is_flagged_and_a_steady_one_is_not():
+    """Bugs: a step that runs 4 times as often at 240 is missed, or its ratio is inverted; an outcome that stood
+    still (zero against zero) or changes under the floor is flagged; a record with too few cycles is judged."""
+    steady = [[1.0] * 48] * 4
+    assert flagged(record(steady, [[4.0] * 48] * 4)) == ["x"]
+    assert play.judge(record(steady, [[4.0] * 48] * 4))[0][0].ratio == pytest.approx(4)
+    assert flagged(record(steady, [[0.25] * 48] * 4)) == ["x"]
+    assert flagged(record(steady, [[1.0 + 0.1 * (k % 3) for k in range(48)]] * 4)) == []
+    assert flagged(record(steady[:2], [[4.0] * 48] * 2)) == []  # too few cycles to judge
+    assert flagged(record([[0.0] * 48] * 4, [[0.0] * 48] * 4)) == []
+    assert flagged(record([[0.01] * 48] * 4, [[0.04] * 48] * 4)) == []  # under the floor everywhere
+
+
+def test_an_effect_in_some_cycles_only_is_judged_by_its_change_while_it_lasts():
+    """Bugs: the rule asks for a gap in every cycle, so a counter stepped each tick only while something happens
+    that some cycles never meet (F4's wall counter chr+0xF46, 4 times as fast at 240 while the character slides) is
+    missed; or one judged by how often it changes is flagged when the battle's chance puts every slide in the phases
+    of one rate (the null test, 60 against 60: chr+0xF46 changed in 29 intervals of two "high" phases, none of the
+    "60" ones)."""
+    slide = lambda per: [per] * 8 + [0.0] * 40  # noqa: E731 - two seconds of sliding in a 12 s phase
+    still = [0.0] * 48
+    at60, high = [still, slide(20.0), still, slide(20.0)], [still, still, slide(80.0), slide(80.0)]
+    got = play.judge(record(at60, high))[0]
+    assert [f.outcome for f in got] == ["x"] and got[0].ratio == pytest.approx(4) and got[0].events == (16, 16)
+    assert not all(sum(h) > 2 * sum(a) for a, h in zip(at60, high, strict=True))  # no gap in every cycle
+    assert play.judge(record([still] * 4, [slide(20.0), still, still, slide(20.0)]))[0] == []
+
+
+def test_a_burst_in_one_phase_or_a_few_large_changes_are_not_a_rate():
+    """Bugs: a crowd arriving or a stage event in one phase (as big as the play's free-melee spawns, 60,000 a second
+    of unit floats in one 60 phase) is flagged as a rate difference; three large changes spread over three phases
+    pass for a rate."""
+    quiet = [[1.0] * 48] * 4
+    burst = [[1.0] * 48, [1.0] * 48, [1.0] * 20 + [500.0] * 28, [1.0] * 48]
+    assert flagged(record(quiet, burst)) == []
+    rare = [[0.0] * 47 + [100.0]] * 3 + [[0.0] * 48]
+    assert flagged(record([[0.0] * 48] * 4, rare)) == []
+
+
+def test_a_swing_from_phase_to_phase_is_not_a_rate():
+    """Bug: an outcome that changes in every interval but swings from phase to phase (the null test's player height,
+    free-melee at 60 and 60: these phases' rates) passes the interval rank test, its intervals not being
+    independent, and is flagged though one "high" phase changed more than a "60" one."""
+    at60 = [[v / 4] * 48 for v in (98.07, 90.65, 144.45, 267.71)]
+    high = [[v / 4] * 48 for v in (27.73, 91.75, 64.34, 27.68)]
+    assert flagged(record(at60, high)) == []
+    high[1] = [80.0 / 4] * 48  # below every 60 phase: now each phase agrees
+    assert flagged(record(at60, high)) == ["x"]
 
 
 def test_the_halves_of_a_float_that_changed_are_left_to_the_float():
     """Bug: a float field's high word, read as a 16-bit count, jumps with its exponent and is flagged, while the
     float itself changed as much at both rates."""
-    phases = [{"rate": r, "cycle": c, "outcomes": {"unit+0x18/f32": 5.0, "unit+0x1a/u16": 100.0 if r == 60 else 10.0,
-                                                    "unit+0x40/u16": 100.0 if r == 60 else 10.0}}
-              for c in range(3) for r in (60, 240)]
+    def changes(rate):
+        word = 4.0 if rate == 60 else 1.0
+        return [{"unit+0x18/f32": 5.0, "unit+0x1a/u16": word, "unit+0x40/u16": word}] * 48
+    phases = [phase(r, c, changes(r)) for c in range(3) for r in (60, 240)]
     assert [f.outcome for f in play.judge({"label": "s", "phases": phases})[0]] == ["unit+0x40/u16"]
     assert play.float_slot("character+0x18fa/u16") == "character+0x18f8/f32"
     assert play.float_slot("enemies/moved") is None
 
 
 def test_a_record_played_at_60_alone_is_split_into_a_null_test():
-    """Bug: the null test (--rates 60,60) is skipped or compares a phase with itself, so the rule's false flags are
-    never counted."""
-    phases = [{"rate": 60, "cycle": c, "outcomes": {"x": v}} for c, pair in enumerate([(10, 40), (42, 11), (9, 41)])
-              for v in pair]  # the play's "high" phase second in even cycles, first in odd ones
+    """Bugs: the null test (--rates 60,60) is skipped or compares a phase with itself, so the rule's false flags are
+    never counted; a battle's drift (winding down phase by phase) is flagged, because one rate always plays first."""
+    lo, hi = [1.0] * 48, [4.0] * 48
+    phases: list[dict] = []
+    for c, pair in enumerate([(lo, hi), (hi, lo), (lo, hi)]):  # the play's "high" phase second in even cycles
+        phases += [phase(60, c, [{"x": v} for v in values]) for values in pair]
     findings, _ = play.judge({"label": "null", "phases": phases})
-    assert [(f.at60, f.high) for f in findings] == [([10, 11, 9], [40, 42, 41])]
-    drift = [{"rate": 240 if (k + c) % 2 else 60, "cycle": c, "outcomes": {"x": 100 * 0.4 ** (2 * c + k)}}
-             for c in range(3) for k in range(2)]  # a battle winding down 2.5x a phase, 60 first in even cycles
+    assert [(f.pooled60, f.pooled_high) for f in findings] == [(4.0, 16.0)]  # a game second
+    drift = [phase(240 if (k + c) % 2 else 60, c, [{"x": 100 * 0.4 ** (2 * c + k)}] * 48)
+             for c in range(4) for k in range(2)]  # winding down 2.5x a phase, 60 first in even cycles
     assert play.judge({"label": "drift", "phases": drift})[0] == []
+
+
+def test_the_rank_test_tells_a_shift_from_chance():
+    """Bugs: ties (most intervals change by 0) make the test certain of anything, or a clear shift reads as chance."""
+    zeros = np.zeros(100)
+    assert play.rank_test(zeros, zeros) == 1.0
+    assert play.rank_test(np.r_[zeros, np.ones(20)], np.r_[zeros, np.ones(20)]) > 0.5
+    assert play.rank_test(np.ones(50), np.full(50, 4.0)) < 1e-12
 
 
 def test_two_launches_differ_from_the_first_battle_time_they_disagree_at():
@@ -147,6 +212,41 @@ def test_the_ledger_keeps_readings_and_notes_and_leaves_a_new_per_tick_row_to_ju
     written = {k: frame_tie.Row(*v) for k, v in got.items()}
     assert frame_tie.to_judge(written) == ["0x401010"]
     assert counts == {"recomputed": 1, "per-tick": 2, "frame-tied": 1, "unexercised": 1}
+
+
+def test_counts_from_the_runtime_as_it_stands_settle_a_row_the_older_runtime_ran_per_tick():
+    """Bugs: the older runtime's counts are pooled with the current one's, so a site whose caller a fix now gates
+    (4 times a period before, once now) stays per-tick; or a site the current runtime ran a few times, too few to
+    settle, is judged on those alone and turns per-tick though the older counts settled it."""
+    site = lambda h60, h_hi: {"h60": h60, "p60": 600, "h_hi": h_hi, "p_hi": 600, "stack": 0, "heap": 1,  # noqa: E731
+                              "ran": 1, "labels": {"x"}}
+    pooled = lambda *ts: {k: sum(t[k] for t in ts) for k in ("h60", "p60", "h_hi", "p_hi", "stack", "heap", "ran")}  # noqa: E731
+    older, now, few = site(600, 2400), site(600, 600), site(2, 3)
+    total = {1: pooled(older, now) | {"labels": {"x"}}, 2: pooled(now, few) | {"labels": {"x"}}}
+    got = frame_tie_oracle.prefer_current(total, {1: now, 2: few})
+    assert frame_tie_oracle.classify(total[1])[0] == "per-tick"  # what pooling gives
+    assert [frame_tie_oracle.classify(got[k])[0] for k in (1, 2)] == ["stock-paced", "stock-paced"]
+
+
+def test_rows_to_judge_go_to_the_packets_strongest_first_with_their_counts():
+    """Bugs: a row's band is taken from the wrong side (60 only read as 240 only, a ratio of 3.5 put under 2-3), so
+    the packets read the strongest candidates last; or a row written for the packets does not read back."""
+    site = lambda h60, h_hi: {"h60": h60, "p60": 600, "h_hi": h_hi, "p_hi": 600, "stack": 0, "heap": 5,  # noqa: E731
+                              "ran": 1, "labels": {"b", "a"}, "last": 0x7DDC30}
+    counts = {0x401000: (600, 2100), 0x401005: (600, 1500), 0x401010: (600, 900), 0x401020: (9, 0),
+              0x402000: (0, 7)}
+    cands = {va: frame_tie.Candidate(va, va & ~0xFFF, True, "open", False, "mov dword ptr [eax], ecx", (0,) * 5)
+             for va in counts}
+    table = frame_tie_read.row_table([f"{va:#x}" for va in counts], cands,
+                                     {va: site(*hl) for va, hl in counts.items()}, {0x401000: ("named", "")})
+    assert [r["band"] for r in table] == ["ratio >= 3", "ratio 2-3", "ratio < 2, too few runs to settle",
+                                          "ran at 60 only", "ran at 240 only"]
+    assert table[0] | {"band": ""} == {"va": "0x401000", "function": "0x401000", "name": "named",
+                                       "instruction": "mov dword ptr [eax], ecx",
+                                       "runs_60": "1.00", "runs_240": "3.50", "ratio": "3.50", "band": "",
+                                       "writes_stack": "0", "writes_other": "5", "last_address": "0x7ddc30",
+                                       "scenarios": "a,b"}
+    assert [frame_tie_read.tier([r]) for r in table] == [1, 2, 3, 3, 3]
 
 
 def test_every_scenario_names_known_moves_and_a_route():

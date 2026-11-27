@@ -5,7 +5,8 @@ The oracle (tools/frame_tie_oracle.py) marks an instruction `per-tick` when it r
 than at 60. Whether that is a bug takes reading: this tool hands readers one packet per batch of functions and
 merges what they write. The recipe readers follow is data/frame_tie/reading.md.
 
-    uv run python tools/frame_tie_read.py packets [--only FILE] [--chars N] [--prefix b]  # work/frame-tie-reading/
+    uv run python tools/frame_tie_read.py rows OUT.json... [--current OUT.json...] --out ROWS.tsv  # rows to judge
+    uv run python tools/frame_tie_read.py packets --rows ROWS.tsv [--only FILE] [--chars N] [--prefix b]
     uv run python tools/frame_tie_read.py sites 0x467A60 ...   # the catalogue sites in or around a function
     uv run python tools/frame_tie_read.py callers 0x45F3B0     # who calls it, and which calls a site covers
     uv run python tools/frame_tie_read.py merge OUT.tsv ...    # check readers' rows; --write puts them in the ledger
@@ -30,6 +31,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import checkout  # noqa: E402
 import frame_tie  # noqa: E402
+import frame_tie_oracle  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[1]
 WORK = REPO / "work" / "frame-tie-reading"
@@ -188,6 +190,52 @@ def caller_lines(fn: int, g: Graph, cat: list[Entry], nm, limit: int = 10) -> li
 
 # ---- packets
 
+ROW_COLUMNS = ("va", "function", "name", "instruction", "runs_60", "runs_240", "ratio", "band", "writes_stack",
+               "writes_other", "last_address", "scenarios")
+
+
+def band(t: dict) -> str:
+    """How far the oracle's counts go: the packet orders functions by it (strong ratios first)."""
+    r60 = t["h60"] / t["p60"] if t["p60"] else 0.0
+    rhi = t["h_hi"] / t["p_hi"] if t["p_hi"] else 0.0
+    if not t["h_hi"]:
+        return "ran at 60 only"
+    if not t["h60"]:
+        return "ran at 240 only"
+    ratio = rhi / r60
+    return "ratio >= 3" if ratio >= 3 else "ratio 2-3" if ratio >= 2 else "ratio < 2, too few runs to settle"
+
+
+def row_table(keys: list[str], cands: dict[int, frame_tie.Candidate], total: dict[int, dict],
+              nm: dict[int, tuple[str, str]]) -> list[dict]:
+    """The packets' input rows for ledger keys still to judge (frame_tie.to_judge), from the records' counts."""
+    out = []
+    for key in keys:
+        va = int(key, 16)
+        c, t = cands[va], total[va]
+        r60 = t["h60"] / t["p60"] if t["p60"] else 0.0
+        rhi = t["h_hi"] / t["p_hi"] if t["p_hi"] else 0.0
+        out.append({"va": f"{va:#x}", "function": f"{c.fn:#x}", "name": nm.get(c.fn, ("", ""))[0],
+                    "instruction": c.text, "runs_60": f"{r60:.2f}", "runs_240": f"{rhi:.2f}",
+                    "ratio": f"{rhi / r60:.2f}" if r60 else "0.00", "band": band(t), "writes_stack": str(t["stack"]),
+                    "writes_other": str(t["heap"]), "last_address": f"{t.get('last', 0):#x}",
+                    "scenarios": ",".join(sorted(t["labels"]))})
+    return out
+
+
+def rows(args) -> int:
+    cands = {c.va: c for c in frame_tie.load_census(frame_tie.CACHE).candidates}
+    keys = [k for k in frame_tie.to_judge(frame_tie.read_ledger()) if not k.startswith("fn:")]
+    table = row_table(keys, cands, frame_tie_oracle.totals(args.records, args.current), names())
+    with args.out.open("w", encoding="utf-8", newline="") as f:
+        w = csv.DictWriter(f, ROW_COLUMNS, delimiter="\t", lineterminator="\n")
+        w.writeheader()
+        w.writerows(table)
+    print(f"{len(table)} rows to judge in {len({r['function'] for r in table})} functions: "
+          f"{dict(collections.Counter(r['band'] for r in table))}")
+    return 0
+
+
 def load_rows(path: Path) -> dict[int, list[dict]]:
     fns = collections.defaultdict(list)
     for r in csv.DictReader(path.open(encoding="utf-8"), delimiter="\t"):
@@ -209,7 +257,7 @@ def function_packet(fn: int, rows: list[dict], g: Graph, dc: dict[int, str], cat
     out = [f"\n######## FUNCTION {fn:#x}" + (f"  {nm[fn][0]}" if fn in nm else "")]
     if fn in nm and not bare:
         out.append(f"index: {nm[fn][1]}")
-    out.append("candidates (va | instruction | runs a period at 60 | at 240 | ratio | last address written | scenarios it ran in, of 12):")
+    out.append("candidates (va | instruction | runs a period at 60 | at 240 | ratio | last address written | scenarios it ran in):")
     for r in rows:
         out.append(f"  {r['va']} | {r['instruction']} | {r['runs_60']} | {r['runs_240']} | {r['ratio']} | "
                    f"{r['last_address']} | {r['scenarios'].count(',') + 1}")
@@ -428,6 +476,10 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--prefix", default="b")
     p.add_argument("--start", type=int, default=1)
     p.add_argument("--by-address", action="store_true")
+    r = sub.add_parser("rows")
+    r.add_argument("records", nargs="*")
+    r.add_argument("--current", nargs="*", default=[], help="records played on the runtime as it stands")
+    r.add_argument("--out", type=Path, required=True)
     s = sub.add_parser("sites")
     s.add_argument("fn", type=hexa, nargs="+")
     c = sub.add_parser("callers")
@@ -444,7 +496,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.rows is None:
             args.rows = main_checkout() / "work/handbacks/frame-tie-census-per-tick.tsv"
         return packets(args)
-    return {"sites": sites, "callers": callers, "merge": merge}[args.command](args)
+    return {"sites": sites, "callers": callers, "merge": merge, "rows": rows}[args.command](args)
 
 
 if __name__ == "__main__":

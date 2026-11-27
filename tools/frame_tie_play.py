@@ -22,8 +22,13 @@ verdicts reads, and each phase's outcome rates: for every 16-bit word and float 
 player's character, the sum of its changes a game second, named ones (life, Musou, distance moved, KOs), and the
 battle timer's steps a real second.
 
-compare flags an outcome that in every cycle (at least MIN_CYCLES) is more than FACTOR times higher at the high rate
-than in the 60 phase beside it, or lower. Two launches never play the same battle (diverge: the battle RNG
+compare flags an outcome (at least MIN_CYCLES whole cycles) in two ways, each confirmed by a rank test of the sample
+intervals' changes (p under ALPHA): it is more than FACTOR times higher at the high rate than in the 60 phase beside
+it in every cycle, or lower (what is stepped every tick throughout); or, over the intervals in which it changed, its
+change a 60 Hz period differs by more than FACTOR, with every phase in which it changed beyond every such phase of
+the other rate (a counter stepped each tick only while something happens that some cycles never meet: a wall
+slide). How often an intermittent outcome changes is not judged: which phases meet the wall is the battle's chance,
+and the null test showed it. Two launches never play the same battle (diverge: the battle RNG
 0x140A38C is seeded from the boot's clock, 0x5DFB72, and the harness's keys land on whatever tick is current), so
 each rate is judged against its neighbour in the same run; a run played at 60 alone (--rates 60,60) shows what the
 rule flags with no rate difference (the null test). coverage counts, by function, the open candidates the ledger
@@ -64,6 +69,8 @@ LAUNCHES = 3  # tries at a scenario's battle
 MIN_RATE = 1.0  # compare: an outcome that changes less than this a game second in every phase is not judged
 FLOAT_MOVED = 1e-3  # compare: a float slot changing less than this a second is a count read as a float (a denormal)
 MIN_CYCLES = 3  # compare: the whole cycles a record needs to be judged
+ALPHA = 1e-4  # compare: the rank tests' p under which a gap counts (some 600 outcomes a record)
+MIN_CHANGES = 8  # compare: the intervals a side needs in which an intermittent outcome changed
 
 # Game state (unit table: tools/game_harness.py; KO counts: update_hud_ko_flash 0x574AA0; timer: timers.toml)
 UNITS, UNIT_SIZE, UNIT_COUNT = 0x7DDC30, 0xD0, 255
@@ -172,26 +179,35 @@ def rates(samples: list[Snapshot]) -> dict[str, float]:
     return {k: v / seconds for k, v in total.items()} if seconds else {}
 
 
+def steps(samples: list[Snapshot]) -> list[list]:
+    """Each sample interval's [60 Hz periods, {outcome: change}] (nonzero changes only): the events compare pools."""
+    return [[b.periods - a.periods, {k: round(v, 4) for k, v in changes(a, b).items() if v}]
+            for a, b in zip(samples, samples[1:], strict=False)]
+
+
 @dataclass
 class Finding:
     scenario: str
     outcome: str
-    at60: list[float]  # each cycle's 60 phase
+    at60: list[float]  # each cycle's 60 phase, a game second
     high: list[float]  # each cycle's high-rate phase, in the same order
     rate: int
+    pooled60: float = 0.0  # over every 60 phase's intervals, a game second
+    pooled_high: float = 0.0
+    p: float = 1.0  # the rank test's chance of a gap this size with no rate difference
+    events: tuple[int, int] = (0, 0)  # intervals in which it changed: at 60, at the high rate
 
     @property
     def ratio(self) -> float:
-        """The weakest cycle's high-rate value over its 60 one (the one nearest 1)."""
-        ratios = [h / a if a else math.inf for a, h in zip(self.at60, self.high, strict=True)]
-        return min(ratios) if ratios[0] > 1 else max(ratios)
+        """The pooled high-rate rate over the pooled 60 one."""
+        return self.pooled_high / self.pooled60 if self.pooled60 else math.inf
 
 
-def pairs(record: dict) -> tuple[int, list[tuple[dict, dict]]]:
-    """(the high rate, each whole cycle's (60 phase, high-rate phase) outcomes). A record played at 60 alone (run
-    --rates 60,60) pairs its two phases of each cycle in the order a real run plays them: the null test, where no
-    rate differs."""
-    phases = [p for p in record["phases"] if p.get("outcomes")]
+def cycles_of(record: dict) -> tuple[int, list[tuple[dict, dict]]]:
+    """(the high rate, each whole cycle's (60 phase, high-rate phase)). A record played at 60 alone (run --rates
+    60,60) pairs its two phases of each cycle in the order a real run plays them: the null test, where no rate
+    differs."""
+    phases = [p for p in record["phases"] if p.get("outcomes") or p.get("steps")]  # not one ended unsampled
     rate = max((p["rate"] for p in phases), default=60)
     cycles: dict[int, list[dict]] = collections.defaultdict(list)
     for p in phases:
@@ -202,11 +218,10 @@ def pairs(record: dict) -> tuple[int, list[tuple[dict, dict]]]:
         if len(ps) != 2:
             continue
         if rate == 60:  # the order the real runs take: the "60" phase first in even cycles, last in odd ones
-            first, second = ps[0]["outcomes"], ps[1]["outcomes"]
-            out.append((first, second) if cycle % 2 == 0 else (second, first))
+            out.append((ps[0], ps[1]) if cycle % 2 == 0 else (ps[1], ps[0]))
         elif {p["rate"] for p in ps} == {60, rate}:
             low, high = sorted(ps, key=lambda p: p["rate"])
-            out.append((low["outcomes"], high["outcomes"]))
+            out.append((low, high))
     return rate, out
 
 
@@ -218,27 +233,92 @@ def float_slot(key: str) -> str | None:
     return f"{m.group(1)}+{offset & ~3:#0{len(m.group(2)) + 2}x}/f32"
 
 
-def judge(record: dict, factor: float = FACTOR, floor: float = MIN_RATE, cycles: int = MIN_CYCLES
-          ) -> tuple[list[Finding], list[dict]]:
-    """(findings, noise) of one record. A finding: in every cycle (at least `cycles`), the high-rate phase more than
-    factor times the 60 phase next to it, all the same way. A cycle's two phases are played back to back, the 60 one
-    first in even cycles and last in odd ones, so the battle's own drift (a crowd arriving, a stage event) favours
-    neither rate. Noise: an outcome whose 60 phases differ by factor or more from cycle to cycle."""
-    rate, both = pairs(record)
+def rank_test(x: np.ndarray, y: np.ndarray) -> float:
+    """Two-sided p of the Mann-Whitney rank test (normal approximation, ties averaged and corrected)."""
+    n1, n2 = len(x), len(y)
+    if not n1 or not n2:
+        return 1.0
+    both = np.concatenate([x, y])
+    _, inverse, counts = np.unique(both, return_inverse=True, return_counts=True)
+    ranks = (np.cumsum(counts) - (counts - 1) / 2)[inverse]
+    u = ranks[:n1].sum() - n1 * (n1 + 1) / 2
+    n = n1 + n2
+    variance = n1 * n2 / 12 * ((n + 1) - float((counts ** 3 - counts).sum()) / (n * (n - 1)))
+    if variance <= 0:
+        return 1.0
+    z = (abs(u - n1 * n2 / 2) - 0.5) / math.sqrt(variance)
+    return math.erfc(max(z, 0.0) / math.sqrt(2))
+
+
+def change_test(x: np.ndarray, y: np.ndarray) -> float:
+    """p that two sets of intervals' changes come from one rate: the rank test over every interval (how often and how
+    much it changes) or over those in which it changed (how much, where both change as often: a counter stepped each
+    tick while something happens), whichever is lower, doubled for the two tries."""
+    return min(1.0, 2 * min(rank_test(x, y), rank_test(x[x != 0], y[y != 0])))
+
+
+def intervals(phases: list[dict]) -> tuple[np.ndarray, np.ndarray, list[dict]]:
+    """The sample intervals of phases, pooled: their 60 Hz periods, the phase each is from, and each one's changes."""
+    steps = [(j, s) for j, p in enumerate(phases) for s in p.get("steps", []) if s[0] > 0]
+    return (np.array([s[0] for _, s in steps], dtype=float), np.array([j for j, _ in steps], dtype=int),
+            [s[1] for _, s in steps])
+
+
+def while_changing(x: np.ndarray, periods: np.ndarray, phase: np.ndarray, y: np.ndarray, periods_y: np.ndarray,
+                   phase_y: np.ndarray, factor: float, least: int = MIN_CHANGES) -> bool:
+    """Whether the change a period, over the intervals in which the outcome changed, differs by more than factor
+    between x's and y's intervals, from at least `least` intervals in two phases or more on each side, with every
+    phase's mean beyond every phase of the other side: a step taken per tick while an intermittent state lasts.
+    A phase-to-phase swing (a crowd drifting about) leaves phases on both sides of each other."""
+    def phase_means(v, p, ph):
+        moved = v != 0
+        rates, where = np.abs(v[moved] / p[moved]), ph[moved]
+        return rates, [rates[where == j].mean() for j in np.unique(where)]
+    (rx, mx), (ry, my) = phase_means(x, periods, phase), phase_means(y, periods_y, phase_y)
+    if min(len(rx), len(ry)) < least or min(len(mx), len(my)) < 2:
+        return False
+    if ry.mean() > factor * rx.mean():
+        return min(my) > max(mx)
+    if ry.mean() * factor < rx.mean():
+        return max(my) < min(mx)
+    return False
+
+
+def judge(record: dict, factor: float = FACTOR, floor: float = MIN_RATE, cycles: int = MIN_CYCLES,
+          alpha: float = ALPHA) -> tuple[list[Finding], list[dict]]:
+    """(findings, noise) of one record. A finding: in every cycle (at least `cycles`) the high-rate phase more than
+    factor times the 60 phase next to it, all the same way; or, over the intervals in which it changed, its change a
+    period more than factor apart (while_changing); either one with the rank test of the intervals' changes a period
+    under alpha (change_test), so a few large changes do not pass for a rate. A cycle's two phases are played back to
+    back, the 60 one first in even cycles and last in odd ones, so the battle's own drift favours neither rate.
+    Noise: an outcome whose 60 phases differ by factor or more from cycle to cycle."""
+    rate, both = cycles_of(record)
     findings, noise = [], []
     if len(both) < cycles:
         return findings, noise
-    for k in sorted(set().union(*(set(a) | set(h) for a, h in both))):
-        if (slot := float_slot(k)) and all(min(x.get(slot, 0), y.get(slot, 0)) > FLOAT_MOVED for x, y in both):
-            continue  # half of a float that changed in every phase: its float is judged instead
-        a, h = [x.get(k, 0.0) for x, _ in both], [y.get(k, 0.0) for _, y in both]
-        if max(a + h) < floor:
+    p60, j60, c60 = intervals([a for a, _ in both])
+    phi, jhi, chi = intervals([h for _, h in both])
+    if not len(p60) or not len(phi):
+        return findings, noise
+    seconds60, seconds_hi = p60.sum() / 60, phi.sum() / 60
+    column = lambda changes, k: np.array([c.get(k, 0.0) for c in changes])  # noqa: E731
+    for k in sorted(set().union(*(set(a["outcomes"]) | set(h["outcomes"]) for a, h in both))):
+        x, y = column(c60, k), column(chi, k)
+        if (slot := float_slot(k)) and all(2 * np.count_nonzero(column(c, slot)) >= np.count_nonzero(v)
+                                           for c, v in ((c60, x), (chi, y))):
+            continue  # half of a float that changed with it: its float is judged instead
+        a60, ahi = [p["outcomes"].get(k, 0.0) for p, _ in both], [h["outcomes"].get(k, 0.0) for _, h in both]
+        r60, rhi = x.sum() / seconds60, y.sum() / seconds_hi
+        if max(r60, rhi) < floor:
             continue
-        if min(a) * factor <= max(a) and max(a) >= floor:
-            noise.append({"outcome": k, "at60": a, "high": h})
-        if all(y > factor * x for x, y in zip(a, h, strict=True)) or \
-                all(y * factor < x for x, y in zip(a, h, strict=True)):
-            findings.append(Finding(record["label"], k, a, h, rate))
+        if min(a60) * factor <= max(a60) and max(a60) >= floor:
+            noise.append({"outcome": k, "at60": a60, "high": ahi})
+        every = all(h > factor * a for a, h in zip(a60, ahi, strict=True)) or \
+            all(h * factor < a for a, h in zip(a60, ahi, strict=True))
+        if (every or while_changing(x, p60, j60, y, phi, jhi, factor)) and \
+                (p := change_test(x / p60, y / phi)) < alpha:
+            findings.append(Finding(record["label"], k, a60, ahi, rate, r60, rhi, p,
+                                    (int(np.count_nonzero(x)), int(np.count_nonzero(y)))))
     return findings, noise
 
 
@@ -356,11 +436,11 @@ def _aim(p: Player) -> None:
 def _musou(p: Player, true: bool = False) -> None:
     p.put16(UNITS + U_MUSOU, p.u16(UNITS + U_MUSOU_MAX))
     if true:  # True Musou: life under a fifth (the keep on life would refill it)
-        p.ask({"action": "keep", "keep": ["no-defeat"]})
+        p.ask({"action": "keep", "keep": ["no-defeat", "no-victory"]})
         p.put16(UNITS + U_LIFE, max(p.u16(UNITS + U_LIFE_MAX) // 10, 1))
     p.hold("l", 2.0)
     if true:
-        p.ask({"action": "keep", "keep": ["life", "no-defeat"]})
+        p.ask({"action": "keep", "keep": ["life", "no-defeat", "no-victory"]})
 
 
 def _switch(p: Player) -> None:
@@ -480,7 +560,7 @@ def phase(g: oracle.Game, player: Player, rate: int, seconds: float, moves: list
             "presents_per_s": round((b["presents"] - a["presents"]) / dt, 2),
             "windows_per_s": round(sum(w1[k] - w0[k] for k in range(2)) / dt, 2),
             "timer_per_s": round(((timer - base) & 0xFFFFFFFF) / dt, 2),
-            "moves": collections.Counter(done), "outcomes": rates(samples), "samples": prints}
+            "moves": collections.Counter(done), "outcomes": rates(samples), "steps": steps(samples), "samples": prints}
 
 
 def play(g: oracle.Game, scenario: Scenario, rate: int, cycles: int, seconds: float, rates_: list[int] | None = None,
@@ -607,7 +687,10 @@ def cmd_compare(args) -> int:
     total, known = 0, explained()
     for record in load(args.records):
         kept = oracle.kept_clock(record)
-        findings, noise = judge(record, args.factor, args.floor)
+        if not all(p.get("steps") is not None for p in record["phases"]):
+            print(f"== {record['label']}: no sample intervals (recorded before compare pooled them): play it again")
+            continue
+        findings, noise = judge(record, args.factor, args.floor, alpha=args.alpha)
         moved = {k: sum(p["outcomes"].get(k, 0) for p in record["phases"]) for k in ("enemies/life lost", "battle/KOs")}
         print(f"== {record['label']}: {len(record['phases'])} phases, clock {'kept' if kept else 'LOST (busy machine)'}"
               f", enemies' life lost {moved['enemies/life lost']:.0f}/s and KOs {moved['battle/KOs']:.2f}/s summed "
@@ -615,12 +698,14 @@ def cmd_compare(args) -> int:
         for f in findings:
             total += f.outcome not in known
             why = f"; explained: {known[f.outcome]}" if f.outcome in known else ""
-            print(f"  {f.outcome}: 60 {[round(v, 2) for v in f.at60]}, {f.rate} {[round(v, 2) for v in f.high]}"
-                  f" (x{f.ratio:.2f}){why}")
+            print(f"  {f.outcome}: pooled 60 {f.pooled60:.2f}/s, {f.rate} {f.pooled_high:.2f}/s (x{f.ratio:.2f}, p "
+                  f"{f.p:.0e}, changed in {f.events[0]} and {f.events[1]} intervals); by cycle 60 "
+                  f"{[round(v, 2) for v in f.at60]}, {f.rate} {[round(v, 2) for v in f.high]}{why}")
         if args.noise:
             for n in noise:
                 print(f"  noise {n['outcome']}: 60 {[round(v, 2) for v in n['at60']]}, high {[round(v, 2) for v in n['high']]}")
-    print(f"{total} outcome differences by {args.factor}x in every cycle, beside the explained ones")
+    print(f"{total} outcome differences by {args.factor}x (every cycle, or while it changes; p under {args.alpha:g}), beside the "
+          "explained ones")
     return 0
 
 
@@ -716,6 +801,7 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("records", nargs="+")
     c.add_argument("--factor", type=float, default=FACTOR)
     c.add_argument("--floor", type=float, default=MIN_RATE)
+    c.add_argument("--alpha", type=float, default=ALPHA)
     c.add_argument("--noise", action="store_true", help="also list the outcomes that vary 60 to 60")
     d = sub.add_parser("diverge")
     d.add_argument("a")

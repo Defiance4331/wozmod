@@ -553,6 +553,8 @@ static u32 mount_player(u32 slot)
 #define KEEP_LIFE 1  /* the player's life held at its maximum (a single hit past it still kills) */
 #define KEEP_CLOCK 2  /* the battle clock held where the op found it: no time-over, no timed events */
 #define KEEP_NO_DEFEAT 4  /* defeat scripts refused at the script queue (hook 112); lose turns it off */
+#define KEEP_NO_VICTORY 8  /* victory scripts refused there too (a crowd's commander falls); win turns it off */
+#define KEEP_RIVAL 16  /* player 2's life held too: in VS, the computer's side, whose fall ends the match */
 #define CLOCK (*(volatile u32 *)0x801ECC)
 #define LIFE(u) (*(volatile short *)((u) + 0x82))
 #define LIFE_MAX(u) (*(volatile short *)((u) + 0x80))
@@ -570,6 +572,8 @@ static void keep_battle(void)
     }
     if (test_keep & KEEP_LIFE && LIFE(UNIT(0)) > 0)
         LIFE(UNIT(0)) = LIFE_MAX(UNIT(0));
+    if (test_keep & KEEP_RIVAL && LIFE(UNIT(1)) > 0)
+        LIFE(UNIT(1)) = LIFE_MAX(UNIT(1));
     if (test_keep & KEEP_CLOCK)
         CLOCK = test_clock;
 }
@@ -868,6 +872,8 @@ static void test_frame(void)
                 if (b->op == 3) {
                     if (b->arg == 8)
                         test_keep &= ~KEEP_NO_DEFEAT;
+                    if (b->arg == 7)
+                        test_keep &= ~KEEP_NO_VICTORY;
                     script[0] |= 1;
                     SCRIPT_STATE(i)[1] = 3;
                     if (QUEUE_SCRIPT(0, i, 3, script[1], 0))
@@ -999,7 +1005,7 @@ static void test_frame(void)
         b->result = 3;
         if (!STAGE_DATA || BATTLE_FLAGS & 0x2000000)
             break;
-        test_keep = b->arg & (KEEP_LIFE | KEEP_CLOCK | KEEP_NO_DEFEAT);
+        test_keep = b->arg & (KEEP_LIFE | KEEP_CLOCK | KEEP_NO_DEFEAT | KEEP_NO_VICTORY | KEEP_RIVAL);
         test_clock = CLOCK;
         b->result = 0;
         break;
@@ -5612,8 +5618,8 @@ static int always(u32 id, struct frame *f, u32 *replace)
         }
         current->quads++;
         return 1;
-    case 112:  /* the stage-script queue (cdecl: owner, index, state, kind, flag): kind 8 is defeat */
-        *replace = test_keep & KEEP_NO_DEFEAT && f->arg[3] == 8;
+    case 112:  /* the stage-script queue (cdecl: owner, index, state, kind, flag): kind 7 is victory, 8 defeat */
+        *replace = (test_keep & KEEP_NO_DEFEAT && f->arg[3] == 8) || (test_keep & KEEP_NO_VICTORY && f->arg[3] == 7);
         if (*replace)
             f->eax = 0;  /* no slot: the caller un-starts the script and tries it again next tick */
         return 1;

@@ -717,7 +717,7 @@ OP_REFUSALS = {
          9: "the mount did not take"},
     11: {5: "no such team member, or that one is already active", 6: "that officer is down"},
 }
-KEEPS = {"life": 1, "clock": 2, "no-defeat": 4}  # the runtime's KEEP_ bits
+KEEPS = {"life": 1, "clock": 2, "no-defeat": 4, "no-victory": 8, "rival": 16}  # the runtime's KEEP_ bits
 SWITCH_SECONDS = 5  # the game's switch gate refuses for 20 ticks after a switch, and mid-attack
 
 

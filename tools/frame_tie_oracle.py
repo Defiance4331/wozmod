@@ -7,7 +7,7 @@ only: it reads and writes the game's memory through /proc.
     uv run python tools/frame_tie_oracle.py sample RUN --out OUT.json [--rate 240] [--seconds S] [--cycles C]
                                                  [--skip VA|LO-HI] [--label TEXT] [--drive MODE] [--scene N]
     uv run python tools/frame_tie_oracle.py stop RUN
-    uv run python tools/frame_tie_oracle.py verdicts OUT.json... [--write]
+    uv run python tools/frame_tie_oracle.py verdicts OUT.json... [--current OUT.json...] [--write]
 
 arm writes the sites (the candidates of --classes, default open, and REFERENCES, or --only) to the run's
 game/wozmod/rates.bin and starts the oracle. sample alternates the rate (60, then --rate) for --cycles cycles of --seconds each, checks that the
@@ -15,7 +15,10 @@ battle kept its clock (ticks a second, 60 Hz periods a second, presents a second
 site's counts so far, with the clock record, to OUT (cumulative since arm). --skip leaves the catalogue site at VA,
 or every site from LO to HI with both ends included, stock (true_rate.skip_lo/skip_hi), to measure a site before
 its fix. verdicts sorts each open candidate by every
-OUT given (VERDICTS in frame_tie.py) and with --write rewrites data/frame_tie/verdicts.tsv.
+OUT given (VERDICTS in frame_tie.py) and with --write rewrites data/frame_tie/verdicts.tsv. --current names the
+records played on the runtime as it stands, the rest on an older one: a candidate those alone settle takes their
+verdict, since a catalogue fix since then can run it less often (a gated caller), which the older counts pooled in
+would hide.
 """
 
 from __future__ import annotations
@@ -310,6 +313,7 @@ def combine(records: list[dict]) -> dict[int, dict]:
             t.setdefault("labels", set())
             if s["ran"]:
                 t["labels"].add(rec["label"])
+                t["last"] = s.get("last", 0)  # the last address it wrote, in the last record that ran it
     return total
 
 
@@ -329,6 +333,18 @@ def classify(t: dict) -> tuple[str, str]:
         if hi_hi < 2 * lo60:
             return "stock-paced", ev
     return "per-tick", ev
+
+
+def prefer_current(total: dict[int, dict], current: dict[int, dict]) -> dict[int, dict]:
+    """Each site's counts: the current runtime's alone where they settle it (stock-paced or stack-only), else every
+    record's pooled. The older runtime may have run it more often through a caller fixed since (area lights run
+    from storm rolls now gated), and its counts would keep it per-tick; counts that do not settle it are pooled, so
+    a site the current records ran a few times keeps what the older ones showed."""
+    out = dict(total)
+    for va, t in current.items():
+        if t["ran"] and classify(t)[0] in ("stock-paced", "stack-only"):
+            out[va] = t
+    return out
 
 
 def kept_clock(record: dict) -> bool:
@@ -373,17 +389,28 @@ def ledger(opened: list[frame_tie.Candidate], total: dict[int, dict], rows: dict
     return lines, counts
 
 
-def verdicts(args) -> int:
-    records = []
-    for path in args.records:
+def load_records(paths: list[str]) -> list[dict]:
+    """The records that kept the clock; the others are named and left out."""
+    kept = []
+    for path in paths:
         record = json.loads(Path(path).read_text(encoding="utf-8"))
         if kept_clock(record):
-            records.append(record)
+            kept.append(record)
         else:
-            print(f"left out {path}: a high-rate phase lost ticks or presents (the machine was busy)")
+            print(f"left out {path}: a high-rate phase lost ticks or presents (the machine was busy)", file=sys.stderr)
+    return kept
+
+
+def totals(older: list[str], current: list[str]) -> dict[int, dict]:
+    """Each site's counts over the records at these paths (verdicts' rule for --current, prefer_current)."""
+    old, new = load_records(older), load_records(current)
+    return prefer_current(combine(old + new), combine(new))
+
+
+def verdicts(args) -> int:
     result = frame_tie.load_census(frame_tie.CACHE)
     opened = [c for c in result.candidates if c.klass == "open"]
-    lines, counts = ledger(opened, combine(records), frame_tie.read_ledger())
+    lines, counts = ledger(opened, totals(args.records, args.current), frame_tie.read_ledger())
     for v, n in sorted(counts.items()):
         print(f"{v:12} {n}")
     if args.write:
@@ -414,7 +441,8 @@ def main(argv: list[str] | None = None) -> int:
     t = sub.add_parser("stop")
     t.add_argument("run")
     v = sub.add_parser("verdicts")
-    v.add_argument("records", nargs="+")
+    v.add_argument("records", nargs="*")
+    v.add_argument("--current", nargs="*", default=[], help="records played on the runtime as it stands")
     v.add_argument("--write", action="store_true")
     args = ap.parse_args(argv)
     return {"arm": arm, "sample": sample, "stop": stop, "verdicts": verdicts}[args.command](args)
