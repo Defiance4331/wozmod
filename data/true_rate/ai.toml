@@ -28,9 +28,12 @@ what = """AI squads' think (0x4482C0 round robin: goals, paths, the decision rol
 0x4AA220 and the formation slot step 0x44C210) runs 60 times a second, each squad thinking once per stock tick"""
 code = "{call:0x4482c0}"
 
-# 0x439820 measures the calls a second from the performance counter and grows the soldier budget 0x140A340 above 55,
-# shrinks it below, at most once per 60 calls (hysteresis 0x140A2CC). It runs every tick, so the threshold is N
-# ticks' worth of 55/60, and the hysteresis counts 60 Hz periods. Its unit loop thinks at the stock rate.
+# 0x439820 measures the calls a second from the performance counter (real time since its last call, 0x7CDEA0) and
+# grows the soldier budget 0x140A340 by 1 on a call faster than 55 a second, shrinks it by 1 on a slower one; a grow
+# holds off shrinks, and a shrink holds off grows, for 60 calls (hysteresis 0x140A2CC). The threshold is real calls a second
+# and keeps its meaning at N (a shrink is a real hitch). The hysteresis counts 60 Hz periods, and the grow, one
+# soldier a stock call, steps once a period: the budget refills from 76 to 220 in 2.4 s at any rate. Its unit loop
+# thinks at the stock rate.
 [[site]]
 va = 0x439920
 stock = "890dcca24001"
@@ -39,6 +42,13 @@ class = "c"
 what = """soldier budget hysteresis 0x140A2CC steps one toward 0 a tick; ecx, which the grow and shrink checks read,
 keeps the count that did not move"""
 alt = "mov ecx, dword ptr [0x140a2cc]"
+
+[[site]]
+va = 0x439972
+stock = "830540a3400101 c705cca240013c000000"
+kind = "gate"
+class = "c"
+what = "soldier budget 0x140A340 grows by 1 (and holds off shrinks for 60 periods) once a period while calls are fast"
 
 [[site]]
 va = 0x439983

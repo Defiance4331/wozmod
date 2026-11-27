@@ -8,6 +8,8 @@ All notable changes to wozmod are listed here, newest first. The format follows
 
 ### Fixed
 
+- Above 60 FPS, officers and soldiers often stopped turning a degree or more short of where they were turning to,
+  and after a slowdown the field filled back up with soldiers four times as fast. Both now behave as at 60 FPS.
 - Above 60 FPS, a Musou attack used up more of the Musou gauge the higher the frame rate, so the gauge emptied far
   sooner and a higher-level officer's bigger gauge bought no extra Musou. It now costs the same at every frame rate.
 - Above 60 FPS, more things in battle ran faster the higher the frame rate. They now run as they do at 60 FPS:

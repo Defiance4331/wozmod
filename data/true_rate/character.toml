@@ -269,6 +269,25 @@ when = "once"
 class = "c"
 what = "burning area count unit+0xCC (1 life at 80, 16 or 8, from the character step)"
 
+# Turning (0x407230, from 0x411BA0 with the character step, dt): the heading chr+0x54 turns toward chr+0x18F4 by
+# the turn rate chr+0x18EC times dt, and when the angle left d is within the rate (|d| <= R) it steps d x dt and
+# sets R to 0. At dt 1 that lands on the target; at dt 60/N it moves only d x 60/N, and with R at 0 every later tick
+# steps 0, so a turn set once (an attack's, an AI's) stops 0.56 to 0.75 of R short at 240 until something sets R
+# again. The step a tick can take is R x dt: within it the heading lands on the target, as stock's does.
+[[site]]
+va = 0x4072CA
+stock = """d986ec180000 d9e0 d95c240c d944240c d8d1 dfe0 f6c441 750c ddd9 d95c240c d944240c eb2d ddd8 d986ec180000 d8d9
+dfe0 f6c405 7a12 ddd8 d986ec180000 d95c240c d944240c eb0a d9c9 d996ec180000 d9c9 d88c24a4000000"""
+kind = "patch"
+class = "a"
+what = """turn step: R x dt toward the target, or the whole angle left (and R = 0) once it is within R x dt, so a turn
+lands on its target at any rate"""
+code = """fld dword ptr [esi+0x18ec]; fmul dword ptr [esp+0xa4]; fld st(1); fabs; fcomp st(1); fnstsw ax;
+test ah, 0x41; jnz close;
+fxch st(1); ftst; fnstsw ax; fstp st(0); test ah, 1; jz done; fchs; jmp done;
+close: fstp st(0); mov dword ptr [esi+0x18ec], 0;
+done: {jmp:0x407323}"""
+
 # Knockback slide (0x405460): pos += speed * step, then speed *= 0.5 unless the motion has flag 0x20. The decay is
 # per tick: 0.5^(60/N) keeps its rate, and the distance moved a tick takes decay_sum so the slide covers the stock
 # distance at every 60 Hz period (the stock slide is a discrete series; a plain finer step would end 15% short).
