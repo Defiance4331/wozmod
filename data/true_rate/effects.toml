@@ -34,13 +34,19 @@ transform = "scale"
 class = "a"
 what = "orbiting hit point (motion type 0) turns by +0x4A degrees a stock tick"
 
+# The speed gains the tick's dt (0x42CAAC), the step's share of stock gravity, and the height gains the new speed: at
+# stock v += g, y += v. At N the n = N/60 ticks of a period take the speed to the stock one but the height to only
+# v0 + g (n + 1) / 2n, short of the stock v0 + g, so a falling shot fell 3/8 of g less a period at 240 and its late
+# bounces, a few units high, came a period late. Each tick also adds g s (1 - s) / 2 (s = 60/N, g s the tick's dt),
+# which makes up the n ticks' shortfall: the height is the stock one at every period's end.
 [[site]]
 va = 0x42CAC1
 stock = "d84504 d95d04"
 kind = "patch"
 class = "a"
-what = "rising projectile (data flag +0x38 & 4): its speed +0xEC gains the step, its height gains the speed a tick; times the tick's share"
-code = "fmul dword ptr [{step}]; fadd dword ptr [ebp+4]; fstp dword ptr [ebp+4]"
+what = "rising projectile (data flag +0x38 & 4): its height gains the speed a tick; times the tick's share, so it stands where stock does at each 60 Hz period"
+code = """fmul dword ptr [{step}]; fld1; fsub dword ptr [{step}]; fmul dword ptr [esp+0xd4]; fmul dword ptr [0x6ce498];
+faddp st(1); fadd dword ptr [ebp+4]; fstp dword ptr [ebp+4]"""
 
 # Curving and homing projectiles (data flag +0x3A & 1) add the pull +0x50 to their direction +0x10 a tick, then
 # normalise it (0x4130A0): the pull is a turn per stock tick.
@@ -72,9 +78,37 @@ what = "projectile age +0xE8 in ticks (homing starts after 5 and ramps over 60)"
 # vertical speed +0xEC (gravity, flag 4) is zeroed and the direction +0x10 (its length is the travel speed) is
 # multiplied by 0.6 (0x42A710). A shot driven into the ground touches every tick, and at N its speed fell N/60 times
 # as fast. The response runs on the ticks a stock call would (once), with the snap of a stock tick's step; on the
-# other ticks a contact waits, under the surface, for the next one (at most 3 ticks at 240). A falling one (gravity,
-# flag 4: a charge attack's bouncing shots) still touches a little more often than at stock, because its fall is
-# tested on the height before the tick's gravity (0x42CAA6): stock tests one stock tick behind, N a quarter of that.
+# other ticks a contact waits, under the surface, for the next one (at most 3 ticks at 240).
+#
+# The test (0x42CF1E) reads the height from before the tick's gravity (0x42CAA6 adds it after +0x34 is set): stock
+# tests where the shot stood a whole stock tick ago, so a falling shot (gravity, flag 4: a charge attack's bouncing
+# shots) touches one tick late. At N the same test is a quarter of a stock tick behind, so it touched sooner and
+# bounced more often. The stock call's test takes the height of the first tick of its 60 Hz period instead: where
+# the shot stood when the last period ended, a stock tick before, as stock. It is kept in +0xB4, a dword no stock
+# code reads or writes (work/handbacks/d2-projectile-field.md), with its state in +0xB8 (0 none, 1 the next tick
+# starts a period, 2 kept), which spawn clears because nothing clears an entry whole.
+[[site]]
+va = 0x42B95C
+stock = "898de8000000"
+kind = "patch"
+class = "c"
+what = "projectile spawn: clear the kept-height state +0xB8 (a reused entry keeps its last shot's)"
+code = "mov dword ptr [ebp+0xe8], ecx; mov dword ptr [ebp+0xb8], 0"
+
+[[site]]
+va = 0x42CF1E
+stock = "d94534 d8d9 dfe0 f6c441 7564"
+kind = "patch"
+class = "c"
+what = "ground contact test of a ground-keeping projectile: on a stock call, the height the period started at"
+code = """cmp dword ptr [ebp+0xb8], 1; jne 1f; mov eax, dword ptr [ebp+0x34]; mov dword ptr [ebp+0xb4], eax;
+mov dword ptr [ebp+0xb8], 2;
+1: fld dword ptr [ebp+0x34]; cmp dword ptr [{once}], 0; je 2f; cmp dword ptr [ebp+0xb8], 2; jne 3f;
+fstp st(0); fld dword ptr [ebp+0xb4];
+3: mov dword ptr [ebp+0xb8], 1;
+2: fcomp st(1); fnstsw ax; test ah, 0x41; jz 4f; mov eax, 0x42cf8e; jmp eax;
+4:"""
+
 [[site]]
 va = 0x42CF2A
 stock = "d8a424d4000000 8d4510 51 8bc8 d95c242c d944242c d95534 d95d04 d9ee d99dec000000 d90528f36c00 d91c24 e8b5d7ffff 83c404"
