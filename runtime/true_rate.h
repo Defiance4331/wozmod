@@ -206,14 +206,46 @@ static tr_u32 tr_touch(struct tr_touch *t, tr_u32 rate, tr_u32 slot, tr_u32 i)
     return recent;
 }
 
+/* The pads' press edges (data/true_rate/clock.toml). Each pass refreshes the pads once (the frame sync's 0x5ADE90,
+   and the catch-up's stand-in before each extra tick), and each refresh replaces the press edges of the last. The
+   battle's tick reads them (the commands 0x5087E0, the radar 0x567B80). Stock runs a tick after every refresh, so
+   every press reaches one tick. At N a pass with under half a tick of debt runs none, and the next refresh dropped
+   its presses: the attack string stopped short, a single attack never started. That pass keeps them
+   (tr_press_keep), the next tick takes them (tr_press_tick), and its readers see them beside the refresh's own:
+   press | due[player]. What reads the refresh once a pass (the pause key, 0x4B0140) reads it alone, as stock. */
+struct tr_press {
+    tr_u32 kept[2];  /* press edges of passes that ran no tick, for the next tick */
+    tr_u32 due[2];   /* those the running tick takes */
+};
+
+static void tr_press_clear(struct tr_press *p)
+{
+    p->kept[0] = p->kept[1] = p->due[0] = p->due[1] = 0;
+}
+
+/* A pass ran no tick: press0, press1 are its refresh's press edges, players 1 and 2. */
+static void tr_press_keep(struct tr_press *p, tr_u32 press0, tr_u32 press1)
+{
+    p->kept[0] |= press0, p->kept[1] |= press1;
+}
+
+/* A tick starts. */
+static void tr_press_tick(struct tr_press *p)
+{
+    p->due[0] = p->kept[0], p->due[1] = p->kept[1];
+    p->kept[0] = p->kept[1] = 0;
+}
+
 /* Code in the catalogue's pool is a stream of records: TR_BYTES n, then n bytes copied; TR_ABS k, the 4-byte
    address of symbol k; TR_REL va, a rel32 to the absolute VA (a call or jump out of the thunk); TR_END. */
 enum { TR_END = 0, TR_BYTES = 1, TR_ABS = 2, TR_REL = 3 };
 enum { TR_SYM_STEP, TR_SYM_TICK60, TR_SYM_STEP_D, TR_SYM_N, TR_SYM_ONCE, TR_SYM_NF, TR_SYM_CHARACTER,
        TR_SYM_RATE, TR_SYM_FRAME60, TR_SYM_LOD, TR_SYM_FRAME, TR_SYM_LIMIT, TR_SYM_FRAME_DT, TR_SYM_TOUCH,
-       TR_SYM_TOUCH_RESET, TR_SYM_TOUCH_CLOCK, TR_SYM_SLOT };
+       TR_SYM_TOUCH_RESET, TR_SYM_TOUCH_CLOCK, TR_SYM_PRESS_KEEP, TR_SYM_PRESS_DUE, TR_SYM_SLOT };
 /* TR_SYM_TOUCH: a pointer to tr_touch_at (cdecl: slot, object index; returns 1 for a recent contact);
-   TR_SYM_TOUCH_RESET: a pointer to tr_touch_reset (cdecl); TR_SYM_TOUCH_CLOCK: struct tr_touch's clock */
+   TR_SYM_TOUCH_RESET: a pointer to tr_touch_reset (cdecl); TR_SYM_TOUCH_CLOCK: struct tr_touch's clock;
+   TR_SYM_PRESS_KEEP: a pointer to tr_press_keep_at (cdecl: a pass ran no tick); TR_SYM_PRESS_DUE: struct tr_press's
+   due, u32 a player */
 /* TR_SYM_FRAME: a pointer to tr_frame_step (cdecl: 1 before the catch-up's stand-ins for a skipped frame, 0 after) */  /* TR_SYM_CHARACTER: a pointer to tr_character (cdecl: float lod) */
 
 static tr_u32 tr_get32(const tr_u8 *p)

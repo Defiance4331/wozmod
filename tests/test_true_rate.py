@@ -34,6 +34,11 @@ static struct tr_touch t;
 void touch_clear(void) { tr_touch_clear(&t); }
 void touch_swap(void) { t.clock++; }
 unsigned int touch(unsigned int rate, unsigned int slot, unsigned int i) { return tr_touch(&t, rate, slot, i); }
+static struct tr_press pr;
+void press_clear(void) { tr_press_clear(&pr); }
+void press_keep(unsigned int p0, unsigned int p1) { tr_press_keep(&pr, p0, p1); }
+void press_tick(void) { tr_press_tick(&pr); }
+unsigned int press_due(unsigned int player) { return pr.due[player]; }
 '''
 
 RATES = (60, 100, 120, 144, 165, 180, 240)
@@ -207,6 +212,77 @@ def test_a_contact_hits_again_after_a_stock_ticks_absence(clock, rate):
             wrong.append(g)
     assert not wrong, f"at {rate} a contact after g empty ticks hits wrongly for g = {wrong}"
     assert _window_touch(clock, rate, [[(0, 5), (0, 5)]]) == [[True, False]]
+
+
+def _presses_seen(clock, passes: list[int], keep: bool = True) -> list[list[int]]:
+    """The pads' press edges through a play of passes (runtime/true_rate.h, tr_press): passes[i] is the ticks pass i
+    runs. Each pass begins with the frame sync's refresh, and the catch-up refreshes again before each extra tick
+    (0x4B0534); every refresh k presses bit k % 32 for player 1 and bit (k + 7) % 32 for player 2. A pass that runs
+    no tick keeps its refresh's presses (the dispatcher's short path); each tick starts (hooks 115 to 127), then its
+    readers see the refresh's press edges | due. Returns, per refresh, the ticks that saw its press, per player."""
+    clock.press_clear()
+    seen, tick, k = [], 0, 0
+    for ticks in passes:
+        refresh = [1 << (k % 32), 1 << ((k + 7) % 32)]
+        seen.append([[], []]); k += 1
+        if not ticks and keep:
+            clock.press_keep(*refresh)
+        for j in range(ticks):
+            if j:
+                refresh = [1 << (k % 32), 1 << ((k + 7) % 32)]
+                seen.append([[], []]); k += 1
+            clock.press_tick()
+            for player in (0, 1):
+                read = refresh[player] | clock.press_due(player)
+                for r in range(max(0, k - 32), k):
+                    if read & 1 << ((r + 7 * player) % 32):
+                        seen[r][player].append(tick)
+            tick += 1
+    return seen
+
+
+def test_every_press_reaches_one_tick_whatever_the_ticks_a_pass_runs(clock):
+    """Bug: at N a pass with under half a tick of debt runs no tick, and the next refresh replaced its press edges, so
+    the presses of that frame reached no tick: the attack string stopped short (the chooser takes the next attack only
+    on the press edge) whenever the passes outnumbered the ticks. Every refresh's press must reach exactly one tick,
+    the first after it, for both players, through runs of passes without a tick (up to 12 in a row: one kept press
+    overwritten by the next is lost) and passes that catch up several ticks; one seen twice is a press repeated."""
+    import random
+    rng = random.Random(11)
+    passes = [rng.choice((0, 0, 0, 1, 1, 1, 1, 2, 3)) for _ in range(4000)] + [0] * 12 + [1]
+    seen = _presses_seen(clock, passes)
+    wrong = []
+    for r, players in enumerate(seen):
+        for player, ticks in enumerate(players):
+            if len(ticks) != 1:
+                wrong.append((r, player, ticks))
+    assert not wrong, f"{len(wrong)} presses reached no tick or several, the first: {wrong[:4]}"
+    assert any(not t for t in passes[:-13]), "the play has no pass without a tick"
+
+
+def test_every_press_read_a_tick_reaches_sees_the_presses_kept(stock_code):
+    """Bug: a read of the press edges (0x5ADC60) that a tick runs is left stock, so that reader misses the presses
+    of passes that ran no tick (data/true_rate/clock.toml): the commands lose an attack press, the radar a toggle.
+    Every call of 0x5ADC60 that a hooked clock step reaches, through direct calls and jumps, must be a catalogue site
+    whose code reads {press_due}; the pause key's read (0x4B0140, once a pass) is not one."""
+    reach, image, hooks = stock_code
+    from wozmod.formats import pe
+    where = pe.layout(image)
+    ran = set()
+    for i in CLOCK_STEPS + (STATE_6_PASS,):
+        ran |= reach(hooks[i])
+    start = pe.file_offset(where, 0x401000)
+    text = image[start:pe.file_offset(where, 0x6CB000)]
+    reads = sorted(0x401000 + k for k in range(len(text) - 5) if text[k] == 0xE8
+                   and 0x401000 + k + 5 + struct.unpack_from("<i", text, k + 1)[0] == PRESS_READ
+                   and 0x401000 + k in ran)
+    sites = {s.va for s in true_rate.load() if "{press_due}" in s.code}
+    assert len(reads) >= 4  # the commands (three) and the radar
+    assert [hex(va) for va in reads if va not in sites] == []
+    assert 0x4B014A not in sites
+
+
+PRESS_READ = 0x5ADC60  # the press edges of a player's pad (cdecl: player): the refresh's +0x10 at 0xC87F60 + 0xF0 p
 
 
 def test_the_catalogues_symbols_are_the_runtimes():

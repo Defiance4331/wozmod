@@ -12,10 +12,54 @@ kind = "patch"
 class = "e"
 what = "battle dispatcher: a pass with under half a tick of debt runs no tick, one with more pays for its tick"
 code = """jne 1f; push 0x4b04ad; ret;
-1: fcom qword ptr [0x6ce260]; fnstsw ax; test ah, 1; jz 2f;
-fstp st(0); pop ebx; add esp, 4; ret;
-2: fld qword ptr [0x7ab0b0]; fsub qword ptr [0x6ce3c8]; fstp qword ptr [0x7ab0b0];
-push 0x4b059c; ret"""
+1: fcom qword ptr [0x6ce260]; fnstsw ax; test ah, 1; jnz 2f;
+fld qword ptr [0x7ab0b0]; fsub qword ptr [0x6ce3c8]; fstp qword ptr [0x7ab0b0];
+push 0x4b059c; ret;
+2: fstp st(0); push eax; call dword ptr [{press_keep}]; pop eax; pop ebx; add esp, 4; ret"""
+
+# The pads' press edges (runtime/true_rate.h, tr_press). The frame sync (0x5D9920) refreshes the pads once a pass
+# (0x5ADE90 at 0x5D992A; the catch-up's stand-in before each extra tick), and each refresh replaces the last one's
+# press edges (pad state 0xC87F60 + 0xF0 a player: +0x10 press edges, read by 0x5ADC60). Stock runs a tick after
+# every refresh, so the tick sees every press. A pass that runs no tick (above) dropped its refresh's presses: a
+# frame of 1/N s in which a press went unseen. When the passes outnumber the ticks (VSYNC on a monitor faster than the
+# rate, or a pass early by jitter) that lost the attack string's next press (the chooser 0x419300 takes it only on
+# the press edge, chr+0xEDC bit 1, not the held bit 0x8000) and single presses: run 2026-11-27_2037-ft165-a, 240
+# passes a second, at 165, 144 and 120, where 240 lost none. The short pass keeps the presses (the call above), the
+# next tick takes them (hooks 115 to 117, 124 to 127), and the tick's four readers of the press edges (every call of
+# 0x5ADC60 that a tick reaches: the commands 0x5087E0 and the radar 0x567B80) see them beside the refresh's own.
+# The pause key (0x4B0140) reads the refresh once a pass and stays stock, so a kept press never opens the pause
+# twice. In each reader the player is the pushed argument, 0 or 1.
+[[site]]
+va = 0x508813
+stock = "e848540a00"
+kind = "patch"
+class = "d"
+what = "player commands: the press edges also hold the presses of passes that ran no tick (0x5087E0)"
+code = "{call:0x5adc60}; push ecx; mov ecx, dword ptr [esp+4]; or eax, dword ptr [ecx*4+{press_due}]; pop ecx"
+
+[[site]]
+va = 0x508A9D
+stock = "e8be510a00"
+kind = "patch"
+class = "d"
+what = "player commands, the second read: the presses of passes that ran no tick too (0x5087E0)"
+code = "{call:0x5adc60}; push ecx; mov ecx, dword ptr [esp+4]; or eax, dword ptr [ecx*4+{press_due}]; pop ecx"
+
+[[site]]
+va = 0x508B2B
+stock = "e830510a00"
+kind = "patch"
+class = "d"
+what = "player commands, the third read: the presses of passes that ran no tick too (0x5087E0)"
+code = "{call:0x5adc60}; push ecx; mov ecx, dword ptr [esp+4]; or eax, dword ptr [ecx*4+{press_due}]; pop ecx"
+
+[[site]]
+va = 0x567C42
+stock = "e819600400"
+kind = "patch"
+class = "d"
+what = "radar's press read: the presses of passes that ran no tick too (0x567B80)"
+code = "{call:0x5adc60}; push ecx; mov ecx, dword ptr [esp+4]; or eax, dword ptr [ecx*4+{press_due}]; pop ecx"
 
 # The present limiter (0x5CA330) waits until 1/60 s after its last exit: push 60 is the divisor of the counter's
 # frequency. At N it lets N passes through a second (and leaves the pacing to VSYNC when the monitor reaches N).
@@ -85,7 +129,8 @@ what = "frame sync: the event scene keeps the clock's debt across presents, as t
 code = """cmp dword ptr [0x7c8518], 2; je 1f; cmp dword ptr [0x7c8518], 6; je 1f; push 0x5d99a7; ret;
 1: push 0x5d99b1; ret"""
 
-# The event scene's dispatcher has the battle's short-pass path too (see 0x4B04A7 above).
+# The event scene's dispatcher has the battle's short-pass path too (see 0x4B04A7 above), and keeps its presses: the
+# event's tick takes them, as it took the refresh's at stock.
 [[site]]
 va = 0x49CECF
 stock = "0f85a5000000"
@@ -93,10 +138,10 @@ kind = "patch"
 class = "e"
 what = "event dispatcher: a pass with under half a tick of debt runs no tick, one with more pays for its tick"
 code = """jne 1f; push 0x49ced5; ret;
-1: fcom qword ptr [0x6ce260]; fnstsw ax; test ah, 1; jz 2f;
-fstp st(0); pop esi; add esp, 4; ret;
-2: fld qword ptr [0x7ab0b0]; fsub qword ptr [0x6ce3c8]; fstp qword ptr [0x7ab0b0];
-push 0x49cf7a; ret"""
+1: fcom qword ptr [0x6ce260]; fnstsw ax; test ah, 1; jnz 2f;
+fld qword ptr [0x7ab0b0]; fsub qword ptr [0x6ce3c8]; fstp qword ptr [0x7ab0b0];
+push 0x49cf7a; ret;
+2: fstp st(0); push eax; call dword ptr [{press_keep}]; pop eax; pop esi; add esp, 4; ret"""
 
 # The event scene's frame function (0x4B2DF0, once a pass, before the pass's ticks) advances the event's timeline by
 # its dt (0x49CDF0: the event clock, camera paths, actor motions, movers), the effects clock and the weather. At 60

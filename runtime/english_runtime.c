@@ -4032,6 +4032,14 @@ static void __cdecl tr_touch_reset(void)
 }
 static u32 (__cdecl *const tr_touch_at)(u32, u32) = tr_touch_contact;
 static void (__cdecl *const tr_touch_reset_at)(void) = tr_touch_reset;
+/* The pads' press edges (runtime/true_rate.h, data/true_rate/clock.toml): a pass that runs no tick keeps its
+   refresh's presses for the next tick. The pad state is 0xF0 bytes a player from 0xC87F60, press edges at +0x10. */
+static struct tr_press tr_pressed;
+static void __cdecl tr_press_skip(void)
+{
+    tr_press_keep(&tr_pressed, *(volatile u32 *)0xC87F70, *(volatile u32 *)(0xC87F70 + 0xF0));
+}
+static void (__cdecl *const tr_press_keep_at)(void) = tr_press_skip;
 static union { double d; float f; } tr_slot[TR_SLOTS + 1];
 static u32 tr_sym[TR_SYM_SLOT + TR_SLOTS], tr_thunk[TR_SITES + 1], tr_wanted = 60, tr_sites_on = 1;
 #ifdef ENRT_TEST
@@ -4055,6 +4063,7 @@ static int tr_build(void)
     tr_sym[TR_SYM_LIMIT] = (u32)&tr.limit, tr_sym[TR_SYM_FRAME_DT] = (u32)&tr.frame_dt;
     tr_sym[TR_SYM_TOUCH] = (u32)&tr_touch_at, tr_sym[TR_SYM_TOUCH_RESET] = (u32)&tr_touch_reset_at;
     tr_sym[TR_SYM_TOUCH_CLOCK] = (u32)&tr_touched.clock;
+    tr_sym[TR_SYM_PRESS_KEEP] = (u32)&tr_press_keep_at, tr_sym[TR_SYM_PRESS_DUE] = (u32)tr_pressed.due;
     for (i = 0; i < TR_SLOTS; i++)
         tr_sym[TR_SYM_SLOT + i] = (u32)&tr_slot[i];
     if (!(p = VirtualAlloc(0, 0x10000, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE)))
@@ -4081,6 +4090,7 @@ static void tr_apply(u32 rate)
     static u8 code[1024];
     tr_set_rate(&tr, rate);
     tr_touch_clear(&tr_touched);
+    tr_press_clear(&tr_pressed);
     /* With VSYNC each present waits for the refresh: at a rate the monitor reaches, a limiter as well would race it
        for the refresh and lose one now and then (a held frame). */
     if (rate != 60 && vsync && monitor_refresh() + 1 >= rate)
@@ -5472,7 +5482,7 @@ static int always(u32 id, struct frame *f, u32 *replace)
     case 125:
     case 126:
         if (tr.rate != 60)
-            tr_tick(&tr);
+            tr_tick(&tr), tr_press_tick(&tr_pressed);
 #ifdef ENRT_TEST
         rates_window();
 #endif
@@ -5495,7 +5505,7 @@ static int always(u32 id, struct frame *f, u32 *replace)
                   keeps the debt (data/true_rate/clock.toml, 0x5D999E), so its dispatcher ran the lead-in's whole
                   time again in its first pass (288 ticks after 1.2 s; run 2026-11-27_1553-d3-s36). */
         if (tr.rate != 60 && !f->arg[1]) {
-            tr_tick(&tr);
+            tr_tick(&tr), tr_press_tick(&tr_pressed);
             ((void (__fastcall *)(void *))0x5E8710)((void *)0x7AB080);
         }
 #ifdef ENRT_TEST
