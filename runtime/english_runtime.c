@@ -552,9 +552,16 @@ static u32 mount_player(u32 slot)
 /* Battle upkeep the keep op turns on, redone every frame while a battle is loaded and dropped when it ends. */
 #define KEEP_LIFE 1  /* the player's life held at its maximum (a single hit past it still kills) */
 #define KEEP_CLOCK 2  /* the battle clock held where the op found it: no time-over, no timed events */
-#define KEEP_NO_DEFEAT 4  /* defeat scripts refused at the script queue (hook 112); lose turns it off */
-#define KEEP_NO_VICTORY 8  /* victory scripts refused there too (a crowd's commander falls); win turns it off */
-#define KEEP_RIVAL 16  /* player 2's life held too: in VS, the computer's side, whose fall ends the match */
+#define KEEP_NO_DEFEAT 4  /* defeat scripts refused at the script queue (hook 112), and in VS player 1's ring-out
+                             (hook 163); lose turns it off */
+#define KEEP_NO_VICTORY 8  /* victory scripts refused there too (a crowd's commander falls), and in VS player 2's
+                              ring-out; win turns it off */
+#define KEEP_RIVAL 16  /* player 2's life held too: in VS, the computer's side */
+/* VS on stage 0x44 (tag team) ends the tick a player's character is lower than this, off the raised arena (0x4EE3B7..
+   0x4EE412 in 0x4EE390: result 3 + player, flags | 0x12000000). The floor around the arena lies about 300 lower, so a
+   player whose ring-out is refused stands and fights there (run 2026-11-27_1635-vs-fall). */
+#define RING_OUT_Y (*(const float *)0x7098EC)  /* -4800; y grows downward */
+#define CHR_Y(c) (*(const volatile float *)((c) + 0xC4))
 #define CLOCK (*(volatile u32 *)0x801ECC)
 #define LIFE(u) (*(volatile short *)((u) + 0x82))
 #define LIFE_MAX(u) (*(volatile short *)((u) + 0x80))
@@ -5629,6 +5636,18 @@ static int always(u32 id, struct frame *f, u32 *replace)
         if (*replace)
             f->eax = 0;  /* no slot: the caller un-starts the script and tries it again next tick */
         return 1;
+    case 163: {  /* VS ring-out: player edx - 3 is below the arena, and edi and edx are the flags and result about to be
+                    stored. A held player's fall stores both unchanged; the next player is still checked, as stock's loop
+                    would have had the first not fallen. */
+        u32 p;
+        for (p = f->edx - 3; p < 2; p++)
+            if (CHR_Y(CHR(p)) > RING_OUT_Y && !(test_keep & (p ? KEEP_NO_VICTORY : KEEP_NO_DEFEAT))) {
+                f->edx = p + 3;
+                return 1;
+            }
+        f->edi = BATTLE_FLAGS, f->edx = BATTLE_RESULT;
+        return 1;
+    }
     case 114:  /* the battle's ticks (0x4B0480) */
         cover.phase = 1;
         return 1;

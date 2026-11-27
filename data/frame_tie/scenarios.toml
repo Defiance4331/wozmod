@@ -353,11 +353,12 @@ note = "Wu 4-X (Battle of Wan Castle), standing in the burning area: the fire da
 [[scenario]]
 name = "vs-tag"
 route = "vs-battle"
-setup = ["keep life rival"]
+setup = ["keep life rival no-defeat no-victory"]
 moves = { combo = 4, string = 3, charge = 2, special = 2, musou = 1, jump = 1, guard = 1, run = 2, switch = 1 }
 note = """VS mode, tag team against the computer on stage 68: another battle mode and its rules. Both sides' life is
-held (a team's fall ends the match, and with it the phases). Coverage only: VS keeps no battle timer (0x801ECC
-stays 0), so its outcomes are not sampled"""
+held, and so is their ring-out (a fall off the raised arena ends this mode's match: it ended the play after 5 or 6
+phases, run 2026-11-27_1628-ftp-vs-tag-vs1). Coverage only: VS keeps no battle timer (0x801ECC stays 0), so its
+outcomes are not sampled"""
 
 # ---- Outcomes compare flags that are no gameplay: the instruction that writes each (frame_tie_play.py watch, run
 # 2026-11-27_0113-ftp-triage3, player 1's character at 0x9DE420) and why players see nothing of it. compare lists
