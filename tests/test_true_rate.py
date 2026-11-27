@@ -30,6 +30,10 @@ void window(unsigned int k, unsigned int *n, unsigned int *once) { tr_window(&c,
 unsigned int patch(unsigned char *out, unsigned int at, const unsigned char *code, unsigned int back,
                    const unsigned int *sym, unsigned int syms)
 { return tr_patch(out, at, code, back, sym, syms); }
+static struct tr_touch t;
+void touch_clear(void) { tr_touch_clear(&t); }
+void touch_swap(void) { t.clock++; }
+unsigned int touch(unsigned int rate, unsigned int slot, unsigned int i) { return tr_touch(&t, rate, slot, i); }
 '''
 
 RATES = (60, 100, 120, 144, 165, 180, 240)
@@ -155,6 +159,65 @@ def test_a_decay_over_a_second_is_the_stock_decay(clock, rate):
     for _ in range(rate):
         v *= f
     assert v == pytest.approx(0.93 ** 60, rel=1e-9)
+
+
+def _stock_touch(contacts: list[list[tuple[int, int]]]) -> list[list[bool]]:
+    """Stock's contact record (0x4C2920, 0x4C2A30, 0x4C4349): two sets swapped and cleared each tick; a contact hits
+    when neither set holds its bit, and sets it in the current one. contacts[t]: the (slot, object) contacts of tick
+    t, in order. Returns, per contact, whether it hit."""
+    sets, current, hits = [set(), set()], 0, []
+    for tick in contacts:
+        current ^= 1
+        sets[current] = set()
+        hits.append([])
+        for c in tick:
+            hits[-1].append(c not in sets[0] and c not in sets[1])
+            sets[current].add(c)
+    return hits
+
+
+def _window_touch(clock, rate: int, contacts: list[list[tuple[int, int]]]) -> list[list[bool]]:
+    clock.touch_clear()
+    hits = []
+    for tick in contacts:
+        clock.touch_swap()
+        hits.append([not clock.touch(rate, slot, i) for slot, i in tick])
+    return hits
+
+
+def test_the_contact_window_at_sixty_is_stocks_record(clock):
+    """At 60 the window must hit exactly where stock's two sets do: a random play of 4 slots on 3 objects (one
+    without a record index), with repeats inside a tick."""
+    import random
+    rng = random.Random(7)
+    pool = [(slot, i) for slot in range(4) for i in (0, 511, 0xFFFF)]
+    contacts = [[rng.choice(pool) for _ in range(rng.choice((0, 0, 1, 2, 3)))] for _ in range(3000)]
+    assert _window_touch(clock, 60, contacts) == _stock_touch(contacts)
+
+
+@pytest.mark.parametrize("rate", RATES)
+def test_a_contact_hits_again_after_a_stock_ticks_absence(clock, rate):
+    """After a contact, the next one hits only if g ticks without contact between them cover 1/60 s: g / N >= 1 / 60
+    (stock: contact at t, none at t + 1, contact at t + 2 hits). Every g up to two stock ticks, so a window one tick
+    long or short at 165 (g = 3 hits, 2 not) or 240 (4 hits, 3 not) fails here. Another slot or object is apart."""
+    wrong = []
+    for g in range(0, 2 * rate // 60 + 2):
+        contacts = [[(0, 5)]] + [[(1, 5), (0, 6)]] * g + [[(0, 5)]]
+        if _window_touch(clock, rate, contacts)[-1] != [60 * g >= rate]:
+            wrong.append(g)
+    assert not wrong, f"at {rate} a contact after g empty ticks hits wrongly for g = {wrong}"
+    assert _window_touch(clock, rate, [[(0, 5), (0, 5)]]) == [[True, False]]
+
+
+def test_the_catalogues_symbols_are_the_runtimes():
+    """Each {name} in catalogue code assembles as its index in SYMBOLS, which the runtime resolves by true_rate.h's
+    TR_SYM_* enum: one appended to one list and not the other points thunks at the wrong variable."""
+    header = (Path(__file__).parents[1] / "runtime" / "true_rate.h").read_text(encoding="utf-8")
+    names = re.search(r"enum \{ (TR_SYM_STEP,.*?) \};", header, re.S).group(1)
+    names = [n.strip()[len("TR_SYM_"):].lower() for n in names.split(",")]
+    assert names[-1] == "slot"
+    assert dict(true_rate.SYMBOLS) == {n: k for k, n in enumerate(names[:-1])}
+    assert true_rate.FIRST_SLOT == len(names) - 1
 
 
 def _disasm(code: bytes, at: int):

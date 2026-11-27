@@ -127,3 +127,48 @@ type = "f64"
 transform = "scale"
 class = "a"
 what = "kind 0x2C prop turns by 0.02327 rad a stock tick"
+
+# ---- The stage objects' contact window (hit_stage_object 0x4C4250; runtime/true_rate.h, tr_touch). A contact of
+# player 1 or 2 (on foot or through their horse: slots 0 to 3) with a stage object lands a hit only if that slot's
+# contact with it was absent for a stock tick: 0x4C2A30 (from 0x4C431F) asks whether the slot's bit for the object is
+# set in this tick's or the last tick's set (0x9B08F0 / 0x9B09F0), 0x4C4349 sets it in this tick's, and 0x4C2920
+# swaps and clears the sets each tick. The attack handler 0x4C7990 calls the hit every tick a hit box overlaps the
+# object, so the window is what makes a swing's overlap one hit. At N a stock set holds 1/N s, and a contact that
+# broke off for 1/N s would hit again; a swap once a 60 Hz period instead blocks a gap of one stock tick that
+# straddles two periods (a Musou lost its middle hit on a crate in 6 of 9 tries at 240,
+# work/handbacks/frame-tie-touch-reset.md). The record keeps each slot's last contact with each object as a count of
+# swaps, and a contact lands when the ticks since it without contact cover 1/60 s: u - L >= ceil(N / 60) + 1 (the
+# derivation is at tr_touch). The stock sets still swap and fill as at 60; nothing else reads them.
+[[site]]
+va = 0x4C2928
+stock = "a3ec089b00"
+kind = "patch"
+class = "c"
+what = "stage-object contact sets' swap: also one count of the contact record's clock"
+code = "mov dword ptr [0x9b08ec], eax; inc dword ptr [{touch_clock}]"
+
+[[site]]
+va = 0x4C431F
+stock = "e80ce7ffff"
+kind = "patch"
+class = "c"
+what = "stage-object hit's contact test (0x4C2A30: eax slot, ecx object): a contact within the last 1/60 s, recorded"
+code = """movzx ecx, word ptr [ecx+0x58]; push ecx; push eax; call dword ptr [{touch}]; add esp, 8"""
+
+# The stage objects' set-up (0x4C47F0, from 0x4CB296) and reset (0x4C4850, from 0x4CB23A) zero both sets and their
+# index with the rest of the stage-object state; they zero the contact record too.
+[[site]]
+va = 0x4C47F0
+stock = "68301b0000"
+kind = "patch"
+class = "c"
+what = "stage-object set-up: zeroes the contact record with the stock sets"
+code = "call dword ptr [{touch_reset}]; push 0x1b30"
+
+[[site]]
+va = 0x4C4850
+stock = "6820190000"
+kind = "patch"
+class = "c"
+what = "stage-object reset: zeroes the contact record with the stock sets"
+code = "call dword ptr [{touch_reset}]; push 0x1920"

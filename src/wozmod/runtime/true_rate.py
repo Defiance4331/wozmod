@@ -9,7 +9,8 @@ tr_character(float lod), which sets that window for a character's update), {rate
 pass whose real time completes a 60 Hz period, or a stand-in that takes one of its further periods), {lod} (f32, the
 character call's far factor 1 or 6), [{frame}] (call: tr_frame_step(), a frame the catch-up skipped), {limit} (u32,
 the present limiter's passes a second), {frame_dt} (f32, the seconds the ticks since the last present cover: what a
-step taken once a drawn frame advances by), {slot:NAME} (a transformed constant) and {call:VA} / {jmp:VA} (a branch
+step taken once a drawn frame advances by), [{touch}] (call: tr_touch_at(slot, object index), the stage-object
+contact window's test and record), [{touch_reset}] (call: its clear), {touch_clock} (u32, its clock), {slot:NAME} (a transformed constant) and {call:VA} / {jmp:VA} (a branch
 out)."""
 
 from __future__ import annotations
@@ -33,8 +34,9 @@ KINDS = ("operand", "patch", "gate")
 CLASSES = ("a", "b", "c", "d", "e")
 TRANSFORMS = {"scale": 1, "pow": 2, "ease": 3, "inverse": 4, "decay_sum": 5}
 SYMBOLS = {"step": 0, "tick60": 1, "step_d": 2, "n": 3, "once": 4, "nf": 5, "character": 6, "rate": 7,
-           "frame60": 8, "lod": 9, "frame": 10, "limit": 11, "frame_dt": 12}
-FIRST_SLOT = 13
+           "frame60": 8, "lod": 9, "frame": 10, "limit": 11, "frame_dt": 12, "touch": 13, "touch_reset": 14,
+           "touch_clock": 15}  # true_rate.h's TR_SYM_* in order
+FIRST_SLOT = 16
 TR_END, TR_BYTES, TR_ABS, TR_REL = 0, 1, 2, 3
 SENTINEL = 0x7E5A0000  # symbol k assembles as SENTINEL + k * 0x100, found and replaced after assembly
 

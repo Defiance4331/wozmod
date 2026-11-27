@@ -171,11 +171,49 @@ static double tr_transform(int kind, double x, double s)
     return x;
 }
 
+/* The stage objects' contact window (data/true_rate/stage.toml, hit_stage_object 0x4C4250). A contact of player 1
+   or 2 (slot 0, 1 on foot; 2, 3 on horse) with a stage object lands a hit only if that slot's contact with the object
+   was absent for at least one stock tick, 1/60 s. Stock keeps it in two bit sets, this tick's and the last one's,
+   swapped and cleared each tick (0x4C2920): a contact at tick u lands when the slot's last contact L was at u - 2 or
+   before, one tick between them without contact (contact at t, none at t + 1, contact at t + 2 lands). At N the
+   record keeps L on its own clock instead, one count a swap (N a second), and the u - L - 1 ticks without contact
+   between L and u cover (u - L - 1) / N s, so the contact lands when 60 (u - L - 1) >= N, that is
+   u - L >= ceil(N / 60) + 1: 2 at 60 (stock), 4 at 165 (3 empty ticks, 1.09 stock ticks; 2 are 0.73), 5 at 240. */
+#define TR_TOUCH_OBJECTS 512  /* a slot's bits in a stock set (0x40 bytes), and the objects' life array (0x400 bytes) */
+struct tr_touch {
+    tr_u32 clock;  /* swaps since the record was cleared */
+    /* clock + 1 at the slot's last contact with the object, 0 for none. An object without a record index (0xFFFF,
+       0x4CD3B4) takes the last one: in stock all of them share one bit too, past the sets' end. */
+    tr_u32 last[4][TR_TOUCH_OBJECTS + 1];
+};
+
+static void tr_touch_clear(struct tr_touch *t)
+{
+    tr_u32 i, k;
+    t->clock = 0;
+    for (i = 0; i < 4; i++)
+        for (k = 0; k <= TR_TOUCH_OBJECTS; k++)
+            t->last[i][k] = 0;
+}
+
+/* A contact of slot with the object of record index i at N ticks a second: 1 when the slot touched it too recently
+   for a hit, as the stock test 0x4C2A30 answers. It records the contact either way, as the stock set 0x4C4349 does. */
+static tr_u32 tr_touch(struct tr_touch *t, tr_u32 rate, tr_u32 slot, tr_u32 i)
+{
+    tr_u32 *last = &t->last[slot & 3][i < TR_TOUCH_OBJECTS ? i : TR_TOUCH_OBJECTS];
+    tr_u32 now = t->clock + 1, recent = *last && now - *last < (rate + 119) / 60;
+    *last = now;
+    return recent;
+}
+
 /* Code in the catalogue's pool is a stream of records: TR_BYTES n, then n bytes copied; TR_ABS k, the 4-byte
    address of symbol k; TR_REL va, a rel32 to the absolute VA (a call or jump out of the thunk); TR_END. */
 enum { TR_END = 0, TR_BYTES = 1, TR_ABS = 2, TR_REL = 3 };
 enum { TR_SYM_STEP, TR_SYM_TICK60, TR_SYM_STEP_D, TR_SYM_N, TR_SYM_ONCE, TR_SYM_NF, TR_SYM_CHARACTER,
-       TR_SYM_RATE, TR_SYM_FRAME60, TR_SYM_LOD, TR_SYM_FRAME, TR_SYM_LIMIT, TR_SYM_FRAME_DT, TR_SYM_SLOT };
+       TR_SYM_RATE, TR_SYM_FRAME60, TR_SYM_LOD, TR_SYM_FRAME, TR_SYM_LIMIT, TR_SYM_FRAME_DT, TR_SYM_TOUCH,
+       TR_SYM_TOUCH_RESET, TR_SYM_TOUCH_CLOCK, TR_SYM_SLOT };
+/* TR_SYM_TOUCH: a pointer to tr_touch_at (cdecl: slot, object index; returns 1 for a recent contact);
+   TR_SYM_TOUCH_RESET: a pointer to tr_touch_reset (cdecl); TR_SYM_TOUCH_CLOCK: struct tr_touch's clock */
 /* TR_SYM_FRAME: a pointer to tr_frame_step (cdecl: 1 before the catch-up's stand-ins for a skipped frame, 0 after) */  /* TR_SYM_CHARACTER: a pointer to tr_character (cdecl: float lod) */
 
 static tr_u32 tr_get32(const tr_u8 *p)

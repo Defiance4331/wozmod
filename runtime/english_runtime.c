@@ -4019,6 +4019,19 @@ static void __cdecl tr_frame_step(u32 begin)
         tr.frame60 = drawn;
 }
 static void (__cdecl *const tr_frame_at)(u32) = tr_frame_step;
+/* The stage objects' contact window (runtime/true_rate.h, data/true_rate/stage.toml): its record counts on its own
+   clock, one count a swap, so a rate change (a battle's start or end) starts it afresh. */
+static struct tr_touch tr_touched;
+static u32 __cdecl tr_touch_contact(u32 slot, u32 index)
+{
+    return tr_touch(&tr_touched, tr.rate, slot, index);
+}
+static void __cdecl tr_touch_reset(void)
+{
+    tr_touch_clear(&tr_touched);
+}
+static u32 (__cdecl *const tr_touch_at)(u32, u32) = tr_touch_contact;
+static void (__cdecl *const tr_touch_reset_at)(void) = tr_touch_reset;
 static union { double d; float f; } tr_slot[TR_SLOTS + 1];
 static u32 tr_sym[TR_SYM_SLOT + TR_SLOTS], tr_thunk[TR_SITES + 1], tr_wanted = 60, tr_sites_on = 1;
 #ifdef ENRT_TEST
@@ -4040,6 +4053,8 @@ static int tr_build(void)
     tr_sym[TR_SYM_CHARACTER] = (u32)&tr_character_at, tr_sym[TR_SYM_RATE] = (u32)&tr.rate;
     tr_sym[TR_SYM_FRAME60] = (u32)&tr.frame60, tr_sym[TR_SYM_LOD] = (u32)&tr.lod, tr_sym[TR_SYM_FRAME] = (u32)&tr_frame_at;
     tr_sym[TR_SYM_LIMIT] = (u32)&tr.limit, tr_sym[TR_SYM_FRAME_DT] = (u32)&tr.frame_dt;
+    tr_sym[TR_SYM_TOUCH] = (u32)&tr_touch_at, tr_sym[TR_SYM_TOUCH_RESET] = (u32)&tr_touch_reset_at;
+    tr_sym[TR_SYM_TOUCH_CLOCK] = (u32)&tr_touched.clock;
     for (i = 0; i < TR_SLOTS; i++)
         tr_sym[TR_SYM_SLOT + i] = (u32)&tr_slot[i];
     if (!(p = VirtualAlloc(0, 0x10000, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE)))
@@ -4065,6 +4080,7 @@ static void tr_apply(u32 rate)
     u32 i, k, on;
     static u8 code[1024];
     tr_set_rate(&tr, rate);
+    tr_touch_clear(&tr_touched);
     /* With VSYNC each present waits for the refresh: at a rate the monitor reaches, a limiter as well would race it
        for the refresh and lose one now and then (a held frame). */
     if (rate != 60 && vsync && monitor_refresh() + 1 >= rate)
