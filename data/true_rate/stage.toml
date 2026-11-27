@@ -1,0 +1,129 @@
+# True frame rate catalogue (format: see character.toml): the timed stage objects (turrets, their shells, chasing
+# hazards). step_timed_effects 0x4C1430 runs each of the 50 slots at 0x9AC430 once a tick, from the effects clock
+# 0x517CB0, calling the update its kind's descriptor holds (0x707558 + kind x 0x30, +0x18) with the slot alone. The
+# slot's timer [slot+4] already advances by the clock step 0x9AEE94; these updates count, ease and move by fixed
+# amounts a call instead. A nonzero return frees the slot, so a skipped call returns 0, or the value that keeps the
+# object in the state it is in.
+#
+# Their hit boxes are projectile entries (0x42B290) the updates move with 0x4D5CC0 or 0x4DF0B0 (this and the last
+# position, a swept segment). The hit pass 0x421820 tests every entry each tick whatever the update did, and sets
+# the victim's bit in the entry's hit set (+0xF0 of the 0x128-byte entry) on a hit, so an entry that moves
+# once a 60 Hz period still hits each victim once, within the 60 Hz period stock code would.
+
+# ---- Turrets (kind 0x21, 0x4DBDB0; 8 at 0x9B7120 + i x 0x130), only while a player is near (0x4DBC50). Each state
+# steps once a call: the reload [+0x118] -1 (0x4DBECB, from 100 x 0x9B61A0), the battle-over wait +1 to 400
+# (0x4DBE42), the aim and recoil eases 0x4D6260 whose divisor is the calls left ([+0x78], [+0xF8], -1 a call at
+# 0x4DBA3C, 0x4DBA41, 0x4DBABD), then the shot (0x4DB140). Nothing in it reads a clock, so the whole update runs once
+# a period: the turret turns, fires and reloads at the stock pace.
+[[site]]
+va = 0x4DBDB0
+stock = "8b442404 83ec40"
+kind = "gate"
+class = "c"
+what = "turret update (kind 0x21): reload and wait counts, aim and recoil eases, and the shot step once a period"
+alt = "xor eax, eax; ret"
+
+# ---- The turret's shell (kind 0x22, 0x4DB490; 6 at 0x9B7BA8 + i x 0xD00). In flight (state 1) 0x4DAD90 adds 4.0
+# to the vertical speed (0x4DADA7) and the speed to the position (0x4DADBF..0x4DADE8) a call, takes one from its
+# life [+0xD4] (0x4DAE51, 2000) and ends on the ground (0x51E2D0), so the arc is flown N/60 times as fast. The flight
+# runs once a period; a skipped call returns 1, still flying. The debris (state 2, 0x4DAB00) already moves by the
+# clock step, so the rest of the update runs every tick.
+[[site]]
+va = 0x4DB50A
+stock = "e881f8ffff"
+kind = "gate"
+class = "a"
+what = "turret shell in flight: gravity, position and life step once a period (the debris after it runs every tick)"
+code = "{call:0x4dad90}"
+alt = "mov eax, 1"
+
+# ---- Chasing hazards (kind 0x20, 0x4DA500 -> 0x4DA250; 4 at 0x9B6250 + i x 0x60). Each call adds the velocity to
+# the position (0x4DA2DD..0x4DA2FF) and then sets the velocity to a speed a stock tick times the direction to the
+# target: 0x4D5430 (2.833 on the stages it lists, else 2.167) or, locked on ([+4] == 1), 0x4D5490 (1.5, 2.0 or 1.0).
+# The spawn (0x4D5D30) starts it at that speed too. The speed times the tick's share is the stock distance a 60 Hz
+# period, and the hazard and its hit box keep moving every tick.
+[[site]]
+va = 0x4D5DA5
+stock = "e886f6ffff"
+kind = "patch"
+class = "a"
+what = "chasing hazard's starting speed (0x4D5430) is a distance a stock tick: times the tick's share"
+code = "{call:0x4d5430}; fmul dword ptr [{step}]"
+
+[[site]]
+va = 0x4DA418
+stock = "d95c2414 5f"
+kind = "patch"
+class = "a"
+what = "chasing hazard's speed (0x4D5430 or 0x4D5490) is a distance a stock tick: times the tick's share"
+code = "fmul dword ptr [{step}]; fstp dword ptr [esp+0x14]; pop edi"
+
+# ---- Rotating launcher (kind 0x1F, 0x4DA0E0; at 0x9B5438 + i x 0x90), while a player is near (0x4D9DD0): it idles
+# 600 calls ([+0x78] +1 at 0x4DA13D), aims (0x4D52D0 sets 30, 60 or 120 calls by the angle), turns through the ease
+# 0x4D5170 over the calls left ([+0x84] -1 at 0x4D9BF0) and fires its projectile at the end. Nothing in it reads a
+# clock, so the whole update runs once a period.
+[[site]]
+va = 0x4DA0E0
+stock = "8b442404 83ec44"
+kind = "gate"
+class = "c"
+what = "rotating launcher (kind 0x1F): idle count, turn ease and its count step once a period"
+alt = "xor eax, eax; ret"
+
+# ---- Kind 0x29 (0x4DC0A0, one at 0x9B4880): in state 1, 0x4DBFE0 eases two transforms through 0x4D5170 over the
+# calls left ([+0x104], -1 at 0x4DC085) and returns 0 when they are done, for state 2. The ease runs once a period;
+# a skipped call returns 1, not done.
+[[site]]
+va = 0x4DC140
+stock = "e89bfeffff"
+kind = "gate"
+class = "c"
+what = "kind 0x29 ease of two transforms and its call count step once a period"
+code = "{call:0x4dbfe0}"
+alt = "mov eax, 1"
+
+# ---- Kind 0x30 (0x4DFB40 -> 0x4DFAD0; 26 at 0x9C25F0 + i x 8): a count of 600 to 1199 calls (rand at 0x4DFA00,
+# 0x4DFB09), -1 a call; at 0 it spawns a hit box, effect 0x21A and sound 0x715 at its owner (0x4DFA30) and rolls
+# again. The stock interval is 10 to 20 s.
+[[site]]
+va = 0x4DFADC
+stock = "83c0ff 8906"
+kind = "gate"
+class = "c"
+what = "kind 0x30 countdown to its next strike (600 to 1199) -1 once a period"
+
+# ---- Kind 0x2B (0x4E05C0 -> 0x4E02E0; 6 at 0x9C26C8 + i x 0x60): another chasing hazard. Each call adds a speed a
+# stock tick toward its target to the position, a speed that swings with a phase stepped +1 a call in battle modes
+# 0xD and 0x2F (0x4DEB10, [+0x5C]), and turns its facing [+0x50] by a fixed share of the angle left (0x4DFFE0), with
+# per-call limits. The step runs once a period; the hit-box request above it ([+0x58], set while 0x801AA8 has 0x8000)
+# stays every tick.
+[[site]]
+va = 0x4E0602
+stock = "e8d9fcffff"
+kind = "gate"
+class = "a"
+what = "kind 0x2B hazard: position, speed phase and facing turn step once a period"
+code = "{call:0x4e02e0}"
+
+# ---- Kind 0x2E (0x4E0940 -> 0x4E06A0; 2 at 0x9C2488 + i x 0x80): a hazard that follows its target by a fixed speed
+# a call, spins its facing [+0x68] by a fixed step a call (0x4DF450), and counts [+0xC] down from 1080 a call
+# (0x4DE110: faster spins below 720 and 360, at 0 it strikes through 0x4DE050). The step runs once a period.
+[[site]]
+va = 0x4E0964
+stock = "e837fdffff"
+kind = "gate"
+class = "a"
+what = "kind 0x2E hazard: position, spin and its 1080-call countdown step once a period"
+code = "{call:0x4e06a0}"
+
+# ---- Kind 0x2C (0x4DDF40; one, the angle at 0x9C26C4): while on ([0x9C26C0]), a prop turns by a fixed 0.02327 rad
+# (0x708C50) a call, about 80 degrees a second at stock. The turn is a rate: the step times the tick's share.
+[[site]]
+va = 0x4DDF5C
+stock = "dc25508c7000"
+kind = "operand"
+operand = 2
+type = "f64"
+transform = "scale"
+class = "a"
+what = "kind 0x2C prop turns by 0.02327 rad a stock tick"

@@ -7464,10 +7464,10 @@ fn:0x4d5bc0	unexercised	2 candidates never ran
 0x4d5fcb	per-event	60: 2/8086 periods, high: 1/6431; writes stack 0 other 3; team-03,team-31	Message handler of timed-effect type 0x22: on a motion event (attribute 0x77) creates one thrown object and counts live objects, capped at 6. [Type table slot 0x707bd4; 0x4d5feb add [0x9b5430], 1 only after 0x4c0a30(0x22) allocates and 0x4d01a0 finds a free object; the cap test at 0x4d5fa5.] {two readers}
 0x4d5feb	per-event	60: 2/8084 periods, high: 1/6430; writes stack 0 other 3; team-03,team-31	Message handler of timed-effect type 0x22: on a motion event (attribute 0x77) creates one thrown object and counts live objects, capped at 6. [Type table slot 0x707bd4; 0x4d5feb add [0x9b5430], 1 only after 0x4c0a30(0x22) allocates and 0x4d01a0 finds a free object; the cap test at 0x4d5fa5.] {two readers}
 fn:0x4d6040	unexercised	44 candidates never ran	
-0x4d6319	frame-tied	60: 3/5277 periods, high: 0/3503; writes stack 0 other 3; team-03	frame-tied, fix held back unproven (stage.toml, commit cda9d1b on a worker branch): ease_by_calls_left_cubic, called each tick by the turret steps 0x4DB990/0x4DBA60 with a count they lower by 1 a call [adjudicated] {three readers}
-0x4d6322	frame-tied	60: 3/5277 periods, high: 0/3503; writes stack 0 other 3; team-03	frame-tied, fix held back unproven (stage.toml, commit cda9d1b on a worker branch): ease_by_calls_left_cubic, called each tick by the turret steps 0x4DB990/0x4DBA60 with a count they lower by 1 a call [adjudicated] {three readers}
-0x4d632c	frame-tied	60: 3/5277 periods, high: 0/3504; writes stack 0 other 3; team-03	frame-tied, fix held back unproven (stage.toml, commit cda9d1b on a worker branch): ease_by_calls_left_cubic, called each tick by the turret steps 0x4DB990/0x4DBA60 with a count they lower by 1 a call [adjudicated] {three readers}
-0x4d6336	frame-tied	60: 3/5277 periods, high: 0/3505; writes stack 0 other 3; team-03	frame-tied, fix held back unproven (stage.toml, commit cda9d1b on a worker branch): ease_by_calls_left_cubic, called each tick by the turret steps 0x4DB990/0x4DBA60 with a count they lower by 1 a call [adjudicated] {three readers}
+0x4d6319	rate-scaled	60: 3/5277 periods, high: 0/3503; writes stack 0 other 3; team-03	covered by the turret update gate 0x4DBDB0 (stage.toml): the ease runs once a 60 Hz period; proven stage 100, reload 10.0 s at 60 and 240, 2.5 s left stock [run 2026-11-27_1508-d1-s100b] {three readers}
+0x4d6322	rate-scaled	60: 3/5277 periods, high: 0/3503; writes stack 0 other 3; team-03	covered by the turret update gate 0x4DBDB0 (stage.toml): the ease runs once a 60 Hz period; proven stage 100, reload 10.0 s at 60 and 240, 2.5 s left stock [run 2026-11-27_1508-d1-s100b] {three readers}
+0x4d632c	rate-scaled	60: 3/5277 periods, high: 0/3504; writes stack 0 other 3; team-03	covered by the turret update gate 0x4DBDB0 (stage.toml): the ease runs once a 60 Hz period; proven stage 100, reload 10.0 s at 60 and 240, 2.5 s left stock [run 2026-11-27_1508-d1-s100b] {three readers}
+0x4d6336	rate-scaled	60: 3/5277 periods, high: 0/3505; writes stack 0 other 3; team-03	covered by the turret update gate 0x4DBDB0 (stage.toml): the ease runs once a 60 Hz period; proven stage 100, reload 10.0 s at 60 and 240, 2.5 s left stock [run 2026-11-27_1508-d1-s100b] {three readers}
 0x4d6350	per-event	60: 2/5336 periods, high: 0/3506; writes stack 0 other 2; team-03	Initialises a type 0x21 effect's next phase with constants and plays sound 0x723 once. [Only call site 0x4dbf30, reached when 0x4db990 returns 0, followed by state [+0x124] = 3; stores constants and copies (0xd0 = 0x7028b8, 0xf8 = 6).] {two readers}
 0x4d6368	per-event	60: 2/5336 periods, high: 0/3506; writes stack 0 other 2; team-03	Initialises a type 0x21 effect's next phase with constants and plays sound 0x723 once. [Only call site 0x4dbf30, reached when 0x4db990 returns 0, followed by state [+0x124] = 3; stores constants and copies (0xd0 = 0x7028b8, 0xf8 = 6).] {two readers}
 0x4d636e	per-event	60: 2/5335 periods, high: 0/3506; writes stack 0 other 2; team-03	Initialises a type 0x21 effect's next phase with constants and plays sound 0x723 once. [Only call site 0x4dbf30, reached when 0x4db990 returns 0, followed by state [+0x124] = 3; stores constants and copies (0xd0 = 0x7028b8, 0xf8 = 6).] {two readers}
@@ -7650,10 +7650,10 @@ fn:0x4d9f10	unexercised	9 candidates never ran
 fn:0x4da0e0	unexercised	2 candidates never ran	
 0x4da22e	recomputed	60: 0/3549 periods, high: 2/1757; writes stack 0 other 2; team-17	Creates or releases an effect handle depending on the present result of 0x4d9dd0. [[esi+0x48] = 0x48a6c0(0x211, ...) when the condition holds and no handle exists, or 0 after 0x487aa0 when it does not; a one-shot transition.] {two readers}
 0x4da289	per-event	60: 0/3549 periods, high: 2/1760; writes stack 0 other 2; team-17	Stores the stage object's loop sound handle when it first starts. [0x4da289 stores 0x511450(0x72E) result only while +0x44 == 0x179 (no sound yet)] {two readers}
-0x4da2dd	frame-tied	60: 125/3549 periods, high: 619/1758; writes stack 0 other 745; team-17	frame-tied, fix held back unproven (stage.toml, commit cda9d1b on a worker branch): The moving stage object's position adds its velocity, a constant speed per call, so it moves four times as fast at 240. [pos (+0x20..+0x2C) += vel (+0x30..+0x3C) at 0x4da2dd-0x4da2ff; vel = 0x4d5490/0x4d5430 constant (1.0 to 2.83 by stage 0x801AA4) x direction (0x4da42c-0x4da445), no dt. Reached every tick: timed-effect handler 0x4da500 (table entry 0x707B70) at 0x4da547, from step_timed_effects 0x4c1430 in the effects clock 0x517CB0; no catalogue site] {two readers}
-0x4da2eb	frame-tied	60: 123/3547 periods, high: 620/1759; writes stack 0 other 744; team-17	frame-tied, fix held back unproven (stage.toml, commit cda9d1b on a worker branch): Same position step, y component. [see 0x4da2dd] {two readers}
-0x4da2f5	frame-tied	60: 123/3547 periods, high: 621/1759; writes stack 0 other 745; team-17	frame-tied, fix held back unproven (stage.toml, commit cda9d1b on a worker branch): Same position step, z component. [see 0x4da2dd] {two readers}
-0x4da2ff	frame-tied	60: 123/3547 periods, high: 622/1759; writes stack 0 other 746; team-17	frame-tied, fix held back unproven (stage.toml, commit cda9d1b on a worker branch): Same position step, w component. [see 0x4da2dd] {two readers}
+0x4da2dd	rate-scaled	60: 125/3549 periods, high: 619/1758; writes stack 0 other 745; team-17	covered by the chaser speed sites 0x4D5DA5, 0x4DA418 (stage.toml): speed times the tick's share; proven stage 30, 121 / 524 / 120 units a second at 60 / 240 left stock / 240 [run 2026-11-27_1524-d1-s30c] {two readers}
+0x4da2eb	rate-scaled	60: 123/3547 periods, high: 620/1759; writes stack 0 other 744; team-17	covered by the chaser speed sites 0x4D5DA5, 0x4DA418 (stage.toml): speed times the tick's share; proven stage 30, 121 / 524 / 120 units a second at 60 / 240 left stock / 240 [run 2026-11-27_1524-d1-s30c] {two readers}
+0x4da2f5	rate-scaled	60: 123/3547 periods, high: 621/1759; writes stack 0 other 745; team-17	covered by the chaser speed sites 0x4D5DA5, 0x4DA418 (stage.toml): speed times the tick's share; proven stage 30, 121 / 524 / 120 units a second at 60 / 240 left stock / 240 [run 2026-11-27_1524-d1-s30c] {two readers}
+0x4da2ff	rate-scaled	60: 123/3547 periods, high: 622/1759; writes stack 0 other 746; team-17	covered by the chaser speed sites 0x4D5DA5, 0x4DA418 (stage.toml): speed times the tick's share; proven stage 30, 121 / 524 / 120 units a second at 60 / 240 left stock / 240 [run 2026-11-27_1524-d1-s30c] {two readers}
 0x4da307	recomputed	60: 121/3545 periods, high: 621/1760; writes stack 0 other 743; team-17	Sets the object's height from the ground under it. [+0x24 = 0x51c7a0(pos) at 0x4da307; stage 0x53 uses +0x54] {two readers}
 0x4da328	recomputed	60: 121/3545 periods, high: 617/1760; writes stack 0 other 739; team-17	Sets the object's height from the ground or the fixed height on stage 0x53. [0x4da328 = +0x54 or 0x51c7a0(pos)] {two readers}
 0x4da340	stack-only	60: 65/1778 periods, high: 338/806; writes stack 404 other 0; team-17	
@@ -7677,8 +7677,6 @@ fn:0x4da0e0	unexercised	2 candidates never ran
 0x4da650	unexercised	never ran	
 0x4da653	unexercised	never ran	
 0x4da680	unexercised	never ran	
-0x4da6c6	stock-paced	60: 9/2710 periods, high: 0/1793; writes stack 0 other 9; team-03	
-0x4da6e5	stock-paced	60: 9/2709 periods, high: 0/1793; writes stack 0 other 9; team-03	
 0x4da7be	per-event	60: 2/5573 periods, high: 0/3509; writes stack 0 other 2; team-03	Breaks a thrown object into its pieces: sets each piece's matrix, position and velocity once. [Only call site 0x4db522 in type 0x22 update 0x4db490, run when flight step 0x4dad90 returns 0, then [+0xec] = 2 so it never runs again for that object; positions at 0x4da834.. are base + cross product, 0x4da97f keeps a minimum, 0x4da76c zeroes the slot clock.] {two readers}
 0x4da834	per-event	60: 2/5575 periods, high: 0/3513; writes stack 0 other 2; team-03	Breaks a thrown object into its pieces: sets each piece's matrix, position and velocity once. [Only call site 0x4db522 in type 0x22 update 0x4db490, run when flight step 0x4dad90 returns 0, then [+0xec] = 2 so it never runs again for that object; positions at 0x4da834.. are base + cross product, 0x4da97f keeps a minimum, 0x4da76c zeroes the slot clock.] {two readers}
 0x4da83e	per-event	60: 2/5574 periods, high: 0/3513; writes stack 0 other 2; team-03	Breaks a thrown object into its pieces: sets each piece's matrix, position and velocity once. [Only call site 0x4db522 in type 0x22 update 0x4db490, run when flight step 0x4dad90 returns 0, then [+0xec] = 2 so it never runs again for that object; positions at 0x4da834.. are base + cross product, 0x4da97f keeps a minimum, 0x4da76c zeroes the slot clock.] {two readers}
@@ -7710,29 +7708,6 @@ fn:0x4da0e0	unexercised	2 candidates never ran
 0x4dacab	recomputed	60: 4/5574 periods, high: 0/3518; writes stack 0 other 4; team-03	As 0x4dac8d. [Copy of 0x140a4b8.] {two readers}
 0x4dacae	recomputed	60: 4/5573 periods, high: 0/3517; writes stack 0 other 4; team-03	As 0x4dac8d. [Copy of 0x140a4bc.] {two readers}
 0x4dad55	rate-scaled	60: 4/5573 periods, high: 0/3517; writes stack 0 other 4; team-03	Gravity on a debris piece's vertical velocity, scaled by the timed-effect step. [[esi] += [esp+0x70] = s x 150 (0x6d3ab0, at 0x4dab8f) with s = 0x4c0ea0() x 2.4; 0x4c0ea0 returns 0x9aee94, which 0x4c1430 sets to the effects-clock step 0xc0f7d8 for type 0x22 (flags 1, no 0x10). Position also advances by v x s via 0x42d280.] {two readers}
-0x4dadb4	stock-paced	60: 8/2711 periods, high: 0/1794; writes stack 0 other 8; team-03	
-0x4dadc9	stock-paced	60: 9/2711 periods, high: 0/1794; writes stack 0 other 9; team-03	
-0x4dadd6	stock-paced	60: 9/2711 periods, high: 0/1795; writes stack 0 other 9; team-03	
-0x4daddf	stock-paced	60: 9/2711 periods, high: 0/1795; writes stack 0 other 9; team-03	
-0x4dade8	stock-paced	60: 9/2712 periods, high: 0/1794; writes stack 0 other 9; team-03	
-0x4dae1c	stack-only	60: 9/2712 periods, high: 0/1793; writes stack 9 other 0; team-03	
-0x4dae21	stack-only	60: 9/2712 periods, high: 0/1793; writes stack 9 other 0; team-03	
-0x4dae27	stack-only	60: 9/2710 periods, high: 0/1793; writes stack 9 other 0; team-03	
-0x4dae2a	stack-only	60: 9/2710 periods, high: 0/1793; writes stack 9 other 0; team-03	
-0x4dae32	stack-only	60: 9/2710 periods, high: 0/1794; writes stack 9 other 0; team-03	
-0x4dae37	stack-only	60: 9/2710 periods, high: 0/1794; writes stack 9 other 0; team-03	
-0x4dae3d	stack-only	60: 9/2710 periods, high: 0/1794; writes stack 9 other 0; team-03	
-0x4dae40	stack-only	60: 9/2710 periods, high: 0/1795; writes stack 9 other 0; team-03	
-0x4dae51	stock-paced	60: 9/2710 periods, high: 0/1794; writes stack 0 other 9; team-03	
-0x4dae6f	stack-only	60: 9/2710 periods, high: 0/1794; writes stack 9 other 0; team-03	
-0x4dae77	stack-only	60: 9/2710 periods, high: 0/1794; writes stack 9 other 0; team-03	
-0x4dae80	stack-only	60: 9/2710 periods, high: 0/1794; writes stack 9 other 0; team-03	
-0x4dae86	stack-only	60: 9/2709 periods, high: 0/1794; writes stack 9 other 0; team-03	
-0x4dae91	stack-only	60: 9/2709 periods, high: 0/1794; writes stack 9 other 0; team-03	
-0x4dae96	stack-only	60: 9/2709 periods, high: 0/1793; writes stack 9 other 0; team-03	
-0x4dae9c	stack-only	60: 9/2710 periods, high: 0/1793; writes stack 9 other 0; team-03	
-0x4dae9f	stack-only	60: 9/2710 periods, high: 0/1794; writes stack 9 other 0; team-03	
-0x4daeb7	stock-paced	60: 9/2708 periods, high: 0/1793; writes stack 0 other 9; team-03	
 0x4db02a	stack-only	60: 1/2709 periods, high: 0/1791; writes stack 1 other 0; team-03	
 0x4db071	stack-only	60: 1/2709 periods, high: 0/1791; writes stack 1 other 0; team-03	
 0x4db085	stack-only	60: 1/2709 periods, high: 0/1792; writes stack 1 other 0; team-03	
@@ -7795,13 +7770,13 @@ fn:0x4db8d0	unexercised	9 candidates never ran
 0x4dba10	stack-only	60: 3/2675 periods, high: 0/1786; writes stack 3 other 0; team-03	
 0x4dba16	stack-only	60: 2/2674 periods, high: 0/1787; writes stack 2 other 0; team-03	
 0x4dba1c	stack-only	60: 2/2673 periods, high: 0/1787; writes stack 2 other 0; team-03	
-0x4dba3c	frame-tied	60: 2/5276 periods, high: 0/3505; writes stack 0 other 2; team-03	frame-tied, fix held back unproven (stage.toml, commit cda9d1b on a worker branch): Launcher shot's flight tick counter drops by 1 a call. [add [esi+0x78],eax(-1) at 0x4dba3c in 0x4db990; +0x78 set to 30/60/120 ticks by the angle at +0x110 at 0x4db5dc; 0x4db990 is called every tick in launcher state 2 (0x4dbf20). At 240 the shot's flight lasts 1/4 as long and lands 4x sooner.] {two readers}
-0x4dba41	frame-tied	60: 2/5278 periods, high: 0/3504; writes stack 0 other 2; team-03	frame-tied, fix held back unproven (stage.toml, commit cda9d1b on a worker branch): Launcher shot's rotation-ease tick counter drops by 1 a call. [add [esi+0xf8],eax(-1) at 0x4dba41 in 0x4db990; +0xf8 set to 30/60/120 at 0x4db65d; per tick in launcher state 2 (0x4dbf20). At 240 the shot's spin settles 4x faster.] {two readers}
+0x4dba3c	rate-scaled	60: 2/5276 periods, high: 0/3505; writes stack 0 other 2; team-03	covered by the turret update gate 0x4DBDB0 (stage.toml): turret body 6 / 24 / 6 runs a 60 Hz period at 60 / 240 left stock / 240 [run 2026-11-27_1508-d1-s100b] {two readers}
+0x4dba41	rate-scaled	60: 2/5278 periods, high: 0/3504; writes stack 0 other 2; team-03	covered by the turret update gate 0x4DBDB0 (stage.toml): turret body 6 / 24 / 6 runs a 60 Hz period at 60 / 240 left stock / 240 [run 2026-11-27_1508-d1-s100b] {two readers}
 0x4dba6f	stack-only	60: 1/2701 periods, high: 0/1788; writes stack 1 other 0; team-03	
 0x4dba77	stack-only	60: 1/2701 periods, high: 0/1788; writes stack 1 other 0; team-03	
 0x4dba80	stack-only	60: 1/2701 periods, high: 0/1789; writes stack 1 other 0; team-03	
 0x4dba89	stack-only	60: 1/2701 periods, high: 0/1789; writes stack 1 other 0; team-03	
-0x4dbabd	frame-tied	60: 2/5338 periods, high: 0/3506; writes stack 0 other 2; team-03	frame-tied, fix held back unproven (stage.toml, commit cda9d1b on a worker branch): Final-approach tick counter drops by 1 a call; impact spawns when it hits 0. [add dword [esi+0xf8],-1 at 0x4dbabd in 0x4dba60; at 0 calls 0x4db140 (impact, damage 2000, sound 0x724). Called every tick in launcher state 3 (0x4dbe63 / 0x4dbf4b). At 240 the impact comes 4x sooner.] {two readers}
+0x4dbabd	rate-scaled	60: 2/5338 periods, high: 0/3506; writes stack 0 other 2; team-03	covered by the turret update gate 0x4DBDB0 (stage.toml): turret body 6 / 24 / 6 runs a 60 Hz period at 60 / 240 left stock / 240 [run 2026-11-27_1508-d1-s100b] {two readers}
 0x4dbb1e	stack-only	60: 1/2707 periods, high: 0/1788; writes stack 1 other 0; team-03	
 0x4dbb26	stack-only	60: 1/2708 periods, high: 0/1788; writes stack 1 other 0; team-03	
 0x4dbb2f	stack-only	60: 1/2708 periods, high: 0/1788; writes stack 1 other 0; team-03	
@@ -7818,7 +7793,6 @@ fn:0x4db8d0	unexercised	9 candidates never ran
 0x4dbe86	per-event	60: 2/5348 periods, high: 0/3508; writes stack 0 other 2; team-03	Seeds the reload countdown once when a shot cycle finishes. [mov [esi+0x118],edx after 0x4dba60 returns 0 (impact done): value is 0x9b61a0*100 computed fresh; the unscaled decrement of it is the frame-tied row 0x4dbecb.] {two readers}
 0x4dbecb	unexercised	never ran	
 0x4dbf71	unexercised	never ran	
-fn:0x4dbfe0	unexercised	9 candidates never ran	
 0x4dc6dc	rate-scaled	60: 26/24377 periods, high: 39/19934; writes stack 0 other 65; team-00,team-02,team-06,team-07,team-25,team-31	Contact impulse and friction on a physics body's velocity use the dt argument: the normal impulse is divided by dt then multiplied back, kinetic friction is -dt*mu*N, and static friction cancels the tangential component. [param_3 is the effects-clock step: 0x4dd1c0 passes 0x4c0ea0() = 0x9aee94 (set from 0xC0F7D8 in 0x4c1430) and 0x4e0dc0 passes the step that step_timed_objects 0x4c4150 hands it (0xC0F7D8); velocity +0x30..+0x3c at 0x4dc6dc-0x4dc6fa] {two readers}
 0x4dc6e6	rate-scaled	60: 26/24377 periods, high: 40/19933; writes stack 0 other 66; team-00,team-02,team-06,team-07,team-25,team-31	Contact impulse and friction on a physics body's velocity use the dt argument: the normal impulse is divided by dt then multiplied back, kinetic friction is -dt*mu*N, and static friction cancels the tangential component. [param_3 is the effects-clock step: 0x4dd1c0 passes 0x4c0ea0() = 0x9aee94 (set from 0xC0F7D8 in 0x4c1430) and 0x4e0dc0 passes the step that step_timed_objects 0x4c4150 hands it (0xC0F7D8); velocity +0x30..+0x3c at 0x4dc6dc-0x4dc6fa] {two readers}
 0x4dc6f0	rate-scaled	60: 26/24377 periods, high: 41/19932; writes stack 0 other 67; team-00,team-02,team-06,team-07,team-25,team-31	Contact impulse and friction on a physics body's velocity use the dt argument: the normal impulse is divided by dt then multiplied back, kinetic friction is -dt*mu*N, and static friction cancels the tangential component. [param_3 is the effects-clock step: 0x4dd1c0 passes 0x4c0ea0() = 0x9aee94 (set from 0xC0F7D8 in 0x4c1430) and 0x4e0dc0 passes the step that step_timed_objects 0x4c4150 hands it (0xC0F7D8); velocity +0x30..+0x3c at 0x4dc6dc-0x4dc6fa] {two readers}
@@ -7879,15 +7853,12 @@ fn:0x4dd5c0	unexercised	9 candidates never ran
 0x4dd929	unexercised	never ran	
 0x4dd959	unexercised	never ran	
 0x4dd95b	unexercised	never ran	
-fn:0x4ddb20	unexercised	1 candidates never ran	
 fn:0x4ddc30	unexercised	37 candidates never ran	
 fn:0x4ddd50	unexercised	37 candidates never ran	
-0x4ddf62	frame-tied	60: 0/3283 periods, high: 36/2323; writes stack 0 other 36; team-21	frame-tied, fix held back unproven (stage.toml, commit cda9d1b on a worker branch): A spin angle steps by a fixed 0.0233 rad every call, not by the effects-clock step, so the spinning prop turns four times as fast at 240. [0x4ddf5c fsub qword [0x708c50] (f64 0.02327) a call on 0x9c26c4; 0x4ddf40 is entry 0x2c of the timed-effect table 0x707568 (+8 at 0x707db0, flags 5) and step_timed_effects 0x4c1430 calls it every tick from update_effects_clock 0x517cb0 without scaling; 0x4e0610 reads 0x9c26c4 at 0x4e0634 into a rotation matrix (0x4132c0) for the model-class-0x8e object] {two readers}
+0x4ddf62	rate-scaled	60: 0/3283 periods, high: 36/2323; writes stack 0 other 36; team-21	covered by operand site 0x4DDF5C (stage.toml): proven stage 19 sub-scene 2, 1.395 / 5.58 / 1.402 rad a second at 60 / 240 left stock / 240 [run 2026-11-27_1532-d1-s19] {two readers}
 0x4ddf81	unexercised	never ran	
 0x4de004	per-event	60: 0/3278 periods, high: 1/2748; writes stack 0 other 1; team-21	Message handler for a model-class-0x8e object that starts or stops timed effect 0x2c and resets the spin angle. [jump table at 0x4de020 on the message byte; 0x4ddff0 sets 0x9c26c0=1 after 0x4c0a30(0x2c,...), 0x4de004 sets it to 0; esi+0x68 set to 0x1e or 0] {two readers}
 0x4de011	per-event	60: 0/3278 periods, high: 1/2748; writes stack 0 other 1; team-21	Message handler for a model-class-0x8e object that starts or stops timed effect 0x2c and resets the spin angle. [jump table at 0x4de020 on the message byte; 0x4ddff0 sets 0x9c26c0=1 after 0x4c0a30(0x2c,...), 0x4de004 sets it to 0; esi+0x68 set to 0x1e or 0] {two readers}
-fn:0x4de110	unexercised	4 candidates never ran	
-fn:0x4de170	unexercised	1 candidates never ran	
 fn:0x4de270	unexercised	2 candidates never ran	
 fn:0x4de2f0	unexercised	2 candidates never ran	
 fn:0x4de370	unexercised	1 candidates never ran	
@@ -7898,14 +7869,11 @@ fn:0x4de5c0	unexercised	2 candidates never ran
 0x4deac6	no-lasting-effect	60: 0/3282 periods, high: 38/2392; writes stack 0 other 38; team-21	Copies a 64-byte matrix to and from the stack around a call. [rep movsd at 0x4deac6 writes local_40 copy at 0x133df694 (stack address)] {one reader}
 fn:0x4debe0	unexercised	2 candidates never ran	
 fn:0x4dec50	unexercised	29 candidates never ran	
-fn:0x4dedc0	unexercised	2 candidates never ran	
 fn:0x4deec0	unexercised	16 candidates never ran	
 fn:0x4deff0	unexercised	6 candidates never ran	
-fn:0x4df0b0	unexercised	8 candidates never ran	
 fn:0x4df120	unexercised	14 candidates never ran	
 fn:0x4df260	unexercised	2 candidates never ran	
 fn:0x4df360	unexercised	21 candidates never ran	
-fn:0x4df450	unexercised	8 candidates never ran	
 fn:0x4df4d0	unexercised	17 candidates never ran	
 fn:0x4df600	unexercised	6 candidates never ran	
 fn:0x4df6c0	unexercised	18 candidates never ran	
@@ -7917,11 +7885,9 @@ fn:0x4dfad0	unexercised	5 candidates never ran
 fn:0x4dfb40	unexercised	2 candidates never ran	
 fn:0x4dfd20	unexercised	4 candidates never ran	
 fn:0x4dffe0	unexercised	23 candidates never ran	
-fn:0x4e02e0	unexercised	18 candidates never ran	
 fn:0x4e04c0	unexercised	3 candidates never ran	
 0x4e064a	stack-only	60: 0/3282 periods, high: 39/2393; writes stack 39 other 0; team-21	
 0x4e067d	stack-only	60: 0/3283 periods, high: 38/2393; writes stack 38 other 0; team-21	
-fn:0x4e06a0	unexercised	14 candidates never ran	
 fn:0x4e0840	unexercised	3 candidates never ran	
 fn:0x4e0970	unexercised	1 candidates never ran	
 fn:0x4e0bf0	unexercised	2 candidates never ran	
