@@ -8,6 +8,8 @@ All notable changes to wozmod are listed here, newest first. The format follows
 
 ### Fixed
 
+- Above 60 FPS, some particle effects in fights and fire stages gave off their secondary effects more often the
+  higher the frame rate, four times as often at 240 FPS. They now do so as often as at 60 FPS.
 - Above 60 FPS, officers and soldiers often stopped turning a degree or more short of where they were turning to,
   and after a slowdown the field filled back up with soldiers four times as fast. Both now behave as at 60 FPS.
 - Above 60 FPS, a Musou attack used up more of the Musou gauge the higher the frame rate, so the gauge emptied far

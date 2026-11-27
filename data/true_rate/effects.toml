@@ -837,6 +837,89 @@ mov eax, dword ptr [eax+4]; cmp eax, 5; je count; sub eax, 14; cmp eax, 2; ja ra
 count: fstp st(0); fld1;
 rate: fmul dword ptr [esp+0xc]; fstp dword ptr [esp+0xc]; {jmp:0x64fccf}"""
 
+# Particle sub-effects (0x6593E0, from the seven particle steps below, once a particle update: a drawn frame, with the
+# step's dt in seconds). A sub-effect spawns when the particle's update count (+1 a call, at [block+0xF0] + particle)
+# masked by the descriptor's +8 is 0: one every 8 updates for mask 7, so F/60 times as often at F frames a second.
+# The count becomes the particle's stock frames, 16.16 fixed point, advanced by dt x 60; a sub-effect spawns when the
+# update's time covers a stock frame j with j & mask = 0, as stock's count j does, and none on a step of no time.
+# Mask 0 (every update, no count) is left stock: no run reached it, and the count field may not exist for it.
+# Each call site hands its dt in edx (the caller's argument, at [esp+K] at the call; the calls before it in each
+# block balance their pushes: thiscalls with ret 8/0xC, so K is the dt load's offset plus the two pushed arguments).
+[[site]]
+va = 0x6593EB
+stock = "8b5608 85d2 57 8b7c2424 741b 8b83f0000000 85c0 7d04 33c0 eb02 03c7 8b08 85ca 8d4901 8908 7549"
+kind = "patch"
+class = "c"
+what = """particle sub-effect every mask + 1 updates: every mask + 1 stock frames of the particle's time (dt in edx from
+the call sites below)"""
+code = """push edi; mov edi, dword ptr [esp+0x24]; mov ecx, dword ptr [esi+8]; test ecx, ecx; jz spawn;
+mov eax, dword ptr [ebx+0xf0]; test eax, eax; jge have; xor eax, eax; jmp got; have: add eax, edi;
+got: push edx; fld dword ptr [esp]; mov dword ptr [esp], 0x4a700000; fmul dword ptr [esp]; fistp dword ptr [esp];
+pop edx; test edx, edx; jle skip;
+push ebx; push ebp; mov ebx, dword ptr [eax]; lea ebp, [ebx+edx]; mov dword ptr [eax], ebp;
+dec ebp; shr ebp, 16; add ebx, 0xffff; shr ebx, 16;
+next: cmp ebx, ebp; ja none; test ebx, ecx; jz found; inc ebx; jmp next;
+found: pop ebp; pop ebx; jmp spawn;
+none: pop ebp; pop ebx;
+skip: push 0x65945b; ret;
+spawn:"""
+
+[[site]]
+va = 0x64C411
+stock = "e8cacf0000"
+kind = "patch"
+class = "c"
+what = "particle step 0x64C2F0 hands its dt (at [esp+0x18]) to the sub-effect count 0x6593E0"
+code = "mov edx, dword ptr [esp+0x18]; {call:0x6593e0}"
+
+[[site]]
+va = 0x64EB7F
+stock = "e85ca80000"
+kind = "patch"
+class = "c"
+what = "particle step 0x64EA40 hands its dt (at [esp+0x18]) to the sub-effect count 0x6593E0"
+code = "mov edx, dword ptr [esp+0x18]; {call:0x6593e0}"
+
+[[site]]
+va = 0x64F092
+stock = "e849a30000"
+kind = "patch"
+class = "c"
+what = "particle step 0x64EF40 hands its dt (at [esp+0x20]) to the sub-effect count 0x6593E0"
+code = "mov edx, dword ptr [esp+0x20]; {call:0x6593e0}"
+
+[[site]]
+va = 0x64F2C5
+stock = "e816a10000"
+kind = "patch"
+class = "c"
+what = "particle step 0x64F160 hands its dt (at [esp+0x20]) to the sub-effect count 0x6593E0"
+code = "mov edx, dword ptr [esp+0x20]; {call:0x6593e0}"
+
+[[site]]
+va = 0x64F505
+stock = "e8d69e0000"
+kind = "patch"
+class = "c"
+what = "particle step 0x64F3A0 hands its dt (at [esp+0x20]) to the sub-effect count 0x6593E0"
+code = "mov edx, dword ptr [esp+0x20]; {call:0x6593e0}"
+
+[[site]]
+va = 0x64F7FD
+stock = "e8de9b0000"
+kind = "patch"
+class = "c"
+what = "particle step 0x64F670 hands its dt (at [esp+0x20]) to the sub-effect count 0x6593E0"
+code = "mov edx, dword ptr [esp+0x20]; {call:0x6593e0}"
+
+[[site]]
+va = 0x64FB94
+stock = "e847980000"
+kind = "patch"
+class = "c"
+what = "particle step 0x64F9F0 hands its dt (at [esp+0x20]) to the sub-effect count 0x6593E0"
+code = "mov edx, dword ptr [esp+0x20]; {call:0x6593e0}"
+
 # ---- Cloth and hair (ksg2 0x627540 and 0x41EA90 -> 0x627540, once a rendered frame per character; the solvers are
 # real-time accumulators). Their dt is chr+0xF14, a stock tick's length (1/60 s) written once when the character is
 # made (0x45FC6D), or the 1/60 constant itself.
