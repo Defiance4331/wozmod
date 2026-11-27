@@ -26,8 +26,10 @@ only outside the true rate.
 
 The true rate is on only in the passes of scene 2 (the battle) and scene 6 (an event). Every other scene (title,
 menus, camp, results, saving, the gallery) runs 60 updates a second; at most the first pass after a battle runs at
-N, once. A menu that opens from inside a battle (pause, options, the in-battle lists) runs in scene 2, so it runs
-at N. Call code `off-rate` only when its way in is shown to stay outside scenes 2 and 6.
+N, once. The pause screen is its own scene, 7: the main loop calls it (run_battle_mode 0x53FB60, at 0x4015FC) only
+when the scene number 0x7C8518 is 7 (the test at 0x401545), so it runs at 60 too. What a battle draws or steps
+itself (the HUD, its banners and popups, the minimap) runs in scene 2, at N. Call code `off-rate` only when its way
+in is shown to stay outside scenes 2 and 6.
 
 ## The game's own time values (already right at any rate)
 

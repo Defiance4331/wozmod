@@ -80,6 +80,16 @@ class = "c"
 what = "0xC2F5DC 600-frame timeout (0x563090, once a frame from 0x4B0600) before it forces 0x5D9AE0(1)"
 alt = "cmp ax, 0x258"
 
+# The same call steps each officer message slot's hold (0x562D30, while +0x80 has 0x40000000): +0x72 counts 600
+# frames, then the hold lapses and that officer's battle message can play again.
+[[site]]
+va = 0x562DE5
+stock = "6683477201"
+kind = "gate"
+when = "frame60"
+class = "c"
+what = "officer battle message hold +0x72, 600 frames (0x562D30, from 0x563090)"
+
 # 0x47B050 runs once a frame from the frame end 0x4010B0.
 [[site]]
 va = 0x47B0F4
@@ -308,3 +318,69 @@ when = "frame60"
 class = "c"
 what = "delayed sounds ([0xE003DC] + 0xA0C + 0x40i) count down to their start; the jne reads the flags"
 alt = "test eax, eax"
+
+# ---- Musou cut-ins (run_cut_in 0x4FA790, each tick). The solo cut-in 0x4FBB80 counts 0x7973E4 down from 210 and the
+# team cut-in 0x4FD380 counts 0x797408 down from 370, each by its step [edi+8] a call (edi: the cut-in), and start a
+# pose or copy an anchor on the call where the count equals a mark: 205 and 1.0 (solo), 365 and 325 (team). At 60
+# the step is 1 and the count lands on each mark; at N it lands only where 60/N adds up exactly (120, 240), and the
+# pose is skipped at 144, 165 or 180. Each test becomes the call that reaches the mark: count == mark, or
+# count < mark < count + step, with the stock compare's flags and stack (C3 set when it fires).
+[[site]]
+va = 0x4FBEC5
+stock = "dc1530cf7000"
+kind = "patch"
+class = "e"
+what = "solo cut-in's motion 0x122 and anchor copy on the call that reaches 205 (0x4FBB80)"
+code = """fcom qword ptr [0x70cf30]; fnstsw ax; test ah, 0x41; jz 2f; test ah, 0x40; jnz 3f;
+fld st(0); fadd dword ptr [edi+8]; fcomp qword ptr [0x70cf30]; fnstsw ax; test ah, 0x41; jnz 2f;
+fld st(0); fcomp st(1); jmp 3f;
+2: fcom qword ptr [0x70cf30];
+3:"""
+
+[[site]]
+va = 0x4FBFC6
+stock = "d9e8 dde9 dfe0"
+kind = "patch"
+class = "e"
+what = "solo cut-in's flag 2 of +0x17F0 on the call that reaches 1.0 (0x4FBB80)"
+code = """fld1; fucomp st(1); fnstsw ax; test ah, 1; jnz 2f; test ah, 0x40; jnz 3f;
+fld st(0); fadd dword ptr [edi+8]; fld1; fucompp; fnstsw ax; test ah, 1; jz 2f;
+fld st(0); fucomp st(1); fnstsw ax; jmp 3f;
+2: fld1; fucomp st(1); fnstsw ax;
+3:"""
+
+[[site]]
+va = 0x4FD66B
+stock = "dde1 dfe0 ddd9"
+kind = "patch"
+class = "e"
+what = "team cut-in's motion 300 and anchor copy on the call that reaches 365 (0x4FD380)"
+code = """fucom st(1); fnstsw ax; test ah, 0x41; jz 2f; test ah, 0x40; jnz 3f;
+fld st(0); fadd dword ptr [edi+8]; fucomp st(2); fnstsw ax; test ah, 0x41; jnz 2f;
+fld st(0); fucomp st(1); fnstsw ax; jmp 3f;
+2: fucom st(1); fnstsw ax;
+3: fstp st(1)"""
+
+[[site]]
+va = 0x4FD7C7
+stock = "d9c1 dde9 dfe0"
+kind = "patch"
+class = "e"
+what = "team cut-in's first test of the 325 mark, on the call that reaches it (0x4FD380)"
+code = """fld st(1); fucom st(1); fnstsw ax; test ah, 0x41; jz 2f; test ah, 0x40; jnz 1f;
+fadd dword ptr [edi+8]; fucom st(1); fnstsw ax; test ah, 0x41; jnz 2f;
+1: fstp st(0); fld st(0); fucomp st(1); fnstsw ax; jmp 3f;
+2: fstp st(0); fld st(1); fucomp st(1); fnstsw ax;
+3:"""
+
+[[site]]
+va = 0x4FD800
+stock = "dae9 dfe0 f6c444"
+kind = "patch"
+class = "e"
+what = "team cut-in's linked actors' reset on the call that reaches 325 (0x4FD380)"
+code = """fld st(1); fucom st(1); fnstsw ax; test ah, 0x41; jz 2f; test ah, 0x40; jnz 1f;
+fadd dword ptr [edi+8]; fucom st(1); fnstsw ax; test ah, 0x41; jnz 2f;
+1: fstp st(0); fld st(0); fucomp st(1); fnstsw ax; jmp 3f;
+2: fstp st(0); fld st(1); fucomp st(1); fnstsw ax;
+3: fstp st(0); fstp st(0); test ah, 0x44"""

@@ -59,6 +59,18 @@ when = "once"
 class = "c"
 what = "chr+0xF02 countdown (at 0 clears state flags 0xAC000 of +0x17EC)"
 
+# Before it, while +0x17EC has 0xC000, 0x41BCD0 spawns the character's buff effect (0x41BA30 or 0x41A4E0, a projectile
+# and its sound) when +0xF02 is a multiple of 16. +0xF02 changes once per stock update (the gate above), so the test
+# runs on the same updates: at N it held each value for N/60 ticks and spawned N/60 times.
+[[site]]
+va = 0x40DDF0
+stock = "e8dbde0000"
+kind = "gate"
+when = "once"
+class = "d"
+what = "buff effect spawn every 16 of the chr+0xF02 countdown (0x41BCD0), once per stock character update"
+code = "{call:0x41bcd0}"
+
 [[site]]
 va = 0x40DE21
 stock = "2c01 8886450f0000"
@@ -514,3 +526,91 @@ when = "once"
 class = "d"
 what = "character 0x48's cue roll (0x4864C0: counter 0x83C310 +1/12 a call, a 40% roll at 1)"
 code = "{call:0x4864c0}"
+
+# 0x466980 (from the timers 0x40DEC1, each tick) eases a ridden unit's move speed chr+0x182C toward its target by a
+# step a tick picked by the unit's kind (0x6D4B12): 0x6D3AA4, 0x6D3AA0 or 0x6D3A98 (f32), the targets at +0xC.
+[[site]]
+va = 0x4669B0
+stock = "d905a43a6d00"
+kind = "operand"
+operand = 2
+type = "f32"
+transform = "scale"
+class = "a"
+what = "ridden unit's move speed step toward its target a tick, kind 2 (0x466980)"
+
+[[site]]
+va = 0x4669C2
+stock = "d905a03a6d00"
+kind = "operand"
+operand = 2
+type = "f32"
+transform = "scale"
+class = "a"
+what = "ridden unit's move speed step toward its target a tick, kind 1 (0x466980)"
+
+[[site]]
+va = 0x4669D4
+stock = "d905983a6d00"
+kind = "operand"
+operand = 2
+type = "f32"
+transform = "scale"
+class = "a"
+what = "ridden unit's move speed step toward its target a tick, kind 0 (0x466980)"
+
+# 0x461A80 (from the timers 0x467A60, each tick while a size timer +0x1854 or +0x1858 runs) resets chr+0x60..+0x6C to
+# a base and then scales them by 0.5 (0x6CE260) or 2.0 (0x6CE470). A linked actor (+0x17EC & 0x40) skips the reset
+# (the jne at 0x461B39), so its values compound: x0.5 or x2 a stock tick. That branch takes the factor of a tick,
+# 0.5 or 2 to the power 60/N; every other path keeps the stock factors on its reset values.
+[[slot]]
+name = "linked_actor_halve"
+source = 0x6CE260
+type = "f64"
+transform = "pow"
+what = "a linked actor's x0.5 a stock tick while its size timer runs"
+
+[[slot]]
+name = "linked_actor_double"
+source = 0x6CE470
+type = "f64"
+transform = "pow"
+what = "a linked actor's x2.0 a stock tick while its size timer runs"
+
+[[site]]
+va = 0x461B32
+stock = "f680ec17000040 7524"
+kind = "patch"
+class = "b"
+what = "a linked actor's +0x60..+0x6C, which skip the reset, scale by the tick's share of x0.5 and x2 (0x461A80)"
+code = """test byte ptr [eax+0x17ec], 0x40; jz 9f;
+cmp dword ptr [esp+0xc], 0; je 3f;
+fld qword ptr [{slot:linked_actor_halve}];
+fld dword ptr [eax+0x60]; fmul st(0), st(1); fstp dword ptr [eax+0x60];
+fld dword ptr [eax+0x64]; fmul st(0), st(1); fstp dword ptr [eax+0x64];
+fld dword ptr [eax+0x68]; fmul st(0), st(1); fstp dword ptr [eax+0x68];
+fmul dword ptr [eax+0x6c]; fstp dword ptr [eax+0x6c];
+3: cmp dword ptr [esp+0x10], 0; je 4f;
+fld qword ptr [{slot:linked_actor_double}];
+fld dword ptr [eax+0x60]; fmul st(0), st(1); fstp dword ptr [eax+0x60];
+fld dword ptr [eax+0x64]; fmul st(0), st(1); fstp dword ptr [eax+0x64];
+fld dword ptr [eax+0x68]; fmul st(0), st(1); fstp dword ptr [eax+0x68];
+fmul dword ptr [eax+0x6c]; fstp dword ptr [eax+0x6c];
+4: ret;
+9:"""
+
+# Cloth of mode 1 (+0xB8 == 1) steps once a drawn frame (0x62F480, from the presented-frame count) without substeps,
+# and its closed-loop constraint (0x636540, flag 4) moves each node by 0.5 k of its link's error a step, k from the
+# cloth (+0x17C): a share of the error per stock frame. The k it hands over makes that share the stock one per stock
+# frame: 0.5 k' = 1 - (1 - 0.5 k)^r, r the frame's stock frames (frame_dt x 60), k unchanged at a share of 1 or more.
+[[site]]
+va = 0x62F72E
+stock = "d9867c010000"
+kind = "patch"
+class = "b"
+what = "mode-1 cloth's link correction share 0.5 k a drawn frame, for the frame's time (0x62F480 to 0x636540)"
+code = """fld dword ptr [{frame_dt}]; fmul dword ptr [0x6ce61c]; fld dword ptr [esi+0x17c]; fmul qword ptr [0x6ce260];
+fld1; fsub st(0), st(1); fstp st(1); fldz; fcomip st(0), st(1); jae 1f;
+fyl2x; fld st(0); frndint; fxch st(1); fsub st(0), st(1); f2xm1; fld1; faddp st(1), st(0); fscale; fstp st(1); jmp 2f;
+1: fstp st(1);
+2: fld1; fsub st(0), st(1); fstp st(1); fadd st(0), st(0)"""

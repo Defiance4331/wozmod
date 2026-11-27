@@ -172,3 +172,15 @@ kind = "patch"
 class = "c"
 what = "stage-object reset: zeroes the contact record with the stock sets"
 code = "call dword ptr [{touch_reset}]; push 0x1920"
+
+# A broken stage object's hinged piece (0x4E4A50, from the stage-object step 0x4C4150 each tick) moves half the way
+# from where it is toward its hinge's anchor each tick: the share 0.5 (0x6CE260, f64, which many others read).
+[[site]]
+va = 0x4E4E70
+stock = "dd0560e26c00"
+kind = "operand"
+operand = 2
+type = "f64"
+transform = "ease"
+class = "b"
+what = "hinged stage piece eases half the way to its anchor a tick (0x4E4A50)"

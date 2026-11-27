@@ -276,3 +276,29 @@ code = "{call:0x464a00}"
 # 0x439820 measures how often its unit loop ran (the counter frequency over the time since the loop last stamped
 # 0x7CDEA0) and grows the soldier budget while that is over 55 a second. The loop is gated to the 60 Hz phase above,
 # so the measure is in stock terms and its 55 stays as it is.
+
+# While an AI squad's leader faces more than 90 degrees off its goal (0x458AD0 against 0x6CE438), 0x458C70 (from the
+# squad tick 0x4486D0, each tick) swaps every member's formation slot pair (+0x7F: 2 with 3, 4 with 5): one swap a
+# stock tick, so which side a member ends on is the parity of those ticks. A whole swap a tick: once a period.
+[[site]]
+va = 0x458CDC
+stock = "bd01000000"
+kind = "gate"
+when = "tick60"
+class = "d"
+what = "AI squad members' formation slot swap while the leader faces away (0x458C70), once a stock tick"
+alt = "xor ebp, ebp"
+
+# An AI squad with +0xBC & 0x8000 (0x4486D0 calls 0x453650 at 0x448834 each tick) walks its type-0x35A officer home
+# (0x453500): one unit a tick along the direction to squad +0x20 (0x4130A0 normalises it), stored through 0x4622C0,
+# until within 3.0, where it snaps. The direction's x, y and z times the tick share.
+[[site]]
+va = 0x4535C5
+stock = "d94740 d844241c"
+kind = "patch"
+class = "a"
+what = "type-0x35A officer's walk home, one unit a tick (0x453500)"
+code = """fld dword ptr [esp+0x1c]; fmul dword ptr [{step}]; fstp dword ptr [esp+0x1c];
+fld dword ptr [esp+0x20]; fmul dword ptr [{step}]; fstp dword ptr [esp+0x20];
+fld dword ptr [esp+0x24]; fmul dword ptr [{step}]; fstp dword ptr [esp+0x24];
+fld dword ptr [edi+0x40]; fadd dword ptr [esp+0x1c]"""

@@ -282,3 +282,26 @@ kind = "patch"
 class = "a"
 what = "True Musou orbit (0x42EBA0): the ease is read 1 - 60/N of a tick back, so a call turns by its share"
 code = "fld dword ptr [esp+0xc4]; fadd dword ptr [{step}]; fsub qword ptr [0x6ce3c8]"
+
+# When the eye's sweep hits ground (0x51F090 sets 0x100), the follow camera (0x428D00) and the flag-0x100 camera
+# (0x428F50) lift the eye to the ground under it, but at most 5.0 (0x6CE5B0, f64, which many others read) above the
+# eye it had: a rise of 5 a tick at most, 300 a second at 60.
+[[site]]
+va = 0x428EFE
+stock = "dc05b0e56c00"
+kind = "operand"
+operand = 2
+type = "f64"
+transform = "scale"
+class = "a"
+what = "follow camera eye's rise onto ground: at most 5.0 above its height a tick (0x428D00)"
+
+[[site]]
+va = 0x42906C
+stock = "dc05b0e56c00"
+kind = "operand"
+operand = 2
+type = "f64"
+transform = "scale"
+class = "a"
+what = "flag-0x100 camera eye's rise onto ground: at most 5.0 above its height a tick (0x428F50)"
