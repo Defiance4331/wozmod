@@ -134,6 +134,49 @@ kind = "gate"
 class = "c"
 what = "AI buff duration +0xA4 (attack and defence multipliers +0x98/+0x9C reset at 0)"
 
+# 0x45BB90 (from 0x45BD10, squad +0xBC & 0x180) turns the officer toward its target: by up to 45 degrees a stock tick
+# while +0xCA is not 0, else 1.5. Both steps take chr+0x1908, but +0xCA (set to 120 by the think's 0x45BA90) counts
+# down one a tick, so the 2-second window of quick turning lasted 120 ticks. The cmp after the store reads memory.
+[[site]]
+va = 0x45BC5F
+stock = "668987ca000000"
+kind = "gate"
+class = "c"
+what = "AI quick-turn window +0xCA (0x45BB90 turns up to 45 degrees a stock tick while it runs, else 1.5)"
+
+# 0x452D90 (from 0x453650 and 0x453500, squad +0xBC & 0x8000) turns the officer in place by a fixed 0.75 degrees a
+# call (0x6D2934 / 0x6D2930, not times chr+0x1908 like its siblings) and snaps to the target within one step
+# (0x6D2938). The three constants are read only here: each takes the tick's share.
+[[site]]
+va = 0x452DF4
+stock = "dc1d38296d00"
+kind = "operand"
+operand = 2
+type = "f64"
+transform = "scale"
+class = "a"
+what = "AI turn in place: snap to the target within one step"
+
+[[site]]
+va = 0x452E0C
+stock = "d90534296d00"
+kind = "operand"
+operand = 2
+type = "f32"
+transform = "scale"
+class = "a"
+what = "AI turn in place by 0.75 degrees a stock tick, one way"
+
+[[site]]
+va = 0x452E14
+stock = "d90530296d00"
+kind = "operand"
+operand = 2
+type = "f32"
+transform = "scale"
+class = "a"
+what = "AI turn in place by 0.75 degrees a stock tick, the other way"
+
 # Per-tick rolls: 0x446200 (percent roll) decides a reaction for 0x447340 (guard or counter against an attacking
 # target), 0x447430, 0x4476F0 (counter in state 6) and the think's 0x447C10. 0x4474E0 (action script or attack
 # when the target is far or near) and 0x4484C0 (reaction while hit, motions 0x70/0x72) roll inline. On the ticks

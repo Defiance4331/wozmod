@@ -84,6 +84,34 @@ code = """push eax; push ecx; push edx; push 1; call dword ptr [{frame}]; add es
 {call:0x5ade90}; {call:0x5e0e80};
 push eax; push ecx; push edx; push 0; call dword ptr [{frame}]; add esp, 4; pop edx; pop ecx; pop eax"""
 
+# ---- The effects pre-warm (command 6.6, 0x49C230: event files 181, 186, 203, 204, 213, 223, 225, 233, 234, 244,
+# 282, 289, 298 and 407 run it, after the commands that spawn their fire and smoke) runs K passes (its word argument)
+# of the effects' tick at once, so the scene opens with them grown: 0x48AC90 and 0x48AD50 (the battle's effect
+# updates) and the particle container 0x47DC90, twice when 0x801AA8 has bit 2. A pass is one stock tick: K/60 s.
+# At N each pass is a tick at N (the steps' operands and {step} take 1/N s) and a tick60 gate in it runs on all K
+# passes or none, so the pre-warm covers K/N s; the container takes the frame time, which is 0 there (the record runs
+# before its pass's first tick: run 2026-11-27_1232-k49c-s36), so it is not warmed at all. It now runs the ticks at
+# N that K stock ticks take: passes until its own 60 Hz phase completes K periods (4K at 240; at a rate 60 does not
+# divide, up to 1/N s more), each with tick60 set on the passes that complete a period and the frame time of one
+# tick, 1/N; both are put back after. esi ends as the count of passes, as stock's ends as K.
+[[site]]
+va = 0x49C26D
+stock = "b302 90 e81beafeff e8d6eafeff 8b1570129d00 52 e80a1afeff 83c404 841da81a8000 760e a170129d00 50 e8f419feff 83c404 83c601 663b74240c 72c7"
+kind = "patch"
+class = "c"
+what = "event effects pre-warm (0x49C230): K stock ticks of the effect updates become the ticks at N that K stock ticks take"
+code = """push edi; push ebp; push dword ptr [{tick60}]; push dword ptr [{frame_dt}];
+movzx edi, word ptr [esp+0x1c]; xor ebp, ebp; mov ebx, {tick60};
+fld1; fidiv dword ptr [{rate}]; fstp dword ptr [{frame_dt}]; push dword ptr [{rate}];
+1: add ebp, 60; xor eax, eax; cmp ebp, dword ptr [esp]; jb 2f; sub ebp, dword ptr [esp]; inc eax;
+2: mov dword ptr [ebx], eax; sub edi, eax;
+mov eax, 0x48ac90; call eax; mov eax, 0x48ad50; call eax;
+push dword ptr [0x9d1270]; mov eax, 0x47dc90; call eax; add esp, 4;
+test byte ptr [0x801aa8], 2; jz 3f;
+push dword ptr [0x9d1270]; mov eax, 0x47dc90; call eax; add esp, 4;
+3: inc esi; test edi, edi; jnz 1b;
+add esp, 4; pop dword ptr [{frame_dt}]; pop dword ptr [{tick60}]; pop ebp; pop edi"""
+
 # ---- Horse reins (event 0x8D: ropes at 0x89AA80, made by 0x4A4260, hung by command 3.11 0x4A37B0), simulated once
 # a tick from 0x4A2D50 by 0x50A580: Verlet, each node moves by its last tick's displacement plus the rope's gravity
 # (+0x00..+0x0C, (0, 0.98, 0, 0) a stock tick squared), then 36 passes of length constraints (rest 4.6) pinned to the

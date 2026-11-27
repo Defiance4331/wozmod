@@ -67,6 +67,27 @@ when = "once"
 class = "c"
 what = "projectile age +0xE8 in ticks (homing starts after 5 and ramps over 60)"
 
+# Projectiles that keep to the ground (attack-data flag +0x38 & 0x80000, flag 1 clear) respond to each tick they end
+# past the surface (0x51E230): the height (+0x34, and the origin's +4) is put one projectile step short of it, the
+# vertical speed +0xEC (gravity, flag 4) is zeroed and the direction +0x10 (its length is the travel speed) is
+# multiplied by 0.6 (0x42A710). A shot driven into the ground touches every tick, and at N its speed fell N/60 times
+# as fast. The response runs on the ticks a stock call would (once), with the snap of a stock tick's step; on the
+# other ticks a contact waits, under the surface, for the next one (at most 3 ticks at 240). A falling one (gravity,
+# flag 4: a charge attack's bouncing shots) still touches a little more often than at stock, because its fall is
+# tested on the height before the tick's gravity (0x42CAA6): stock tests one stock tick behind, N a quarter of that.
+[[site]]
+va = 0x42CF2A
+stock = "d8a424d4000000 8d4510 51 8bc8 d95c242c d944242c d95534 d95d04 d9ee d99dec000000 d90528f36c00 d91c24 e8b5d7ffff 83c404"
+kind = "gate"
+when = "once"
+class = "c"
+what = "ground contact of a ground-keeping projectile: snap, vertical speed reset and speed x 0.6 once a stock call"
+code = """fld dword ptr [esp+0xd4]; fdiv dword ptr [{step}]; fstp dword ptr [esp+0x28]; fsub dword ptr [esp+0x28];
+lea eax, [ebp+0x10]; push ecx; mov ecx, eax; fstp dword ptr [esp+0x2c]; fld dword ptr [esp+0x2c];
+fst dword ptr [ebp+0x34]; fstp dword ptr [ebp+4]; fldz; fstp dword ptr [ebp+0xec];
+fld dword ptr [0x6cf328]; fstp dword ptr [esp]; {call:0x42a710}; add esp, 4"""
+alt = "fstp st(0)"
+
 # ---- Rumble (0x4210D0, once a tick for the players): it fires when attack-data frame +5 (or +0x16) lies in
 # [frame, frame + w), w the motion frames a stock tick advances (0x403AA0: the speed factor). A tick advances w x 60/N.
 [[site]]
@@ -131,6 +152,105 @@ kind = "gate"
 class = "c"
 what = "pooled effect trail point (0x480D90): a point, or a dropped one, per stock tick"
 code = "{call:0x480d90}"
+
+# ---- Screen effects (0x4838F0, once a tick from the effect driver 0x48AC90 through 0x488BE0, 0x488D20 or 0x488E80).
+# The ray burst (0x481840 while 0x833B04 is set; started by 0x4829E0 from the character step's 0x410474) eases its
+# reach 0x833B08 toward 0x790448 by x = (1 - k) T + k x, k = 0.93 (0x79044C), loaded once for both terms. Per stock
+# tick that is k^(60/N) per tick.
+[[site]]
+va = 0x48184D
+stock = "d9054c047900"
+kind = "operand"
+operand = 2
+type = "f32"
+transform = "pow"
+class = "b"
+what = "screen ray burst reach eases by 0.93 a stock tick (both terms read the one factor)"
+
+# Each of its 30 rays (5 groups of 6) that has crossed the screen edge (+0x832D14 set) lowers its alpha byte
+# (0x832741 + i) by its rate (0x8327F1 + i) a call, down to 0; the burst ends when all are 0. The bytes step once a
+# period; the quads are rebuilt from them every call.
+[[site]]
+va = 0x481C3F
+stock = "888141278300"
+kind = "gate"
+class = "c"
+what = "screen ray alpha (ray 6g) falls by its rate a stock tick"
+
+[[site]]
+va = 0x481C78
+stock = "888142278300"
+kind = "gate"
+class = "c"
+what = "screen ray alpha (ray 6g + 1) falls by its rate a stock tick"
+
+[[site]]
+va = 0x481CB0
+stock = "888143278300"
+kind = "gate"
+class = "c"
+what = "screen ray alpha (ray 6g + 2) falls by its rate a stock tick"
+
+[[site]]
+va = 0x481CE9
+stock = "888144278300"
+kind = "gate"
+class = "c"
+what = "screen ray alpha (ray 6g + 3) falls by its rate a stock tick"
+
+[[site]]
+va = 0x481D22
+stock = "888145278300"
+kind = "gate"
+class = "c"
+what = "screen ray alpha (ray 6g + 4) falls by its rate a stock tick"
+
+[[site]]
+va = 0x481D5E
+stock = "888146278300"
+kind = "gate"
+class = "c"
+what = "screen ray alpha (ray 6g + 5) falls by its rate a stock tick"
+
+# The two screen rectangles (0x482D40 for each live slot of 0x8329D0, 2 x 0x160; spawned by 0x4815D0) grow by an
+# integer speed that gains the template's acceleration a call, with each edge moving by half of it; their progress
+# +8 gains +0xC a call (the slot ends, or chains its next, at 1); past +0x10 the corner alphas fall by +0x14 a call.
+# The integers step once a period, as do progress and fade; the vertices are rebuilt from them every call.
+[[site]]
+va = 0x482D52
+stock = "014e28 8b5024 01562c 8b4628 99 2bc2 8bc8 d1f9 294e18 8b4618 014e20 89442404 8b462c 99 2bc2 d1f8 29461c 014624"
+kind = "gate"
+class = "c"
+what = "screen rectangle growth (speed +0x28/+0x2C, edges +0x18..+0x24) once a period"
+alt = "mov eax, dword ptr [esi+0x18]; mov dword ptr [esp+4], eax"
+
+[[site]]
+va = 0x482E48
+stock = "d9460c d84608"
+kind = "gate"
+class = "c"
+what = "screen rectangle progress +8 gains +0xC once a period (the end and the fade start read it)"
+alt = "fld dword ptr [esi+8]"
+
+# The fade's alpha lives in the vertices, two buffers picked by the present index 0x140A290: it reads the one not
+# picked and writes the picked one, which the draw (0x482EE0) shows, so it steps once a present, not once a call
+# (and a step held to a period would be lost whenever a later call before the present rewrites it). Both buffers get
+# the new alpha, so one value steps once a call; at 60 the shown buffer gets the stock value.
+[[site]]
+va = 0x482EA5
+stock = "2bc8 b800000000"
+kind = "gate"
+class = "c"
+what = "screen rectangle corner alpha falls by +0x14 once a period (alt: the same alpha, for the clamp after)"
+alt = "test ecx, ecx; mov eax, 0"
+
+[[site]]
+va = 0x482EC5
+stock = "898c328c000000"
+kind = "patch"
+class = "c"
+what = "screen rectangle corner alpha goes to both vertex buffers (EBP is the other's offset)"
+code = "mov dword ptr [edx+esi+0x8c], ecx; mov dword ptr [ebp+esi+0x8c], ecx"
 
 # ---- Effect instances (0x487500 and its inline copies in 0x488130, once a tick): the phase +0xC gains 1/60 s a tick,
 # or [0x140A238] x 1/60 when [0x140A2D0] is set. The 1/60 is a stock tick's length in both branches.
@@ -323,6 +443,56 @@ kind = "gate"
 class = "d"
 what = "weapon clash rolls 1 in 20 for screen effect 0 once a period"
 alt = "{jmp:0x494acd}"
+
+# A pending slot (+0x28 set) asks the distance cull (0x488940 -> 0x4884B0) each tick whether its effect may start
+# (0x497890): near player 1 (or 2) yes, beyond the far band no, between them a roll of the game's generator (20 % or
+# 50 % a call by class, table 0x7912A8). A mid-distance effect then waits a geometric number of ticks. The slot asks
+# once a 60 Hz period; on the other ticks it stays pending, as after a failed roll. The cull's other callers start
+# their effects once, on an event, and keep their roll.
+[[site]]
+va = 0x497B02
+stock = "e8390effff"
+kind = "gate"
+class = "d"
+what = "pending character effect asks the distance cull (a roll in the mid band) once a period"
+code = "{call:0x488940}"
+alt = "xor eax, eax"
+
+# ---- The four-slot ribbon (pool 0x892410, 4 x 0x1D00, 0x498120 for each live slot from 0x4988D0 once a tick;
+# spawned by 0x498940, e.g. from the Musou charge aura's restart 0x493CB0). A call steps everything by a stock tick:
+# drift, spin and radius of each strand, the texture frame, the life +0x18 (by +0x1C, the slot ends at 1), and it
+# pushes a pair of points a strand onto a 32-pair ring (+4 back by 2, count +8 up to 0x40). The ribbon is fixed in the
+# world at spawn (matrix +0x50, position +0x90), so a call once a 60 Hz period keeps the stock pace and the stock look:
+# the ring holds the stock span of trail, where a call every tick would hold a quarter of it.
+[[site]]
+va = 0x498120
+stock = "81ec8c000000"
+kind = "gate"
+class = "c"
+what = "ribbon slot step (motion, life, ring push, fade) once a period"
+alt = "ret"
+
+# Past its fade start (+0x20) the ribbon lowers its 64 vertex alphas (buffer +0x4FC + 0x30 k, and its copy 0xC20 on)
+# by the whole part of a carried sum: it reads the buffer the present index 0x140A290 did not pick and writes the one
+# it did, which the draw (0x498E30) shows. The presents keep that chain only while each present follows one call: a
+# call that a present does not follow rewrites the same buffer from the same source, and a step taken once a period
+# with presents every tick reads a buffer that never advanced. Writing both buffers keeps one alpha, stepped once a
+# call; at 60 the shown buffer gets the stock value.
+[[site]]
+va = 0x4984EF
+stock = "83e801 23c1 8907"
+kind = "patch"
+class = "c"
+what = "ribbon fade (present index 0): the new alpha goes to both buffers"
+code = "sub eax, 1; and eax, ecx; mov dword ptr [edi], eax; mov dword ptr [edi+0xc20], eax"
+
+[[site]]
+va = 0x498513
+stock = "89841efc040000"
+kind = "patch"
+class = "c"
+what = "ribbon fade (present index 1): the new alpha goes to both buffers"
+code = "mov dword ptr [esi+ebx+0x4fc], eax; mov dword ptr [edi], eax"
 
 # ---- Player marker pulse (0x490140, from 0x4908F0 once a tick for each controlled player, via 0x48AC90): the time
 # 0x854130 gains a stock tick's length and drives a triangle wave.

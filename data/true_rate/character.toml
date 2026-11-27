@@ -76,6 +76,19 @@ when = "once"
 class = "c"
 what = "chr+0xF78 countdown"
 
+# The motion chooser 0x41A790 (from the character step through 0x40D300, every update) counts chr+0xF7E down by one a
+# call in motions 0x38/0x39. 0x40EB00 (a hit with attack flag 2 on a character in motions 0x38..0x3B) sets it to 30
+# (then 10 from 0x412720 on one path), and until it reaches 0 a command cannot cut motion 0x38/0x39 short (to
+# 0x6F/0x71): 0.5 s at stock, 0.13 s at 240. Skipping the store keeps the count; the test before it reads memory,
+# and the function still returns the motion id at 0x41B8EC.
+[[site]]
+va = 0x41B8E5
+stock = "6689867e0f0000"
+kind = "gate"
+when = "once"
+class = "c"
+what = "chr+0xF7E lockout of a hit reaction's early exit (motions 0x38/0x39, set to 30 by 0x40EB00)"
+
 # 0x467A60 counts its timers down by int(max(dt, 1)): 1 a tick below a step of 1. The count is the 60 Hz periods
 # the call covers (n): the first conversion feeds +0xF22, +0xF90 and the others through ebx; from 0x467D7A the
 # function keeps dt and 1.0 on the FPU stack for its inline truncations of max(dt, 1), so n and 0 go there instead.
@@ -447,3 +460,38 @@ when = "once"
 class = "d"
 what = "clone state 0xE sets motion 0x13B when +0xF0C is 5: on the update that steps the count"
 code = "push ebx; push 0x13b; push esi; {call:0x4089e0}; add esp, 0xc"
+
+# ---- The battle's chained attachments: character 0x5E's two weapon chains (0x41D230 from 0x507890 after every tick
+# -> 0x41F9C0 -> 0x41F900), the battle twin of the event draw's 0x41EE70 (events.toml). Each call counts +0x30C (the
+# chain copies the animated bones for 3 calls after a reset, 0x41EE00) and, once free, points each of its 7 links from
+# its parent toward where it was and bends it by 0.2 toward +y (0x41F3F0): a fixed pull a call, so the links swung to
+# rest N/60 times as fast and trailed less behind a swing. The count steps once a 60 Hz period and the pull takes its
+# tick's share.
+[[site]]
+va = 0x41F913
+stock = "83810c03000001"
+kind = "gate"
+class = "c"
+what = "battle chained attachment's calls since its reset (+0x30C; it copies the animated pose until 3)"
+
+[[site]]
+va = 0x41F580
+stock = "dc05b8e56c00"
+kind = "operand"
+operand = 2
+type = "f64"
+transform = "scale"
+class = "a"
+what = "battle chained attachment's links bend by 0.2 toward +y a tick (0x41F3F0)"
+
+# ---- Character 0x48's cue (0x4864C0, called from the character step's input 0x40FEE0 for that character): a counter
+# 0x83C310 grows by 1/12 a call, and at 1 it rolls 40% for effect and sound 0x3E on bone 0x25 (players only), so a
+# roll came every 12 ticks. The whole call runs once per stock character update, the counter, roll and cue together.
+[[site]]
+va = 0x410FCA
+stock = "e8f1540700"
+kind = "gate"
+when = "once"
+class = "d"
+what = "character 0x48's cue roll (0x4864C0: counter 0x83C310 +1/12 a call, a 40% roll at 1)"
+code = "{call:0x4864c0}"

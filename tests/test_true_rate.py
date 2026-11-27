@@ -198,7 +198,8 @@ def test_the_catalogue_loads_with_known_kinds_and_classes():
 
 @pytest.mark.linux_only("the DLL is assembled with Fedora's MinGW cross tools, on the Linux machine that builds a release")
 def test_catalogue_code_assembles_without_stray_branches():
-    """Literal bytes branch only within themselves: a branch out of a thunk must be {call:VA} or {jmp:VA}."""
+    """Literal bytes branch only within themselves: a relative branch out of a thunk must be {call:VA} or {jmp:VA}
+    (a call through a register holding a VA lands there from anywhere)."""
     capstone = pytest.importorskip("capstone")
     md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_32)
     for s in true_rate.load():
@@ -209,9 +210,9 @@ def test_catalogue_code_assembles_without_stray_branches():
                 if stream[i] == true_rate.TR_BYTES:
                     chunk = stream[i + 2:i + 2 + stream[i + 1]]
                     for insn in md.disasm(chunk, 0):
-                        if insn.mnemonic == "call" or insn.mnemonic.startswith("j"):
-                            # only a branch within the same assembled piece
-                            assert insn.op_str[:1].isdigit() and int(insn.op_str, 0) <= len(chunk), (
+                        if (insn.mnemonic == "call" or insn.mnemonic.startswith("j")) and insn.op_str[:1].isdigit():
+                            # a relative branch: only within the same assembled piece
+                            assert int(insn.op_str, 0) <= len(chunk), (
                                 f"{s.va:#x}: relative branch out of literal code")
                     i += 2 + stream[i + 1]
                 else:
@@ -243,7 +244,8 @@ def test_a_label_past_a_branch_out_is_refused():
 @pytest.mark.skipif(not os.environ.get("WOZMOD_GAME"), reason="WOZMOD_GAME unset")
 def test_each_rewritten_span_is_whole_instructions_that_nothing_jumps_into():
     """A patch or gate replaces whole instructions, and no direct branch anywhere in the code lands inside its span
-    (only at its start), or the jump into its thunk would cut an instruction in two."""
+    (only at its start), or the jump into its thunk would cut an instruction in two. A branch from inside the span
+    (a loop the thunk rewrites whole) never runs once the span is replaced."""
     import bisect
 
     capstone = pytest.importorskip("capstone")
@@ -256,11 +258,11 @@ def test_each_rewritten_span_is_whole_instructions_that_nothing_jumps_into():
     md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_32)
     md.skipdata = True  # data between functions decodes as .byte and the sweep goes on
     start = pe.file_offset(layout, 0x401000)
-    # One linear sweep of .text: each direct jump's, branch's or call's target, with a branch that goes there.
+    # One linear sweep of .text: each direct jump's, branch's or call's target, with the branches that go there.
     targets = {}
     for address, _, mnemonic, operand in md.disasm_lite(data[start:start + 0x2CB000], 0x401000):
         if (mnemonic.startswith(("j", "loop")) or mnemonic == "call") and operand.startswith("0x"):
-            targets.setdefault(int(operand, 16), address)
+            targets.setdefault(int(operand, 16), []).append(address)
     ordered = sorted(targets)
     spans = [s for s in true_rate.load() if s.kind != "operand"]
     assert spans and len(ordered) > 10_000  # the sweep decoded the code, not a stretch of data
@@ -268,8 +270,10 @@ def test_each_rewritten_span_is_whole_instructions_that_nothing_jumps_into():
         at = pe.file_offset(layout, s.va)
         ends = [address + size for address, size, *_ in md.disasm_lite(data[at:at + len(s.stock) + 15], s.va)]
         assert s.va + len(s.stock) in ends, f"{s.va:#x}: the span ends inside an instruction"
-        inside = ordered[bisect.bisect_right(ordered, s.va):bisect.bisect_left(ordered, s.va + len(s.stock))]
-        assert inside == [], f"{s.va:#x}: {targets[inside[0]]:#x} branches into the span"
+        inside = [(target, source)
+                  for target in ordered[bisect.bisect_right(ordered, s.va):bisect.bisect_left(ordered, s.va + len(s.stock))]
+                  for source in targets[target] if not s.va <= source < s.va + len(s.stock)]
+        assert inside == [], f"{s.va:#x}: {inside[0][1]:#x} branches into the span"
 
 
 def test_catalogue_sites_stay_clear_of_the_runtimes_hooks_and_edits():
