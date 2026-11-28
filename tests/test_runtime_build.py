@@ -88,7 +88,7 @@ def test_compiler_gets_every_header_and_the_requested_defines(tmp_path: Path, mo
         included = set(re.findall(r'#include "(\w+\.h)"', "".join(
             p.read_text(encoding="utf-8") for p in (REPO / "runtime").iterdir() if p.suffix in (".c", ".h")))) - {"enrt_data.h"}
         assert included and sorted(name for name in included if not (build / name).is_file()) == []
-        (build / "d3d9.dll").write_bytes(b"MZsynthetic-dll")
+        _fake_compile(command, build, "")
         return subprocess.CompletedProcess(command, 0)
 
     monkeypatch.setattr(runtime.subprocess, "run", fake_run)
@@ -96,6 +96,30 @@ def test_compiler_gets_every_header_and_the_requested_defines(tmp_path: Path, mo
     runtime.compile_dll(output, "synthetic header\n", ("ENRT_TEST",))
     assert output.read_bytes() == b"MZsynthetic-dll"
     assert [(command[0], "-DENRT_TEST" in command) for command in calls] == [("i686-w64-mingw32-gcc", True)]
+
+
+def _fake_compile(command: list[str], build: Path, ipa_report: str) -> None:
+    """What the compiler leaves in its folder: the DLL, and the IPA optimisation report it was asked to write."""
+    (report,) = [arg.split("=", 1)[1] for arg in command if arg.startswith("-fopt-info-ipa-optimized=")]
+    (build / report).write_text(ipa_report, encoding="utf-8")
+    (build / "d3d9.dll").write_bytes(b"MZsynthetic-dll")
+
+
+def test_a_call_the_compiler_drops_as_unreachable_refuses_the_build(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    # Bug: the build misses gcc's report that it made a call unreachable (wrong report file or text), and ships a
+    # DLL with the call gone, as issue 27's bank reload was: the line is the one gcc 16 wrote for it.
+    monkeypatch.setattr(runtime.shutil, "which", lambda name: "/usr/bin/" + name)
+    dropped = ("se_resident.h:51:72: optimized: discovered direct call to non-function in "
+               "se_reload_other_language.constprop/1165, making it __builtin_unreachable\n")
+
+    def fake_run(command, **kwargs):
+        _fake_compile(command, Path(kwargs["cwd"]), "x.c:1:1: optimized: Inlined f into g\n" + dropped)
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(runtime.subprocess, "run", fake_run)
+    with pytest.raises(runtime.RuntimeBuildError, match="non-function in se_reload_other_language"):
+        runtime.compile_dll(tmp_path / "d3d9.dll", "synthetic header\n")
+    assert not (tmp_path / "d3d9.dll").exists()
 
 
 OPTIONS = {

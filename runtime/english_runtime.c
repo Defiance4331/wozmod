@@ -6,6 +6,7 @@
 #include "display_fit.h"
 #include "voice_play.h"
 #include "se_cutoff.h"
+#include "se_resident.h"
 #include "sound_headroom.h"
 #include "sound_master.h"
 #include "stage_duck.h"
@@ -2199,6 +2200,20 @@ static struct voice_play kept_play = {VOICE_NONE, 0, {0}, VOICE_NONE, 0, {{0}}, 
 #define SE_BANK L"voice\\SE.bin"
 static HANDLE se_bank = INVALID_HANDLE_VALUE;
 static u32 *se_table, se_banks;
+static struct se_held se_held;  /* se_resident.h */
+#define SE_LOAD ((int (*)(u32, u32, u32))0x5D65A0)  /* channel, slot, bank: load_se_bank with the manager */
+/* se_resident.h's loader. A function of ours: the address itself passed as the argument is a constant gcc proves no
+   function, and it drops the call (compile_dll refuses that). */
+static int se_load(u32 channel, u32 slot, u32 bank)
+{
+    return SE_LOAD(channel, slot, bank);
+}
+
+/* Whether SE.bin has an English version of bank. */
+static int se_english(u32 bank)
+{
+    return bank < se_banks && se_table[4 * bank + 1];
+}
 
 /* Version 1.01's falling-rock cutoff (se_cutoff.h): the sound-effect poll, with the stock routines it calls. */
 #define STAGE_MAP (*(volatile u32 *)SE_MAP_AT)
@@ -5636,9 +5651,21 @@ static int always(u32 id, struct frame *f, u32 *replace)
     case 38:
     case 39:
     case 40:
-    case 41:
-        if (!VOICES_JAPANESE && f->arg[0] < se_banks && (se = se_table + 4 * f->arg[0])[1])
-            f->eax = se[id - 38] | (id & 1 ? 0 : VOICE_TAG), *replace = 1;
+    case 41: {
+        int english_se = !VOICES_JAPANESE && se_english(f->arg[0]);
+        if (id == 40)  /* the data offset, asked once per load: the language the bank now loads in */
+            se_held_note(&se_held, f->arg[0], english_se);
+        if (english_se)
+            se = se_table + 4 * f->arg[0], f->eax = se[id - 38] | (id & 1 ? 0 : VOICE_TAG), *replace = 1;
+        return 1;
+    }
+    case 164:  /* a battle's sound setup, its officers' banks just freed: boot-loaded banks take the voice language */
+        if (se_bank != INVALID_HANDLE_VALUE && SE_MANAGER) {
+            u32 n = se_reload_other_language(&se_held, SE_BANK_RECORDS, SE_HELD(SE_MANAGER), se_english,
+                                             !VOICES_JAPANESE, se_load);
+            if (n)
+                note("SE banks loaded again in the voice language:", n);
+        }
         return 1;
     case 21:
     case 22:
