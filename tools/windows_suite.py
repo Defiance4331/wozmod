@@ -44,6 +44,7 @@ PYTHON = "C:\\wozmod-python\\python.exe"
 TOOLS = "C:\\wozmod-tools"  # on the Windows PATH: ffmpeg.exe and its libraries
 RUST_TARGET = "x86_64-pc-windows-gnu"
 UNUSED = 7 * 24 * 3600  # an environment no run used for this long is removed
+KEEP_ENVS = 2  # keep at most this many built environments (the active one plus recent fallbacks)
 WINE = {"WINEARCH": "win64", "WINEDEBUG": "-all", "WINEDLLOVERRIDES": "mscoree,mshtml="}  # no Mono or Gecko prompts
 # The variables that hold a list of paths, joined by os.pathsep: ":" on the host, ";" for Windows Python. A single
 # path needs no change (Wine maps the Linux root to Z:), but a list passed on as it is reads as one missing file.
@@ -159,11 +160,37 @@ def environment(tree: Path) -> Path:
                       file=sys.stderr)
                 _build(tree, partial)
                 partial.rename(found)
-            for other in ENVS.iterdir():  # environments no run has used for a while
-                if (other / "env.json").is_file() and other != found and time.time() - _used(other) > UNUSED:
-                    shutil.rmtree(other)
+                shutil.rmtree(ENVS / "pycache", ignore_errors=True)
+            _prune_envs(ENVS, found)
+        elif _stale_envs(ENVS, found):
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                pass
+            else:
+                _prune_envs(ENVS, found)
         (found / "used").touch()  # under the lock, so a removal never takes one a run is about to copy
     return found
+
+
+def _stale_envs(envs: Path, keep: Path, now: float | None = None) -> list[Path]:
+    """Built environments under envs to drop: older than UNUSED or beyond KEEP_ENVS (always keeping `keep`)."""
+    now = time.time() if now is None else now
+    others = [p for p in envs.iterdir() if p != keep and (p / "env.json").is_file()]
+    others.sort(key=_used, reverse=True)
+    kept = 0
+    stale = []
+    for other in others:
+        if kept < KEEP_ENVS - 1 and now - _used(other) <= UNUSED:
+            kept += 1
+        else:
+            stale.append(other)
+    return stale
+
+
+def _prune_envs(envs: Path, keep: Path, now: float | None = None) -> None:
+    for other in _stale_envs(envs, keep, now):
+        shutil.rmtree(other, ignore_errors=True)
 
 
 def _used(env: Path) -> float:

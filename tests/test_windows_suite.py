@@ -66,3 +66,46 @@ def test_a_list_of_release_zips_reaches_windows_python_as_one_path_each(tmp_path
     found = windows_suite.path_lists({"WOZMOD_RELEASE": ":".join(map(str, zips)), "WOZMOD_GAME": str(tmp_path)})
     assert list(found) == ["WOZMOD_RELEASE"]
     assert [Path(p.removeprefix("Z:").replace("\\", "/")) for p in found["WOZMOD_RELEASE"].split(";")] == zips
+
+
+def test_environment_caps_retained_environments_and_clears_pycache_on_rebuild(tmp_path, monkeypatch):
+    # Bug: pruning only drops environments older than 7 days and only on a new build, so rapid builds accumulate
+    # ~2 GiB environments without bound and stale pycache entries never clear.
+    import os
+    import time
+
+    envs = tmp_path / "windows-env"
+    envs.mkdir()
+    now = time.time()
+
+    def make_env(name: str, days_ago: float) -> Path:
+        folder = envs / name
+        folder.mkdir()
+        (folder / "env.json").write_text("{}", encoding="utf-8")
+        used = folder / "used"
+        used.write_text("", encoding="utf-8")
+        ts = now - days_ago * 86400
+        os.utime(used, (ts, ts))
+        return folder
+
+    make_env("oldest", 5.0)
+    make_env("middle", 3.0)
+    make_env("recent", 1.0)
+    active = make_env("active", 0.5)
+    pycache = envs / "pycache/stale"
+    pycache.mkdir(parents=True)
+    (pycache / "a.pyc").write_bytes(b"x")
+
+    monkeypatch.setattr(windows_suite, "ENVS", envs)
+    monkeypatch.setattr(windows_suite, "key", lambda tree: "active")
+    assert windows_suite.environment(tmp_path) == active
+    remaining = sorted(p.name for p in envs.iterdir() if (p / "env.json").is_file())
+    assert remaining == ["active", "recent"]
+
+    monkeypatch.setattr(windows_suite, "key", lambda tree: "brandnew")
+    monkeypatch.setattr(windows_suite, "_build", lambda tree, out: (out.mkdir(), (out / "env.json").write_text("{}", encoding="utf-8")))
+    built = windows_suite.environment(tmp_path)
+    assert built == envs / "brandnew"
+    remaining = sorted(p.name for p in envs.iterdir() if (p / "env.json").is_file())
+    assert remaining == ["active", "brandnew"]
+    assert not (envs / "pycache").exists()

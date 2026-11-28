@@ -60,9 +60,11 @@ copies.
   `--file`. Do not make another install per task or per round: each one
   costs about 3 GB of disk.
 - When the disk needs it, `tools/cleanup.py` lists old game test runs, stale
-  caches, older packaging rounds and reference builds (`work/verify/`) that no
-  live checkout uses; `--delete`
-  removes them slowly. Run it by hand only, never from a hook or a timer.
+  caches, older packaging rounds, reference builds (`work/verify/`) that no
+  live checkout uses, excess Windows test environments (`work/windows-env/`),
+  and old unowned `work/` scratch folders; `--delete` removes them slowly.
+  Rebuildable kinds (`--skip scratch`) may run from a screen-locked timer;
+  `scratch` stays manual.
 
 ## Testing
 

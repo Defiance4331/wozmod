@@ -3,10 +3,10 @@
 
     uv run python tools/cleanup.py [--only KIND,...] [--skip KIND,...] [--keep-days N] [--keep-runs K] [--delete]
 
-Run it by hand only: never from a hook, a timer or another tool. Without --delete it deletes nothing and prints each
-candidate with its apparent size (reflinks and compression make the space freed smaller), its file count, its age and
-why it is one. --delete removes them one at a time, a few thousand entries at a time, and waits while the disk is
-busy or btrfs is stalled in a commit, so a large delete does not freeze the desktop.
+Rebuildable kinds (--skip scratch) are safe for a screen-locked timer; `scratch` stays manual. Without --delete it
+deletes nothing and prints each candidate with its apparent size (reflinks and compression make the space freed
+smaller), its file count, its age and why it is one. --delete removes them one at a time, a few thousand entries at a
+time, and waits while the disk is busy or btrfs is stalled in a commit, so a large delete does not freeze the desktop.
 
 Kinds:
   runs             game test runs in work/runtime-tests/ older than --keep-days, except the newest --keep-runs
@@ -17,10 +17,15 @@ Kinds:
                    main or of any checkout (the main one or a linked one, as it is now, or its merge base with main), the
                    Python environments (work/verify/venvs/) none of those uses, and what a stopped run left; all of it
                    is kept while any run (a heavy one, a test run, a game) holds work/.machine.lock
+  windows-env      work/windows-env/ Wine environments beyond the newest 2, unfinished .partial builds, and the
+                   rebuildable pycache/; kept while a Windows run or build holds its lock or work/.machine.lock
+  scratch          unowned top-level folders in work/ older than --keep-days that are neither protected nor managed by
+                   another kind
 
-It never touches a path work/harness.toml or work/winvm/compose.yml names, work/install, work/donors, the VM storage,
-the run template, work/handbacks, work/archive, or anything outside the checkout's work/, and it keeps anything a
-running process uses (its working folder or a path in its command line).
+It never touches a path work/harness.toml or work/winvm/compose.yml names, work/install, work/donors, work/ghidra,
+work/ghidra-psp, work/build-cache, work/xenia, the VM storage, the run template, work/handbacks, work/archive, or
+anything outside the checkout's work/, and it keeps anything a running process uses (its working folder or a path in
+its command line).
 """
 
 from __future__ import annotations
@@ -41,7 +46,9 @@ from pathlib import Path
 import checkout
 import verify
 
-KINDS = ("runs", "lettering-cache", "install-e2e", "packages", "verify")
+KINDS = ("runs", "lettering-cache", "install-e2e", "packages", "verify", "windows-env", "scratch")
+KEEP_WINDOWS_ENVS = 2
+MANAGED = {"runtime-tests", "lettering-cache", "package", "verify", "windows-env", "winvm"}
 DAY = 86400
 CHUNK = 2000  # entries removed between two looks at the disk
 DISK = "nvme0n1"  # the drive work/ is on; btrfs reports no device per file, so it is named here
@@ -147,7 +154,8 @@ def protected(repo: Path) -> list[Path]:
     """Paths no candidate may equal, hold or sit inside."""
     work = repo / "work"
     paths = [work / name for name in ("install", "donors", "winvm/storage", "runtime-tests/_template", "handbacks",
-                                      "archive", "harness.toml", "saves")]
+                                      "archive", "harness.toml", "saves", "ghidra", "ghidra-psp", "build-cache",
+                                      "xenia")]
     config = Path(os.environ.get("WOZMOD_HARNESS_CONFIG", work / "harness.toml"))
     if config.is_file():
         paths.append(config)
@@ -323,11 +331,60 @@ def verify_state(repo: Path, keep_days: float, now: float) -> list[Item]:
     return items
 
 
+def windows_env(repo: Path, now: float) -> list[Item]:
+    """work/windows-env/: environments beyond the newest KEEP_WINDOWS_ENVS, unfinished .partial dirs, and pycache."""
+    work = repo / "work"
+    root = work / "windows-env"
+    if not root.is_dir():
+        return []
+    runs_dir = root / "runs"
+    active_run = runs_dir.is_dir() and any(held(lock) for lock in runs_dir.glob("*.lock"))
+    locked = held(work / ".machine.lock") or held(root / ".build.lock") or active_run
+    built = [p for p in folders(root) if (p / "env.json").is_file()]
+    used_at = lambda p: changed(p / "used") if (p / "used").exists() else changed(p / "env.json")  # noqa: E731
+    built.sort(key=used_at, reverse=True)
+    items = []
+    for index, env in enumerate(built):
+        item = Item("windows-env", env, f"a Windows test environment beyond the newest {KEEP_WINDOWS_ENVS}",
+                    now - used_at(env))
+        if index < KEEP_WINDOWS_ENVS:
+            item.kept, item.quiet = f"among the newest {KEEP_WINDOWS_ENVS}", True
+        items.append(item)
+    for partial in (p for p in folders(root) if p.name.endswith(".partial")):
+        items.append(Item("windows-env", partial, "an unfinished Windows environment build", now - changed(partial)))
+    pycache = root / "pycache"
+    if pycache.is_dir() and not pycache.is_symlink():
+        items.append(Item("windows-env", pycache, "rebuildable Windows Python bytecode cache", now - changed(pycache)))
+    if locked:
+        for item in items:
+            if not item.kept:
+                item.kept = "a Windows test run or build is active"
+    return items
+
+
+def scratch(repo: Path, keep_days: float, guarded: list[Path], now: float) -> list[Item]:
+    """Unowned top-level folders in work/ that are neither protected nor managed by another kind."""
+    items = []
+    for folder in folders(repo / "work"):
+        if folder.name in MANAGED or folder.name.startswith("install-e2e"):
+            continue
+        forms = {Path(os.path.abspath(folder)), folder.resolve()}
+        if any(f == g or f.is_relative_to(g) or g.is_relative_to(f) for f in forms for g in guarded):
+            continue
+        age = now - changed(folder)
+        item = Item("scratch", folder, f"an unowned work/ folder older than {keep_days:g} days", age)
+        if age < keep_days * DAY:
+            item.kept, item.quiet = f"newer than {keep_days:g} days", True
+        items.append(item)
+    return items
+
+
 def plan(repo: Path, kinds: set[str], keep_days: float, keep_runs: int,
          table: list[tuple[int, list[str]]] | None = None, now: float | None = None) -> list[Item]:
     """Every item of the chosen kinds, each a candidate or kept with its reason."""
     now = time.time() if now is None else now
     table = processes() if table is None else table
+    guarded = protected(repo)
     items = []
     if "runs" in kinds:
         items += runs(repo, keep_days, keep_runs, now)
@@ -339,7 +396,10 @@ def plan(repo: Path, kinds: set[str], keep_days: float, keep_runs: int,
         items += packages(repo, now)
     if "verify" in kinds:
         items += verify_state(repo, keep_days, now)
-    guarded = protected(repo)
+    if "windows-env" in kinds:
+        items += windows_env(repo, now)
+    if "scratch" in kinds:
+        items += scratch(repo, keep_days, guarded, now)
     for item in items:
         if not item.kept:
             item.kept = refusal(item.path, repo, guarded, table)

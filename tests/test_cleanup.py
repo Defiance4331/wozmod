@@ -198,3 +198,46 @@ def test_what_verify_left_is_kept_while_a_run_holds_the_machine_shared(repo):
         held = cleanup.plan(repo, {"verify"}, 7, 10, table=[], now=NOW)
     free = cleanup.plan(repo, {"verify"}, 7, 10, table=[], now=NOW)
     assert [i.kept for i in held] == ["a run holds work/.machine.lock"] and [i.kept for i in free] == [""]
+
+
+def test_windows_env_keeps_newest_two_and_respects_active_locks(repo):
+    # Bug: windows-env cleanup deletes an active build/run environment, deletes shared dl/cargo-target caches,
+    # or leaves excess environments, .partial folders, and stale pycache behind.
+    import fcntl
+
+    root = repo / "work/windows-env"
+    for name, days in (("env-old", 5), ("env-mid", 3), ("env-new", 1)):
+        env = _folder(root / name, days)
+        (env / "env.json").write_text("{}", encoding="utf-8")
+        used = env / "used"
+        used.write_text("", encoding="utf-8")
+        os.utime(used, (NOW - days * cleanup.DAY,) * 2)
+    _folder(root / "crashed.partial", 2)
+    _folder(root / "pycache", 2)
+    _folder(root / "dl", 30)
+    _folder(root / "cargo-target", 30)
+
+    (root / ".build.lock").write_bytes(b"")
+    with open(root / ".build.lock", "rb") as lock:
+        fcntl.flock(lock, fcntl.LOCK_SH)
+        held = cleanup.plan(repo, {"windows-env"}, 7, 10, table=[], now=NOW)
+    assert all(i.kept for i in held)
+
+    assert _clean(repo, "--only", "windows-env") == 0
+    assert sorted(p.name for p in root.iterdir() if p.is_dir()) == ["cargo-target", "dl", "env-mid", "env-new"]
+
+
+def test_scratch_lists_old_unowned_work_dirs_and_never_touches_protected_or_managed(repo):
+    # Bug: scratch deletes a protected permanent folder (install, ghidra, build-cache, xenia, or harness.toml path),
+    # deletes a managed folder (verify), deletes a fresh ad-hoc folder (< keep-days), or misses an old unowned folder.
+    work = repo / "work"
+    for name, days in (
+        ("exp-old", 30), ("exp-new", 1), ("install", 60), ("ghidra", 60),
+        ("ghidra-psp", 60), ("build-cache", 60), ("xenia", 60), ("custom-tool", 60), ("verify", 60),
+    ):
+        _folder(work / name, days)
+    (work / "harness.toml").write_text(f'[tests]\nTOOL = "{work}/custom-tool/bin"\n', encoding="utf-8")
+    assert _clean(repo, "--only", "scratch", "--keep-days", "7") == 0
+    assert not (work / "exp-old").exists()
+    for kept in ("exp-new", "install", "ghidra", "ghidra-psp", "build-cache", "xenia", "custom-tool", "verify"):
+        assert (work / kept).is_dir()
