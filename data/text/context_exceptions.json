@@ -98,15 +98,57 @@
    "ledger": "text.md rows 16 and 47"
   },
   {
+   "context": "stage31.notice5",
+   "check": "notice_names",
+   "reason": "official WO2 X360 donor wording names the allied officer who thwarts the sorcery",
+   "ledger": "text.md row 1"
+  },
+  {
+   "context": "stage39.notice20",
+   "check": "notice_names",
+   "reason": "official WO2 X360 donor wording names the officer who activates the formation",
+   "ledger": "text.md row 1"
+  },
+  {
+   "context": "stage40.notice18",
+   "check": "notice_names",
+   "reason": "official WO2 X360 donor wording names the two placed allied reinforcement officers where stock Japanese says allied reinforcements",
+   "ledger": "text.md row 1"
+  },
+  {
    "context": "stage41.notice49",
    "check": "notice",
    "reason": "MOZ-added notice, no donor has it; owner kept the borrowed official line of a similar notice (text ledger row 20)",
    "ledger": "text.md row 20"
   },
   {
+   "context": "stage43.notice10",
+   "check": "notice_names",
+   "reason": "stock Japanese uses the officer's courtesy name instead of his NAME_TABLE entry",
+   "ledger": "text.md row 1"
+  },
+  {
    "context": "stage49.notice3",
    "check": "notice_names",
    "reason": "official WO2 X360 donor wording omits the officer's name and refers to the enemy force instead",
+   "ledger": "text.md row 1"
+  },
+  {
+   "context": "stage49.notice7",
+   "check": "notice_names",
+   "reason": "official WO2 X360 donor wording names the two placed allied commanders where stock Japanese says the allied commander",
+   "ledger": "text.md row 1"
+  },
+  {
+   "context": "stage49.notice16",
+   "check": "notice_names",
+   "reason": "official WO2 X360 donor wording names the two placed allied commanders where stock Japanese says the allied commander",
+   "ledger": "text.md row 1"
+  },
+  {
+   "context": "stage49.notice17",
+   "check": "notice_names",
+   "reason": "official WO2 X360 donor wording names the two placed allied commanders where stock Japanese says the allied commander",
    "ledger": "text.md row 1"
   },
   {

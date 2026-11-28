@@ -28352,13 +28352,24 @@
     },
     {
       "key": "32cac15cf6fdc653ea40498a0e2206413a0f8b5d7affba9caefae10ab9561066",
-      "source": "wo2-x360",
+      "source": "edited",
       "ref": [
         "wo2-x360",
         "ens",
         108,
         "notices",
         47
+      ],
+      "edits": [
+        [
+          43,
+          48,
+          [
+            "wo2-x360",
+            "pe",
+            174232
+          ]
+        ]
       ]
     },
     {
@@ -121231,13 +121242,24 @@
     },
     {
       "key": "0b9de5798f7985ae72a84d496fcdd6d27fd5944265e09567b81dd871aecb006f",
-      "source": "wo1-x360",
+      "source": "edited",
       "ref": [
         "wo1-x360",
         "ens",
         142,
         "notices",
         2
+      ],
+      "edits": [
+        [
+          7,
+          18,
+          [
+            "wo1-x360",
+            "pe",
+            113684
+          ]
+        ]
       ]
     },
     {
@@ -131934,14 +131956,8 @@
     },
     {
       "key": "4ed0bc85f4aab96e4cb7192d7231319af2ac657930894e5c2071e75624691754",
-      "source": "wo2-x360",
-      "ref": [
-        "wo2-x360",
-        "ens",
-        145,
-        "notices",
-        54
-      ]
+      "source": "authored",
+      "en": "The [03Coalition Army]'s plan has failed!"
     },
     {
       "key": "f084ef6fe18fdec1dce3e4638124f4854be401a43a7000ff2425cc7818495a19",

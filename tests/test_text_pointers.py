@@ -73,6 +73,10 @@ EDIT_POINTER_TEXT = {
         "f7b507bdd628de21b117d1c51eda37efcd2b9af859f00deca190d8eb9708e756",
     "ac5342ad05b17f49a483044d71fea1b1cbce3cf34652f55f3b1a82f43b041446":
         "4f94e7990591d9132ac0a1e9d83ca67cbe34bfa0975c92d83d623f352f47dd1f",
+    "32cac15cf6fdc653ea40498a0e2206413a0f8b5d7affba9caefae10ab9561066":
+        "f716ed82b89629c7defc7ac0e0c7bd2b7b5461e0c292d866267177076d632326",
+    "0b9de5798f7985ae72a84d496fcdd6d27fd5944265e09567b81dd871aecb006f":
+        "2999116af7214c6926f296e2e502c78f23e1a63d30a42296fb0cfa4d11ca7385",
 }
 
 
@@ -235,13 +239,17 @@ def test_each_shown_notice_and_spoken_line_takes_the_donor_record_its_command_sh
 def test_each_shown_notice_names_the_same_officer_as_stock():
     # Bugs: MOZ replaces a stage's officer (Battle of Honnoji, stage 124 notices 2/7/8/32/33: Toshiie Maeda ->
     # Kazumasu Takigawa, issue #29; stage 61 notice 33: NPC Gyuki -> Coltan) and notice_join still pairs the rewritten
-    # Japanese notice with the old donor notice; or a mispaired notice (stage 46.91) names a different force or drops
-    # the officer entirely.
-    # Oracle: NAME_TABLE in stock OROCHI_Z.exe resolved to English via table_parts, matched against every [0N...]
-    # officer tag (1-part or 2-part surname+given name) in every shown stage notice.
+    # Japanese notice with the old donor notice; a mispaired notice (stage 46.91) names a different force or drops the
+    # officer; or an English notice names an extra wrong officer/faction absent from stock Japanese (stage 5.47: second
+    # Himiko mistranslated as Da Ji; stage 42.54: WO2 fixed-team names on a free-team MOZ Dream stage; stage 126.2:
+    # Coalition Army mistranslated as Orochi Army).
+    # Oracle: NAME_TABLE in stock OROCHI_Z.exe resolved to English via table_parts plus LINKDATA1[65] cast records,
+    # checked both ways (stock JP [0N...] -> EN, and EN [0N...] -> stock JP) across every shown stage notice.
     import re
+    import struct
 
     from wozmod import game_files
+    from wozmod.formats.linkdata import archive
     from wozmod.formats.pe import pointer_strings
     from wozmod.formats.scripts import NOTICE
     from wozmod.text.build import NAME_PARTS, NAME_TABLE, resolved_text
@@ -254,9 +262,13 @@ def test_each_shown_notice_names_the_same_officer_as_stock():
     by_ja = {row["ja"]: row["en"] for row in rows}
     exe = game_files.exe(stock)
     part_en: dict[str, set[str]] = {}
+    name_ja: dict[int, str] = {}
+    name_en: dict[int, str] = {}
     for idx, raw in enumerate(pointer_strings(exe, NAME_TABLE, NAME_PARTS, 8)):
         if raw and parts[0][idx]:
-            part_en.setdefault(raw.decode("cp932"), set()).add(parts[0][idx].decode("cp932"))
+            j, e = raw.decode("cp932"), parts[0][idx].decode("cp932")
+            name_ja[idx], name_en[idx] = j, e
+            part_en.setdefault(j, set()).add(e)
 
     # Ignore generic troop/role descriptors in NAME_TABLE whose English wording varies by notice context.
     generic = {"\u9060\u5442\u667a\u5175", "\u5996\u8853\u5175"}
@@ -267,6 +279,28 @@ def test_each_shown_notice_names_the_same_officer_as_stock():
     army_suffixes = ("\u8ecd\u56e3", "\u8ecd", "\u968a")
     fold = str.maketrans({"\u014c": "O", "\u014d": "o", "\u016a": "U", "\u016b": "u", "\u00ef": "i",
                           "\u0410": "O", "\u0411": "o", "\u0412": "U", "\u0413": "u", "\u0414": "i"})
+
+    # Map every named officer in LINKDATA1[65] (casts < 640 exclude generic soldier/unit classes) from folded English
+    # to the Japanese substring required in stock (the full 1-part name, or the given name of a 2-part Japanese name).
+    c65 = archive(stock / "LINKDATA1").read([65])[65]
+    cast_count = min(struct.unpack_from("<I", c65, 0)[0], 640)
+    en_officer_to_ja: dict[str, set[str]] = {}
+    for cid in range(cast_count):
+        n1, n2 = struct.unpack_from("<HH", c65, 4 + cid * 36)
+        j1, j2, e1, e2 = name_ja.get(n1, ""), name_ja.get(n2, ""), name_en.get(n1, ""), name_en.get(n2, "")
+        if not j1 or not e1:
+            continue
+        if n1 == n2:
+            ef = e1.translate(fold).lower()
+            if len(ef) >= 4 and (" " in ef or cid < 100 or cid >= 600):
+                en_officer_to_ja.setdefault(ef, set()).add(j1)
+        elif j2 and e2:
+            e1f, e2f = e1.translate(fold).lower(), e2.translate(fold).lower()
+            for full in (f"{e2f} {e1f}", f"{e1f} {e2f}"):
+                en_officer_to_ja.setdefault(full, set()).add(j2)
+    en_suffix_re = re.compile(
+        r"\s+(army|unit|forces|force|troops|troop|corps|squad|reinforcements|vanguard|main camp|base|garrison)$"
+    )
 
     def expected_parts(tag: str) -> list[set[str]] | None:
         base = tag
@@ -306,11 +340,18 @@ def test_each_shown_notice_names_the_same_officer_as_stock():
                     continue
                 if any(not any(name.translate(fold).lower() in en_folded for name in group) for group in groups):
                     missing.append(tag)
-            if missing:
+            extra = []
+            for _, etag in tag_re.findall(en):
+                ef = en_suffix_re.sub("", etag.translate(fold).lower())
+                if ef in en_officer_to_ja and not any(req in ja for req in en_officer_to_ja[ef]):
+                    extra.append(etag)
+            if missing or extra:
                 if context in reviewed:
                     excepted.add(context)
                 else:
-                    wrong.append(f"{context}: {len(missing)} officer tag(s) absent in resolved English")
+                    wrong.append(
+                        f"{context}: {len(missing)} JP tag(s) absent in EN, {len(extra)} EN tag(s) absent in JP"
+                    )
     assert not wrong, f"{len(wrong)} notices: " + "; ".join(wrong)
     assert reviewed <= excepted, f"stale reviewed notice_names: {sorted(reviewed - excepted)}"
 
