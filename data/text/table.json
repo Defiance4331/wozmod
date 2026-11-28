@@ -74718,13 +74718,24 @@
     },
     {
       "key": "ac5342ad05b17f49a483044d71fea1b1cbce3cf34652f55f3b1a82f43b041446",
-      "source": "wo1-x360",
+      "source": "edited",
       "ref": [
         "wo1-x360",
         "ens",
         100,
         "notices",
         18
+      ],
+      "edits": [
+        [
+          3,
+          13,
+          [
+            "wo1-x360",
+            "pe",
+            140472
+          ]
+        ]
       ]
     },
     {
@@ -118799,13 +118810,33 @@
     },
     {
       "key": "77943f149ea50d6e32d320d99f7da1c3911ef9724bcaa14977d5e2e278325eb6",
-      "source": "wo1-x360",
+      "source": "edited",
       "ref": [
         "wo1-x360",
         "ens",
         140,
         "notices",
         2
+      ],
+      "edits": [
+        [
+          11,
+          18,
+          [
+            "wo1-x360",
+            "pe",
+            130920
+          ]
+        ],
+        [
+          19,
+          24,
+          [
+            "wo1-x360",
+            "pe",
+            133144
+          ]
+        ]
       ]
     },
     {
@@ -118821,24 +118852,64 @@
     },
     {
       "key": "3907b5735daead7e7f78049527b974ebb39d14c7a28f0915d3c714dd49881cce",
-      "source": "wo1-x360",
+      "source": "edited",
       "ref": [
         "wo1-x360",
         "ens",
         140,
         "notices",
         7
+      ],
+      "edits": [
+        [
+          3,
+          10,
+          [
+            "wo1-x360",
+            "pe",
+            130920
+          ]
+        ],
+        [
+          11,
+          16,
+          [
+            "wo1-x360",
+            "pe",
+            133144
+          ]
+        ]
       ]
     },
     {
       "key": "f88bdb137d94d39a870ccaa38bf414e685f624c56501ad1d5f79d7c4dca52bff",
-      "source": "wo1-x360",
+      "source": "edited",
       "ref": [
         "wo1-x360",
         "ens",
         140,
         "notices",
         8
+      ],
+      "edits": [
+        [
+          3,
+          10,
+          [
+            "wo1-x360",
+            "pe",
+            130920
+          ]
+        ],
+        [
+          11,
+          16,
+          [
+            "wo1-x360",
+            "pe",
+            133144
+          ]
+        ]
       ]
     },
     {
@@ -119041,24 +119112,64 @@
     },
     {
       "key": "1100e03aaae920c00612d47720c22444c8dcc3ce3098d12dc41e74cf97345636",
-      "source": "wo1-x360",
+      "source": "edited",
       "ref": [
         "wo1-x360",
         "ens",
         140,
         "notices",
         32
+      ],
+      "edits": [
+        [
+          3,
+          10,
+          [
+            "wo1-x360",
+            "pe",
+            130920
+          ]
+        ],
+        [
+          11,
+          16,
+          [
+            "wo1-x360",
+            "pe",
+            133144
+          ]
+        ]
       ]
     },
     {
       "key": "5355308390a2bfd15e9b1c42265f9364075e24674f4b39dfb24df457069570ce",
-      "source": "wo1-x360",
+      "source": "edited",
       "ref": [
         "wo1-x360",
         "ens",
         140,
         "notices",
         33
+      ],
+      "edits": [
+        [
+          3,
+          10,
+          [
+            "wo1-x360",
+            "pe",
+            130920
+          ]
+        ],
+        [
+          11,
+          16,
+          [
+            "wo1-x360",
+            "pe",
+            133144
+          ]
+        ]
       ]
     },
     {
@@ -136206,15 +136317,8 @@
     },
     {
       "key": "89812c581d5834f963d175b4a132de9f2679bfde81c12f06508c28345240fbaf",
-      "source": "wo2-x360",
-      "ref": [
-        "wo2-x360",
-        "ens",
-        17,
-        "quotes",
-        0,
-        13
-      ]
+      "source": "authored",
+      "en": "The [01Zhuge Liang Army]'s morale is falling!"
     },
     {
       "key": "d53288785dcce20478c6bc05a051139ada15f2301b44434405b4627a12c7be66",
@@ -137913,13 +138017,24 @@
     },
     {
       "key": "edb96333e942b2a3d144d064c1924b6fa0d837a324a0a67bc7101bad42498e96",
-      "source": "wo2-x360",
+      "source": "edited",
       "ref": [
         "wo2-x360",
         "ens",
         151,
         "notices",
-        21
+        22
+      ],
+      "edits": [
+        [
+          3,
+          9,
+          [
+            "wo2-x360",
+            "pe",
+            172028
+          ]
+        ]
       ]
     },
     {
@@ -139071,13 +139186,24 @@
     },
     {
       "key": "3ec6bfd60126bf5abcfc7390eed9718eb952502a4e090e42eeecd6945d53022f",
-      "source": "wo2-x360",
+      "source": "edited",
       "ref": [
         "wo2-x360",
         "ens",
         152,
         "notices",
         31
+      ],
+      "edits": [
+        [
+          7,
+          16,
+          [
+            "wo2-x360",
+            "pe",
+            175572
+          ]
+        ]
       ]
     },
     {
@@ -149878,13 +150004,24 @@
     },
     {
       "key": "077a1163c0f0dcf84fd99cd446dddef8f2eb7cb18dd109abdad95c4a9f163e9b",
-      "source": "wo2-x360",
+      "source": "edited",
       "ref": [
         "wo2-x360",
         "ens",
         164,
         "notices",
         33
+      ],
+      "edits": [
+        [
+          28,
+          33,
+          [
+            "wo2-x360",
+            "pe",
+            160036
+          ]
+        ]
       ]
     },
     {

@@ -1074,7 +1074,7 @@ static void test_frame(void)
 }
 #endif
 
-static const char *event_line(const char *s, u32 ret);
+static const char *event_line(const char *s, u32 ret, u32 id);
 static const char *overridden_part(const char *s);
 
 static u32 text(u32 s, u32 id, const struct frame *f)
@@ -1083,7 +1083,7 @@ static u32 text(u32 s, u32 id, const struct frame *f)
     const char *own;
     if (inner || !s || !*(const u8 *)s)
         return s;
-    own = event_line((const char *)s, f->ret);
+    own = event_line((const char *)s, f->ret, id);
     if (!own)
         own = overridden_part((const char *)s);
     en = own ? (u32)own : (u32)enrt_translate((const char *)s);
@@ -2117,32 +2117,56 @@ static struct loose *served(u32 key)
 #define STILL_VOICE_START ((u32 (__attribute__((regparm(1))) *)(u32))0x59B420)  /* scene in eax: its first voice id */
 #define STORY_KIND (*(volatile u32 *)0x801A9C)
 
-/* The voice id the page or still event drawn at ret plays with the line it draws, or 10000 (no key) when it has
+enum page_kind { PAGE_NONE, PAGE_NARRATION, PAGE_STILL, PAGE_STILL_Z };
+
+/* Which voice-keyed narration or still screen owns a text draw (hook 1) or glyph count (hook 20) at ret. Both
+   paths read the same page or scene state, so both must resolve the same @E/@V row or the reveal stops at the
+   plain row's length (issue #29: camp talk 4105[507], plus three other truncated and four over-counted lines). */
+static enum page_kind page_kind(u32 ret, u32 id)
+{
+    if (ret == NARRATION_DRAW || (id == 20 && ret >= NARRATION_CODE && ret < NARRATION_CODE_END))
+        return PAGE_NARRATION;
+    if (ret == STILL_DRAW || (id == 20 && ret >= STILL_CODE && ret < STILL_CODE_END))
+        return PAGE_STILL;
+    if (ret == STILL_Z_DRAW)
+        return PAGE_STILL_Z;
+    if (id == 20) {
+        static const u32 z_counts[] = {STILL_Z_COUNTS};
+        u32 i;
+        for (i = 0; i < sizeof z_counts / sizeof *z_counts; i++)
+            if (ret == z_counts[i])
+                return PAGE_STILL_Z;
+    }
+    return PAGE_NONE;
+}
+
+/* The voice id the page or still event plays with the line it draws or counts, or 10000 (no key) when it has
    none: what its voice start plays for the drawn page or scene and line. Z: the start routine 0x59AEB0 takes voice
    [command+8] + 0x4C4 (0x250 in WO1 voice mode, unless STORY_KIND is 4) and text [command+0xC], equal in every stock
    command (wozmod.text.narration_voices), so the drawn index gives the voice. */
-static u32 page_voice(u32 ret)
+static u32 page_voice(enum page_kind kind)
 {
-    const u8 *state = ret == NARRATION_DRAW ? NARRATION_STATE : ret == STILL_DRAW ? STILL_STATE : STILL_Z_STATE;
+    const u8 *state = kind == PAGE_NARRATION ? NARRATION_STATE : kind == PAGE_STILL ? STILL_STATE : STILL_Z_STATE;
     u32 at;
     if (!state)
         return 10000;
-    at = *(const u32 *)(state + (ret == NARRATION_DRAW ? 0xB4 : 0x30));
-    if (ret == NARRATION_DRAW)
+    at = *(const u32 *)(state + (kind == PAGE_NARRATION ? 0xB4 : 0x30));
+    if (kind == PAGE_NARRATION)
         return at < NARRATION_PAGES ? NARRATION_VOICE_START(at) + state[0xB9] : 10000;
-    if (ret == STILL_Z_DRAW)
+    if (kind == PAGE_STILL_Z)
         return (STORY_KIND == 4 || !VOICE_MODE ? 0x4C4u : 0x250u) + at;
     return at < STILL_SCENES ? STILL_VOICE_START(at) + still_voice_line(at, state[0x35]) : 10000;
 }
 
-/* An event subtitle drawn (0x49DACE) or measured (0x49DB4C), or a narration page's or still event's line drawn, by
-   its own English for its voice, if it has one. */
-static const char *event_line(const char *s, u32 ret)
+/* An event subtitle drawn (0x49DACE) or measured (0x49DB4C), or a narration page's or still event's line drawn or
+   counted, by its own English for its voice, if it has one. */
+static const char *event_line(const char *s, u32 ret, u32 id)
 {
     static char key[512];
     const char *en;
-    if (ret == NARRATION_DRAW || ret == STILL_DRAW || ret == STILL_Z_DRAW) {
-        if (!voice_key(s, page_voice(ret), key, sizeof key))
+    enum page_kind kind = page_kind(ret, id);
+    if (kind != PAGE_NONE) {
+        if (!voice_key(s, page_voice(kind), key, sizeof key))
             return 0;
     } else if ((ret != 0x49DACE && ret != 0x49DB4C) || !event_line_key(s, VOICE_MODE, key, sizeof key))
         return 0;
@@ -5035,16 +5059,10 @@ static u32 english_hook(u32 id, struct frame *f)
     case 19:
         f->eax = text(MESSAGE(f->arg[0]), id, f);
         return 1;
-    case 20: {
-        static const u32 z_counts[] = {NARRATION_Z_COUNT, STILL_Z_COUNTS};
-        u32 z = 0, i;
-        for (i = 0; i < sizeof z_counts / sizeof *z_counts; i++)
-            z |= f->ret == z_counts[i];
-        if ((f->ret >= NARRATION_CODE && f->ret < NARRATION_CODE_END)
-            || (f->ret >= STILL_CODE && f->ret < STILL_CODE_END) || f->ret == BRIEFING_COUNT || z)
+    case 20:
+        if (page_kind(f->ret, id) != PAGE_NONE || f->ret == BRIEFING_COUNT || f->ret == NARRATION_Z_COUNT)
             f->arg[0] = (u32)flat((const char *)text(f->arg[0], id, f));
         break;
-    }
     case 66:
     case 67: {
         u32 width = hires_width(4080, f->arg[0] + 6);

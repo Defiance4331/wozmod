@@ -55,6 +55,24 @@ def test_every_string_pointer_starts_at_a_donor_string():
 EDIT_POINTER_TEXT = {
     "5c409fd1bcfef11d44442680292fe620a0597231c48aea6e10cacccadf4d69f0":
         "b61c47aa06fbfeeb47444ee519ea51e7acffcc685752f948eb5610305b6a8ad1",
+    "77943f149ea50d6e32d320d99f7da1c3911ef9724bcaa14977d5e2e278325eb6":
+        "ab9b6b07822f1e2cbb462c05cc3e509792f4f861d26cd77d23ffce2d7bd9e223",
+    "3907b5735daead7e7f78049527b974ebb39d14c7a28f0915d3c714dd49881cce":
+        "423ba3d3adf494deccbb9b08ad231e689edbcb431862e4028ea04df2f27d3b65",
+    "f88bdb137d94d39a870ccaa38bf414e685f624c56501ad1d5f79d7c4dca52bff":
+        "d05b5b2237b8dbee3dc1a390e5d25e2ed71cb04d5016366b3ad2bf255f3e3392",
+    "1100e03aaae920c00612d47720c22444c8dcc3ce3098d12dc41e74cf97345636":
+        "16d4f831b8b33592bc9c065f93753da4887f5617be9479264c7f7d7fe7baff06",
+    "5355308390a2bfd15e9b1c42265f9364075e24674f4b39dfb24df457069570ce":
+        "0cb44b9d16e02f789c0d923bd04ab1b89f9ef3a201daa1c31a5051503778b728",
+    "077a1163c0f0dcf84fd99cd446dddef8f2eb7cb18dd109abdad95c4a9f163e9b":
+        "db6420d7e908491dd039af9271c889dfe186e4228c5840959a397f0afd5d733a",
+    "edb96333e942b2a3d144d064c1924b6fa0d837a324a0a67bc7101bad42498e96":
+        "0dd9fde1bdeacfa0285f010abd9b22336e68eb045502241d1a353aa38a2490e4",
+    "3ec6bfd60126bf5abcfc7390eed9718eb952502a4e090e42eeecd6945d53022f":
+        "f7b507bdd628de21b117d1c51eda37efcd2b9af859f00deca190d8eb9708e756",
+    "ac5342ad05b17f49a483044d71fea1b1cbce3cf34652f55f3b1a82f43b041446":
+        "4f94e7990591d9132ac0a1e9d83ca67cbe34bfa0975c92d83d623f352f47dd1f",
 }
 
 
@@ -137,9 +155,10 @@ def test_each_shown_notice_and_spoken_line_takes_the_donor_record_its_command_sh
     # site of the string nothing, the row must not take a donor record the join gives another stock string. Story
     # lines pair as Dream lines do, by the speak command's counterpart (WO1 82.11 shows the line its trigger speaks,
     # decisions ledger text row 22), not by voice suffix.
+    from wozmod import game_files
     from wozmod.donors import DonorsFolder
     from wozmod.formats.linkdata import decoded_member, ps2_members
-    from wozmod.formats.scripts import NOTICE, SPEAK, donor_text, parse_script
+    from wozmod.formats.scripts import NOTICE, SPEAK, donor_text, parse_script, quote_tables, quote_text
     from wozmod.text.resolver import DonorResolver
     from wozmod.text.script_alignment import (
         PSP_STAGE_MEMBERS, dream_teams, moz_scripts, stage_joins, wo1_scripts, wo2_x360,
@@ -147,8 +166,11 @@ def test_each_shown_notice_and_spoken_line_takes_the_donor_record_its_command_sh
     from wozmod.text.keys import stock_key
     from wozmod.voices.build import PSP_TEXT
 
+    stock = Path(os.environ["WOZMOD_GAME"])
     folders = DonorsFolder(Path(os.environ["WOZMOD_DONORS"]))
-    moz = moz_scripts(Path(os.environ["WOZMOD_GAME"]) / "LINKDATA2")
+    moz = moz_scripts(stock / "LINKDATA2")
+    quote_keys = {k[0] for tbl in quote_tables(game_files.archive(stock / "LINKDATA1")[4084])
+                  for line in tbl if (k := stock_key(quote_text(line)))}
     members = ps2_members(folders.folder("wo2-psp") / PSP_TEXT, list(PSP_STAGE_MEMBERS.values()))
     psp = {o: parse_script(decoded_member(members[m])) for o, m in PSP_STAGE_MEMBERS.items()}
     joins = stage_joins(moz, wo1_scripts(folders.folder("wo1-x360") / "linkdata_ens"),
@@ -169,8 +191,14 @@ def test_each_shown_notice_and_spoken_line_takes_the_donor_record_its_command_sh
                 key = next((k[0] for raw in (line.value[2:], line.text_bytes) if (k := stock_key(raw)) and k[0] in rows),
                            None)
                 ref = rows[key].get("ref") if key else None
-                if (table, r) not in shown or not ref or len(ref) != 5 or ref[3] not in ("notices", "dialog"):
+                if (table, r) not in shown or not ref:
                     continue
+                if len(ref) != 5 or ref[3] not in ("notices", "dialog"):
+                    # A shown notice pointing at a quote table is only backed when that stock string is itself in
+                    # LINKDATA1 4084 (shared with battle quotes, where WO1 X360 outranks WO2 PSP); otherwise a
+                    # mispaired notice pointing at quotes (like stage 46.91 before its fix) must fail.
+                    if table != "notices" or (ref[3] == "quotes" and key in quote_keys):
+                        continue
                 joined = pairs.get((table, r))
                 sites.append((f"{table} {o}.{r} {key[:12]}", key, ref, ref[:4] == site, joined,
                               f"stage{o}.{table[:-1]}{r}"))
@@ -190,12 +218,101 @@ def test_each_shown_notice_and_spoken_line_takes_the_donor_record_its_command_sh
             failure = f"{name}: row {ref[2]}.{ref[4]}, " + (f"join {joined}" if own else "in another file")
         elif claims.get(tuple(ref), {key}) - {key}:
             failure = f"{name}: row {ref[2]}.{ref[4]}, which the join gives another string"
+        elif len(ref) != 5 or ref[3] not in ("notices", "dialog"):
+            # A shown notice whose row points to a quote/other string that no joined notice backs.
+            if key not in backs:
+                failure = f"{name}: row points outside stage tables ({ref}) with no backing notice join"
         if failure and context in reviewed:
             excepted.add(context)
         elif failure:
             wrong.append(failure)
     assert not wrong, f"{len(wrong)} sites: " + "; ".join(wrong)
     assert reviewed <= excepted, f"stale reviewed notices: {sorted(reviewed - excepted)}"
+
+
+@pytest.mark.skipif(not (os.environ.get("WOZMOD_DONORS") and os.environ.get("WOZMOD_GAME")),
+                    reason="set WOZMOD_DONORS and WOZMOD_GAME")
+def test_each_shown_notice_names_the_same_officer_as_stock():
+    # Bugs: MOZ replaces a stage's officer (Battle of Honnoji, stage 124 notices 2/7/8/32/33: Toshiie Maeda ->
+    # Kazumasu Takigawa, issue #29; stage 61 notice 33: NPC Gyuki -> Coltan) and notice_join still pairs the rewritten
+    # Japanese notice with the old donor notice; or a mispaired notice (stage 46.91) names a different force or drops
+    # the officer entirely.
+    # Oracle: NAME_TABLE in stock OROCHI_Z.exe resolved to English via table_parts, matched against every [0N...]
+    # officer tag (1-part or 2-part surname+given name) in every shown stage notice.
+    import re
+
+    from wozmod import game_files
+    from wozmod.formats.pe import pointer_strings
+    from wozmod.formats.scripts import NOTICE
+    from wozmod.text.build import NAME_PARTS, NAME_TABLE, resolved_text
+    from wozmod.text.resolver import DonorResolver
+    from wozmod.text.script_alignment import moz_scripts
+
+    stock = Path(os.environ["WOZMOD_GAME"])
+    donors = Path(os.environ["WOZMOD_DONORS"])
+    rows, _, parts = resolved_text(stock, DonorResolver(donors), TABLE)
+    by_ja = {row["ja"]: row["en"] for row in rows}
+    exe = game_files.exe(stock)
+    part_en: dict[str, set[str]] = {}
+    for idx, raw in enumerate(pointer_strings(exe, NAME_TABLE, NAME_PARTS, 8)):
+        if raw and parts[0][idx]:
+            part_en.setdefault(raw.decode("cp932"), set()).add(parts[0][idx].decode("cp932"))
+
+    # Ignore generic troop/role descriptors in NAME_TABLE whose English wording varies by notice context.
+    generic = {"\u9060\u5442\u667a\u5175", "\u5996\u8853\u5175"}
+    # Strip trailing army/unit suffixes when matching a tagged officer name; skip generic words as 2-part splits.
+    skip_prefix = {"\u6575", "\u5473\u65b9", "\u5168", "\u5404", "\u7dcf", "\u672c", "\u897f", "\u6771", "\u5357",
+                   "\u5317", "\u5927", "\u5c0f", "\u65b0", "\u65e7"}
+    skip_suffix = {"\u8ecd", "\u5c06", "\u5175", "\u968a", "\u9663", "\u57ce", "\u9580", "\u7826", "\u5c06\u8ecd"}
+    army_suffixes = ("\u8ecd\u56e3", "\u8ecd", "\u968a")
+    fold = str.maketrans({"\u014c": "O", "\u014d": "o", "\u016a": "U", "\u016b": "u", "\u00ef": "i",
+                          "\u0410": "O", "\u0411": "o", "\u0412": "U", "\u0413": "u", "\u0414": "i"})
+
+    def expected_parts(tag: str) -> list[set[str]] | None:
+        base = tag
+        for suf in army_suffixes:
+            if base.endswith(suf) and len(base) > len(suf) and base[:-len(suf)] in part_en:
+                base = base[:-len(suf)]
+                break
+        if base in generic:
+            return None
+        if base in part_en:
+            return [part_en[base]]
+        for k in range(1, len(base)):
+            a, b = base[:k], base[k:]
+            if a in part_en and b in part_en and a not in skip_prefix and b not in skip_suffix:
+                return [part_en[a], part_en[b]]
+        return None
+
+    reviewed = {e["context"] for e in json.loads((TABLE.parent / "context_exceptions.json").read_text(encoding="utf-8"))["exceptions"]
+                if e["check"] == "notice_names"}
+    tag_re = re.compile(r"\[(\d\d)([^\[\]]+)\]")
+    wrong, excepted = [], set()
+    for stage, script in sorted(moz_scripts(stock / "LINKDATA2").items()):
+        shown = {c[1] for event in script.events for c in event if c[0] == NOTICE}
+        for r, line in enumerate(script.notices.records):
+            if r not in shown:
+                continue
+            ja = line.text_bytes.decode("cp932")
+            en = by_ja.get(ja)
+            if en is None:
+                continue
+            en_folded = en.translate(fold).lower()
+            context = f"stage{stage}.notice{r}"
+            missing = []
+            for _, tag in tag_re.findall(ja):
+                groups = expected_parts(tag)
+                if not groups:
+                    continue
+                if any(not any(name.translate(fold).lower() in en_folded for name in group) for group in groups):
+                    missing.append(tag)
+            if missing:
+                if context in reviewed:
+                    excepted.add(context)
+                else:
+                    wrong.append(f"{context}: {len(missing)} officer tag(s) absent in resolved English")
+    assert not wrong, f"{len(wrong)} notices: " + "; ".join(wrong)
+    assert reviewed <= excepted, f"stale reviewed notice_names: {sorted(reviewed - excepted)}"
 
 
 @pytest.mark.skipif(not (os.environ.get("WOZMOD_DONORS") and os.environ.get("WOZMOD_GAME")),

@@ -102,6 +102,18 @@
    "check": "notice",
    "reason": "MOZ-added notice, no donor has it; owner kept the borrowed official line of a similar notice (text ledger row 20)",
    "ledger": "text.md row 20"
+  },
+  {
+   "context": "stage49.notice3",
+   "check": "notice_names",
+   "reason": "official WO2 X360 donor wording omits the officer's name and refers to the enemy force instead",
+   "ledger": "text.md row 1"
+  },
+  {
+   "context": "stage49.notice28",
+   "check": "notice_names",
+   "reason": "official WO2 X360 donor wording omits the officer's name",
+   "ledger": "text.md row 1"
   }
  ]
 }

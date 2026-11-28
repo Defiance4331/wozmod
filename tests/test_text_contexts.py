@@ -144,8 +144,10 @@ def test_each_text_hook_looks_up_the_key_the_context_model_uses(tmp_path: Path) 
     rows = {b"line@0012": b"Own wording", b"line": b"Shared wording", b"other": b"Other", b"quote": b"Quote",
             b"line@V0942": b"Voiced wording", b"line@E0942": b"English take's wording",
             b"line@0012@L1.12": b"Line wording"}
-    stills = [(site, voice, text) for site, voice in (("STILL_DRAW", 942), ("STILL_Z_DRAW", 1480),
-                                                      ("NARRATION_DRAW", 942))
+    stills = [(site, hook, voice, text)
+              for site, hook, voice in (("STILL_DRAW", 1, 942), ("STILL_Z_DRAW", 1, 1480),
+                                        ("NARRATION_DRAW", 1, 942), ("STILL_CODE", 20, 942),
+                                        ("0x5995D9", 20, 1480), ("NARRATION_CODE", 20, 942))
               for text in (b"line", b"other")]
     blob = table_blob(rows)
     lines = [b"00line@0012", b"00line@0013", b"00other@0001", b"00none@0002", b"01quote@00042", b"00line"]
@@ -174,10 +176,13 @@ def test_each_text_hook_looks_up_the_key_the_context_model_uses(tmp_path: Path) 
           for macro in ("NAME_PART", "NAMES", "OVERRIDES", "NAME_PARTS", "WEAPON_PART")),
         _c_function(source, r"static const char \*overridden_part\(const char \*s\)\n\{"),
         "static u32 voice_mode; static struct frame no_frame;", "#define VOICE_MODE voice_mode",
-        *(re.search(rf"^#define {site} .*$", source, re.M).group(0) for site in ("STILL_DRAW", "STILL_Z_DRAW", "NARRATION_DRAW")),
-        "static u32 page_voice(u32 ret) { return ret == STILL_Z_DRAW ? 1480 : 942; }",
-        *([_c_function(source, r"static const char \*event_line\(const char \*s, u32 ret\)\n\{")]
-          if "static const char *event_line(const char *s, u32 ret)\n{" in source else []),
+        *(re.search(rf"^#define {site} .*$", source, re.M).group(0)
+          for site in ("STILL_DRAW", "STILL_Z_DRAW", "NARRATION_DRAW", "STILL_CODE", "STILL_CODE_END",
+                       "NARRATION_CODE", "NARRATION_CODE_END", "STILL_Z_COUNTS", "STILL_PLATE")),
+        re.search(r"^enum page_kind \{[^}]*\};$", source, re.M).group(0),
+        _c_function(source, r"static enum page_kind page_kind\(u32 ret, u32 id\)\n\{"),
+        "static u32 page_voice(enum page_kind kind) { return kind == PAGE_STILL_Z ? 1480 : 942; }",
+        _c_function(source, r"static const char \*event_line\(const char \*s, u32 ret, u32 id\)\n\{"),
         _c_function(source, r"static u32 text\("),
         *(re.search(rf"^#define {macro}\b.*$", source, re.M).group(0) for macro in ("SPEAK_PARSE", "NO_LINE")),
         re.search(r"^static u32 spoken_stage\b.*$", source, re.M).group(0),
@@ -199,8 +204,9 @@ def test_each_text_hook_looks_up_the_key_the_context_model_uses(tmp_path: Path) 
         '    puts(shown("00line@0012"));  /* another parse (a quote) while the last speak said stage 1 line 12 */',
         *(f'    puts((const char *)text((u32)"{line[2:].decode()}", 1, &no_frame));' for line in lines),
         *(f'    voice_saved = {japanese}; {{ static struct frame f = {{.ret = {site}}}; '
-          f'puts((const char *)text((u32)"{text.decode()}", 1, &f)); }}'
-          for japanese in (0, 1) for site, _, text in stills),
+          f'puts((const char *)text((u32)"{text.decode()}", {hook}, &f)); }}'
+          for japanese in (0, 1) for site, hook, _, text in stills),
+        '    voice_saved = 0; { static struct frame f = {.ret = STILL_PLATE}; puts((const char *)text((u32)"line", 13, &f)); }',
     ] + [line for held, mode in cases for line in (
         "    loose_count = 0;",
         *(f"    loose[loose_count++] = (struct loose){{4396, 1, {d}}};" for d, h in enumerate(held) if h),
@@ -218,14 +224,16 @@ def test_each_text_hook_looks_up_the_key_the_context_model_uses(tmp_path: Path) 
     voiced, got = got[:len(lines)], got[len(lines):]
     said, got = got[:len(speaks) + 1], got[len(speaks) + 1:]
     drawn, still = got[:len(lines)], got[len(lines):len(lines) + 2 * len(stills)]
-    served = got[len(lines) + 2 * len(stills):-1]
+    plate = got[len(lines) + 2 * len(stills)]
+    served = got[len(lines) + 2 * len(stills) + 1:-1]
     assert voiced == [contexts.shown_text(blob, "stage", line[2:])[0].decode() for line in lines]
     assert said == [*(contexts.shown_text(blob, "stage", line[2:], line=at)[0].decode() for line, at in speaks),
                     contexts.shown_text(blob, "quote", b"line@0012")[0].decode()]
     assert said[:2] == ["Line wording", "Own wording"]  # the model and the runtime could agree on no lookup at all
     assert drawn == [contexts.shown_text(blob, "event", line[2:])[0].decode() for line in lines]
     assert still == [contexts.shown_text(blob, "mesc", text, voice, english_voice=not japanese)[0].decode()
-                     for japanese in (0, 1) for _, voice, text in stills]
+                     for japanese in (0, 1) for _, _, voice, text in stills]
+    assert plate == "Shared wording"  # STILL_PLATE lies inside STILL_CODE but draws a name plate, never a voiced line
     assert "English take's wording" in still and "Voiced wording" in still  # each voice reached its own row
     expected = []
     for held, mode in cases:
