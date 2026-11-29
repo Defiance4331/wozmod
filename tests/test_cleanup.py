@@ -233,11 +233,13 @@ def test_scratch_lists_old_unowned_work_dirs_and_never_touches_protected_or_mana
     work = repo / "work"
     for name, days in (
         ("exp-old", 30), ("exp-new", 1), ("install", 60), ("ghidra", 60),
-        ("ghidra-psp", 60), ("build-cache", 60), ("xenia", 60), ("custom-tool", 60), ("verify", 60),
+        ("ghidra-psp", 60), ("build-cache", 60), ("xenia", 60), ("asr", 60),
+        ("frame-tie-reading", 60), ("custom-tool", 60), ("verify", 60),
     ):
         _folder(work / name, days)
     (work / "harness.toml").write_text(f'[tests]\nTOOL = "{work}/custom-tool/bin"\n', encoding="utf-8")
     assert _clean(repo, "--only", "scratch", "--keep-days", "7") == 0
     assert not (work / "exp-old").exists()
-    for kept in ("exp-new", "install", "ghidra", "ghidra-psp", "build-cache", "xenia", "custom-tool", "verify"):
+    for kept in ("exp-new", "install", "ghidra", "ghidra-psp", "build-cache", "xenia", "asr", "frame-tie-reading",
+                 "custom-tool", "verify"):
         assert (work / kept).is_dir()

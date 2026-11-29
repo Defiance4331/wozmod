@@ -109,3 +109,43 @@ def test_environment_caps_retained_environments_and_clears_pycache_on_rebuild(tm
     remaining = sorted(p.name for p in envs.iterdir() if (p / "env.json").is_file())
     assert remaining == ["active", "brandnew"]
     assert not (envs / "pycache").exists()
+
+
+def test_run_puts_wine_temp_in_tmp_and_disables_bytecode_writes(tmp_path, monkeypatch):
+    # Bug: Wine pytest writes tmp_path trees into the NVMe run prefix and dumps gigabytes of throwaway .pyc files
+    # into work/windows-env/pycache instead of using /tmp and skipping bytecode writes.
+    import contextlib
+    import subprocess
+
+    env_dir = tmp_path / "env"
+    env_dir.mkdir()
+    (env_dir / "env.json").write_text('{"rustc": "rustc 1.0"}', encoding="utf-8")
+    copy_dir = tmp_path / "runs/abc"
+    copy_dir.mkdir(parents=True)
+    lock_file = copy_dir.with_suffix(".lock")
+    lock_file.write_text("", encoding="utf-8")
+    out_dir = tmp_path / "out"
+    seen: dict[str, str] = {}
+
+    @contextlib.contextmanager
+    def fake_wine(prefix, log):
+        yield {}
+
+    def fake_run(cmd, cwd, env, stdout, stderr):
+        seen.update(env)
+        (out_dir / "junit.xml").write_text('<testsuites><testsuite><testcase classname="t" name="ok"/></testsuite></testsuites>',
+                                           encoding="utf-8")
+        return subprocess.CompletedProcess(cmd, 0)
+
+    monkeypatch.setattr(windows_suite, "environment", lambda tree: env_dir)
+    monkeypatch.setattr(windows_suite, "_copy", lambda runs, pfx: (copy_dir, lock_file.open("r", encoding="utf-8")))
+    monkeypatch.setattr(windows_suite, "_wine", fake_wine)
+    monkeypatch.setattr(windows_suite.subprocess, "run", fake_run)
+
+    assert windows_suite.run(tmp_path, out_dir, []) == 0
+    assert seen.get("PYTHONDONTWRITEBYTECODE") == "1"
+    assert "PYTHONPYCACHEPREFIX" not in seen
+    assert seen["TEMP"].startswith("Z:\\tmp\\wozmod-win-tmp-")
+    assert seen["TMP"] == seen["TEMP"]
+    temp_host = Path(seen["TEMP"].removeprefix("Z:").replace("\\", "/"))
+    assert not temp_host.exists()

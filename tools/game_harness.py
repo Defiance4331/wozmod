@@ -571,6 +571,12 @@ FRAME_COUNT = 24
 SLOW = 0.95  # of the target frame rate: below it a second counts as slow
 
 
+def _shared_shader_cache() -> Path | None:
+    """Shared NVIDIA/DXVK shader cache under work/runtime-tests/_template/shader-cache when the template exists."""
+    template = work() / "runtime-tests/_template"
+    return template / "shader-cache" if template.is_dir() else None
+
+
 def target_fps(game: Path) -> int:
     """The frame rate the mod's display.fps setting asks for (the runtime's default 60 when unset)."""
     ini = game / "wozmod/settings.ini"
@@ -1574,6 +1580,8 @@ def launch_in_slot(root: Path, args: argparse.Namespace, game: Path, launcher: P
     identity["route_input"] = getattr(args, "route_input", "keys")
     write_json(root / "evidence/session.json", identity)
     runtime = f"/run/user/{os.getuid()}"
+    shader_cache = _shared_shader_cache()
+    dxvk_cache = root / "home/cache/dxvk" if shader_cache else root / "home/cache"
     command = [
         "timeout", "--kill-after=10", str(args.timeout), "bwrap",
         "--die-with-parent", "--new-session", "--unshare-pid",
@@ -1583,6 +1591,13 @@ def launch_in_slot(root: Path, args: argparse.Namespace, game: Path, launcher: P
         *(["--bind", str(steamrt), str(steamrt)] if steamrt.is_dir() else []),
         "--dev", "/dev", "--proc", "/proc",
     ]
+    if shader_cache:
+        for name in ("nvidia", "dxvk"):
+            shared_sub = shader_cache / name
+            shared_sub.mkdir(parents=True, exist_ok=True)
+            target_sub = root / "home/cache" / name
+            target_sub.mkdir(parents=True, exist_ok=True)
+            command += ["--bind", str(shared_sub), str(target_sub)]
     fixtures = root / "fixtures.json"
     for part, lower in (json.loads(fixtures.read_text(encoding="utf-8")).get("overlays", {}) if fixtures.is_file() else {}).items():
         # the template under the run's own folder, which keeps what the run writes (prepare_run.py)
@@ -1612,7 +1627,7 @@ def launch_in_slot(root: Path, args: argparse.Namespace, game: Path, launcher: P
         "HOME": str(root / "home"), "XDG_CACHE_HOME": str(root / "home/cache"),
         "XDG_CONFIG_HOME": str(root / "home/config"), "XDG_STATE_HOME": str(root / "home/state"),
         "STEAM_COMPAT_DATA_PATH": str(root / "prefix"), "SLR4": str(steamrt / "run"),
-        "DXVK_LOG_PATH": str(root / "evidence"), "DXVK_STATE_CACHE_PATH": str(root / "home/cache"),
+        "DXVK_LOG_PATH": str(root / "evidence"), "DXVK_STATE_CACHE_PATH": str(dxvk_cache),
         "PROTON_USE_XALIA": "0",
     }
     for key, value in environment.items():

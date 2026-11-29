@@ -15,11 +15,19 @@ EXPORTS = ("work", "verify", "trees")  # where tools/verify.py exports a tree to
 
 def main_checkout() -> Path:
     """The main checkout; a linked worktree's .git file names its folder in the main checkout's .git/worktrees/, and
-    an export of a tree (no .git) is in the main checkout's work/verify/trees/."""
+    an export of a tree (no .git) names it via WOZMOD_MAIN_CHECKOUT for WOZMOD_EXPORT_ROOT or lives in
+    MAIN/work/verify/trees/."""
     git = REPO / ".git"
     if git.is_file():
         return Path(git.read_text(encoding="utf-8").removeprefix("gitdir:").strip()).parents[2]
-    return REPO.parents[3] if not git.exists() and REPO.parent.parts[-3:] == EXPORTS else REPO
+    if not git.exists():
+        export_root = os.environ.get("WOZMOD_EXPORT_ROOT")
+        main = os.environ.get("WOZMOD_MAIN_CHECKOUT")
+        if export_root and main and REPO == Path(export_root).resolve():
+            return Path(main)
+        if REPO.parent.parts[-3:] == EXPORTS:
+            return REPO.parents[3]
+    return REPO
 
 
 def work() -> Path:

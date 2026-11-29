@@ -148,6 +148,12 @@ def runs(repo: Path, tree: str) -> Path:
     return work(repo) / "verify/runs" / tree
 
 
+def trees_dir(repo: Path, fast: bool = False) -> Path:
+    """Where ephemeral git exports go: /tmp (tmpfs in RAM) for fast suites when available, else work/verify/trees
+    (slow runs build multi-GB temp trees that can fill tmpfs)."""
+    return Path("/tmp/wozmod-verify-trees") if fast and Path("/tmp").is_dir() else work(repo) / "verify/trees"
+
+
 def export(repo: Path, tree: str, folder: Path) -> Path:
     """tree's files in folder (no .git): what a background or reference run reads, whatever the checkout does next."""
     shutil.rmtree(folder, ignore_errors=True)
@@ -347,14 +353,19 @@ def exported_path(folder: Path) -> dict:
     return {"PYTHONPATH": os.pathsep.join([str(folder / "src"), str(folder / "tools")])}
 
 
+def export_env(repo: Path, folder: Path) -> dict[str, str]:
+    """Tell only this exported folder where the main checkout lives, without overriding fake checkouts in tests."""
+    return {"WOZMOD_EXPORT_ROOT": str(folder.resolve()), "WOZMOD_MAIN_CHECKOUT": str(repo.resolve())}
+
+
 def on_export(repo: Path, tree: str, out: Path, arguments: list[str], switches: bool, what: str) -> dict:
     """pytest with arguments on an export of tree, in tree's own environment (venv), so it runs what the tree holds
     whatever the checkout does meanwhile; every slow switch on, or none; holding the machine as a test run."""
     with shared_machine(repo, what) as inside:
-        folder = export(repo, tree, work(repo) / "verify/trees" / f"{tree}.{os.getpid()}")
+        folder = export(repo, tree, trees_dir(repo, fast=not switches) / f"{tree}.{os.getpid()}")
         try:
-            return pytest(folder, out, arguments, environment(repo, switches, True) | exported_path(folder) | inside,
-                          venv(repo, tree, folder))
+            run_env = environment(repo, switches, True) | export_env(repo, folder) | exported_path(folder) | inside
+            return pytest(folder, out, arguments, run_env, venv(repo, tree, folder))
         finally:
             shutil.rmtree(folder, ignore_errors=True)
 
@@ -407,14 +418,15 @@ def windows_run(repo: Path, tree: str, arguments: list[str], held: int | None = 
         if held is None:
             fcntl.flock(lock, fcntl.LOCK_EX)
         with shared_machine(repo, f"the Windows run of {tree[:12]}"):
-            folder = export(repo, tree, work(repo) / "verify/trees" / f"{tree}.{os.getpid()}")
+            folder = export(repo, tree, trees_dir(repo, fast=True) / f"{tree}.{os.getpid()}")
             out = runs(repo, tree) / "windows"
             out.mkdir(parents=True, exist_ok=True)
             try:
                 with (out / "windows_suite.log").open("w", encoding="utf-8") as log:
                     # The checkout's runner, which finds the main checkout's Windows environments; the tree's files.
+                    win_env = environment(repo, False, True) | export_env(repo, folder)
                     code = subprocess.run([sys.executable, repo / "tools/windows_suite.py", "--tree", folder, "--out",
-                                           out, *arguments], cwd=folder, env=environment(repo, False, True),
+                                           out, *arguments], cwd=folder, env=win_env,
                                           stdout=log, stderr=subprocess.STDOUT).returncode
                 stopped(code, "the Windows run")
                 found = outcome(out / "junit.xml", code)
@@ -498,7 +510,9 @@ def side_environment(repo: Path, folder: Path) -> dict:
     name other than the machine's inputs."""
     inputs = harness_inputs(repo) | {"WOZMOD_HARNESS_CONFIG": str(work(repo) / "harness.toml")}
     env = {name: value for name, value in os.environ.items() if not name.startswith("WOZMOD_")} | inputs
-    return env | exported_path(folder)
+    if Path("/tmp").is_dir():
+        env["TMPDIR"] = "/tmp"
+    return env | export_env(repo, folder) | exported_path(folder)
 
 
 def step_keys(python: list[str], folder: Path, env: dict) -> dict[str, str]:
@@ -605,7 +619,7 @@ def _references(repo: Path, tree: str, base: str, steps: list[str], tests: list[
     sides, made = {}, {}
     try:
         for side in dict.fromkeys([tree, base_tree]):
-            folder = export(repo, side, work(repo) / "verify/trees" / f"{side}.{os.getpid()}")  # another run may build it
+            folder = export(repo, side, trees_dir(repo, fast=False) / f"{side}.{os.getpid()}")  # another run may build it
             python = venv(repo, side, folder)
             env = side_environment(repo, folder)
             sides[side] = (folder, python, env)

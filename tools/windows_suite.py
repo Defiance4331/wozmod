@@ -28,6 +28,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.request
 import uuid
@@ -271,19 +272,21 @@ def run(tree: Path, out: Path, arguments: list[str]) -> int:
     env = environment(tree)
     out.mkdir(parents=True, exist_ok=True)
     copy, held = _copy(ENVS / "runs", env / "prefix")
+    win_tmp = Path(tempfile.mkdtemp(prefix="wozmod-win-tmp-", dir="/tmp" if Path("/tmp").is_dir() else None))
     junit = out / "junit.xml"
     junit.unlink(missing_ok=True)
     started = time.monotonic()
     try:
         with _wine(copy, out / "xvfb.log") as wine, (out / "pytest.log").open("w", encoding="utf-8") as log:
             wine.update(WINEPATH=TOOLS, PYTHONPATH=f"{windows(tree / 'src')};{windows(tree / 'tools')}",
-                        PYTHONPYCACHEPREFIX=windows(ENVS / "pycache"),  # not the tree's __pycache__, Linux's
+                        PYTHONDONTWRITEBYTECODE="1", TEMP=windows(win_tmp), TMP=windows(win_tmp),
                         WOZMOD_RUSTC_VERSION=json.loads((env / "env.json").read_text(encoding="utf-8"))["rustc"],
                         **path_lists(wine))
             pytest = subprocess.run(["wine", PYTHON, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-rs",
                                      f"--junitxml={windows(junit)}", *arguments], cwd=tree, env=wine, stdout=log,
                                     stderr=subprocess.STDOUT)
     finally:
+        shutil.rmtree(win_tmp, ignore_errors=True)
         shutil.rmtree(copy)
         copy.with_suffix(".lock").unlink()
         held.close()

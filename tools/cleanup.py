@@ -155,7 +155,7 @@ def protected(repo: Path) -> list[Path]:
     work = repo / "work"
     paths = [work / name for name in ("install", "donors", "winvm/storage", "runtime-tests/_template", "handbacks",
                                       "archive", "harness.toml", "saves", "ghidra", "ghidra-psp", "build-cache",
-                                      "xenia")]
+                                      "xenia", "asr", "frame-tie-reading")]
     config = Path(os.environ.get("WOZMOD_HARNESS_CONFIG", work / "harness.toml"))
     if config.is_file():
         paths.append(config)

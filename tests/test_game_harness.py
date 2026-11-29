@@ -137,8 +137,11 @@ def test_launch_boundaries_and_isolation(tmp_path, monkeypatch):
         assert flag in command
     assert command[command.index("--backend") + 1] == "headless"
     binds = [command[i + 1:i + 3] for i, item in enumerate(command) if item == "--bind"]
+    shader_cache = steamrt.parent / "shader-cache"
     assert binds == [[str(root), str(root)], [str(root / "tmp"), "/tmp"],
-                     [str(root / "runtime"), f"/run/user/{harness.os.getuid()}"], [str(steamrt), str(steamrt)]]
+                     [str(root / "runtime"), f"/run/user/{harness.os.getuid()}"], [str(steamrt), str(steamrt)],
+                     [str(shader_cache / "nvidia"), str(root / "home/cache/nvidia")],
+                     [str(shader_cache / "dxvk"), str(root / "home/cache/dxvk")]]
     assert "PROTON_USE_XALIA" in command
     assert json.loads((root / "evidence/session.json").read_text(encoding="utf-8"))["game"] == str(game)
     with pytest.raises(FileExistsError):
@@ -1836,3 +1839,12 @@ R   57    480  48000  24.5us   6.8us  0.00  0.00 2721    F32LE 2 48000  + game w
 R   66   6521  48000  25.0us  18.6us  0.00  0.00   30    F32LE 2 48000  + parecord
 """
     assert harness.pw_top_errors(text) == 2 + 1 + 2721 + 30
+
+
+def test_shared_shader_cache_uses_template_dir_only_when_present(tmp_path, monkeypatch) -> None:
+    # Bug: every game run writes a fresh 3.4 MiB NVIDIA shader cache into its own home/, or a test without a template
+    # tries to bind-mount a missing shader-cache directory.
+    monkeypatch.setattr(harness, "work", lambda: tmp_path)
+    assert harness._shared_shader_cache() is None
+    (tmp_path / "runtime-tests/_template").mkdir(parents=True)
+    assert harness._shared_shader_cache() == tmp_path / "runtime-tests/_template/shader-cache"
