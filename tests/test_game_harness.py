@@ -19,6 +19,7 @@ from types import SimpleNamespace
 import checkout
 import prepare_run
 import pytest
+import routes
 from synthetic import pe_image
 
 
@@ -511,18 +512,6 @@ def test_tour_checks_screens_and_diff(tmp_path):
     ], "windows": [{"text": "\u672a\u7ffb\u8a33"}], "textures": [{"texture": "4085.6"}, {"texture": "4080.0"}]}
     checks = harness.tour_checks(seen)
     assert checks == {"cjk": ["\u672a\u7ffb\u8a33", "\u8a2d\u5b9a"], "overflow": ["Too wide"], "overlap": [["Larch", "Sound"]]}
-    assert harness.shows(seen, {"texture": "4085.6"})
-    assert harness.shows(seen, {"texture": "4085.5|4085.6"})  # the other boot's wheel art: the tour must not time out
-    assert not harness.shows(seen, {"texture": "4085.5|4085.7"})
-    assert not harness.shows(seen, {"texture": "4085.6", "without": "4080.0"})
-    assert not harness.shows(seen, {"texture": "4085.6", "without": "4081.0|4080.0"})  # any listed texture rules it out
-    assert harness.shows(seen, {"texture": "4085.6", "with": "4080.0"})  # a screen told apart by an extra texture
-    assert not harness.shows(seen, {"texture": "4085.6", "with": "4081.0"})
-    assert harness.shows(seen, {"caller": "0x2"}) and not harness.shows(seen, {"caller": "0x9"})
-    assert harness.shows(seen, {"x": 250}) and not harness.shows(seen, {"x": 251})
-    # a panel's texture stays drawn once opened; the screen is told from the course screen by a text it hides
-    assert harness.shows(seen, {"texture": "4085.6", "without_caller": "0x9"})
-    assert not harness.shows(seen, {"texture": "4085.6", "without_caller": "0x2"})
 
     runs = []
     for shade, texts in ((0, ["Larch", "Sound"]), (200, ["Larch", "Sounds"])):
@@ -615,43 +604,6 @@ def test_run_kills_the_sandbox_once_the_server_ends(tmp_path, monkeypatch):
     assert harness.exit_info(root)["reason"] == "stopped"
 
 
-def test_every_routed_screen_reaches_every_other():
-    """Bug: a new screen routed with no way back passes the single-target check above, then fails a check whose
-    order visits it before another screen (the Z talk pages once left results-discard unreachable)."""
-    # nothing returns to the boot, the title or the demo the title plays when idle
-    screens = [n for n in harness.ROUTE_SCREENS if n not in {"boot", "title", "attract-demo"}]
-    stuck = []
-    for start in screens:
-        for target in screens:
-            if start != target:
-                try:
-                    harness.route_plan(start, target)
-                except ValueError:
-                    stuck.append((start, target))
-    assert not stuck, stuck
-
-
-def test_route_library_reaches_every_screen_and_back_to_the_menu():
-    """Bug: a mistyped screen name in an edge leaves a screen unreachable or a planned path broken."""
-    names = set(harness.ROUTE_SCREENS)
-    assert {n for edge in harness.ROUTE_EDGES for n in edge[:2]} == names
-    for start in names:
-        for target in names - {"boot"} | {"menu"}:
-            try:
-                path = harness.route_plan(start, target)
-            except ValueError:
-                assert start != "boot" and target != "menu", (start, target)  # the title is out of reach
-                continue
-            nodes = [start] + [edge[1] for edge in path]
-            assert all(a[1] == b[0] for a, b in pairwise(path)) and (not path or path[0][0] == start)
-            assert nodes[-1].startswith("menu@") if target == "menu" else nodes[-1] == target
-        if start != "boot":
-            harness.route_plan("boot", start)
-    # the tour's own keys: Up Up from STORY MODE, then Return, reach the options
-    assert [edge[1] for edge in harness.route_plan("boot", "options")] == ["title", "menu@story", "menu@option",
-                                                                          "options"]
-
-
 def test_story_first_step_puts_the_story_select_cursor_on_shu_from_wherever_it_opened(monkeypatch):
     """Bugs: the select opens on the story last played (Wei after a check's Wei chapter), and the main menu's Return
     sends the camp edges' keys from that row, into the wrong camp; a step that walks the column it opened in never
@@ -715,10 +667,8 @@ def test_route_resumes_where_it_left_and_stops_after_outside_input(tmp_path, mon
     (tmp_path / "evidence").mkdir()
     journal, sent, at = tmp_path / "evidence/actions.jsonl", [], ["boot"]
     moves = {}
-    for source, destination, steps in harness.ROUTE_EDGES:  # an edge of bare keys, or of one step of keys
-        if isinstance(steps[0], str):
-            moves[(source, tuple(steps))] = destination
-        elif len(steps) == 1 and isinstance(steps[0][0], list):
+    for source, destination, steps in routes.EDGES:  # an edge of one step of keys
+        if len(steps) == 1 and isinstance(steps[0][0], list):
             moves[(source, tuple(steps[0][0]))] = destination
     moves[("boot", ("Escape",))] = "title"
 
@@ -728,7 +678,7 @@ def test_route_resumes_where_it_left_and_stops_after_outside_input(tmp_path, mon
         at[0] = moves.get((at[0], tuple(keys)), at[0])
         with journal.open("a", encoding="utf-8") as stream:
             stream.write(json.dumps({"request": request, "response": {"ok": True}}) + "\n")
-        texture = (harness.ROUTE_SCREENS[at[0]] or {"texture": "none"})["texture"].split("|")[0]
+        texture = (routes.SCREENS[at[0]] or {"texture": "none"})["texture"].split("|")[0]
         return {"ok": True, "texts": [], "windows": [], "textures": [{"texture": texture}]}
 
     real_sleep = harness.time.sleep
@@ -1010,34 +960,6 @@ def test_check_driver_keys_keep_the_route_position_only_while_its_screen_shows(t
         monkeypatch.setattr(harness, "ask", ask)
         harness.CheckDriver(tmp_path).keys(["Right"])
         assert harness.route_position(tmp_path) == after
-
-
-def test_every_committed_check_names_a_route_screen():
-    """Bug: a route name misspelled in a check file fails only at run time, as an unreachable screen."""
-    import tomllib
-
-    for spec in (Path(__file__).resolve().parents[1] / "data/checks").glob("*.toml"):
-        for screen in tomllib.loads(spec.read_text(encoding="utf-8"))["screen"]:
-            assert screen["route"] in harness.ROUTE_SCREENS or screen["route"] == "menu", (spec.name, screen["name"])
-
-
-def test_route_fingerprints_tell_the_screens_apart_that_share_textures():
-    """Bug: story-select known by the texture of one cursor column times the route out when the cursor sits
-    in the other; the match-settings panel's textures stay drawn after Escape, so only a hidden text ends it."""
-    def drawn(*textures, callers=()):
-        return {"textures": [{"texture": t} for t in textures], "texts": [{"caller": c, "x": 0} for c in callers]}
-
-    screens = harness.ROUTE_SCREENS
-    # Bug: story-select is not recognised when the cursor is on a middle row (Wei), which draws 4082.1 and neither
-    # 4082.0 nor 4082.4. Frames read from run 2026-11-19_1245-route-fix-rows (the cursor texture beside the common ones).
-    common = ["4082.10", "4082.28", "4082.30", "4079.102"]
-    for cursor in ("4082.0", "4082.1", "4082.2", "4082.3", "4082.4"):
-        assert harness.shows(drawn(cursor, *common), screens["story-select"]), cursor
-    camp = drawn("4060.39", "4060.33", "4079.102")
-    assert not harness.shows(camp, screens["story-select"])
-    panel, course = drawn("4098.11"), drawn("4098.11", callers=["0x5a6774"])
-    assert harness.shows(panel, screens["vs-team-select"]) and not harness.shows(course, screens["vs-team-select"])
-    assert harness.shows(course, screens["vs-course"]) and not harness.shows(panel, screens["vs-course"])
 
 
 def test_screen_names_the_routed_screen_it_shows_or_says_none_reaches_it(tmp_path, monkeypatch, capsys):
@@ -1351,37 +1273,6 @@ def test_blind_route_step_and_the_tour_keep_their_settle(tmp_path, monkeypatch):
     assert "settle" not in requests[0]
 
 
-def test_check_visits_the_nearest_screen_next_and_a_dead_end_last(monkeypatch):
-    """Bugs: screens visited in spec order send a route back to the main menu between neighbours; a screen with no
-    way out (the discard page here, with its way out cut) is visited before screens that still need the menu."""
-    monkeypatch.setattr(harness, "ROUTE_EDGES", [e for e in harness.ROUTE_EDGES if e[:2] != ("results-discard", "save-prompt")])
-    pick = lambda start, names: [sc["name"] for sc in harness.order_screens([{"name": n, "route": n} for n in names], start)]
-    # from the options: game-settings and options-controller are one or three edges away, vs-course is 5 edges
-    assert pick("options", ["vs-course", "game-settings", "options-controller"]) == [
-        "game-settings", "options-controller", "vs-course"]
-    assert pick("menu@story", ["results-discard", "vs-course", "game-settings"])[-1] == "results-discard"
-    # the discard page is as near as the pause menu here and first in spec order, yet it has no way out (cut above)
-    assert pick("battle", ["results-discard", "pause"]) == ["pause", "results-discard"]
-    assert pick(None, ["vs-course", "game-settings"]) == ["vs-course", "game-settings"]  # position unknown: spec order
-    assert pick("options", ["vs-course", "no-such-screen", "game-settings"]) == ["game-settings", "vs-course", "no-such-screen"]
-
-
-def test_check_orders_a_screen_that_needs_a_stage_through_the_scenario_select():
-    """Bug: a screen needing stage 5 is checked on the stage an earlier screen loaded, because the route
-    from inside the battle never passes the scenario select that picks the stage."""
-    legs = lambda at, loaded, battle: harness.check_legs(at, loaded, "briefing", battle, None)
-    assert legs("pause", 40, 45)[0][0] == "dream-select"
-    assert legs("pause", 45, 45)[0] == ["briefing"] and legs("pause", 40, None)[0] == ["briefing"]  # the stage it has
-    assert legs("menu@dream", None, 45)[3] == 45  # the route plays the stage the screen names
-    assert legs("pause", 40, 45)[3] == 45
-    # a story chapter's battle fires its script itself, rather than through a Dream battle
-    assert harness.check_legs("menu@story", None, "story-battle", 35, 56)[0] == ["story-battle"]
-    screens = [{"name": "a", "route": "briefing", "battle": 45}, {"name": "b", "route": "pre-battle"},
-               {"name": "c", "route": "pre-battle", "battle": 45}]
-    # a loads stage 45; c is next to it on that stage, b (stage 40) goes back to the scenario select, so it comes last
-    assert [sc["name"] for sc in harness.order_screens(screens, "menu@dream")] == ["a", "c", "b"]
-
-
 def test_check_driver_goes_back_to_the_scenario_select_for_another_stage(tmp_path, monkeypatch):
     """Bug: the driver routes straight to the screen and plays the previous stage."""
     (tmp_path / "evidence").mkdir()
@@ -1473,16 +1364,7 @@ def test_route_waits_a_second_after_the_screen_that_ends_an_edge_shows(tmp_path,
     (tmp_path / "evidence").mkdir()
     harness.write_json(tmp_path / "evidence/route.json", {"at": "menu@option", "journal": 0})
     assert harness.route(tmp_path, "options") == 0
-    assert events[-1] == ("sleep", harness.ARRIVE_GAP)  # after the poll that saw the options screen
-
-
-def test_fingerprint_lines_tells_a_two_line_caption_from_a_one_line_one():
-    """Bug: a caller-only fingerprint matches the single-line captions that fill most of a battle opening, so a
-    route to the two-line caption stops at the first one."""
-    caption = lambda text: {"textures": [], "texts": [{"caller": "0x49dace", "x": 0, "text": text}]}
-    two = {"caller": "0x49dace", "lines": 2}
-    assert harness.shows(caption("one\ntwo"), two) and not harness.shows(caption("one"), two)
-    assert harness.shows(caption("one"), {"caller": "0x49dace"}) and not harness.shows(caption("a\nb\nc"), two)
+    assert events[-1] == ("sleep", routes.ARRIVE_GAP)  # after the poll that saw the options screen
 
 
 def test_resent_key_is_not_sent_to_a_screen_that_came_up_since_the_last_poll(tmp_path, monkeypatch):
@@ -1504,35 +1386,6 @@ def test_resent_key_is_not_sent_to_a_screen_that_came_up_since_the_last_poll(tmp
     assert requests.count("key") == 1  # the poll before the resend found the narration
 
 
-def test_fingerprint_texts_tells_a_two_line_movie_caption_from_a_single_line():
-    """Bug: a movie's two-line caption is two texts of one caller (y 616 and 652 on one build, 600 and 636 on the
-    other), so a caller-only fingerprint stops the route at the first single-line caption, and one by y fits one build."""
-    drawn = lambda *ys: {"textures": [], "texts": [{"caller": "0x56a116", "x": 0, "y": y, "text": "t"} for y in ys]}
-    two = harness.ROUTE_SCREENS["gallery-movie-two-line"]
-    assert harness.shows(drawn(616, 652), two) and harness.shows(drawn(600, 636), two) and not harness.shows(drawn(652), two)
-    assert harness.shows(drawn(652), harness.ROUTE_SCREENS["gallery-movie-play"])
-
-
-def test_fingerprint_quad_caller_tells_two_screens_that_draw_the_same_textures_and_texts():
-    """Bug: the weapon upgrade and the fusion officer lists look alike to a texture or text fingerprint, so the
-    route for one is satisfied by the other (a fingerprint by the names' x was right on one build, wrong on the other)."""
-    drawn = lambda caller: {"texts": [], "textures": [{"texture": "4060.15", "caller": caller}, {"texture": "4060.3", "caller": "0x53326a"}]}
-    fusion, upgrade = harness.ROUTE_SCREENS["customize-fusion-officers"], harness.ROUTE_SCREENS["customize-weapon-upgrade"]
-    assert harness.shows(drawn("0x52d841"), fusion) and not harness.shows(drawn("0x52d841"), upgrade)
-    assert harness.shows(drawn("0x52967d"), upgrade) and not harness.shows(drawn("0x52967d"), fusion)
-
-
-def test_check_visits_the_unlocking_screen_after_the_screens_that_need_the_plain_save():
-    """Bug: the fusion weapon list (its route sends `unlock`: four weapons per officer) is visited before a weapon
-    screen that is checked against the save's own weapons; and the story chain is visited out of order."""
-    pick = lambda start, names: [sc["name"] for sc in harness.order_screens([{"name": n, "route": n} for n in names], start)]
-    # equally near the fusion officers, and first in spec order, yet it unlocks
-    assert pick("customize-fusion-officers", ["customize-fusion-weapons", "camp-customize"]) == [
-        "camp-customize", "customize-fusion-weapons"]
-    assert pick("story-wei-scenario", ["story-victory-still", "story-narration", "story-wei-battle", "story-wei-pre-battle"]) == [
-        "story-narration", "story-wei-pre-battle", "story-wei-battle", "story-victory-still"]
-
-
 def test_route_leaves_a_gallery_movie_between_two_captions_and_keeps_its_place_across_unlock(tmp_path, monkeypatch):
     """Bugs: a caption is on screen only for seconds, so the next route's start check finds the movie gone and refuses
     to leave it; or `unlock` (not a move) makes the route forget where the game is."""
@@ -1546,38 +1399,6 @@ def test_route_leaves_a_gallery_movie_between_two_captions_and_keeps_its_place_a
     journal = tmp_path / "evidence/actions.jsonl"
     journal.write_text(json.dumps({"request": {"action": "unlock"}, "response": {"ok": True}}) + "\n", encoding="utf-8")
     assert harness.route_position(tmp_path) == "gallery-movies"
-
-
-def test_stage_keys_land_on_every_stage_by_the_games_own_cursor_rules():
-    """Bugs: a Left where a Right belongs, a row and a column swapped, or a story stage put in the wrong slot, so a
-    route confirms another stage than the one it names. The oracle replays the keys with the select screens' rules
-    (Dream 0x548200: a row of 10 wraps, Up and Down step 10 over 40; chapter screen 0x58BC50: slot c sits over c + 15)."""
-    def dream(cursor, keys):
-        for key in keys:
-            row, col = divmod(cursor, 10)
-            col = (col + {"Right": 1, "Left": -1}.get(key, 0)) % 10
-            row = (row + {"Down": 1, "Up": -1}.get(key, 0)) % 4
-            cursor = row * 10 + col
-        return cursor
-    stages = [s for c in range(40) for s in [c + 40 if c < 28 else c + 104]]
-    wrong = [(start, stage) for start in range(40) for stage in stages
-             if stages[dream(start, harness.dream_keys(stage, start))] != stage]
-    assert not wrong
-    left = harness.STORIES
-    for stage in [*range(40), *range(72, 132)]:
-        rows, chapter = harness.story_keys(stage)
-        column = 1 if "Right" in rows else 0
-        row = (rows.count("Down") - rows.count("Up")) % (5 if column else 4)
-        slot = chapter.count("Right") + 15 * chapter.count("Down")
-        if column == 0:
-            got = left[row][slot if slot < 8 else slot - 8]
-        else:
-            got = 32 + slot if row == 4 else 8 * row + slot
-        assert got == stage, (stage, rows, chapter)
-    with pytest.raises(ValueError):
-        harness.dream_keys(1, 0)
-    with pytest.raises(ValueError):
-        harness.story_keys(45)
 
 
 def test_staged_run_sees_the_template_prefix_through_an_overlay_on_its_own_folder(tmp_path, monkeypatch):
@@ -1697,11 +1518,9 @@ def test_a_resend_loop_sends_nothing_when_its_screen_is_up_already(monkeypatch):
     results = {"textures": [{"texture": "4079.52", "caller": "0x1"}], "texts": []}
     monkeypatch.setattr(harness, "ask", lambda root, request, *a: sent.append(request) or results)
     monkeypatch.setattr(harness.time, "sleep", lambda seconds: None)
-    until = {**harness.ROUTE_SCREENS["results"], "every": 3}
+    until = {**routes.SCREENS["results"], "every": 3}
     assert harness.drive_step(Path("."), ["Escape"], until, None, "skip", quick=True, before=results) is results
     assert sent == []
-    event = {"textures": [], "texts": [{"caller": "0x49dace", "text": "a", "x": 0, "y": 0}]}
-    assert harness.shows(event, {"any": [harness.ROUTE_SCREENS["results"], {"caller": "0x49dace"}]})
 
 
 def test_a_pad_run_routes_with_pad_buttons(tmp_path, monkeypatch):

@@ -35,6 +35,7 @@ from pathlib import Path
 import contact_sheet
 import game_harness as harness
 import prepare_run
+import routes
 import screen_checks
 from wozmod.runtime.build import build_dll
 
@@ -152,7 +153,7 @@ def run_check(args: argparse.Namespace, stage=prepare_run.prepare, start=launch,
         return 1
     to, spec, only = getattr(args, "to", None), None, None
     if to:
-        harness.route_plan("boot", to)  # an unknown screen fails before the minute of staging and boot
+        routes.plan("boot", to)  # an unknown screen fails before the minute of staging and boot
     else:
         spec = args.spec.resolve(strict=True)
         names = {sc["name"] for sc in screen_checks.load_spec(spec)}
