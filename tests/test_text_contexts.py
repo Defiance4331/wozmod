@@ -107,6 +107,11 @@ def _c_function(source: str, name: str) -> str:
     return source[start:end]
 
 
+def _c_define(source: str, name: str, value: str = r"\b.*") -> str:
+    """A #define line to compile as the runtime has it: its values are C (a macro, a pointer, a variable), not numbers."""
+    return re.search(rf"^#define {name}{value}$", source, re.M).group(0)
+
+
 def _case(source: str, hook: int) -> str:
     """A hook's case in english_hook, up to the next case."""
     start = source.index(f"    case {hook}:", source.index("static u32 english_hook("))
@@ -162,29 +167,27 @@ def test_each_text_hook_looks_up_the_key_the_context_model_uses(tmp_path: Path) 
         '#include "event_line.h"' if (RUNTIME / "event_line.h").exists() else "",
         "typedef unsigned int u32; typedef unsigned short u16; typedef unsigned char u8;",
         "static u32 inner; static const u32 *enrt_table; static u32 voice_saved;",
-        re.search(r"^#define VOICE_DIR .*$", source, re.M).group(0) if "#define VOICE_DIR" in source else "",
+        _c_define(source, "VOICE_DIR"),
         # the release build's Japanese-voice test in served() (a test build adds a test op's override to it)
-        re.search(r"^#define VOICES_JAPANESE voice_saved$", source, re.M).group(0)
-        if "#define VOICES_JAPANESE voice_saved" in source else "",
+        _c_define(source, "VOICES_JAPANESE", " voice_saved"),
         re.search(r"^static struct loose \{.*$", source, re.M).group(0), "static u32 loose_count;",
         "static struct loose loose_store[64];",  # the runtime may grow its table at run time: loose is then a pointer
         _c_function(source, r"struct frame \{").replace("\n}\n", "\n}"), ";",
         *(_c_function(source, rf"static \w+ \**{name}\(") for name in ("fnv", "same", "len", "copy")),
         _c_function(source, r"const char \*enrt_translate\("),
         # A part override (served by its stock pointer, before the row): none in this table, so no game memory is read.
-        *(re.search(rf"^#define {macro}\b.*$", source, re.M).group(0)
-          for macro in ("NAME_PART", "NAMES", "OVERRIDES", "NAME_PARTS", "WEAPON_PART")),
+        *(_c_define(source, macro) for macro in ("NAME_PART", "NAMES", "OVERRIDES", "NAME_PARTS", "WEAPON_PART")),
         _c_function(source, r"static const char \*overridden_part\(const char \*s\)\n\{"),
         "static u32 voice_mode; static struct frame no_frame;", "#define VOICE_MODE voice_mode",
-        *(re.search(rf"^#define {site} .*$", source, re.M).group(0)
-          for site in ("STILL_DRAW", "STILL_Z_DRAW", "NARRATION_DRAW", "STILL_CODE", "STILL_CODE_END",
-                       "NARRATION_CODE", "NARRATION_CODE_END", "STILL_Z_COUNTS", "STILL_PLATE")),
+        *(_c_define(source, site) for site in ("STILL_DRAW", "STILL_Z_DRAW", "NARRATION_DRAW", "STILL_CODE",
+                                               "STILL_CODE_END", "NARRATION_CODE", "NARRATION_CODE_END",
+                                               "STILL_Z_COUNTS", "STILL_PLATE")),
         re.search(r"^enum page_kind \{[^}]*\};$", source, re.M).group(0),
         _c_function(source, r"static enum page_kind page_kind\(u32 ret, u32 id\)\n\{"),
         "static u32 page_voice(enum page_kind kind) { return kind == PAGE_STILL_Z ? 1480 : 942; }",
         _c_function(source, r"static const char \*event_line\(const char \*s, u32 ret, u32 id\)\n\{"),
         _c_function(source, r"static u32 text\("),
-        *(re.search(rf"^#define {macro}\b.*$", source, re.M).group(0) for macro in ("SPEAK_PARSE", "NO_LINE")),
+        *(_c_define(source, macro) for macro in ("SPEAK_PARSE", "NO_LINE")),
         re.search(r"^static u32 spoken_stage\b.*$", source, re.M).group(0),
         _c_function(source, r"static const char \*spoken_text\("), _c_function(source, r"static u32 voiced_line\("),
         _c_function(source, r"static struct loose \*served\("),

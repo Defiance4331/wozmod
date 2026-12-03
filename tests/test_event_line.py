@@ -80,19 +80,14 @@ def test_page_draws_the_runtime_keys_read_the_state_their_voice_start_reads() ->
     start plays the same pair, the WO1 still draw shows scene [s+0x30] line [s+0x35] and its voice start plays the
     same pair, the Z still draw shows text [s+0x30] that the voice start copies with the voice of the same command,
     and voice and text are the same number in every Z command. Otherwise those lines show another line's English."""
-    import re
-
     from wozmod.formats.linkdata import archive
+    from wozmod.runtime.layout import DEFINES  # runtime/shared.h and english_runtime.c
 
     game = Path(os.environ.get("WOZMOD_GAME") or "")
     if not (game / "OROCHI_Z.exe").is_file():
         pytest.skip("set WOZMOD_GAME to the stock game folder")
     stock = (game / "OROCHI_Z.exe").read_bytes()
     image = pe.layout(stock)
-    from wozmod.runtime.layout import SOURCE as source  # runtime/shared.h and english_runtime.c
-
-    def define(name: str) -> int:
-        return int(re.search(rf"^#define {name} .*?(0x[0-9A-Fa-f]+)", source, re.M).group(1), 16)
 
     def code(va: int, size: int) -> bytes:
         return stock[pe.file_offset(image, va):pe.file_offset(image, va) + size]
@@ -101,28 +96,28 @@ def test_page_draws_the_runtime_keys_read_the_state_their_voice_start_reads() ->
         assert code(va, 1) == b"\xe8", hex(va)
         return va + 5 + struct.unpack("<i", code(va + 1, 4))[0]
 
-    pages = struct.pack("<I", define("NARRATION_STATE"))
+    pages = struct.pack("<I", DEFINES["NARRATION_STATE"])
     # WO1 page draw: esi = state; movzx eax, byte [esi+0xB9]; ecx = [esi+0xB4]; the draw returns to NARRATION_DRAW
     assert code(0x56106E, 6) == b"\x8b\x35" + pages
     assert code(0x5610DF, 7) + code(0x5610E6, 6) == b"\x0f\xb6\x86\xb9\0\0\0" + b"\x8b\x8e\xb4\0\0\0"
-    assert call(0x56110C) == 0x54B7D0 and 0x56110C + 5 == define("NARRATION_DRAW")
+    assert call(0x56110C) == 0x54B7D0 and 0x56110C + 5 == DEFINES["NARRATION_DRAW"]
     # WO1 page voice start: edi = state; NARRATION_VOICE_START([edi+0xB4]) + byte [edi+0xB9]
     assert code(0x561730, 5) + code(0x561739, 2) == b"\xa1" + pages + b"\x8b\xf8"
     assert code(0x5617AE, 6) + code(0x5617BA, 7) == b"\x8b\x87\xb4\0\0\0" + b"\x0f\xb6\x8f\xb9\0\0\0"
-    assert call(0x5617B5) == define("NARRATION_VOICE_START")
-    state, z_state = struct.pack("<I", define("STILL_STATE")), struct.pack("<I", define("STILL_Z_STATE"))
+    assert call(0x5617B5) == DEFINES["NARRATION_VOICE_START"]
+    state, z_state = struct.pack("<I", DEFINES["STILL_STATE"]), struct.pack("<I", DEFINES["STILL_Z_STATE"])
     # WO1 draw: esi = state; ebx = [esi+0x30]; ... movzx edx, byte [esi+0x35]; the draw returns to STILL_DRAW
     assert code(0x59C703, 6) == b"\x8b\x35" + state
     assert (code(0x59C784, 3), code(0x59C78C, 4)) == (b"\x8b\x5e\x30", b"\x0f\xb6\x56\x35")
-    assert call(0x59C7B8) == 0x54B7D0 and 0x59C7B8 + 5 == define("STILL_DRAW")
+    assert call(0x59C7B8) == 0x54B7D0 and 0x59C7B8 + 5 == DEFINES["STILL_DRAW"]
     # WO1 voice start: ebp = state; eax = [ebp+0x30]; movzx ecx, byte [ebp+0x35]; call STILL_VOICE_START
     assert code(0x59CA9A, 6) == b"\x8b\x2d" + state
     assert (code(0x59CB8F, 3), code(0x59CB95, 4)) == (b"\x8b\x45\x30", b"\x0f\xb6\x4d\x35")
-    assert call(0x59CBA6) == define("STILL_VOICE_START")
+    assert call(0x59CBA6) == DEFINES["STILL_VOICE_START"]
     # Z draw: esi = state + 0x28, text index [esi+8]; the draw returns to STILL_Z_DRAW
     assert code(0x59A6EE, 6) == b"\x8b\x35" + z_state and code(0x59A719, 3) == b"\x83\xc6\x28"
     assert code(0x59A75C, 3) == b"\x8b\x76\x08"
-    assert call(0x59A780) == 0x54B7D0 and 0x59A780 + 5 == define("STILL_Z_DRAW")
+    assert call(0x59A780) == 0x54B7D0 and 0x59A780 + 5 == DEFINES["STILL_Z_DRAW"]
     # Z voice start: [s+0x30] = [s+0x34] (the text the start routine took from [command+0xC]) as [s+0x38] plays
     assert code(0x59AD13, 3) + code(0x59AD19, 3) == b"\x8b\x48\x34" + b"\x89\x48\x30"
     assert code(0x59AEC0, 3) + code(0x59AEDE, 3) == b"\x8b\x47\x0c" + b"\x8b\x47\x08"

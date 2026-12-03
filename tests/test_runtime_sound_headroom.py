@@ -12,6 +12,7 @@ import pytest
 
 from wozmod.formats import pe
 from wozmod.runtime import english_runtime as runtime
+from wozmod.runtime.shared import defines
 
 KSL = (0x670000, 0x680000)  # the Ksl sound library: it makes and keeps every DirectSound buffer
 IID_BUFFER8 = bytes.fromhex("49a425682475824d920f50e36ab3ab1e")  # IID_IDirectSoundBuffer8, as stored
@@ -175,7 +176,7 @@ def test_every_volume_the_player_hears_goes_through_the_trim():
 
 
 HEADER = (Path(__file__).parents[1] / "runtime/sound_headroom.h").read_text(encoding="utf-8")
-KSL_OFFSETS = {name: int(value, 0) for name, value in re.findall(r"#define (KSL_\w+) (0x[0-9a-fA-F]+|\d+)u", HEADER)}
+HEADER_DEFINES = defines(HEADER)
 
 
 def _n(value: int) -> str:
@@ -192,10 +193,10 @@ def stream_kind_facts() -> dict[int, str]:
         0x672BEE: "call 0x675070",  # ... with the stream class's constructor
         0x67462C: f"lea ecx, [esi + {_n(channels)}]",  # the channel object makes its streams (0x677AE0) ...
         0x674630: "call 0x677ae0",
-        0x677B38: f"mov dword ptr [esi + {_n(KSL_OFFSETS['KSL_CHANNELS_COUNT'] - channels)}], eax",  # ... so many ...
-        0x677B8D: f"imul edi, edi, {_n(KSL_OFFSETS['KSL_CHANNEL_BYTES'])}",  # ... element n at the array + n x its size ...
-        0x677B93: f"add edi, dword ptr [esi + {_n(KSL_OFFSETS['KSL_CHANNELS_ARRAY'] - channels)}]",
-        0x677BA7: f"lea ecx, [edi + {_n(KSL_OFFSETS['KSL_CHANNEL_STREAM'])}]",  # ... its stream inside it
+        0x677B38: f"mov dword ptr [esi + {_n(HEADER_DEFINES['KSL_CHANNELS_COUNT'] - channels)}], eax",  # ... so many ...
+        0x677B8D: f"imul edi, edi, {_n(HEADER_DEFINES['KSL_CHANNEL_BYTES'])}",  # ... element n at the array + n x its size ...
+        0x677B93: f"add edi, dword ptr [esi + {_n(HEADER_DEFINES['KSL_CHANNELS_ARRAY'] - channels)}]",
+        0x677BA7: f"lea ecx, [edi + {_n(HEADER_DEFINES['KSL_CHANNEL_STREAM'])}]",  # ... its stream inside it
         0x677BAC: "call 0x675070",
         0x677E92: "mov esi, ecx",  # set_ksl_stream_volume: its player in esi (hook 141) ...
         0x678BB6: "mov esi, ecx",  # start_ksl_stream_buffer: the same (hook 142)
@@ -262,7 +263,7 @@ def test_every_stream_volume_call_names_its_stream_where_the_kind_test_reads_it(
         run = next(r for r in (code(call - back, call) for back in range(0x180, 0, -1))
                    if r and r[-1].address + r[-1].size == call)
         for insn in run:
-            if text(insn) in (f"lea ecx, [esi + {_n(KSL_OFFSETS['KSL_PLAYER'])}]", f"lea edi, [esi + {_n(KSL_OFFSETS['KSL_PLAYER'])}]"):
+            if text(insn) in (f"lea ecx, [esi + {_n(HEADER_DEFINES['KSL_PLAYER'])}]", f"lea edi, [esi + {_n(HEADER_DEFINES['KSL_PLAYER'])}]"):
                 held[insn.op_str.split(",")[0]] = "player"
             elif text(insn) == "mov ecx, edi" and held.get("edi") == "player":
                 held["ecx"] = "player"

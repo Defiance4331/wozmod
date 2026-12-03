@@ -70,7 +70,11 @@ copies.
 
 While you work, run the test files your change touches with
 `uv run pytest -q FILE...`. Bugs worth naming here are a shifted offset, a dropped
-translation row, and an edit over the wrong stock bytes. Synthetic bytes in
+translation row, and an edit over the wrong stock bytes. Test a module through
+its interface: the names production code imports from it, or an internal seam
+its own tests share when that seam is real. When you change a module's tests,
+move each one that imports a name no production code imports onto that
+interface. Synthetic bytes in
 `tmp_path` cover formats and patch logic. Use stock or donor files only for
 what synthetic bytes cannot show, and skip when they are absent. Slow tests run
 only behind a `WOZMOD_<NAME>=1` skipif. Input paths come from `[tests]` in
