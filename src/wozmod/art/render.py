@@ -29,7 +29,7 @@ TEXT_SOURCES = (build.REPO / "data/art/menu_textures.json",
 # Python runs (its imports never leave these), that Python and its drawing libraries, and the system libraries under
 # them (the package database). A layer cache keyed on less serves layers an older renderer drew.
 RENDERER_SOURCES = ("src/wozmod/fonts", "src/wozmod/art/lettering.py", "src/wozmod/runtime/latin_font.py",
-                    "src/wozmod/platform", "src/wozmod/resources.py", "data/art/faces")
+                    "src/wozmod/platform")
 FONT_SETUP = """import sys, cairo, fontforge, numpy, PIL
 print(sys.version, fontforge.version(), cairo.version, cairo.cairo_version_string(), numpy.__version__, PIL.__version__)"""
 SYSTEM_PACKAGES = (Path("/usr/lib/sysimage/rpm/rpmdb.sqlite"), Path("/usr/lib/sysimage/rpm/rpmdb.sqlite-wal"))

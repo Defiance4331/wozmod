@@ -40,8 +40,7 @@ SOURCE_PARTS = ("inputs", "installer", "modules", "bundled")  # what a release r
 # Bundled files a step's code names but the step never opens (the read gate refuses a read of one).
 NOT_READ = {
     "voices": {"data/movies.json": "the movies are copied, not built"},
-    "art": {"data/movies.json": "the movies are copied, not built",
-            "data/art/faces": "the faces draw lettering.zip, which the release ships built"},
+    "art": {"data/movies.json": "the movies are copied, not built"},
 }
 # The discs whose decrypted program each step reads, None for every disc's; the voices read WO2 X360's Dream teams.
 PROGRAMS = {"text": None, "voices": ("wo2-x360",), "art": None}

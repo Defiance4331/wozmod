@@ -219,11 +219,11 @@ def test_a_render_from_a_partial_layer_cache_ships_the_bundle_a_full_render_does
 
 
 def test_the_layer_cache_key_changes_with_each_renderer_input(tmp_path, monkeypatch):
-    """Bug: a renderer input drops out of the cache key, so a render after a change to the font code, the face
-    sources, the font Python or the system libraries serves layers the old renderer drew."""
+    """Bug: a renderer input drops out of the cache key, so a render after a change to the font code (the faces among
+    it), the font Python or the system libraries serves layers the old renderer drew."""
     repo, python, packages = tmp_path / "repo", tmp_path / "python", tmp_path / "rpmdb.sqlite"
     paths = [repo / "src/wozmod/fonts/menu.py", repo / "src/wozmod/art/lettering.py",
-             repo / "src/wozmod/runtime/latin_font.py", repo / "data/art/faces/menusans.py"]
+             repo / "src/wozmod/runtime/latin_font.py"]
     for path in [*paths, packages]:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("a", encoding="utf-8")

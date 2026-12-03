@@ -16,8 +16,7 @@ def fake_ffmpeg(path, text):
 
 def test_source_tree_root_holds_the_files_the_install_reads():
     # Bug: the root points one folder too high or too low, so every data file is "missing" when run from the source.
-    for name in ("data/text/table.json", "data/art/lettering.json", "data/art/faces/mainvec.py",
-                 "runtime/english_runtime.c"):
+    for name in ("data/text/table.json", "data/art/lettering.json", "runtime/english_runtime.c"):
         assert (resources.root() / name).is_file(), name
 
 

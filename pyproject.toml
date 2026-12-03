@@ -57,4 +57,4 @@ select = ["F", "B"]
 ignore = ["B007", "B019", "B023"]
 
 [tool.ruff.lint.flake8-bugbear]
-extend-immutable-calls = ["menusans.Axes"]  # a frozen dataclass, safe as a default
+extend-immutable-calls = ["wozmod.fonts.menusans.Axes"]  # a frozen dataclass, safe as a default

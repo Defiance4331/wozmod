@@ -55,7 +55,7 @@ REPO = {
     "src/wozmod/voices/__init__.py": "from .build import run\n",
     "src/wozmod/voices/build.py": 'TABLE = "data/text/table.json"\ndef run(nice):\n    from wozmod import deep\n',
     "src/wozmod/deep.py": 'import os\nKNOB = os.environ.get("WOZMOD_VOICE_KNOB")\n',
-    "src/wozmod/art.py": 'from wozmod import shared\nMAPPING = "data/art/map.json"\nFACES = "data/art/faces"\n'
+    "src/wozmod/art.py": 'from wozmod import shared\nMAPPING = "data/art/map.json"\n'
                          'def compose(): pass\n',
     "src/wozmod/lib.py": "def helper(): pass\n",
     "data/stock_pieces.json": json.dumps({"format": 1, "stamp": [1, 2], "pieces": {
@@ -64,7 +64,6 @@ REPO = {
     "data/text/table.json": json.dumps({"rows": ROWS}),
     "data/text/movie_captions.json": "{}",
     "data/art/map.json": "{}",
-    "data/art/faces/face.py": "",
     "data/movies.json": "[]",
     "data/checks/route.toml": "",
     "runtime/shared.h": "#define SITE 0x10\n",
@@ -140,7 +139,6 @@ def test_each_step_key_changes_with_exactly_the_inputs_its_output_depends_on(tmp
                                           lambda: table.write_text(_table([{**ROWS[0], "ref": ["x"]}, ROWS[1]]), encoding="utf-8")),
         "a caption file of the text": ({"text"}, lambda: (root / "data/text/movie_captions.json").write_text('{"a": 1}', encoding="utf-8")),
         "an art recipe": ({"art"}, lambda: (root / "data/art/map.json").write_text('{"row": 1}', encoding="utf-8")),
-        "the faces, which only draw lettering.zip": (set(), lambda: (root / "data/art/faces/face.py").write_text("x = 1", encoding="utf-8")),
         "the movie list": ({"text"}, lambda: (root / "data/movies.json").write_text("[1]", encoding="utf-8")),
         "a define the text and the art read": ({"text", "art"}, lambda: (root / "runtime/shared.h").write_text("#define SITE 0x11\n", encoding="utf-8")),
         "the runtime's own C (a DLL-only release)": (set(), lambda: (root / "runtime/english_runtime.c").write_text("", encoding="utf-8")),

@@ -748,7 +748,7 @@ def test_every_official_sheet_a_face_names_is_a_donor_the_recipes_pass() -> None
 
     passed = {sheet for edit in json.loads(build.MAPPING.read_text(encoding="utf-8"))["textures"]
               for _, step in build.expanded(edit) for sheet in donors(step)}
-    faces = "".join((build.REPO / "data/art/faces" / f"{face}.py").read_text(encoding="utf-8") for face in ("headervec", "valuevec"))
+    faces = "".join((build.REPO / "src/wozmod/fonts" / f"{face}.py").read_text(encoding="utf-8") for face in ("headervec", "valuevec"))
     named = set(re.findall(r"""['"][^'"@]+@(\d+\.\d+)['"]""", faces))
     assert named and named <= passed, named - passed
 
@@ -866,7 +866,7 @@ def test_every_spacing_table_key_is_a_word_its_face_draws() -> None:
     for face, tables in (("labelvec", ("ROWS", "SETS")), ("mainvec", ("SETS",))):
         raster = "wozmod.fonts." + face.replace("vec", "raster")
         drawn = {request["text"]["text_sha256"] for request in requests if request.get("raster") == raster}
-        source = ast.parse((build.REPO / "data/art/faces" / f"{face}.py").read_text(encoding="utf-8"))
+        source = ast.parse((build.REPO / "src/wozmod/fonts" / f"{face}.py").read_text(encoding="utf-8"))
         for node in source.body:
             if isinstance(node, ast.Assign) and getattr(node.targets[0], "id", None) in tables:
                 keys = {key.value for key in node.value.keys}
