@@ -3294,44 +3294,20 @@ static void glyphs_load(void)
 }
 
 
-static void camp_help_position(const struct hires *r, struct frame *f, u32 width)
+/* 0x533200(item, x, y, w, h) draws a camp page's hint (4060.2-13) and the translucent strip behind it from one x and
+   width: the strip's body from x - 34, w + 24 wide, with an 18-texel fade before it and a 24 after (0x532420), then the
+   hint at x - 34, w wide and texels (0x5DDAB0). The hint's hi-res art (wozmod.art.vector, STRIP_HINTS) is its row's
+   minimum wide, its ink from 4 texels in to 1 before its end, so handing 0x533200 that width, and the x that ends the
+   quad at HINT_END, sizes both pieces from the English hint: the ink ends at 1175, under the page's mode label. With
+   no hi-res row (Japanese text) the stock numbers stay. */
+#define HINT_END 1176
+#define HINT_STRIP_LEFT 34  /* 0x533200 draws both pieces from x - 0x22 */
+
+static void camp_hint(struct frame *f)
 {
-    static const u32 rows[][5] = {
-        {2,548,1092,1175,90}, {3,544,1086,1174,90},
-        {4,392,664,1175,89}, {5,400,785,1175,89},
-        {6,476,610,1175,89}, {7,420,614,1175,88},
-        {8,448,683,1175,87}, {9,528,1050,1175,90},
-        {10,592,1178,1175,90}, {11,632,1259,1175,90},
-        {12,0,971,1175,90}, {13,648,1011,1175,90},
-    };
-    u32 i, growth, right, minimum = r->band >> 16;
-
-
-    if (r->entry != 4060 || f->ret != 0x53326A || f->arg[7] || f->arg[8]
-        || f->arg[5] != width || f->arg[6] != f->arg[10]
-        || f->arg[10] < 28 || f->arg[10] > 32)
-        return;
-    for (i = 0; i < sizeof rows / sizeof *rows; i++) {
-        if (rows[i][0] != r->item)
-            continue;
-        if (r->scale & HIRES_RIGHT_GROW)
-            growth = minimum;
-        else if (rows[i][1])
-            growth = minimum > rows[i][1] ? minimum - rows[i][1] : 0;
-        else if (!minimum)
-            growth = 0;
-        else
-            return;
-        right = rows[i][2] + 2 * growth;
-        if (right > 2 * width)
-            return;
-
-
-        if (rows[i][3])
-            f->arg[2] = rows[i][3] - (right + 1) / 2;
-        f->arg[3] = rows[i][4];
-        return;
-    }
+    u32 w = hires_width(4060, f->arg[0]);
+    if (w)
+        f->arg[3] = w, f->arg[1] = HINT_END + HINT_STRIP_LEFT - w;
 }
 
 
@@ -3376,13 +3352,11 @@ static void hires_quad(u32 id, struct frame *f)
         if (w != original_w) {
             expanded = (f->arg[5] * w + original_w / 2) / original_w;
             if ((r->scale & HIRES_RIGHT_GROW) ||
-                (r->entry == 4060 && r->item >= 2 && r->item <= 13) ||
                 (r->entry == 4069 && r->item <= 1) ||
                 (r->entry == 4074 && r->item == 10))
                 f->arg[2] -= expanded - f->arg[5];
             f->arg[5] = expanded;
         }
-        camp_help_position(r, f, w);
         if (r->scale & HIRES_OVERLAY) {
             u32 *a = f->arg;
             void (*quad)(u32,u32,u32,u32,u32,u32,u32,u32,u32,u32,u32,u32,u32) =
@@ -5689,6 +5663,9 @@ static int always(u32 id, struct frame *f, u32 *replace)
         survey_builder(f);
 #endif
         return 1;
+    case 165:  /* with Japanese text there is no hi-res row, and 0x533200 keeps its stock numbers */
+        camp_hint(f);
+        return 1;
 #ifdef ENRT_TEST
     case 73:
     case 74:
@@ -5699,6 +5676,15 @@ static int always(u32 id, struct frame *f, u32 *replace)
             struct test_quad *q = &current->quad[current->quads];
             q->hook = id, q->caller = f->ret, q->handle = 0;
             q->x = f->arg[1], q->y = f->arg[0] - (u32)((int)f->arg[3] >> 1), q->width = f->arg[2], q->height = f->arg[3];
+        }
+        current->quads++;
+        return 1;
+    case 166:  /* a strip 0x532420 (x, y, z, w, h, left fade, right fade): its body as a plain box, the fades left
+                  out, so a check finds the text drawn over it on the solid part (screen_checks.ink_within_strip) */
+        if (current->quads < TEST_QUADS) {
+            struct test_quad *q = &current->quad[current->quads];
+            q->hook = id, q->caller = f->ret, q->handle = 0;
+            q->x = f->arg[0], q->y = f->arg[1], q->width = f->arg[3], q->height = f->arg[4];
         }
         current->quads++;
         return 1;

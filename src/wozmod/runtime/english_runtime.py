@@ -148,6 +148,7 @@ ALWAYS_HOOKS = [
     (0x5DDAB0, "8b0d08a24001", 21, None),       # draw quad: hi-res sheets
                                                 #   back past the beams (ENRT_LOG/ENRT_TEST: every quad logged)
     (0x5DE620, "8b442408 8b4c2404", 22, None),  # draw quad, second builder, the same
+    (0x533200, "53 55 8b6c2418", 165, None),    # camp hint and its strip (cdecl: item, x, y, w, h): the hint's width
     # Display sizes and screen shapes: the size list in place of the stock index.
     (0x475CE0, "0fb6052d158000", 75, 0),       # resolution index
     (0x475CF0, "8a442404 a22d158000", 76, 0),  # set the resolution index (cdecl)
@@ -207,6 +208,7 @@ TEST_HOOKS = [
     (0x5DDDE0, "8b442424 8b4c241c", 73, None),  # sprite record builder (banner plates): a plain box in `screen`
     (0x590350, "83ec20 53 55", 74, None),       # nine-slice outline (the gallery selection frame), the same
     (0x5508B0, "83ec1c 53 55", 162, None),      # battle notice bar (only caller 0x550E8A): a plain box, as drawn
+    (0x532420, "83ec08 99 0d00000080", 166, None),  # a strip (only caller 0x533200): its body, a plain box
     (0x4EEE60, "53 8a5c2414 80fb07", 112, 0),   # stage-script queue (cdecl): keep's no-defeat refuses kind 8
     (0x4EE40C, "893da81a8000", 163, None),      # VS ring-out's flag store, edx its result: keep's no-defeat and
                                                  # no-victory hold players 1 and 2 (mid-function)

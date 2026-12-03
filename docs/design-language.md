@@ -42,6 +42,11 @@ An explicit decision of the project owner outranks every rule here.
    every screen. A screen does not get its own exception.
 7. **Derived, not tuned.** Every grown width is computed from the content it holds and the tokens below. A
    measured offset that only makes one screen look right is a workaround (AGENTS.md, Root causes).
+8. **Art behind text shares the text's numbers.** Art drawn behind text (a strip, a plate, a bar) is sized from the
+   same x and width as the text, and the ink sits inside the art's solid body with its kind's padding. A geometry
+   change goes to the input both draws share, never to the text's quad alone. Example: stock 0x533200 draws a camp
+   hint's strip and the hint from one x and width; the runtime used to move and widen only the hint's quad after the
+   strip was drawn, so the strip kept the Japanese hint's place and its faded left end lay under the first letters.
 
 ## 2. Canvas and safe area
 
@@ -126,13 +131,25 @@ panel's left edge. Its label keeps its natural width and condenses only as far a
 
 ### Hint line and help bar
 
-The hint line under the page title ends at x 1183 (stock) and condenses into its strip; it is never cut. The help
-bar's text ends at x 1184 and grows to the left.
+The hint line under a camp page's title (4060.2 to 4060.13) sits on a translucent strip, and stock 0x533200 draws both
+from one x and width: the strip's body from x - 34, w + 24 wide, with an 18 px fade before it and a 24 px fade after
+it, then the hint's quad at x - 34, w wide. So the strip is art drawn from the hint's own geometry, never a band with
+room for text, and English changes only that x and width (principle 8):
 
-Its quad ends at 1183 and its ink at 1175 (`camp_help_position`). Its strip runs from a trailing gap (14) past the
-title's ink to that 1175. A hint wider than its strip carries the strip's width as its row's `room` in
-`data/art/menu_textures.json`, and the art build condenses it to that width, both the stock-size art and the large
-art. The quad the runtime pushes then holds the condensed row (`HELP_QUAD_WIDTH`, `camp_help_position` row).
+- **The hint's art sets the width.** Its ink starts 4 into the quad, as WO2 X360's hint textures do, and the quad ends
+  1 past the ink (`STRIP_HINTS`, `strip_hint_layout` in `wozmod.art.vector`; the row's `minimum` in `hires.bin`).
+- **The runtime hands 0x533200 that width** and the x that ends the quad at 1176, so the ink ends at 1175 under the
+  page's mode label on every page (`camp_hint`). The cap baseline sits at y 111, 23 below the quad's top (y 88).
+- **The padding is X360's**: the strip shows from 22 before the ink to 49 after it (X360 measured 21-22 and 47-48 at
+  720p). `ink_within_strip` checks the ink against the strip's body in the game.
+- **Never under the title, never cut.** The strip's visible start, not the hint's ink, keeps the trailing gap (14)
+  from the page title's ink. It lies 4 + 18 before the ink (inset, then fade), so the ink may be at most
+  1175 - (title ink end + 14) - 22 wide. A hint that would be wider carries that width as `room` in
+  `data/art/menu_textures.json`, and both art sizes condense it to that (4060.10: title ink ends at 572.7, room
+  566). `ink_within_strip` with `title` checks the gap in the game. The quad is built around the ink, so it never
+  cuts it.
+
+The help bar's text ends at x 1184 and grows to the left.
 
 ### Cards
 

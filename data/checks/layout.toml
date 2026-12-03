@@ -283,6 +283,10 @@ route = "customize-upgrade-skills"
   text = { caller = "0x533497" }
   box = "0x533305"
 
+  [[screen.assert]]
+  kind = "ink_within_strip"         # the hint's ink on the solid body of its strip, both drawn from one x and width
+  quad = "4060.*"
+
 # Descriptions (Mixed): the description wrapped at the X360 516, in its info box grown to the card's width.
 [[screen]]
 name = "customize-weapon-attributes"
@@ -295,6 +299,10 @@ route = "customize-weapon-attributes"
   kind = "text_within_box"          # the upgrade skill description inside its info box, as wide as the card below it
   text = { caller = "0x5956fa" }
   box = "0x5956b3"
+
+  [[screen.assert]]
+  kind = "ink_within_strip"         # the hint's ink on the solid body of its strip, both drawn from one x and width
+  quad = "4060.*"
 
 [[screen]]
 name = "customize-fusion-officers"
@@ -331,6 +339,10 @@ route = "customize-fusion-officers"
   box = "0x5951f3"
   allow_empty = true
 
+  [[screen.assert]]
+  kind = "ink_within_strip"         # the hint's ink on the solid body of its strip, both drawn from one x and width
+  quad = "4060.*"
+
 [[screen]]
 name = "customize-weapon-upgrade"
 route = "customize-weapon-upgrade"
@@ -357,6 +369,10 @@ route = "customize-weapon-upgrade"
   caller = "0x59518b"
   box = "0x5951f3"
   allow_empty = true
+
+  [[screen.assert]]
+  kind = "ink_within_strip"         # the hint's ink on the solid body of its strip, both drawn from one x and width
+  quad = "4060.*"
 
 # Scenario panel (Old, option B): the MOZ panel; army names at full size inside the MOZ box; the scenario text one
 # size smaller in the stock 290 column from (449, 507), at most 5 lines, inside the box.
@@ -624,6 +640,10 @@ route = "customize-weapon-pick"
   box = "0x5951f3"
   allow_empty = true
 
+  [[screen.assert]]
+  kind = "ink_within_strip"         # the hint's ink on the solid body of its strip, both drawn from one x and width
+  quad = "4060.*"
+
 # The fusion weapon list sends `unlock` (four weapons, the longest names), so check visits it after the screens
 # that need the plain save.
 [[screen]]
@@ -655,6 +675,10 @@ route = "customize-fusion-weapons"
   caller = "0x59518b"
   box = "0x5951f3"
   allow_empty = true
+
+  [[screen.assert]]
+  kind = "ink_within_strip"         # the hint's ink on the solid body of its strip, both drawn from one x and width
+  quad = "4060.*"
 
 # Story Z chapter narration (Mixed): wrapped in the X360 box (text_boxes "z-narration"; typed out, so its right end
 # is the reported width): the first page takes 3 lines there (2 at the X360 size).
@@ -865,11 +889,6 @@ name = "customize-upgrade-officers"
 route = "customize-upgrade-officers"
 
   [[screen.assert]]
-  kind = "ink_clear_of_quad_edge"   # the hint (4060.10) condenses into its strip, never cut at its quad's end (1183)
-  quad = "4060.10"
-  side = "right"
-
-  [[screen.assert]]
   kind = "text_inset"               # officer names 10 into their row plates, drawn (unlogged) 22 into the frame
   box = "0x595ace"
   plate_x = 22
@@ -888,6 +907,11 @@ route = "customize-upgrade-officers"
   caller = "0x59518b"
   box = "0x526df1"
 
+  [[screen.assert]]
+  kind = "ink_within_strip"         # the hint's ink on the solid body of its strip, both drawn from one x and width,
+  quad = "4060.*"                   # and the strip's visible start 14 clear of the page title's ink (room 566)
+  title = "4060.33"
+
 [[screen]]
 name = "customize-upgrade-weapons"
 route = "customize-upgrade-weapons"
@@ -905,6 +929,10 @@ route = "customize-upgrade-weapons"
   quad = "4079.*"
   caller = "0x59518b"
   box = "0x526df1"
+
+  [[screen.assert]]
+  kind = "ink_within_strip"         # the hint's ink on the solid body of its strip, both drawn from one x and width
+  quad = "4060.*"
 
 
 # The weapon discard list after a battle's drop, when the officer holds 8 weapons. English grows its frame with the
@@ -927,3 +955,41 @@ route = "results-discard"
   quad = "4079.*"
   caller = "0x59518b"
   box = "0x584375"
+
+# CHARACTER GROWTH and the fusion's later steps: each camp hint (4060.2-13) sits on its strip, which 0x533200 draws from the
+# hint's own x and width (docs/design-language.md, Hint line). The crop is the hint row, for an A/B sheet.
+[[screen]]
+name = "camp-growth"
+route = "camp-growth"
+crop = [560, 70, 1280, 130]
+
+  [[screen.assert]]
+  kind = "ink_within_strip"         # the hint's ink on the solid body of its strip, both drawn from one x and width
+  quad = "4060.*"
+
+[[screen]]
+name = "camp-growth-points"
+route = "camp-growth-points"
+crop = [560, 70, 1280, 130]
+
+  [[screen.assert]]
+  kind = "ink_within_strip"         # the hint's ink on the solid body of its strip, both drawn from one x and width
+  quad = "4060.*"
+
+[[screen]]
+name = "customize-fusion-fuse"
+route = "customize-fusion-fuse"
+crop = [560, 70, 1280, 130]
+
+  [[screen.assert]]
+  kind = "ink_within_strip"         # the hint's ink on the solid body of its strip, both drawn from one x and width
+  quad = "4060.*"
+
+[[screen]]
+name = "customize-fusion-effects"
+route = "customize-fusion-effects"
+crop = [560, 70, 1280, 130]
+
+  [[screen.assert]]
+  kind = "ink_within_strip"         # the hint's ink on the solid body of its strip, both drawn from one x and width
+  quad = "4060.*"

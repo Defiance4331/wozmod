@@ -463,6 +463,75 @@ def ink_clear_of_quad_edge(screen: dict, img: Image.Image, quad: str, side: str 
     return Check(all(c["cut_rows"] < min_rows for c in cut), {"side": side, "quads": cut, "min_rows": min_rows})
 
 
+def _ink_span(g: "_Gray", x0: int, x1: int, y0: int, y1: int, seed: int, dark: int, gap: int) -> tuple[int, int] | None:
+    """The capture columns x0..x1 of one run of ink through rows y0..y1, grown from the ink column nearest `seed`:
+    a column counts as ink with two pixels darker than `dark`, unless nine in ten of its rows are, which is scenery
+    (hair, say) seen through the strip's faded end, as no letter fills its row's height; the run bridges gaps up to
+    `gap` columns (the spaces between words: up to 10 layout px at cell 24)."""
+    rows = g.box(x0, y0, x1, y1)
+    count = [sum(row[i] < dark for row in rows) for i in range(x1 - x0)]
+    ink = [x0 + i for i, n in enumerate(count) if 2 <= n < 0.9 * len(rows)]
+    if not ink:
+        return None
+    k = min(range(len(ink)), key=lambda i: abs(ink[i] - seed))
+    left = right = k
+    while left > 0 and ink[left] - ink[left - 1] <= gap:
+        left -= 1
+    while right < len(ink) - 1 and ink[right + 1] - ink[right] <= gap:
+        right += 1
+    return ink[left], ink[right] + 1
+
+
+def ink_within_strip(screen: dict, img: Image.Image, quad: str = "4060.*", strip: str = "0x533234",
+                     left_fade: int = 18, right_fade: int = 24, dark: int = 90, gap: int = 11,
+                     title: str | None = None, clear: float = 14, title_gap: int = 24,
+                     allow_empty: bool = False) -> Check:
+    """A camp hint's ink lies on the solid body of the strip drawn behind it (docs/design-language.md, Hint line).
+    The strip is the plain box its test hook logs for 0x532420 (`strip`: that call's return address in 0x533200),
+    its body only; its fades (stock 0x533200's 18 and 24) count for the padding reported, not for the pass. The ink
+    is measured in the capture, in the hint quad's rows, from the quad's middle out, so a quad moved after the strip
+    was drawn shows. Fails when the ink starts before the body or ends past it, or, with `title` (the page title's
+    quad), when the strip's visible start (its left fade included) comes within `clear` of the title's ink, measured
+    in the title's rows above the strip, grown from its quad's middle across word spaces up to `title_gap` (so
+    scenery seen through the rest of the title's quad stays out)."""
+    strips = [b for b in screen.get("boxes", []) if b["caller"] == strip]
+    hints = [q for q in select_quads(screen, quad) if q.get("caller") == "0x53326a"]
+    if not strips or not hints:
+        return _empty(f"strips={len(strips)} hints={len(hints)}", allow_empty)
+    g, sc = _Gray(img), _scale(img)
+    title_end = None
+    if title is not None:
+        titles = select_quads(screen, title)
+        if not titles:
+            return _empty(f"titles=0 ({title})", allow_empty)
+        t = titles[0]
+        x0, y0, x1, y1 = _cap((t["x"], t["y"], t["x"] + t["width"], min(t["y"] + t["height"], min(b["y"] for b in strips))),
+                              sc, img)
+        span = _ink_span(g, x0, x1, y0, y1, (x0 + x1) // 2, dark, round(title_gap * sc))
+        if span is None:
+            return Check(False, {"title": title, "error": "no title ink"})
+        title_end = round(span[1] / sc, 1)
+    found = []
+    for b in strips:
+        hint = next((q for q in hints if b["x"] <= q["x"] + q["width"] / 2 <= b["x"] + b["width"]), hints[0])
+        visible = (b["x"] - left_fade, b["x"] + b["width"] + right_fade)
+        margin = 80  # look this far past the strip both ways, so ink run off it is still measured
+        x0, y0, x1, y1 = _cap((visible[0] - margin, hint["y"], visible[1] + margin, hint["y"] + hint["height"]), sc, img)
+        span = _ink_span(g, x0, x1, y0, y1, round((hint["x"] + hint["width"] / 2) * sc), dark, round(gap * sc))
+        if span is None:
+            found.append({"hint": hint["texture"], "body": [b["x"], b["x"] + b["width"]], "ink": None, "ok": False})
+            continue
+        ink = [round(span[0] / sc, 1), round(span[1] / sc, 1)]
+        row = {"hint": hint["texture"], "body": [b["x"], b["x"] + b["width"]], "visible": list(visible),
+               "ink": ink, "padding": [round(ink[0] - visible[0], 1), round(visible[1] - ink[1], 1)],
+               "ok": b["x"] <= ink[0] and ink[1] <= b["x"] + b["width"]}
+        if title_end is not None:
+            row |= {"title_ink_end": title_end, "title_gap": round(visible[0] - title_end, 1)}
+            row["ok"] = row["ok"] and row["title_gap"] >= clear
+        found.append(row)
+    return Check(all(f["ok"] for f in found), {"strips": found})
+
+
 def text_centred_in_box(screen: dict, img: Image.Image, text: dict | None, tol: float = 3.0, dark: int = 40,
                         ink: int = 120, pad: int = 4, allow_empty: bool = False) -> Check:
     """Text ink is centred in its plate's dark box (+-`tol` layout px) and inside it.
@@ -681,6 +750,7 @@ ASSERTIONS: dict[str, tuple[Callable[..., Check], bool]] = {
     "no_cjk": (no_cjk, False),
     "text_has_ink": (text_has_ink, True),
     "ink_clear_of_quad_edge": (ink_clear_of_quad_edge, True),
+    "ink_within_strip": (ink_within_strip, True),
     "text_centred_in_box": (text_centred_in_box, True),
     "stock_layout": (stock_layout, True),
     "text_stems_even": (text_stems_even, True),

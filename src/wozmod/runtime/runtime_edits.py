@@ -212,15 +212,6 @@ CODE_EDITS = [
     *detour(0x59569E, bytes.fromhex("6880000000 6a7c 68d8010000"), CAVE + 0x560, 0x5956AA,
             bytes.fromhex("6880000000 6896000000 68") + p32(CARD_WIDTH)),
 
-    *widths(0x52BBD1, stock=364, wide=400), *widths(0x52BBD8, stock=884, wide=848),
-    *widths(0x52BBE1, stock=532, wide=548), *widths(0x52BBE8, stock=716, wide=700),
-    *widths(0x529548, 0x52D736, stock=476, wide=544),
-    *widths(0x52954F, 0x52D73D, stock=741, wide=673),
-    *widths(0x5273F9, stock=392, wide=528), *widths(0x527400, stock=825, wide=689),
-    *widths(0x5276E7, stock=560, wide=592), *widths(0x5276EE, stock=657, wide=625),
-    *widths(0x527A2B, stock=392, wide=632), *widths(0x527A32, stock=825, wide=585),
-    *widths(0x528EE5, stock=434, wide=648), *widths(0x528EEC, stock=786, wide=572),
-
     *widths(0x526BF8, 0x526C03, 0x526CB8, 0x526CC3, stock=196, wide=228),
     *widths(0x5274F7, 0x527500, 0x527C2D, 0x527C38, stock=168, wide=196),
     *widths(0x527E0C, 0x527E17, stock=168, wide=216),

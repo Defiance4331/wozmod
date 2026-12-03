@@ -303,7 +303,7 @@ def test_officer_detail_does_not_clip_leading_glow(monkeypatch, letters, hires_s
         assert sum(p == (255, 0, 0, 1) for p in art.get_flattened_data()) == 3 * 40 * 3, item
 
 
-@pytest.mark.parametrize("entry,item", [(4060, 2), (4069, 0), (4074, 10)])
+@pytest.mark.parametrize("entry,item", [(4069, 0), (4074, 10)])
 def test_help_does_not_recenter_a_shorter_label(entry, item, letters, hires_sheet):
     served = Image.new("RGBA", (64, 32))
     served.paste(HELP_INK, (20, 9, 50, 23))
@@ -311,6 +311,33 @@ def test_help_does_not_recenter_a_shorter_label(entry, item, letters, hires_shee
     mapping = {"faces": {}, "textures": [{"entry": entry, "item": item, "rows": [[{"text": "Help"}]]}]}
     _, art = hires_sheet(served, mapping, entry, item, dark="help")[entry, item]
     assert art.getbbox() == ((50 - 10) * 3, 9 * 3, 50 * 3, 23 * 3)  # 10 texels of ink on the official right edge
+
+
+def test_a_strip_hint_sets_its_quad_from_its_ink(letters, hires_sheet):
+    """Bug: the strip behind a camp hint is drawn from the hint quad's x and width (0x533200), so ink placed anywhere
+    but 4 texels in, or a quad running on past the ink, puts the first letters on the strip's fade or moves the ink's
+    right edge off 1175. Each width, with the ink's sub-texel ends, keeps the ink from 4 to 5 texels in, its right
+    edge 1 before the quad's end, the cap baseline 23 down, and the row's minimum the quad."""
+    scale, bad = 3, []
+    served = Image.new("RGBA", (1024, 32))
+    served.paste(HELP_INK, (8, 9, 500, 21))  # the stock-size art's own row: its place must not count
+    mapping = {"faces": {}, "textures": [{"entry": 4060, "item": 2, "rows": [[{"text": "Hint"}]]}]}
+    for ink in (30, 301, 302, 1635, 1767):  # ink width at 3x: whole, a third and two thirds past a texel
+        def draw(request, ink=ink):
+            s = request["scale"]
+            w = round(ink * s / scale)
+            label = Image.new("RGBA", (w + 6, 40 * s // scale))
+            box = [2, 4, 2 + w, 10 * s]
+            label.paste(HELP_INK, tuple(box))
+            return label, {"ink": box, "baseline": box[3]}
+
+        letters(draw)
+        row, art = hires_sheet(served, mapping, 4060, 2, dark="help")[4060, 2]
+        left, _, right, bottom = art.getchannel("A").getbbox()
+        got = (left / scale, row.minimum - right / scale, bottom / scale)
+        if not (4 <= got[0] < 5 and got[1] == pytest.approx(1, abs=1 / scale) and got[2] == 23):
+            bad.append((ink, row.minimum, got))
+    assert bad == []
 
 
 def test_notice_growth_does_not_separate_shared_right_edges(letters, hires_sheet):

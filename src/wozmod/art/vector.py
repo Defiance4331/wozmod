@@ -441,12 +441,17 @@ RASTERS = frozenset({_HEADER_RASTER, _MAIN_RASTER, _LABEL_RASTER, _VALUE_RASTER,
 MENU_STYLE = {name: f"dark.{name}" for name in
               ("pause", "help", "controls", "plate", "records", "results", "camp", "attributes")}
 
-# The quad each hint is drawn in, as the runtime pushes it (0x533200's width). 4060.10's holds its row condensed to
-# its room (588, menu_textures.json), ink from x 1 to 589 plus 2, in 4 px steps: 592 (0x5276E7).
-HELP_QUAD_WIDTH = {(4060, i): width for i, width in
-                   [(2, 548), (3, 544), (4, 392), (5, 400), (6, 476),
-                    (7, 420), (8, 448), (9, 528), (10, 592), (11, 632), (13, 648)]}
-HELP_QUAD_WIDTH[(4074, 10)] = 420
+# The camp pages' hints, which 0x533200 draws over a translucent strip from one x and width (docs/design-language.md,
+# Hint line). Each hint's art sets that width: its ink starts HINT_INSET into the quad, as WO2 X360's hint textures
+# do, and the quad ends HINT_TRAIL past the ink; the runtime hands 0x533200 the row's minimum as the width and puts
+# the quad's end at 1176 (camp_hint), so the strip's 18-texel fade and 4 more texels of its body lie before the ink,
+# its body runs on 24 past the quad, then a 24-texel fade: X360's padding (22 before the ink, 47 after it at 720p).
+STRIP_HINTS = {(4060, i) for i in range(2, 14)}
+HINT_INSET = 4
+HINT_TRAIL = 1
+HINT_BASELINE = 23  # the cap baseline below the quad's top: 0x533200's quad at y 88, X360's baseline at 111
+# The quad another hint is drawn in, at its stock width (the weapon discard notice, 0x584670).
+HELP_QUAD_WIDTH = {(4074, 10): 420}
 VECTOR_WINDOW = {(4069, 2): (101, 411), (4060, 14): (0, 288), (4064, 5): (100, 412), (4080, 0): (0, 208),
                  (4081, 0): (106, 406), (4079, 223): (0, 232), (4098, 14): (0, 256), (4060, 44): (0, 210),
                  (4060, 45): (0, 210), (4080, 44): (0, 332), (4080, 45): (0, 332),
@@ -687,6 +692,13 @@ def help_fit(geometry: tuple, piece: dict) -> tuple:
     room = piece.get("room")
     return geometry if room is None else (geometry[0], min(geometry[1], geometry[0] + room), geometry[2])
 
+def strip_hint_layout(width: float) -> tuple[float, int]:
+    """A strip hint's ink right edge and quad width (STRIP_HINTS), for ink `width` texels wide: the narrowest whole
+    quad that holds HINT_INSET, the ink and HINT_TRAIL, with the ink ending HINT_TRAIL before its end, so the ink's
+    right edge lands where the runtime puts it whatever the width, and the inset takes the rounding (4 to 5)."""
+    quad = math.ceil(round(HINT_INSET + width + HINT_TRAIL, 6))
+    return quad - HINT_TRAIL, quad
+
 def help_layout(entry: int, item: int, right: float, width: float) -> tuple[float, int]:
 
     quad = HELP_QUAD_WIDTH.get((entry, item))
@@ -723,7 +735,9 @@ def vector_art(edit: dict, served: Image.Image, texts: list, scale: int, window=
             help_labels[k] = label, metrics
             geometries.append(geometry)
             widths.append((metrics["ink"][2] - metrics["ink"][0]) / scale)
-        if widths:
+        if widths and (edit["entry"], edit["item"]) in STRIP_HINTS:
+            help_right, art.info["minimum"] = strip_hint_layout(max(widths))
+        elif widths:
             help_right, minimum = help_layout(edit["entry"], edit["item"],
                                               max(g[1] for g in geometries), max(widths))
             art.info["minimum"] = minimum
@@ -780,6 +794,8 @@ def vector_art(edit: dict, served: Image.Image, texts: list, scale: int, window=
                 y = round(y)
             if style == "help":
                 x = round(help_right * scale - metrics["ink"][2])
+            if (edit["entry"], edit["item"]) in STRIP_HINTS:
+                y = round(scale * HINT_BASELINE - metrics["baseline"])
             if x + metrics["ink"][0] < 0 or x + metrics["ink"][2] > art.width:
                 raise ValueError(f"{edit['entry']}.{edit['item']} row {k} {text}: full-width ink "
                                  f"{x / scale:.1f}-{(x + metrics['ink'][2]) / scale:.1f} "

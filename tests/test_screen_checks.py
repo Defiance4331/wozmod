@@ -232,6 +232,55 @@ def test_label_ink_on_the_quad_edge_fails_and_a_gap_passes():
     assert sc.ink_clear_of_quad_edge(s, ok, "4064.5").ok
 
 
+def test_hint_ink_is_measured_where_it_is_drawn_against_its_strip_body():
+    """Bug: the runtime moved a camp hint's quad after its strip was drawn, so the first letters sat on the strip's
+    fade while the logged quad still lay on the body. The check must measure the ink in the capture, words and all,
+    and not take in dark scenery running through the strip's faded end."""
+    hint = dict(quad("4060.2", 650, 88, 548, 28), caller="0x53326a")
+    s = {"texts": [], "textures": [hint], "boxes": [{"x": 650, "y": 87, "width": 572, "height": 30,
+                                                     "caller": "0x533234", "count": 1}]}
+
+    def drawn(first):  # words at 1.5x from layout x `first` to 1175, 8 apart, and dark hair, one lock through the fade
+        img = canvas(1920, bg=200)
+        d = ImageDraw.Draw(img)
+        d.rectangle((round(520 * 1.5), 100, round(560 * 1.5), 200), fill=(40, 40, 40))
+        d.rectangle((round(636 * 1.5), 100, round(644 * 1.5), 200), fill=(40, 40, 40))  # through the strip's fade
+        x = first
+        while x < 1175:
+            d.rectangle((round(x * 1.5), 138, round(min(x + 60, 1175) * 1.5) - 1, 166), fill=(58, 58, 58))
+            x += 68
+        return img
+
+    good = sc.ink_within_strip(s, drawn(654), "4060.*")
+    assert good.ok and good.numbers["strips"][0]["ink"] == pytest.approx([654, 1175], abs=1)  # one capture px
+    assert good.numbers["strips"][0]["padding"] == pytest.approx([22, 71], abs=1)
+    moved = sc.ink_within_strip(s, drawn(610), "4060.*")
+    assert not moved.ok and moved.numbers["strips"][0]["ink"][0] == pytest.approx(610, abs=1)
+
+
+def test_strip_fade_keeps_its_gap_from_the_page_title_ink():
+    """Bug: the title gap measured from the hint's ink instead of the strip's visible start (its fade under the
+    title's last letter passes), or dark scenery in the rest of the title's quad read as the title's ink."""
+    hint = dict(quad("4060.10", 600, 88, 576, 28), caller="0x53326a")
+    title = quad("4060.33", 149, 52, 556, 56)
+
+    def drawn(title_end):  # two title words (18 apart) ending at `title_end`, scenery near the title quad's end
+        img = canvas(1920, bg=200)
+        d = ImageDraw.Draw(img)
+        for x0, x1 in ((200, 380), (398, title_end)):
+            d.rectangle((round(x0 * 1.5), 90, round(x1 * 1.5) - 1, 125), fill=(10, 10, 10))
+        d.rectangle((round(680 * 1.5), 80, round(700 * 1.5), 128), fill=(40, 40, 40))
+        d.rectangle((round(605 * 1.5), 138, round(1175 * 1.5) - 1, 166), fill=(58, 58, 58))  # hint ink
+        return img
+
+    s = {"texts": [], "textures": [hint, title], "boxes": [{"x": 600, "y": 87, "width": 600, "height": 30,
+                                                            "caller": "0x533234", "count": 1}]}
+    clear = sc.ink_within_strip(s, drawn(568), "4060.*", title="4060.33")  # visible start 582: 14 clear
+    assert clear.ok and clear.numbers["strips"][0]["title_ink_end"] == pytest.approx(568, abs=1)
+    under = sc.ink_within_strip(s, drawn(575), "4060.*", title="4060.33")  # ink 30 clear, fade 7 clear
+    assert not under.ok and under.numbers["strips"][0]["title_gap"] == pytest.approx(7, abs=1)
+
+
 def _plate(img, box, ink):
     d = ImageDraw.Draw(img)
     d.rectangle((box[0], 440, box[1], 520), fill=(10, 10, 10))

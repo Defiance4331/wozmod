@@ -36,6 +36,9 @@ SCREENS = {
     "camp-weapons": {"texture": "4060.36"},
     "camp-weapon-panel": {"caller": "0x59538a"},
     "camp-customize": {"texture": "4060.14", "without": "4060.39"},
+    # CHARACTER GROWTH: the officer list under its hint (4060.2), and after an officer its points page (hint 4060.5)
+    "camp-growth": {"texture": "4060.2"},
+    "camp-growth-points": {"texture": "4060.5"},
     "customize-upgrade-skills": {"caller": "0x533469"},
     # both officer lists draw the same textures and texts; the header plate 4060.15 is drawn by a different stock
     # function in each (the names' x moves with the build: 263 and 284 on one, 258 and 258 on the other)
@@ -418,6 +421,11 @@ EDGES = [
     ("camp-weapon-panel", "camp-weapons", ["Escape"]),
     ("story-camp", "camp-customize", ["Down", "Down", "Down", "Down", "Return"]),
     ("camp-customize", "story-camp", ["Escape", "Down", "Down"]),
+    # run 2026-12-03_2309-hs-before: CHARACTER GROWTH is the camp's fourth row; Escape leaves the cursor on it
+    ("story-camp", "camp-growth", ["Down", "Down", "Down", "Return"]),
+    ("camp-growth", "story-camp", ["Escape", "Up", "Up", "Up"]),
+    ("camp-growth", "camp-growth-points", ["Return"]),
+    ("camp-growth-points", "camp-growth", ["Escape"]),
     ("camp-customize", "customize-upgrade-skills", ["Return"]),
     ("customize-upgrade-skills", "camp-customize", ["Escape"]),
     # runs wlr-upgrade and wlr-en: `unlock`, skill 0's count 0 and effect 0 on officer 0's weapon, then OK on the skill list

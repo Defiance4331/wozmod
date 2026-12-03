@@ -120,9 +120,8 @@ FEATURES = (
             + (0x5E8710,),  # take_frame_clock_tick: an event's lead-in step pays its tick (hook 127)
             spans=((layout.DEFINES["FPS_LIMITER"], 2),)  # push 60
             + tuple((site.va, len(site.stock)) for site in true_rate.load())),  # the catalogue rewrites each
-    Feature("art", "sharp menu art", requires=("core",), hooks=(21, 22),
-            calls=_c("TEXTURE_HANDLE", "GAME_QUAD") + (0x5DE620,),
-            returns=(0x53326A,)),  # the camp help plate (entry 4060)
+    Feature("art", "sharp menu art", requires=("core",), hooks=(21, 22, 165),
+            calls=_c("TEXTURE_HANDLE", "GAME_QUAD") + (0x5DE620,)),
     Feature("display", "display sizes",
             hooks=(75, 76, 77, 78, 80, 81, 101, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 98, 102, 103, 104, 94,
                    95, 96, 79, 97, 107),
@@ -157,7 +156,7 @@ FEATURES = (
             returns=_c("STAGE_LINE_MUSIC", "STAGE_LINE_EFFECTS")),  # the line's two setter calls
     # Builds with a define only; keep them last, so the features above keep their numbers in every build.
     Feature("moving", "moving camera fix", hooks=(72,), define="ENRT_MOVING_FIX"),
-    Feature("test", "test harness", hooks=(73, 74, 112, 128, 129, 130, 131, 132, 134, 162, 163), define="ENRT_TEST",
+    Feature("test", "test harness", hooks=(73, 74, 112, 128, 129, 130, 131, 132, 134, 162, 163, 166), define="ENRT_TEST",
             calls=_c("WINDOW_SET_TEXT", "WINDOW_OPEN", "WINDOW_STYLE", "QUEUE_SCRIPT", "GAIN_EXP", "GIVE_WEAPON",
                      "PLAY_SCENE", "SCENE_ARG", "SPAWN_SQUAD", "DESPAWN_SQUAD", "PLACE_UNIT", "CALL_HORSE", "MOUNT",
                      "CELL_FLAG", "MAP_POSITION", "NAV_CELL")),
