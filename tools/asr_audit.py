@@ -65,15 +65,6 @@ def transcripts() -> Path:
     return checkout.work() / "asr/transcripts" / settings
 
 
-def clip_riff(world, clip) -> bytes:
-    """The donor RIFF clip (donor, record) of a World's banks."""
-    from wozmod.formats.audio import _read_at
-
-    records, bank = world.banks[clip[0]]
-    with bank.open("rb") as stream:
-        return _read_at(stream, *records[clip[1]])
-
-
 def verdicts(contexts: list, heard: Callable[[object], str | None]) -> dict[str, tuple[str, str | None, dict]]:
     """Each voiced context's verdict by context id, scored on heard(context), its clip's transcript; a context whose
     transcript is None has none. The rivals are the neighbours and every other context behind the same table key."""
@@ -123,6 +114,7 @@ def main() -> int:
     except ImportError:
         print("faster-whisper is not installed: run it as the docstring shows", file=sys.stderr)
         return 2
+    from wozmod.formats.audio import donor_clips
     from wozmod.text.contexts import World, build_text_stage
 
     found = checkout.inputs()
@@ -137,7 +129,7 @@ def main() -> int:
                          compute_type=SETTINGS["compute_type"])
     digests, new = {}, 0
     for clip in dict.fromkeys(c.banked for c in found if c.banked and (not wanted or c.voice_id in wanted)):
-        riff = clip_riff(world, clip)
+        riff = donor_clips(world.banks, [clip])[clip]
         digest = hashlib.sha256(riff).hexdigest()
         cached = cache / f"{digest}.txt"
         if not cached.exists():

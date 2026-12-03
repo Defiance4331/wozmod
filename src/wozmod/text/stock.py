@@ -6,7 +6,7 @@ from collections import ChainMap
 from pathlib import Path
 
 from wozmod import game_files
-from wozmod.formats.audio import event_voice
+from wozmod.formats.voice_ids import event_voice
 from wozmod.formats.pe import pointer_strings
 from wozmod.formats.scripts import EVENT_TEXT, event_lines, mesc_blocks, quote_tables, quote_text
 

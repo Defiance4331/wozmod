@@ -92,7 +92,7 @@ def _merged(spans) -> list[tuple[int, int, set[str]]]:
 def served_pieces(outs: list[Path]) -> tuple[dict[str, set[int]], set[int]]:
     """The LINKDATA entries and Voice.bin clips the build's output (in one folder or in a folder per step) serves
     wozmod's own in place of."""
-    from wozmod.formats.audio import MOZ_VOICE_IDS
+    from wozmod.formats.voice_ids import MOZ_VOICE_IDS
     from wozmod.formats.linkdata import LINKDATA2_FIRST
 
     entries: dict[str, set[int]] = {"LINKDATA1": set(), "LINKDATA2": set()}

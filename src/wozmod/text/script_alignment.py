@@ -119,7 +119,7 @@ PSP_QUOTE_INSERT = (0, 0)
 # rival step 0x157C08 adds 3 times the place; format event 1 reads entry 3 at 0x15A4D8), except that its event 12 has
 # the event officer say slot 1 (0x158A98) where MOZ 0x4F7AA0 picks 1, 2, 3 or 22 + 3i; the PSP data still labels
 # each line of those slots with its slot (@SVnnn_kk, kk = k). The PSP voices only a line ending @NNNN (slots 0, 1 and
-# 70): 0x1568C4 reads NNNN - 1 and 0x1BE014 plays it (formats.audio.PSP_CLIP_BASE).
+# 70): 0x1568C4 reads NNNN - 1 and 0x1BE014 plays it (formats.voice_ids.PSP_CLIP_BASE).
 QUOTE_SLOTS = (*range(16), *range(22, 71))
 
 

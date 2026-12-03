@@ -151,7 +151,7 @@ def test_every_psp_caption_row_points_at_the_cues_shown_at_its_line(psp_inputs):
     # the cues the time join (psp_line_cues, overlapping_cues) gives one of the places showing its stock string. An
     # event line is also shown by its voice keys ("@V", and "@E" under the English voice: runtime event_line), which
     # name that one line.
-    from wozmod.formats.audio import event_voice
+    from wozmod.formats.voice_ids import event_voice
     from wozmod.text.keys import english_voice_form, event_voice_form
 
     game, fns = psp_inputs

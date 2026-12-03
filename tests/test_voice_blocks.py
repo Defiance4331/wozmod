@@ -1,4 +1,4 @@
-"""The voice blocks the installer maps by count (formats.audio *_EVENT_VOICES, *_NARRATION_VOICES) and the story
+"""The voice blocks the installer maps by count (formats.voice_ids *_EVENT_VOICES, *_NARRATION_VOICES) and the story
 record bases, joined line by line with what the donor programs play for the same page, scene, record or stage."""
 
 from __future__ import annotations
@@ -10,10 +10,10 @@ from pathlib import Path
 import pytest
 
 from wozmod.formats import pe
-from wozmod.formats.audio import (
+from wozmod.formats.voice_ids import (
     MOZ_EVENT_LINES, WO1_EVENT_VOICES, WO1_NARRATION_VOICES, WO1_RECORD_BASE, WO2_CLIP_BASE, WO2_EVENT_VOICES, WO2_NARRATION_VOICES,
-    block_voice_map,
 )
+from wozmod.voices.maps import block_voice_map
 from wozmod.formats.linkdata import archive
 from wozmod.formats.scripts import mesc_blocks
 from wozmod.text.contexts import DONOR_MESC, mesc_records

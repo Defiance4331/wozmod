@@ -10,7 +10,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from wozmod import native
-from wozmod.formats.audio import MOZ_VOICE_IDS, OnDemand, parse_kovs_record
+from wozmod.formats.audio import OnDemand, parse_kovs_record
+from wozmod.formats.voice_ids import MOZ_VOICE_IDS
 
 from . import phones
 

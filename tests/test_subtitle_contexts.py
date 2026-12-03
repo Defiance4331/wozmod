@@ -219,7 +219,7 @@ def test_contexts_cover_every_subtitle_and_every_voice_id(world, contexts) -> No
     # or the game plays a voice that has no line (the notice clips), so every other test here passes without looking
     # at it. Oracle: text.inventory (the stock strings and their draw sites), the installer's voice choice and the
     # stock voice index, three enumerations the contexts do not use.
-    from wozmod.formats.audio import (
+    from wozmod.formats.voice_ids import (
         PSP_BRIEFING_VOICES, WO1_EVENT_VOICES, WO1_NARRATION_VOICES, WO2_EVENT_VOICES, WO2_NARRATION_VOICES,
     )
     from wozmod.formats.scripts import quote_text
@@ -244,9 +244,9 @@ def test_contexts_cover_every_subtitle_and_every_voice_id(world, contexts) -> No
     # line at every id). The rest are ids the game never plays, but the notice clips, which every donor records as
     # the stock take (NOTICE_VOICES).
     from wozmod import game_files
-    from wozmod.formats.audio import (
-        MOZ_EVENT_LINES, NOTICE_VOICES, WO1_SUFFIX_BASE, WO2_SUFFIX_BASE, _suffix, event_voice,
-        quote_voice, stage_voice,
+    from wozmod.formats.voice_ids import (
+        MOZ_EVENT_LINES, NOTICE_VOICES, WO1_SUFFIX_BASE, WO2_SUFFIX_BASE, event_voice, quote_voice, stage_voice,
+        voice_suffix,
     )
     from wozmod.formats.events import event_scenes
     from wozmod.formats.linkdata import archive
@@ -261,11 +261,11 @@ def test_contexts_cover_every_subtitle_and_every_voice_id(world, contexts) -> No
     played, carried = set(), set()  # the stage and quote ids the game plays; the suffixes some line carries
     for o, script in world._dialogue.moz.items():
         for i, line in enumerate(script.dialog.records):
-            if suffix := _suffix(line.value):
+            if suffix := voice_suffix(line.value):
                 carried.add(suffix)
                 played |= {stage_voice(o, suffix, flag) for flag in script.speaks.get(i, ())}
     quotes = [(t, k, suffix) for t, lines in enumerate(quote_tables(archive(world.stock / "LINKDATA1")[QUOTES_ENTRY]))
-              for k, line in enumerate(lines) if (suffix := _suffix(line))]
+              for k, line in enumerate(lines) if (suffix := voice_suffix(line))]
     carried |= {suffix for _, _, suffix in quotes}
     played |= {quote_voice(suffix) for t, k, suffix in quotes if quote_slot_read(t, k)}
     spoken = {event_voice(o, w.index) for o in DREAM_EVENTS for w in event_scenes(world.linkdata2[o]).windows}
@@ -315,11 +315,13 @@ def test_no_reviewed_voice_shows_a_neighbours_line(world, contexts) -> None:
 
     import asr_audit
 
+    from wozmod.formats.audio import donor_clips
+
     cache, digests = asr_audit.transcripts(), {}
 
     def heard(context) -> str | None:
         if context.voice not in digests:
-            digests[context.voice] = hashlib.sha256(asr_audit.clip_riff(world, context.voice)).hexdigest()
+            digests[context.voice] = hashlib.sha256(donor_clips(world.banks, [context.voice])[context.voice]).hexdigest()
         cached = cache / f"{digests[context.voice]}.txt"
         return cached.read_text(encoding="utf-8") if cached.is_file() else None
 

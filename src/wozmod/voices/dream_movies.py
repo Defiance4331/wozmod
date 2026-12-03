@@ -91,8 +91,8 @@ def _ffmpeg(*arguments: str) -> bytes:
 
 def decoded(source: Path, channels: int, before: tuple[str, ...] = (), skip: int = 0, rate: int = RATE) -> bytes:
     """The first audio stream as 32-bit float at rate, mono as the mean of the channels, numbered by decoded samples
-    (the RIFF reader stamps two ATRAC3plus frames with one frame's duration: see audio.donor_voice_clips), without
-    its first skip samples at the stream's own rate."""
+    (the RIFF reader stamps two ATRAC3plus frames with one frame's duration: see formats.audio._donor_voice_clips),
+    without its first skip samples at the stream's own rate."""
     mix = ",pan=mono|c0=0.5*c0+0.5*c1" if channels == 1 else ""
     trim = f"atrim=start_sample={skip}," if skip else ""
     return _ffmpeg(*before, "-i", str(source), "-map", "0:a:0", "-af",
@@ -183,7 +183,7 @@ def build_dream_movie(name: str, stock: bytes, pmf: bytes, target: Path) -> floa
     """Write the English Dream movie `name` to target from the stock movie's bytes and its PSP movie's; return the
     gain the English track was given."""
     tracks = audio_tracks(pmf)
-    with tempfile.TemporaryDirectory(prefix="wozmod-movie-", ignore_cleanup_errors=True) as folder:  # see _ffmpeg_each
+    with tempfile.TemporaryDirectory(prefix="wozmod-movie-", ignore_cleanup_errors=True) as folder:  # see ffmpeg.each
         folder = Path(folder)
         (folder / "stock.wmv").write_bytes(stock)
         (folder / "english.wav").write_bytes(tracks[ENGLISH])

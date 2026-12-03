@@ -96,6 +96,11 @@ def installed(request, release_files):
         folder.mkdir()
         stopped = signal.signal(signal.SIGTERM, signal.default_int_handler)  # a stopped run cleans up too
         path = os.environ["PATH"]
+        # The install log and remembered settings live in the settings folder: a run of its own, not the machine's,
+        # which other runs write at the same time (a log of their install read as this one's) and uninstall
+        # --remove-settings would delete.
+        settings = {name: os.environ.get(name) for name in ("XDG_CONFIG_HOME", "APPDATA")}
+        os.environ.update(dict.fromkeys(settings, str(folder / "settings")))
         if not KEPT:  # the steps it builds run the release's ffmpeg (a kept step's key names the one found)
             os.environ["PATH"] = f"{request.getfixturevalue('release_ffmpeg')}{os.pathsep}{path}"
         try:
@@ -111,6 +116,11 @@ def installed(request, release_files):
             yield game, command, seconds, log, _snapshot(game)
         finally:
             os.environ["PATH"] = path
+            for name, value in settings.items():
+                if value is None:
+                    os.environ.pop(name, None)
+                else:
+                    os.environ[name] = value
             signal.signal(signal.SIGTERM, stopped)
             shutil.rmtree(folder)
 

@@ -59,7 +59,8 @@ checkout's tracked files (git), so it runs in the checkout, not beside the refer
 
 [[row]]
 name = "voices, effects and Dream movies"
-paths = ["src/wozmod/voices/*", "src/wozmod/formats/audio.py", "src/wozmod/formats/pmf.py", "native/*",
+paths = ["src/wozmod/voices/*", "src/wozmod/formats/audio.py", "src/wozmod/formats/shouts.py",
+         "src/wozmod/formats/voice_ids.py", "src/wozmod/ffmpeg.py", "src/wozmod/formats/pmf.py", "native/*",
          "packaging/separator*"]
 run = ["ref voices", "tests/test_voices_lips.py", "tests/test_dream_events.py", "tests/test_dream_movies.py",
        "tests/test_formats_audio.py", "tests/test_shout_banks.py", "tests/test_runtime_edits.py",

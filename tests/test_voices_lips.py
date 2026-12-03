@@ -4,7 +4,7 @@ import struct
 
 import pytest
 
-from wozmod.formats.audio import WO1_EVENT_VOICES, WO2_EVENT_VOICES
+from wozmod.formats.voice_ids import WO1_EVENT_VOICES, WO2_EVENT_VOICES
 from wozmod.voices.lips import (
     SPEECH_RATE, TAG, X360_TAG, Speech, donor_lips, english_lips, learned_shapes, lip_bank, mouthed, retimed, shapes,
     stock_lips, wo1_fits, x360_fits,

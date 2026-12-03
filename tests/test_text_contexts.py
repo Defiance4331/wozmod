@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from wozmod.formats.audio import WO1_EVENT_VOICES, event_voice
+from wozmod.formats.voice_ids import WO1_EVENT_VOICES, event_voice
 from wozmod.formats.events import event_scenes
 from wozmod.runtime import layout
 from wozmod.runtime.text_table import table_blob
@@ -268,7 +268,8 @@ def test_an_officer_quote_slot_no_game_reads_neither_shows_nor_voices(tmp_path: 
     # Bug: quote contexts and the voice map keep officer slots 16-21, which no game's quote code reads
     # (script_alignment.QUOTE_SLOTS), so the checks judge lines no player sees and the bank carries clips nothing
     # plays (137 wordless WO1 X360 ones), or the cut is one slot off at either end. Expected by hand from QUOTE_SLOTS.
-    from wozmod.formats.audio import WO2_SUFFIX_BASE, quote_slots
+    from wozmod.formats.voice_ids import WO2_SUFFIX_BASE
+    from wozmod.voices.maps import quote_slots
 
     suffixed = {15: 501, 16: 502, 21: 503, 22: 504}
     officer = [b"00q@%d" % suffixed[k] if k in suffixed else b"" for k in range(23)]

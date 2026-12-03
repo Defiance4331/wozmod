@@ -8,11 +8,11 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from wozmod.donors import WO1_X360, WO2_X360
-from wozmod.formats.audio import (
+from wozmod.formats.voice_ids import (
     MOZ_VOICE_IDS, PSP_BRIEFING_VOICES, PSP_CLIP_BASE, PSP_SELECT_VOICES, WO1_EVENT_VOICES, WO1_NARRATION_VOICES,
     WO1_RECORD_BASE, WO1_STAGES, WO1_SUFFIX_BASE, WO2_CLIP_BASE, WO2_EVENT_VOICES, WO2_NARRATION_VOICES,
-    WO2_NEW_OFFICER_SELECT_VOICES, WO2_SELECT_VOICES, WO2_STAGES, WO2_SUFFIX_BASE, block_voice_map, quote_slots,
-    slot_voice_map, stage_line_voices, _suffix, quote_voice,
+    WO2_NEW_OFFICER_SELECT_VOICES, WO2_SELECT_VOICES, WO2_STAGES, WO2_SUFFIX_BASE, quote_voice, stage_line_voices,
+    voice_suffix,
 )
 from wozmod.formats.scripts import Script
 from wozmod.text.script_alignment import DREAM_SCRIPTS, StageJoin, _voices, quote_slot_read, stage_joins
@@ -137,6 +137,28 @@ def slot_table(slots: dict[tuple[int, int], VoiceSlot]) -> bytes:
     return struct.pack(f"<I{4 * len(rows)}H", len(rows), *(v for row in rows for v in row))
 
 
+def block_voice_map(block: tuple[int, int, int]) -> dict[int, int]:
+    """Expand an id, donor record and count run."""
+    base, record, count = block
+    return {base + i: record + i for i in range(count)}
+
+
+def quote_slots(tables: list[tuple[list[bytes], list[bytes]]]) -> list[tuple[int, bytes]]:
+    """Each suffixed stock quote's voice id beside the donor line in its slot, tables indexed as the stock's, for the
+    slots the quote code reads (script_alignment.quote_slot_read): a voice no game plays needs no clip."""
+    return [(quote_voice(s), b) for t, (ours, theirs) in enumerate(tables)
+            for k, (a, b) in enumerate(zip(ours, theirs, strict=False)) if quote_slot_read(t, k) and (s := voice_suffix(a))]
+
+
+def slot_voice_map(slots: list[tuple[int, bytes]], record_base: int) -> dict[int, int]:
+    """Map each stock voice id to the record of the suffixed donor line in its slot, unless its slots disagree."""
+    found: dict[int, set[int]] = {}
+    for moz_id, theirs in slots:
+        if t := voice_suffix(theirs):
+            found.setdefault(moz_id, set()).add(t - 1 + record_base)
+    return {moz_id: clips.pop() for moz_id, clips in found.items() if len(clips) == 1}
+
+
 def _joined_lines(moz: dict[int, Script], joins: dict[int, StageJoin]) -> list[tuple[int, bytes]]:
     """Each voice id a joined stage line plays (the id its speak commands' bank flags give) beside the donor line
     stage_join pairs it with: a line no command speaks plays nothing and pairs with nothing."""
@@ -180,7 +202,7 @@ def quote_copies(tables: list[list[bytes]], length: Callable[[int], int]) -> dic
     by_words: dict[bytes, list[tuple[int, int]]] = defaultdict(list)
     for t, table in enumerate(tables):
         for k, line in enumerate(table):
-            if quote_slot_read(t, k) and (s := _suffix(line)):
+            if quote_slot_read(t, k) and (s := voice_suffix(line)):
                 by_words[line[2:line.rindex(b"@")]].append((k, quote_voice(s)))
     found = {}
     for lines in by_words.values():

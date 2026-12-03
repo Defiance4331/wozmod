@@ -35,7 +35,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 CAPTION_CALLERS = ("0x49dace", "0x49db4c")  # an event caption's draws (runtime/english_runtime.c event_line_key)
 RATE = 48_000  # the `record` format: float32 stereo
 SCAN_RATE = 8_000  # the rate takes are found at: 0.125 ms steps, far inside the 0.1 s asked
-DREAM_VOICES = range(0xAF3 + 241, 0xAF3 + 336)  # the Z Dream scenes' voice ids (formats.audio.event_voice)
+DREAM_VOICES = range(0xAF3 + 241, 0xAF3 + 336)  # the Z Dream scenes' voice ids (formats.voice_ids.event_voice)
 FOUND = 0.3  # least normalised correlation of a played take: 0.57-0.74 over the music (run 2026-11-15_2151-levels-408)
 NEAR = 1.0  # seconds from a caption's start within which its take is looked for
 ASR = Path(__file__).resolve().parent / "asr_check.py"

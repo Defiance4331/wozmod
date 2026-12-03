@@ -159,7 +159,7 @@ def frame_phones(segments: Sequence[tuple[str, int, int]], frames: int) -> bytes
 
 def donor_lines(events: Iterable[bytes], order: str) -> dict[int, str]:
     """A donor's English event lines by line index, from all its event files. The line index of an event voice is its
-    donor voice record less the donor's first event record (formats.audio *_EVENT_VOICES), so this is the very line
+    donor voice record less the donor's first event record (formats.voice_ids *_EVENT_VOICES), so this is the very line
     the donor plays that clip with. A line two files give different texts, or that is not donor English, is left
     out."""
     found: dict[int, set[bytes]] = {}

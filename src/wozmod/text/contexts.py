@@ -25,10 +25,10 @@ from pathlib import Path
 
 from wozmod import game_files, resources
 from wozmod.donors import DonorsFolder
-from wozmod.formats.audio import (
+from wozmod.formats.audio import Bank, dialogue_banks, donor_voice_choice
+from wozmod.formats.voice_ids import (
     PSP_CLIP_BASE, WO1_EVENT_VOICES, WO1_NARRATION_VOICES, WO1_RECORD_BASE, WO2_CLIP_BASE, WO2_EVENT_VOICES,
-    WO2_NARRATION_VOICES, _suffix, donor_voice_choice, event_voice, ps2_extents, quote_voice, stage_line_voices,
-    wo2_voice_records,
+    WO2_NARRATION_VOICES, event_voice, quote_voice, stage_line_voices, voice_suffix,
 )
 from wozmod.formats.events import EventScene, EventWindow, event_file, event_scenes
 from wozmod.formats.linkdata import LINKDATA2_FIRST, archive, decoded_member, ps2_members
@@ -108,7 +108,7 @@ def shown_text(table: bytes, kind: str, raw: bytes, voice_id: int | None = None,
 CAMP_TALK = 4105  # the LINKDATA1 entry of the WO1 still events
 # Narration and camp talk: LINKDATA1 entry -> the donor and its ENS entry holding the same lines in the same blocks
 # (script_alignment.NARRATION). Each plays the ids narration_voices gives it; the donor line in the same place plays
-# the record the installer's narration block maps that id to (formats.audio *_NARRATION_VOICES), as both programs
+# the record the installer's narration block maps that id to (formats.voice_ids *_NARRATION_VOICES), as both programs
 # pick the line and its voice by the same page, scene or record (tests/test_voice_blocks.py).
 DONOR_MESC = {stock: (donor, X360_ENS[member] if donor == "wo2-x360" else member)
               for stock, donor, member in NARRATION}
@@ -149,7 +149,7 @@ def script_records(donor: str, archive_name: str, entry: int, dialog: list[bytes
                    ) -> Iterator[tuple[Clip, DonorLine]]:
     """A donor stage script's spoken lines by clip: a line ending @NNNN plays record base + NNNN - 1."""
     for i, value in enumerate(dialog):
-        if (suffix := _suffix(value)) and (line := _line(donor, (donor, archive_name, entry, "dialog", i),
+        if (suffix := voice_suffix(value)) and (line := _line(donor, (donor, archive_name, entry, "dialog", i),
                                                          quote_text(value))):
             yield (donor, base + suffix - 1), line
 
@@ -158,7 +158,7 @@ def quote_records(donor: str, archive_name: str, entry: int, tables: list[list[b
                   ) -> Iterator[tuple[Clip, DonorLine]]:
     for t, table in enumerate(tables):
         for k, value in enumerate(table):
-            if (suffix := _suffix(value)) and (line := _line(donor, (donor, archive_name, entry, "quotes", t, k),
+            if (suffix := voice_suffix(value)) and (line := _line(donor, (donor, archive_name, entry, "quotes", t, k),
                                                              quote_text(value))):
                 yield (donor, base + suffix - 1), line
 
@@ -330,23 +330,14 @@ class World:
         scene's event ordinal), which the installer places by sound: a line it cannot place keeps its stock take,
         not modelled."""
         from wozmod.voices.dream_events import DREAM_EVENTS, scene_lines
-        wo1, wo2 = self.folders.folder("wo1-x360"), self.folders.folder("wo2-x360")
-        psp = self.folders.folder("wo2-psp") / "PSP_GAME/USRDIR/sound/voice_na.bns"
-        chosen = donor_voice_choice(dialogue_banks(
-            self.maps["wo1-x360"], (wo1 / "linkdata_ans.idx").read_bytes(), wo1 / "link_vodat.bdx",
-            self.maps["wo2-x360"], (wo2 / "linkdata_ans.idx").read_bytes(), wo2 / "link_vodat.bdx",
-            (self.maps["wo2-psp"], psp)))
-        return chosen | {line.voice: (DREAM_SCENE, o) for o in DREAM_EVENTS
+        return donor_voice_choice(self.maps, self.banks) | {line.voice: (DREAM_SCENE, o) for o in DREAM_EVENTS
                          for line in scene_lines(o, self.linkdata2[o])}
 
     @cached_property
-    def banks(self) -> dict[str, tuple[list[tuple[int, int]], Path]]:
+    def banks(self) -> dict[str, Bank]:
         """Each dialogue donor's clip extents and bank file."""
-        wo1, wo2 = self.folders.folder("wo1-x360"), self.folders.folder("wo2-x360")
-        psp = self.folders.folder("wo2-psp") / "PSP_GAME/USRDIR/sound/voice_na.bns"
-        return {source: (records, bank) for source, _, records, bank in dialogue_banks(
-            {}, (wo1 / "linkdata_ans.idx").read_bytes(), wo1 / "link_vodat.bdx",
-            {}, (wo2 / "linkdata_ans.idx").read_bytes(), wo2 / "link_vodat.bdx", ({}, psp))}
+        return dialogue_banks(wo1=self.folders.folder("wo1-x360"), wo2=self.folders.folder("wo2-x360"),
+                              psp=self.folders.folder("wo2-psp") / "PSP_GAME/USRDIR/sound/voice_na.bns")
 
     @cached_property
     def movies(self) -> list[dict]:
@@ -600,7 +591,7 @@ class World:
         found = []
         for t, table in enumerate(quote_tables(archive(self.stock / "LINKDATA1")[QUOTES_ENTRY])):
             for k, line in enumerate(table):
-                if not quote_slot_read(t, k) or (suffix := _suffix(line)) is None:  # never shown, or no voice
+                if not quote_slot_read(t, k) or (suffix := voice_suffix(line)) is None:  # never shown, or no voice
                     continue
                 voice_id = quote_voice(suffix)
                 clip, lines = self.clip_lines(voice_id, mode)
@@ -643,13 +634,6 @@ def _event_files(ens) -> dict[int, bytes]:
     return {e: d for e, d in ens.read(list(ens), unpack=False).items() if d[:4] != b"LZP2" and event_file(d, ">")}
 
 
-def dialogue_banks(wo1_mapping, wo1_index, wo1_bank, wo2_mapping, wo2_index, wo2_bank, psp):
-    """The dialogue banks in the order formats.audio.english_voice_clips gives them: WO2 X360, WO1 X360, WO2 PSP."""
-    return [("wo2-x360", wo2_mapping, wo2_voice_records(wo2_index), wo2_bank),
-            ("wo1-x360", wo1_mapping, wo2_voice_records(wo1_index), wo1_bank),
-            ("wo2-psp", psp[0], ps2_extents(psp[1]), psp[1])]
-
-
 def audible_ends(world: World, clips: set[Clip], jobs: int | None = None) -> dict[Clip, float]:
     """The audible end of each donor clip by voice id's clip: the retimer's measure of the converted clip when the
     text stage recorded it (build_text_stage), else measured on the donor clip decoded to 16 kHz mono."""
@@ -659,17 +643,10 @@ def audible_ends(world: World, clips: set[Clip], jobs: int | None = None) -> dic
         by_clip = {clip: by_id[i] for i, clip in world.voices.items() if clip in clips and i in by_id}
         if set(by_clip) == set(clips):
             return by_clip
-    from wozmod.formats.audio import _ffmpeg_each, _read_at
+    from wozmod.formats.audio import decoded_clips, donor_clips
     from wozmod.voices.events import audible_end  # the retimer's own measure
-    wanted = sorted(clips)
-    riffs = []
-    for source in sorted({donor for donor, _ in wanted}):
-        records, bank = world.banks[source]
-        with bank.open("rb") as stream:
-            riffs += [(clip, _read_at(stream, *records[clip[1]])) for clip in wanted if clip[0] == source]
-    pcm = _ffmpeg_each(((["-threads", "1", "-f", "wav"], riff, ["-ac", "1", "-ar", "16000", "-f", "s16le"])
-                        for _, riff in riffs), len(riffs), jobs, "measuring voice clips")
-    return {clip: audible_end(data, 16000) for (clip, _), data in zip(riffs, pcm, strict=True)}
+    pcm = decoded_clips(donor_clips(world.banks, clips), 16000, jobs, "measuring voice clips")
+    return {clip: audible_end(data, 16000) for clip, data in pcm.items()}
 
 
 def build_text_stage(stock: Path, donors: Path, out: Path) -> Path:
@@ -687,13 +664,8 @@ def build_text_stage(stock: Path, donors: Path, out: Path) -> Path:
     bases = event_voice_bases()
     wanted = {bases[o] + i for o, data in stock_events.items() for i in event_line_indices(data)}
     maps = {donor: {i: r for i, r in mapping.items() if i in wanted} for donor, mapping in world.maps.items()}
-    wo1, wo2 = world.folders.folder("wo1-x360"), world.folders.folder("wo2-x360")
-    psp = world.folders.folder("wo2-psp") / "PSP_GAME/USRDIR/sound/voice_na.bns"
-    clips, *_ = english_voice_clips(
-        maps["wo1-x360"], (wo1 / "linkdata_ans.idx").read_bytes(), wo1 / "link_vodat.bdx",
-        maps["wo2-x360"], (wo2 / "linkdata_ans.idx").read_bytes(), wo2 / "link_vodat.bdx",
-        game_files.voices(stock), psp=(maps["wo2-psp"], psp))
-    wo2_donor = wo2_x360(wo2 / "linkdata_ens")
+    clips, *_ = english_voice_clips(maps, world.banks, game_files.voices(stock))
+    wo2_donor = wo2_x360(world.folders.folder("wo2-x360") / "linkdata_ens")
     wo1_events = world.wo1_ens.read(donor_event_entries("wo1-x360"))
     wo2_events = wo2_donor.members(donor_event_entries(WO2_X360.name))
     from wozmod.voices.events import audible_end as event_audible_end, clip_pcm

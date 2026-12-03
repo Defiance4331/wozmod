@@ -8,9 +8,11 @@ from pathlib import Path
 from wozmod import game_files
 from wozmod.donors import WO1_X360, WO2_PSP, WO2_X360, DonorsFolder
 from wozmod.formats.audio import (
-    WO1_EVENT_VOICES, WO2_EVENT_VOICES, BankClips, VoiceBankError, decoded_clips, english_se_bank, english_voice_bank,
-    english_voice_clips, parse_kovs_record, voice_gains,
+    BankClips, VoiceBankError, decoded_clips, dialogue_banks, english_voice_bank, english_voice_clips, parse_kovs_record,
+    voice_gains,
 )
+from wozmod.formats.shouts import english_se_bank
+from wozmod.formats.voice_ids import WO1_EVENT_VOICES, WO2_EVENT_VOICES
 from wozmod.formats.linkdata import LINKDATA2_FIRST, archive, decoded_member, ps2_members
 from wozmod.formats.scripts import Script, guarded, parse_script
 from wozmod.text.resolver import DonorResolver
@@ -141,9 +143,8 @@ def build_voice_banks(stock: Path, donors: Path, speech: Path, separator: Path, 
     wo1_ens = archive(wo1 / "linkdata_ens")
     stock_clips = game_files.voices(stock)
     clips, sources, stereo = english_voice_clips(
-        one, (wo1 / "linkdata_ans.idx").read_bytes(), wo1 / "link_vodat.bdx",
-        two, (wo2 / "linkdata_ans.idx").read_bytes(), wo2 / "link_vodat.bdx",
-        stock_clips, jobs, psp=(three, psp / PSP_VOICES),
+        {WO1_X360.name: one, WO2_X360.name: two, WO2_PSP.name: three},
+        dialogue_banks(wo1=wo1, wo2=wo2, psp=psp / PSP_VOICES), stock_clips, jobs,
         stock_ids={s.slot: s.voices[0] for s in slots.values()},
     )
     # The Z Dream scenes have no donor clip: their lines are cut from the PSP's movies of them, at the stock ids.
@@ -174,7 +175,7 @@ def build_voice_banks(stock: Path, donors: Path, speech: Path, separator: Path, 
         build_event_schedules(stock_events, clips, output_dir, jobs,
                               {WO1_X360.name: (wo1_events, ">"), WO2_X360.name: (wo2_events, wo2_donor.order)})
         # A line with no donor block gets its stock block stretched to the English clip: the Z Dream ones too (0xAF3 +
-        # index, formats.audio.event_voice).
+        # index, formats.voice_ids.event_voice).
         stock_bases = ([(WO2_EVENT_VOICES[0] if source == WO2_X360.name else WO1_EVENT_VOICES[0], stock_events[o])
                         for ordinals, source, _ in EVENTS for o in ordinals]
                        + [(WO2_EVENT_VOICES[0], data) for _, data in sorted(dream_events.items())])
@@ -182,7 +183,7 @@ def build_voice_banks(stock: Path, donors: Path, speech: Path, separator: Path, 
             "wo1-x360": (one, donor_lips(wo1_events.values(), ">", *WO1_EVENT_VOICES[1:]), wo1_fits),
             "wo2-x360": (two, donor_lips(wo2_events.values(), wo2_donor.order, *WO2_EVENT_VOICES[1:]), x360_fits),
             "wo2-psp": (three, {}, x360_fits),  # the PSP plays its scenes as movies: no voiced line has a lip block
-        }, lambda some, rate: decoded_clips(some, rate, jobs),
+        }, lambda some, rate: decoded_clips(some, rate, jobs, "reading voices for lip sync", (0.85, 0.85)),
             said(clips, sources, {WO1_X360.name: (one, wo1_events.values(), ">", WO1_EVENT_VOICES[1:]),
                                   WO2_X360.name: (two, wo2_events.values(), wo2_donor.order, WO2_EVENT_VOICES[1:])},
                  stock_bases, DonorResolver(donors)), phones.Listener(speech, jobs))
@@ -192,7 +193,7 @@ def build_voice_banks(stock: Path, donors: Path, speech: Path, separator: Path, 
         (output_dir / name).parent.mkdir(parents=True, exist_ok=True)
         (output_dir / name).write_bytes(data)
     seidx, se = linkdata1.read([4056, 4057]).values()
-    bank, _ = english_se_bank(
+    bank = english_se_bank(
         seidx, se, (wo1 / "link_sebank.hdx").read_bytes(), wo1 / "link_sebank.bdx",
         (wo2 / "link_sebank.hdx").read_bytes(), wo2 / "link_sebank.bdx",
         ps2_members(psp / PSP_SHOUTS, [PSP_ENGLISH_SHOUTS])[PSP_ENGLISH_SHOUTS], jobs,

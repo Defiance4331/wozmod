@@ -100,7 +100,7 @@ def test_a_stage_lines_own_voice_slot_serves_no_stock_clip(tmp_path):
     taken for a stock clip wozmod serves, and the record looks it up in the stock voice index and stops."""
     import struct
 
-    from wozmod.formats.audio import MOZ_VOICE_IDS
+    from wozmod.formats.voice_ids import MOZ_VOICE_IDS
 
     count = MOZ_VOICE_IDS + 2
     sizes = {3: 10, MOZ_VOICE_IDS - 1: 10, MOZ_VOICE_IDS + 1: 10}  # two stock ids served, and one slot

@@ -11,6 +11,7 @@ from wozmod.text.script_alignment import stage_joins
 from wozmod.voices import (
     VoiceSlot, dialogue_voice_maps, lines_apart, psp_voice_map, slot_records, stage_triggers, voice_slots,
 )
+from wozmod.formats.voice_ids import PSP_BRIEFING_VOICES, PSP_CLIP_BASE, PSP_SELECT_VOICES
 from wozmod.voices.maps import story_voice_maps
 
 
@@ -304,7 +305,7 @@ def test_each_line_of_a_shared_voice_id_plays_its_own_trigger_take_and_shows_its
     import hashlib
 
     from wozmod.text.contexts import lookup_keys
-    from wozmod.formats.audio import WO1_RECORD_BASE, WO2_CLIP_BASE
+    from wozmod.formats.voice_ids import WO1_RECORD_BASE, WO2_CLIP_BASE
 
     one, two, moz, joins, slots = stock_maps.wo1, stock_maps.wo2, stock_maps.moz, stock_maps.joins, stock_maps.slots
     triggers = stock_maps.triggers
@@ -357,3 +358,20 @@ def test_the_english_voice_closes_exactly_the_two_fallbacks_wo2s_team_leaves_ope
         return data[o][base + struct.unpack_from("<I", data[o], base + 12 + 4 * e)[0] + 1]
 
     assert all(f > s and kind(o, f) == kind(o, s) for (o, f), s in stand_ins.items())
+
+
+def test_a_quote_slot_voice_drops_ambiguous_ids_and_unsuffixed_slots_without_shifting() -> None:
+    # Bug: a stock quote whose slots name two donor records keeps one of them (a neighbour's take), or an unsuffixed
+    # slot shifts every later record by one.
+    tables = [([b"a@100", b"b", b"c@102"], [b"d@7", b"e@8", b"f@9"]), ([b"g@100", b"h@103"], [b"i@11", b"j@12"])]
+
+    quotes = {i: r for i, r in psp_voice_map({}, {}, tables).items() if i >= 0x3078}
+    assert quotes == {0x3078 + 101: PSP_CLIP_BASE + 8, 0x3078 + 102: PSP_CLIP_BASE + 11}
+
+
+def test_a_voice_run_keeps_its_last_id() -> None:
+    # Bug: a run of ids mapped by count (the PSP select voices and Z Dream briefings) drops its last id, which then
+    # keeps its stock take.
+    mapping = psp_voice_map({}, {}, [])
+    for base, record, count in (PSP_SELECT_VOICES, PSP_BRIEFING_VOICES):
+        assert (mapping.get(base + count - 1), base + count in mapping) == (record + count - 1, False)

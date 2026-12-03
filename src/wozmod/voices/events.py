@@ -259,17 +259,14 @@ FOLDER = "captions/voice"  # below wozmod/: served in place of the stock entry o
 
 def clip_pcm(clips: dict[int, bytes], jobs: int | None = None) -> dict[int, bytes]:
     """Each KOVS clip decoded to mono 16 kHz signed 16-bit PCM, by voice id."""
-    from wozmod.formats.audio import _ffmpeg_each, kovs_ogg
+    from wozmod.formats.audio import decoded_clips
 
-    ids = sorted(clips)
-    pcms = _ffmpeg_each(((["-f", "ogg"], kovs_ogg(clips[i]), ["-ac", "1", "-ar", str(AUDIBLE_RATE), "-f", "s16le"])
-                         for i in ids), len(ids), jobs, "timing event subtitles", (0.85, 0.9))
-    return dict(zip(ids, pcms, strict=True))
+    return decoded_clips(clips, AUDIBLE_RATE, jobs, "timing event subtitles", (0.85, 0.9))
 
 
 def event_voice_bases() -> dict[int, int]:
     """Each event file the English voices speak (LINKDATA2 entry) and the voice id of its line 0."""
-    from wozmod.formats.audio import WO1_EVENT_VOICES, WO2_EVENT_VOICES
+    from wozmod.formats.voice_ids import WO1_EVENT_VOICES, WO2_EVENT_VOICES
     from wozmod.text.script_alignment import EVENTS
 
     return {o: (WO2_EVENT_VOICES if source == "wo2-x360" else WO1_EVENT_VOICES)[0]

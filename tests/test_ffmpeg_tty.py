@@ -5,7 +5,7 @@ import os
 import subprocess
 import tempfile
 
-from wozmod.formats import audio
+from wozmod import ffmpeg
 
 
 def test_ffmpeg_is_started_without_the_terminal_as_its_input(tmp_path, monkeypatch):
@@ -20,7 +20,7 @@ def test_ffmpeg_is_started_without_the_terminal_as_its_input(tmp_path, monkeypat
         return subprocess.CompletedProcess(command, 0)
 
     monkeypatch.setattr(subprocess, "run", fake_run)
-    assert list(audio._ffmpeg_each([([], b"clip", [])], 1)) == [b"x"]
+    assert list(ffmpeg.each([([], b"clip", [])], 1)) == [b"x"]
     assert seen["stdin"] is subprocess.DEVNULL
 
 
@@ -41,7 +41,7 @@ def test_a_scratch_folder_windows_cannot_delete_yet_does_not_stop_the_conversion
     monkeypatch.setattr(subprocess, "run", fake_run)
     monkeypatch.setattr(os, "rmdir", held)
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))  # the folders it cannot delete stay in tmp_path
-    assert list(audio._ffmpeg_each([([], b"clip", [])] * 9, 9)) == [b"x"] * 9
+    assert list(ffmpeg.each([([], b"clip", [])] * 9, 9)) == [b"x"] * 9
 
 
 def test_each_job_input_is_made_only_as_its_batch_starts(monkeypatch):
@@ -57,10 +57,10 @@ def test_each_job_input_is_made_only_as_its_batch_starts(monkeypatch):
         return subprocess.CompletedProcess(command, 0)
 
     def jobs():
-        for _ in range(10 * audio.FFMPEG_BATCH):
+        for _ in range(200):
             made[0] += 1
             yield [], b"clip", []
 
     monkeypatch.setattr(subprocess, "run", fake_run)
-    assert list(audio._ffmpeg_each(jobs(), 10 * audio.FFMPEG_BATCH, 2)) == [b"x"] * 10 * audio.FFMPEG_BATCH
-    assert seen[0] <= 3 * audio.FFMPEG_BATCH  # the two processes' batches and the one made while they run
+    assert list(ffmpeg.each(jobs(), 200, 2)) == [b"x"] * 200
+    assert seen[0] <= 50  # the two processes' batches and the one made while they run, not all 200

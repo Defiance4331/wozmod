@@ -76,7 +76,7 @@ def verdict(context, recorded: dict[str, set[str]]) -> str:
 def _number(context) -> str:
     """same or other: whether a stage line's or quote's take is the donor record of the stock line's own suffix;
     dream for a Dream stage line, which MOZ numbers anew whatever donor line it reuses."""
-    from wozmod.formats.audio import PSP_CLIP_BASE, WO1_RECORD_BASE, WO2_CLIP_BASE
+    from wozmod.formats.voice_ids import PSP_CLIP_BASE, WO1_RECORD_BASE, WO2_CLIP_BASE
     from wozmod.text.script_alignment import DREAM_SCRIPTS
 
     base = {"wo1-x360": WO1_RECORD_BASE, "wo2-x360": WO2_CLIP_BASE, "wo2-psp": PSP_CLIP_BASE}

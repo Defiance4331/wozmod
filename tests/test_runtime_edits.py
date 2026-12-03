@@ -50,7 +50,7 @@ def test_sound_pool_holds_every_english_effect_bank_on_top_of_the_stock_ones(tmp
     # Bug: the English effect banks grow (more clips, another format) past the pool the voice installs size at boot;
     # the pool fills at battle start and the game crashes. Each bank's header and data are pool blocks with a 16-byte
     # header, rounded to 16 (a stock 8,140,732-byte bank takes 8,140,752).
-    from wozmod.formats.audio import SE_BANKS, moz_se_banks
+    from wozmod.formats.shouts import SE_BANKS, moz_se_banks
     from wozmod.formats.linkdata import moz_entries
 
     game = Path(os.environ["WOZMOD_GAME"])

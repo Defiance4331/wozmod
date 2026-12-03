@@ -62,7 +62,7 @@ def test_quote_voices_and_rows_follow_the_slot_the_quote_pickers_read(files, map
     # table for the same event (script_alignment.QUOTE_SLOTS), so the stock line at slot k plays the donor clip at
     # slot k (a WO1 clip whatever its words, a fallback for a missing X360 clip) and its row shows that donor line's
     # words. A row keyed by a string several slots show passes when it shows one of their lines.
-    from wozmod.formats.audio import WO1_RECORD_BASE, WO2_CLIP_BASE, quote_voice
+    from wozmod.formats.voice_ids import WO1_RECORD_BASE, WO2_CLIP_BASE, quote_voice
     from wozmod.formats.scripts import quote_tables, quote_text
     from wozmod.text.script_alignment import QUOTE_INSERT, QUOTE_SLOTS, WO1_QUOTE_INSERT
     from wozmod.text.keys import stock_key
@@ -118,7 +118,7 @@ def test_psp_quote_voices_and_rows_follow_the_slot_both_pickers_read(files) -> N
     # shows another line. Oracle: MOZ and the PSP read slot k of officer table t for the same event, with no table
     # inserted (script_alignment.PSP_QUOTE_INSERT), so the stock line at slot k plays the clip of PSP slot k's @NNNN
     # and a PSP row shows PSP slot k's words (any one of them, for a string several slots show).
-    from wozmod.formats.audio import PSP_CLIP_BASE, quote_voice
+    from wozmod.formats.voice_ids import PSP_CLIP_BASE, quote_voice
     from wozmod.formats.linkdata import ps2_members
     from wozmod.formats.scripts import quote_tables, quote_text
     from wozmod.text.psp_alignment import psp_quote_text

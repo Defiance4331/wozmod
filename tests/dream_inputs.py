@@ -13,12 +13,10 @@ from wozmod.voices.dream_events import RATE, scene_lines
 def stock_clips(game: Path, voices: list[int], rate: int = RATE) -> dict[int, array]:
     """The stock clips of voices as mono 32-bit float samples at rate."""
     from wozmod import game_files
-    from wozmod.formats.audio import _ffmpeg_each, kovs_ogg
+    from wozmod.formats.audio import decoded_clips
 
-    takes = game_files.voices(game).clips(voices)
-    oggs = [kovs_ogg(takes[v]) for v in voices]
-    pcms = _ffmpeg_each([(["-f", "ogg"], ogg, ["-ac", "1", "-ar", str(rate), "-f", "f32le"]) for ogg in oggs], len(oggs))
-    return {v: array("f", pcm) for v, pcm in zip(voices, pcms, strict=True)}
+    pcms = decoded_clips(game_files.voices(game).clips(voices), rate, sample_format="f32le")
+    return {v: array("f", pcm) for v, pcm in pcms.items()}
 
 
 def scene_tracks(o: int):

@@ -41,7 +41,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from wozmod import native
-from wozmod.formats.audio import OnDemand, _ffmpeg_each, event_voice, kovs_ogg, vorbis_records
+from wozmod.formats.audio import OnDemand, decoded_clips, vorbis_records
+from wozmod.formats.voice_ids import event_voice
 from wozmod.formats.events import EVENT_TICKS, event_scenes
 from wozmod.formats.pmf import START_PADDING, audio_tracks
 from wozmod.progress import report
@@ -328,13 +329,11 @@ def build_dream_events(stock: StockVoices, psp: Path, events: dict[int, bytes], 
         raise DreamEventError("the Dream scenes need the wozmod-native package (uv sync --extra native)")
     lines = {o: scene_lines(o, events[o]) for o in DREAM_EVENTS}
     voices = sorted({line.voice for found in lines.values() for line in found})
-    takes = stock.clips(voices)
+    pcm = decoded_clips(stock.clips(voices), RATE, jobs, "cutting the Dream scenes", (0.8, 0.805), "f32le")
     clips = {}
-    for v, pcm in zip(voices, _ffmpeg_each(((["-f", "ogg"], kovs_ogg(takes[v]), ["-ac", "1", "-ar", str(RATE), "-f", "f32le"])
-                                            for v in voices), len(voices), jobs, "cutting the Dream scenes", (0.8, 0.805)),
-                      strict=True):
+    for v in voices:
         clips[v] = array("f")
-        clips[v].frombytes(pcm)
+        clips[v].frombytes(pcm[v])
     # The scenes are independent: at most jobs at once (each runs one ffmpeg at a time, and the sample loops in the
     # native module let go of the GIL).
     jobs = jobs or os.process_cpu_count()
@@ -394,9 +393,8 @@ def finished_takes(takes: dict[int, array], jobs: int | None = None) -> tuple[di
 
         records = vorbis_records(OnDemand(list(gains), source), jobs, "cutting the Dream scenes",
                                  next(spans, (0.85, 0.85)))
-        pcm = _ffmpeg_each(((["-f", "ogg"], kovs_ogg(records[v]), ["-f", "f32le"]) for v in gains), len(gains), jobs,
-                           "cutting the Dream scenes", (0.85, 0.85))
-        peaks = [max(map(abs, array("f", samples)), default=0.0) for samples in pcm]
+        pcm = decoded_clips(records, RATE, jobs, "cutting the Dream scenes", (0.85, 0.85), "f32le")
+        peaks = [max(map(abs, array("f", pcm[v])), default=0.0) for v in gains]
         return dict(zip(gains, zip((records[v] for v in gains), peaks, strict=True), strict=True))
 
     finished = under_full_scale(encode, takes)

@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from wozmod.formats import pe
-from wozmod.formats.audio import WO1_EVENT_VOICES, WO2_EVENT_VOICES
+from wozmod.formats.voice_ids import WO1_EVENT_VOICES, WO2_EVENT_VOICES
 from wozmod.text.keys import event_voice_form
 
 
