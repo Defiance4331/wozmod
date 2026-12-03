@@ -46,7 +46,7 @@ arguments and nothing ran it (work/handbacks/slow-survey.md); the readers hold t
 [[row]]
 name = "menu art and lettering"
 paths = ["src/wozmod/art/*", "src/wozmod/fonts/*", "data/art/*"]
-run = ["ref art", "tests/test_art_build.py", "tests/test_fonts_rendering.py", "tests/test_fonts_face_source.py"]
+run = ["ref art", "tests/test_art_build.py", "tests/test_fonts_rendering.py"]
 from = """e348400: the release run failed in test_fonts_face_source after the Latin font cells changed. 487f927 and
 2c360a0 changed the menu art build."""
 

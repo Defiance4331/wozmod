@@ -393,8 +393,11 @@ def test_a_windows_run_lets_the_machine_go_when_it_returns(tmp_path, monkeypatch
 
 def test_fast_exports_use_tmp_ramdisk_and_resolve_main_checkout_only_for_that_export(tmp_path):
     # Bug: fast exports write to NVMe work/verify/trees (and put their test-tmp on NVMe), slow exports risk filling
-    # /tmp tmpfs, or WOZMOD_MAIN_CHECKOUT leaks into fake checkouts tests create under tmp_path.
+    # /tmp tmpfs, WOZMOD_MAIN_CHECKOUT leaks into fake checkouts tests create under tmp_path, or a run from a linked
+    # worktree names that worktree as the main checkout, so its tests miss the shared caches in the main work/.
     repo = _repository(tmp_path / "main", {"a.py": "a"})
+    worktree = tmp_path / "worktree"
+    _git(repo, "worktree", "add", "-q", "-b", "feature", str(worktree), "main")
     assert verify.trees_dir(repo, fast=True) == Path("/tmp/wozmod-verify-trees")
     assert verify.trees_dir(repo, fast=False) == repo / "work/verify/trees"
 
@@ -402,7 +405,7 @@ def test_fast_exports_use_tmp_ramdisk_and_resolve_main_checkout_only_for_that_ex
     for folder in (exported, other):
         (folder / "tools").mkdir(parents=True)
         shutil.copy2(REPO / "tools/checkout.py", folder / "tools/checkout.py")
-    env = os.environ | verify.export_env(repo, exported)
+    env = os.environ | verify.export_env(worktree, exported)
     found = {
         name: subprocess.run([sys.executable, "-c", "import checkout; print(checkout.work())"],
                              cwd=folder / "tools", env=env, capture_output=True, encoding="utf-8", check=True).stdout.strip()

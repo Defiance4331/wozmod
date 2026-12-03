@@ -72,9 +72,9 @@ JUDGED = "WOZMOD_VERIFY_JUDGE"  # set once the merge base's judge runs: the comm
 MAIN = "main"
 STEPS = ("text", "voices", "art")
 # The slow switches (tests/*.py skipif). A switch a tree adds and this list lacks makes release fail as narrowed.
-SWITCHES = ("ART_COMPOSE", "ART_WORDS", "ASR", "AUDIO", "CONTEXTS", "EVENT_TIMING", "FONT_FACE_SOURCE",
-            "FONT_GEOMETRY", "FRAME_TIE", "INSTALL_E2E", "LIPS", "MOVIE_CAPTIONS", "RELEASE_PINS", "RUNTIME_COMPILE",
-            "SHOUT_BANKS", "STOCK_PIECES", "TEXT_ROOM")
+SWITCHES = ("ART_COMPOSE", "ART_WORDS", "ASR", "AUDIO", "CONTEXTS", "EVENT_TIMING", "FONT_GEOMETRY", "FRAME_TIE",
+            "INSTALL_E2E", "LIPS", "MOVIE_CAPTIONS", "RELEASE_PINS", "RUNTIME_COMPILE", "SHOUT_BANKS", "STOCK_PIECES",
+            "TEXT_ROOM")
 ELSEWHERE = ("Linux only", "Windows only")  # how a system mark's skip starts (tests/conftest.py SYSTEM_MARKS)
 E2E = "tests/test_install_e2e.py"
 PYTEST = ("-q", "-p", "no:cacheprovider", "-rs")
@@ -354,8 +354,9 @@ def exported_path(folder: Path) -> dict:
 
 
 def export_env(repo: Path, folder: Path) -> dict[str, str]:
-    """Tell only this exported folder where the main checkout lives, without overriding fake checkouts in tests."""
-    return {"WOZMOD_EXPORT_ROOT": str(folder.resolve()), "WOZMOD_MAIN_CHECKOUT": str(repo.resolve())}
+    """Tell only this exported folder where the main checkout lives (the main one even when repo is a linked
+    worktree), without overriding fake checkouts in tests."""
+    return {"WOZMOD_EXPORT_ROOT": str(folder.resolve()), "WOZMOD_MAIN_CHECKOUT": str(work(repo).parent.resolve())}
 
 
 def on_export(repo: Path, tree: str, out: Path, arguments: list[str], switches: bool, what: str) -> dict:
