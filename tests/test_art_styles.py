@@ -90,33 +90,45 @@ def test_stage_placement_does_not_clip_left_or_top_halo(monkeypatch, letters):
     assert not failures, failures
 
 
-def test_double_scale_glow_stays_inside_sampled_height(letters):
-    label = Image.new("RGBA", (32, 68))
-    label.paste((214, 117, 107, 255), (3, 11, 28, 64))
-    label.paste((16, 16, 16, 1), (6, 67, 25, 68))
-    metrics = {"baseline": 59, "ink": [11, 19, 27, 60]}
-    letters(lambda request: (label, metrics))
+def native_sheet(monkeypatch, letters, hires_sheet, item: int, fill_box: tuple, label, metrics):
+    """4079.item's hires sheet with every label `label` (metrics `metrics`): an ability (60 to 77, a 35-high window)
+    or the base label (80, 31 high), its pen at the left and baseline of the donor fill `fill_box` (stock texels)."""
+    monkeypatch.setattr(vector, "reference", lambda texture, row: {"pc_text": "Fixture", "role_variant": "yellow"})
+    fill = Image.new("RGBA", (128, 64))
+    fill.paste((255, 255, 255, 255), fill_box)
+    donors = {16: {0: SimpleNamespace(textures=[Texture(fill)])}}
+    letters(lambda request: (label.copy(), metrics),
+            native=lambda requests, keep: [(label.copy(), metrics) for _ in requests])
+    mapping = {"textures": [{"entry": 4079, "item": item, "texture": 0, "wo1-x360": [16, 0, 0]}]}
+    donors |= vector.prepare_native_labels(mapping, entries={4079})
+    return hires_sheet(Image.new("RGBA", (128, 64)), mapping, 4079, item, native=True, donors=donors)[4079, item][1]
+
+
+def test_triple_scale_glow_stays_inside_sampled_height(monkeypatch, letters, hires_sheet):
+    """Bug: a faint glow row under the label hangs past the bottom of the window the quad samples, so the label
+    must move up by the overhang, and only where its window is shorter than the label needs."""
+    label = Image.new("RGBA", (48, 96))
+    label.paste((214, 117, 107, 255), (4, 6, 44, 88))
+    label.paste((16, 16, 16, 1), (8, 95, 40, 96))  # the glow: alpha 1, 15 px below the baseline
+    metrics = {"baseline": 80, "ink": [8, 12, 40, 80]}
     failures = []
-    for height, expected_y in ((31, -6), (35, -5)):
-        layout = {"style": "rounded.base", "role": None, "text": "Fixture",
-                  "left": 4, "baseline": 27, "sampled_window": [0, 0, 140, height]}
-        art = vector.native_menu_art(4079, 80, layout, Image.new("RGBA", (256, 64)), {}, 2)
+    for item, window in ((80, 31), (76, 35)):
+        art = native_sheet(monkeypatch, letters, hires_sheet, item, (10, 2, 60, 27), label, metrics)
+        y = 27 * 3 - 80  # the pen's baseline: 1
+        y -= max(0, y + 96 - window * 3)  # moved up by the glow's overhang past the window
         expected = Image.new("RGBA", art.size)
-        expected.alpha_composite(label, (-3, expected_y))
-        if art.tobytes() != expected.tobytes() or art.getbbox()[3] > height * 2:
-            failures.append((height, art.getbbox()))
+        expected.alpha_composite(label, (10 * 3 - 8, y))
+        if art.getchannel("A").tobytes() != expected.getchannel("A").tobytes():
+            failures.append((item, art.getbbox(), expected.getbbox()))
     assert not failures, failures
 
 
-def test_triple_scale_outline_moves_inside_the_left_edge(letters):
+def test_triple_scale_outline_moves_inside_the_left_edge(monkeypatch, letters, hires_sheet):
     """Bug: no left-edge rule, so a 4-px outline before a fill 3.82 px in stops the 3x build (4079.80)."""
     label = Image.new("RGBA", (48, 100))
     label.paste((214, 117, 107, 255), (4, 15, 44, 96))
     metrics = {"baseline": 87, "ink": [16, 27, 40, 88]}
-    letters(lambda request: (label, metrics))
-    layout = {"style": "rounded.base", "role": None, "text": "Fixture",
-              "left": 3.817, "baseline": 27, "sampled_window": [0, 0, 140, 31]}
-    art = vector.native_menu_art(4079, 80, layout, Image.new("RGBA", (256, 64)), {}, 3)
+    art = native_sheet(monkeypatch, letters, hires_sheet, 80, (3, 2, 60, 28), label, metrics)
     expected = Image.new("RGBA", art.size)
-    expected.alpha_composite(label, (-4, -6))  # round(3.817 * 3 - 16) = -5 puts the outline at -1: one right
-    assert art.tobytes() == expected.tobytes()
+    expected.alpha_composite(label, (-4, 28 * 3 - 87))  # 3 * 3 - 16 = -7 puts the outline at -3: three right
+    assert art.getchannel("A").tobytes() == expected.getchannel("A").tobytes()

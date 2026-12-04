@@ -253,3 +253,52 @@ def letters(monkeypatch):
     from wozmod.art import lettering
 
     return lambda draw, **more: monkeypatch.setattr(lettering, "PRODUCER", SimpleNamespace(produce=draw, **more))
+
+
+@pytest.fixture
+def hires_sheet(monkeypatch, tmp_path):
+    """hires_sheet(served, mapping, entry, item, dark=STYLE | plate=(w, h, band, per_col) | native=True, donors=None,
+    **options) -> {(entry, item): (row, art)}: the rows vector.hires_bin writes when the stock texture `served`
+    (power-of-two sides) at entry.item is its only large-menu texture, listed as a dark row of that style, a plate of
+    that layout or a native menu label; art is each row's 3x sheet (level 0) decoded back from its DXT5 blocks.
+    options go to hires_bin."""
+    import io
+    import struct
+
+    from PIL import Image
+
+    from wozmod.art import vector
+    from wozmod.art.hires import HIRES_PACKINGS, hires_extent, read_hires_bank
+    from wozmod.formats.textures import (G1T_HEADER, G1T_TEXTURE_HEADER, PIXEL_FORMAT_BGRA8, PIXEL_FORMAT_DXT5,
+                                         parse_g1t)
+
+    def g1t(pixel_format: int, width: int, height: int, payload: bytes) -> bytes:
+        size = G1T_HEADER.size + 4 + G1T_TEXTURE_HEADER.size + len(payload)
+        sides = (width.bit_length() - 1) | (height.bit_length() - 1) << 4
+        return (G1T_HEADER.pack(b"GT1G", b"0000", size, G1T_HEADER.size, 1, 0, 0, 0) + struct.pack("<I", 4)
+                + G1T_TEXTURE_HEADER.pack(0x10, pixel_format, sides, 0) + payload)
+
+    def decoded(row) -> Image.Image:
+        scale, levels = HIRES_PACKINGS[0]
+        w, h = hires_extent(scale, row.w, row.h, row.band, row.per_col, levels)
+        sides = [1 << (n - 1).bit_length() for n in (w, h)]  # a G1T's sides are powers of two
+        pitch, blocks = w // 4 * 16, row.blocks[0][0]
+        payload = b"".join(blocks[y * pitch:(y + 1) * pitch] + bytes(sides[0] // 4 * 16 - pitch) for y in range(h // 4))
+        payload += bytes(sides[0] * sides[1] - len(payload))  # DXT5: a byte per texel; zero blocks are transparent
+        texture = parse_g1t(g1t(PIXEL_FORMAT_DXT5, *sides, payload)).textures[0]
+        return Image.frombytes("RGBA", tuple(sides), texture.decode_rgba()).crop((0, 0, w, h))
+
+    def sheet(served, mapping, entry, item, dark=None, plate=None, native=False, donors=None, **options):
+        assert [dark is not None, plate is not None, native].count(True) == 1, "list the texture as one kind"
+        monkeypatch.setattr(vector, "HIRES", [(entry, item, *plate)] if plate else [])
+        monkeypatch.setattr(vector, "DARK", {(entry, item): dark} if dark else {})
+        monkeypatch.setattr(vector, "HIRES_NATIVE_MENU", {(entry, item)} if native else set())
+        member = g1t(PIXEL_FORMAT_BGRA8, *served.size, served.tobytes("raw", "BGRA"))
+        entries = tmp_path / "hires-entries"
+        entries.mkdir(exist_ok=True)
+        (entries / f"{entry}.bin").write_bytes((member + bytes(-len(member) % 2048)) * (item + 1))
+        out = io.BytesIO()
+        vector.hires_bin(entries, (mapping, donors or {}), out, **options)
+        return {(row.entry, row.item): (row, decoded(row)) for row in read_hires_bank(out.getvalue())}
+
+    return sheet

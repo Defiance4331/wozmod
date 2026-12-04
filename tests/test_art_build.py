@@ -18,6 +18,19 @@ from wozmod.art import build, faces, imaging, lettering, vector
 from wozmod.fonts.word_key import word_key
 
 FILL, OUTLINE = (220, 180, 40, 255), (8, 4, 0, 255)
+DARK_INK, HELP_INK = (41, 40, 41, 255), (38, 38, 38, 255)  # the stock pause and help rows' lettering
+
+
+def scaled(width: int, height: int, ink: list[int], colour=DARK_INK):
+    """A letters stub: a width x height label (in stock texels) inked over `ink`, its baseline the ink's bottom,
+    drawn at the request's scale, so the stock geometry times the hires scale is where it lands."""
+    def draw(request):
+        s = request["scale"]
+        image = Image.new("RGBA", (width * s, height * s))
+        box = [v * s for v in ink]
+        image.paste(colour, tuple(box))
+        return image, {"ink": box, "baseline": box[3]}
+    return draw
 
 
 def hires_bin(entries: Path, vector_args: tuple, **options) -> bytes:
@@ -205,119 +218,116 @@ def test_a_plate_widened_past_its_source_texture_keeps_its_right_end():
     assert plate.getpixel((137, 5)) == (200, 0, 0, 255)
 
 
-def test_vector_overflow_fails_instead_of_leaving_native_pixels(letters):
-    import pytest
-
+def test_vector_overflow_fails_instead_of_leaving_native_pixels(letters, hires_sheet):
     served = Image.new("RGBA", (16, 32))
-    served.paste((41, 40, 41, 255), (2, 8, 14, 25))
-    label = Image.new("RGBA", (60, 48), (41, 40, 41, 255))
-    letters(lambda request: (label, {"ink": [1, 1, 59, 47], "baseline": 40}))
-    edit = {"entry": 4080, "item": 7, "style": "pause", "rows": [[{"text": "Alder archive"}]], "bands": [(0, 32)]}
+    served.paste(DARK_INK, (2, 8, 14, 25))
+    letters(scaled(30, 24, [0, 0, 30, 24]))  # 30 texels of ink: past the 16-wide texture wherever it is placed
+    mapping = {"faces": {}, "textures": [{"entry": 4080, "item": 7, "rows": [[{"text": "Alder archive"}]]}]}
     with pytest.raises(ValueError, match="full-width ink.*leaves the 16-wide texture"):
-        vector.vector_art(edit, served, ["Alder archive"], 2)
+        hires_sheet(served, mapping, 4080, 7, dark="pause")
 
 
-def test_vector_dark_row_does_not_take_a_long_crossbar_as_baseline(letters):
+def test_vector_dark_row_does_not_take_a_long_crossbar_as_baseline(letters, hires_sheet):
     served = Image.new("RGBA", (64, 32))
-    served.paste((41, 40, 41, 255), (7, 9, 26, 23))
-    served.paste((41, 40, 41, 255), (26, 9, 62, 12))
-    label = Image.new("RGBA", (48, 42))
-    label.paste((41, 40, 41, 255), (4, 8, 44, 36))
-    letters(lambda request: (label, {"ink": [4, 8, 44, 36], "baseline": 36}))
-    edit = {"entry": 4080, "item": 6, "style": "pause", "rows": [[{"text": "Menu"}]], "bands": [(0, 32)]}
-    assert vector.vector_art(edit, served, ["Menu"], 2).getbbox() == (14, 18, 54, 46)
+    served.paste(DARK_INK, (7, 9, 26, 23))
+    served.paste(DARK_INK, (26, 9, 62, 12))  # a crossbar along the top: the row's baseline stays at 23
+    letters(scaled(24, 21, [2, 4, 22, 18]))
+    mapping = {"faces": {}, "textures": [{"entry": 4080, "item": 6, "rows": [[{"text": "Menu"}]]}]}
+    _, art = hires_sheet(served, mapping, 4080, 6, dark="pause")[4080, 6]
+    assert art.getbbox() == (7 * 3, (23 - 14) * 3, (7 + 20) * 3, 23 * 3)  # 20 texels of ink from the row's left
 
 
-def test_squeeze_does_not_shrink_fitting_rows_or_default_build(letters):
-    label = Image.new("RGBA", (48, 42))
-    label.paste((41, 40, 41, 255), (4, 8, 44, 36))
-    letters(lambda request: (label, {"ink": [4, 8, 44, 36], "baseline": 36}))
-    edit = {"entry": 4080, "item": 6, "style": "pause", "rows": [[{"text": "Menu"}]], "bands": [(0, 32)]}
+def test_squeeze_does_not_shrink_fitting_rows_or_default_build(letters, hires_sheet):
+    letters(scaled(24, 21, [2, 4, 22, 18]))  # 20 texels of ink
+    mapping = {"faces": {}, "textures": [{"entry": 4080, "item": 6, "rows": [[{"text": "Menu"}]]}]}
     for official_width in (24, 12, 8):
         left = 0 if official_width == 8 else 7
         served = Image.new("RGBA", (64, 32))
-        served.paste((41, 40, 41, 255), (left, 9, left + official_width, 23))
-        default = vector.vector_art(edit, served, ["Menu"], 2)
-        assert default.tobytes() == vector.vector_art(edit, served, ["Menu"], 2, squeeze=False).tobytes()
-        squeezed = vector.vector_art(edit, served, ["Menu"], 2, squeeze=True)
+        served.paste(DARK_INK, (left, 9, left + official_width, 23))
+        drawn = lambda **options: hires_sheet(served, mapping, 4080, 6, dark="pause", **options)[4080, 6][1]
+        default = drawn()
+        assert default.tobytes() == drawn(squeeze=False).tobytes()
+        squeezed = drawn(squeeze=True)
         if official_width == 24:
             assert squeezed.tobytes() == default.tobytes()
         else:
             fill = squeezed.getchannel("A").point(lambda a: 255 if a > 128 else 0)
-            assert fill.getbbox() == (left * 2, 18, (left + official_width) * 2, 46)
+            assert fill.getbbox() == (left * 3, 27, (left + official_width) * 3, 69)
 
 
-def test_serif_renderer_does_not_alias_distinct_donor_references(letters):
+def test_serif_renderer_does_not_alias_distinct_donor_references(letters, hires_sheet):
     references = {"1.13": (220, 180, 40, 255), "17.34": (221, 180, 40, 255),
                   "15.9": (201, 100, 40, 255), "15.10": (251, 100, 40, 255)}
+    marks = {"1.13": (255, 0, 0, 255), "17.34": (0, 255, 0, 255),  # a colour per reference, exact in DXT5
+             "15.9": (0, 0, 255, 255), "15.10": (255, 255, 0, 255)}
 
     def render(request):
-        options = request["options"]
+        options, s = request["options"], request["scale"]
         ref = options[options.index("--ref") + 1] if "--ref" in options else ""
-        label = Image.new("RGBA", (40, 40), references.get(ref, (255, 0, 255, 255)))
-        return label, {"ink": [0, 0, 40, 40], "baseline": 32}
+        label = Image.new("RGBA", (20 * s, 20 * s), marks.get(ref, (255, 0, 255, 255)))
+        return label, {"ink": [0, 0, 20 * s, 20 * s], "baseline": 16 * s}
 
     letters(render)
-    for entry, item, ref, face in [(4060, 33, "1.13", {"face": "header"}),
-                                   (4080, 38, "17.34", {"face": "header"}),
-                                   (4077, 20, "15.9", {"look": "choice_dim"}),
-                                   (4077, 22, "15.10", {"look": "choice_lit"})]:
-        served = Image.new("RGBA", (128, 56))
+    faces = {"header": {"rows": [{"wo1-x360": [*map(int, ref.split(".")), 0], "texts": ["Alder"]}
+                                 for ref in references]}}
+    for entry, item, ref in [(4060, 33, "1.13"), (4080, 38, "17.34"),  # header sheets
+                             (4077, 20, "15.9"), (4077, 22, "15.10")]:  # value sheets
+        served = Image.new("RGBA", (128, 64))
         served.paste(references[ref], (10, 8, 50, 32))
-        donor = [*map(int, ref.split(".")), 0]
-        edit = {"entry": entry, "item": item, "rows": [[{"wo1-x360": donor, "row": 0}]],
-                "bands": [(0, 56)], **face}
-        art = vector.vector_art(edit, served, ["Alder" if "face" in face else "Birch"], 2)
-        assert {pixel for pixel in art.get_flattened_data() if pixel[3]} == {references[ref]}, ref
+        mapping = {"faces": faces, "textures": [
+            {"entry": entry, "item": item, "rows": [[{"wo1-x360": [*map(int, ref.split(".")), 0], "row": 0}]]}]}
+        _, art = hires_sheet(served, mapping, entry, item, plate=(128, 64, 64, 0))[entry, item]
+        assert {pixel for pixel in art.get_flattened_data() if pixel[3]} == {marks[ref]}, ref
 
 
-def test_officer_detail_does_not_clip_leading_glow(monkeypatch, letters):
-    label = Image.new("RGBA", (128, 80), (255, 255, 255, 255))
-    label.paste((255, 0, 0, 1), (0, 0, 1, 80))
-    letters(lambda request: (label.copy(),
-                        {"ink": [18, 0, 110, 80], "fill": [18, 110], "baseline": 64}))
-    bands = [(42 * row, 42 * (row + 1)) for row in range(4)]
-    served = Image.new("RGBA", (512, 168))
+def test_officer_detail_does_not_clip_leading_glow(monkeypatch, letters, hires_sheet):
+    def label(request):
+        s = request["scale"]
+        image = Image.new("RGBA", (64 * s, 40 * s), (255, 255, 255, 255))
+        image.paste((255, 0, 0, 1), (0, 0, s, 40 * s))  # the glow: a faint column left of the ink
+        return image, {"ink": [9 * s, 0, 55 * s, 40 * s], "fill": [9 * s, 55 * s], "baseline": 32 * s}
+
+    letters(label)
+    served = Image.new("RGBA", (512, 256))
     served.paste((255, 255, 255, 255), (3, 134, 60, 158))
     texts = [None, None, None, "Alder controls"]
     monkeypatch.setattr(vector, "PAUSE_BUTTON_ROWS", {
         (4080, item, 3): (word_key("Alder controls"), 198.062306, 4.981308, 32, None, None)
         for item in (44, 45)
     })
-    for item in (44, 45):
-        edit = {"entry": 4080, "item": item, "rows": [[{"text": text}] for text in texts],
-                "bands": bands, "align": "left"}
-        art = vector.vector_art(edit, served, texts, 2)
-        assert sum(p == (255, 0, 0, 1) for p in art.get_flattened_data()) == 80
+    mapping = {"faces": {}, "textures": [{"entry": 4080, "item": 44, "rows": [[{"text": text}] for text in texts],
+                                          "bands": [(42 * row, 42 * (row + 1)) for row in range(4)],
+                                          "align": "left"}]}
+    for item in (44, 45):  # 45 letters 44's rows
+        _, art = hires_sheet(served, mapping, 4080, item, plate=(512, 168, 42, 0))[4080, item]
+        assert sum(p == (255, 0, 0, 1) for p in art.get_flattened_data()) == 3 * 40 * 3, item
 
 
 @pytest.mark.parametrize("entry,item", [(4060, 2), (4069, 0), (4074, 10)])
-def test_help_does_not_recenter_a_shorter_label(entry, item, letters):
+def test_help_does_not_recenter_a_shorter_label(entry, item, letters, hires_sheet):
     served = Image.new("RGBA", (64, 32))
-    served.paste((38, 38, 38, 255), (20, 9, 50, 23))
-    label = Image.new("RGBA", (32, 42))
-    label.paste((38, 38, 38, 255), (4, 8, 24, 36))
-    letters(lambda request: (label, {"ink": [4, 8, 24, 36], "baseline": 36}))
-    edit = {"entry": entry, "item": item, "style": "help",
-            "rows": [[{"text": "Help"}]], "bands": [(0, 32)]}
-    assert vector.vector_art(edit, served, ["Help"], 2).getbbox() == (80, 18, 100, 46)
+    served.paste(HELP_INK, (20, 9, 50, 23))
+    letters(scaled(16, 21, [2, 4, 12, 18], HELP_INK))
+    mapping = {"faces": {}, "textures": [{"entry": entry, "item": item, "rows": [[{"text": "Help"}]]}]}
+    _, art = hires_sheet(served, mapping, entry, item, dark="help")[entry, item]
+    assert art.getbbox() == ((50 - 10) * 3, 9 * 3, 50 * 3, 23 * 3)  # 10 texels of ink on the official right edge
 
 
-def test_notice_growth_does_not_separate_shared_right_edges(letters):
+def test_notice_growth_does_not_separate_shared_right_edges(letters, hires_sheet):
     served = Image.new("RGBA", (1024, 64))
-    served.paste((38, 38, 38, 255), (7, 8, 413, 24))
-    served.paste((38, 38, 38, 255), (119, 40, 413, 56))
+    served.paste(HELP_INK, (7, 8, 413, 24))
+    served.paste(HELP_INK, (119, 40, 413, 56))
+
     def label(request):
-        width = 900 if request["text"] == "Wide" else 600
-        image = Image.new("RGBA", (width + 8, 48))
-        image.paste((38, 38, 38, 255), (4, 8, width + 4, 40))
-        return image, {"ink": [4, 8, width + 4, 40], "baseline": 40}
+        width = 450 if request["text"] == "Wide" else 300
+        return scaled(width + 4, 24, [2, 4, width + 2, 20], HELP_INK)(request)
+
     letters(label)
-    edit = {"entry": 4074, "item": 10, "style": "help",
-            "rows": [[{"text": "Wide"}], [{"text": "Short"}]], "bands": [(0, 32), (32, 64)]}
-    art = vector.vector_art(edit, served, ["Wide", "Short"], 2)
-    rights = [art.crop((0, top, art.width, top + 64)).getbbox()[2] / 2 for top in (0, 64)]
-    assert [right - (art.info["minimum"] - 420) for right in rights] == [413, 413]
+    mapping = {"faces": {}, "textures": [{"entry": 4074, "item": 10,
+                                          "rows": [[{"text": "Wide"}], [{"text": "Short"}]]}]}
+    row, art = hires_sheet(served, mapping, 4074, 10, dark="help")[4074, 10]
+    rights = [art.crop((0, top, art.width, top + 96)).getbbox()[2] / 3 for top in (0, 96)]
+    assert [right - (row.minimum - 420) for right in rights] == [413, 413]
 
 
 def test_hires_bank_does_not_serialize_a_sheet_smaller_than_its_quad(monkeypatch, tmp_path, letters):
@@ -547,55 +557,62 @@ def test_officer_banner_recipe_serves_each_banner_its_own_whole_x360_member():
     assert served == [(8, 4, bytes(red) * 32), (8, 4, bytes(green) * 32)]
 
 
-def test_draw_rows_does_not_drop_pieces_after_the_first_value():
-    served = Image.new("RGBA", (64, 126))
+def test_draw_rows_does_not_drop_pieces_after_the_first_value(letters, hires_sheet):
+    lettered = []
+
+    def draw(request):
+        lettered.append(request["text"])
+        return scaled(20, 21, [0, 4, 20, 18], (255, 255, 255, 255))(request)
+
+    letters(draw)
+    served = Image.new("RGBA", (256, 128))
     for row in range(3):
         served.paste((156, 156, 156, 255), (10, row * 42 + 10, 50, row * 42 + 30))
-    mapping = {"faces": {}, "textures": [{"entry": 11, "item": 0, "draw": [
+    mapping = {"faces": {}, "textures": [{"entry": 4069, "item": 14, "draw": [
         {"face": "value_dim", "text": text, "into": [0, 8 + 42 * row, 60, 40 + 42 * row]}
         for row, text in enumerate(("Alder", "Birch", "Cedar"))
     ]}]}
-    edit = vector.rows_edit(11, 0, mapping, served, look="value_dim")
-    assert edit["bands"] == [(8, 32), (50, 74), (92, 116)]
-    assert vector.hires_texts(edit, mapping, {}) == ["Alder", "Birch", "Cedar"]
+    hires_sheet(served, mapping, 4069, 14, plate=(256, 126, 42, 0))
+    assert lettered == ["Alder", "Birch", "Cedar"]
 
 
-def test_count_neighbor_uses_its_own_donor_item():
+def test_count_neighbor_uses_its_own_donor_item(letters, hires_sheet):
+    lettered = []
+
+    def draw(request):
+        options = request["options"]
+        lettered.append((request["text"], options[options.index("--ref") + 1]))
+        return scaled(20, 21, [0, 4, 20, 18], (255, 255, 255, 255))(request)
+
+    letters(draw)
     served = Image.new("RGBA", (64, 32))
     served.paste((205, 205, 205, 255), (4, 4, 40, 24))
-    mapping = {"faces": {}, "textures": [
-        {"entry": 11, "item": 3, "wo1-x360": [7, 10, 0], "count": 2},
-    ]}
-    edit = vector.rows_edit(11, 4, mapping, served, look="confirm_lit")
-    assert edit["wo1-x360"] == [7, 11, 0]
+    mapping = {"faces": {"value": {"rows": [{"wo1-x360": [7, 10, 0], "texts": ["Wrong"]},
+                                            {"wo1-x360": [7, 11, 0], "texts": ["Right"]}]}},
+               "textures": [{"entry": 4079, "item": 20, "wo1-x360": [7, 10, 0], "count": 2}]}
+    hires_sheet(served, mapping, 4079, 21, plate=(64, 32, 32, 0))  # 4079.21 is 4079.20's neighbour
+    assert lettered == [("Right", "7.11")]
 
 
-def test_help_rows_take_the_treatment_of_their_own_screen(letters):
+def test_help_rows_take_the_treatment_of_their_own_screen(letters, hires_sheet):
     """Bug: a help row letters with another screen's treatment (condensed, wide or condensed-camp)."""
-    treatments = {"condensed": (24, (38, 38, 38, 255)),
-                  "wide": (40, (57, 57, 57, 255)),
-                  "condensed-camp": (32, (57, 57, 57, 255))}
+    widths = {"condensed": 12, "wide": 20, "condensed-camp": 16}  # each treatment's ink, in texels
 
     def rendered_label(request):
         options = request["options"]
-        width, colour = treatments[options[options.index("--role") + 1]]
-        image = Image.new("RGBA", (width, 32))
-        image.paste(colour, (0, 4, width, 24))
-        return image, {"ink": [0, 4, width, 24], "baseline": 24}
+        width = widths[options[options.index("--role") + 1]]
+        return scaled(width, 16, [0, 2, width, 12], HELP_INK)(request)
 
     letters(rendered_label)
     served = Image.new("RGBA", (128, 32))
-    served.paste((38, 38, 38, 255), (3, 7, 50, 25))
-    cases = [(4069, 0, "condensed"), (4060, 6, "wide"), (4060, 12, "condensed-camp")]
+    served.paste(HELP_INK, (3, 7, 50, 25))
     failures = []
-    for entry, item, role in cases:
-        edit = {"entry": entry, "item": item, "style": "help",
-                "bands": [(0, 32)], "rows": [[{"text": "Fixture"}]]}
-        art = vector.vector_art(edit, served, ["Fixture"], 2)
+    for entry, item, role in [(4069, 0, "condensed"), (4060, 6, "wide"), (4060, 12, "condensed-camp")]:
+        mapping = {"faces": {}, "textures": [{"entry": entry, "item": item, "rows": [[{"text": "Fixture"}]]}]}
+        _, art = hires_sheet(served, mapping, entry, item, dark="help")[entry, item]
         box = art.getbbox()
-        actual = (box[2] - box[0], art.getpixel((box[0], box[1])))
-        if actual != treatments[role]:
-            failures.append((entry, item, actual, treatments[role]))
+        if box[2] - box[0] != widths[role] * 3:
+            failures.append((entry, item, (box[2] - box[0]) / 3, role))
     assert not failures, failures
 
 
@@ -636,19 +653,17 @@ def test_native_ability_bank_does_not_grow_fitting_ink_or_drop_fixed_reserve(mon
     assert not failures, failures
 
 
-def test_squish_condenses_an_overflowing_pause_row_to_its_official_width(monkeypatch, letters):
+def test_squish_condenses_an_overflowing_pause_row_to_its_official_width(monkeypatch, letters, hires_sheet):
     # Bug: pause rows skip the squish step and keep full-width lettering past the official width.
-    label = Image.new("RGBA", (48, 42))
-    label.paste((200, 200, 200, 255), (4, 8, 44, 36))
-    letters(lambda request: (label, {"ink": [4, 8, 44, 36], "baseline": 36}))
-    monkeypatch.setattr(vector, "PAUSE_BUTTON_ROWS", {(4080, 99, 0): (word_key("Menu"), 12.0, 7.0, 23, None, None)})
+    letters(scaled(24, 21, [2, 4, 22, 18], (200, 200, 200, 255)))  # 20 texels of ink
+    monkeypatch.setattr(vector, "PAUSE_BUTTON_ROWS", {(4080, 0, 0): (word_key("Menu"), 12.0, 7.0, 23, None, None)})
     served = Image.new("RGBA", (64, 32))
     served.paste((200, 200, 200, 255), (7, 9, 19, 23))
-    edit = {"entry": 4080, "item": 99, "rows": [[{"text": "Menu"}]], "bands": [(0, 32)]}
-    for squeeze, right in ((False, 54), (True, 38)):
-        art = vector.vector_art(edit, served, ["Menu"], 2, squeeze=squeeze)
+    mapping = {"faces": {}, "textures": [{"entry": 4080, "item": 0, "rows": [[{"text": "Menu"}]]}]}
+    for squeeze, right in ((False, 7 + 20), (True, 7 + 12)):  # the official row is 12 wide
+        _, art = hires_sheet(served, mapping, 4080, 0, plate=(64, 32, 32, 0), squeeze=squeeze)[4080, 0]
         fill = art.getchannel("A").point(lambda a: 255 if a > 128 else 0)
-        assert fill.getbbox() == (14, 18, right, 46)
+        assert fill.getbbox() == (7 * 3, 9 * 3, right * 3, 23 * 3), squeeze
 
 
 def test_row_with_a_quad_window_is_centred_and_condensed_inside_it():
@@ -668,7 +683,7 @@ def test_row_with_a_quad_window_is_centred_and_condensed_inside_it():
     assert squish_off.getchannel("A").getbbox() == (0, 10, 90, 22)
 
 
-def test_a_hint_wider_than_its_room_condenses_to_it_at_both_sizes(letters):
+def test_a_hint_wider_than_its_room_condenses_to_it_at_both_sizes(letters, hires_sheet):
     """Bug: a hint wider than its strip was lettered at full width, so its quad showed only its first words."""
     stock = Image.new("RGBA", (1024, 32))
     stock.paste(FILL, (1, 8, 300, 24))
@@ -680,13 +695,12 @@ def test_a_hint_wider_than_its_room_condenses_to_it_at_both_sizes(letters):
     assert small.getchannel("A").getbbox()[::2] == (1, 589)  # 800 condensed to 588, from the row's own left
     # the large art: its official row as wide as the full-width small one, the room still the limit
     served = Image.new("RGBA", (1024, 32))
-    served.paste((38, 38, 38, 255), (1, 8, 801, 24))
-    label = Image.new("RGBA", (1608, 48))
-    label.paste((38, 38, 38, 255), (4, 8, 1604, 40))
-    letters(lambda request: (label, {"ink": [4, 8, 1604, 40], "baseline": 40}))
-    edit = {"entry": 4060, "item": 10, "style": "help", "rows": rows, "bands": [(0, 32)]}
-    box = vector.vector_art(edit, served, ["Hint"], 2, squeeze=True).getchannel("A").getbbox()
-    assert box[2] - box[0] == pytest.approx(2 * 588, abs=2)
+    served.paste(HELP_INK, (1, 8, 801, 24))
+    letters(scaled(804, 24, [2, 4, 802, 20], HELP_INK))
+    mapping = {"faces": {}, "textures": [{"entry": 4060, "item": 10, "rows": rows}]}
+    _, art = hires_sheet(served, mapping, 4060, 10, dark="help", squeeze=True)[4060, 10]
+    box = art.getchannel("A").getbbox()
+    assert box[2] - box[0] == pytest.approx(3 * 588, abs=2)
 
 
 def test_a_lettering_face_survives_the_trip_from_a_worker_with_its_fill_test(monkeypatch):
@@ -747,40 +761,42 @@ def test_touching_letters_part_at_their_join():
     assert {x for x, _ in first} >= set(range(2, 12)) and {x for x, _ in second} >= set(range(15, 22))
 
 
-def test_plate_room_from_its_recipe_sets_the_squeeze_not_the_1x_word(monkeypatch, letters):
+def test_plate_room_from_its_recipe_sets_the_squeeze_not_the_1x_word(monkeypatch, letters, hires_sheet):
     # Bug: a plate whose recipe gives its room still squeezes the hi-res word to the 1x word's ink, which is only a
     # reference drawn in another face, so the word comes out narrower than the room it was given.
-    import struct
-    from wozmod.formats.textures import parse_g1t
     served = Image.new("RGBA", (64, 16), (190, 190, 190, 255))
     served.paste((40, 40, 40, 255), (4, 4, 14, 12))  # a short 1x reference word
-    payload = b"".join(bytes((b, g, r, a)) for r, g, b, a in served.get_flattened_data())
-    g1t = parse_g1t(struct.pack("<4s4s6I", b"GT1G", b"test", 32 + 4 + 8 + len(payload), 32, 1, 0, 0, 0)
-                    + struct.pack("<I", 4) + struct.pack("<BBHI", 1 << 4, 1, 6 | 4 << 4, 0x11111) + payload)
-    label = Image.new("RGBA", (40, 24))
-    label.paste((255, 255, 255, 255), (0, 4, 40, 20))
     monkeypatch.setattr(vector, "DARK_PLATE", {(4069, 99): "plate"})
-    letters(lambda request: (label, {"ink": [0, 4, 40, 20], "baseline": 20}))
-    edit = {"rows": [[{"text": "Word"}]], "geometry": [2, 40, 12]}
-    _, overlay, _ = vector.plate_art(4069, 99, g1t, edit, "Word", 2, squeeze=True)
-    assert overlay.getchannel("A").getbbox() == (4, 8, 44, 24)
+    letters(scaled(20, 12, [0, 2, 20, 10], (255, 255, 255, 255)))  # 20 texels: inside the recipe's room of 38
+    mapping = {"faces": {}, "textures": [{"entry": 4069, "item": 99, "rows": [[{"text": "Word"}]],
+                                          "geometry": [2, 40, 12]}]}
+    _, overlay = hires_sheet(served, mapping, 4069, 99, dark="plate", squeeze=True)[4069, 99]
+    assert overlay.getchannel("A").getbbox() == (2 * 3, (12 - 8) * 3, (2 + 20) * 3, 12 * 3)
 
 
-def test_header_sheet_bands_keep_their_words_past_a_line_the_face_leaves_unread():
+def test_header_sheet_bands_keep_their_words_past_a_line_the_face_leaves_unread(letters, hires_sheet):
     """Goes red if the bands after a sheet line lettered by an into piece take the word one line up (the
     skipped line counted as read), or a WO2 sheet's words are looked up under its WO1 entry number."""
-    served = Image.new("RGBA", (64, 168))
+    lettered = []
+
+    def draw(request):
+        lettered.append(request["text"])
+        return scaled(20, 21, [0, 4, 20, 18], (156, 156, 156, 255))(request)
+
+    letters(draw)
+    served = Image.new("RGBA", (64, 256))
     for row in range(4):
         served.paste((156, 156, 156, 255), (10, row * 42 + 10, 50, row * 42 + 30))
     sheet = [7, 24, 0]
     mapping = {"faces": {"header": {"rows": [
         {"wo2-x360": sheet, "texts": ["Alder", None, "Cedar", "Dogwood"]},
-        {"wo1-x360": sheet, "texts": ["Wrong", "Wrong", "Wrong", "Wrong"]}]}}}
-    edit = vector.header_edit({"entry": 11, "item": 0, "draw": [
-        {"wo2-x360": sheet, "box": [0, 0, 64, 40], "at": [0, 0]},
-        {"face": "header", "text": "Birch", "into": [0, 42, 64, 82]},
-        {"wo2-x360": sheet, "box": [0, 84, 64, 168], "at": [0, 84]}]}, mapping, served)
-    assert vector.hires_texts(edit, mapping, {}) == ["Alder", "Birch", "Cedar", "Dogwood"]
+        {"wo1-x360": sheet, "texts": ["Wrong", "Wrong", "Wrong", "Wrong"]}]}},
+        "textures": [{"entry": 4074, "item": 0, "draw": [
+            {"wo2-x360": sheet, "box": [0, 0, 64, 40], "at": [0, 0]},
+            {"face": "header", "text": "Birch", "into": [0, 42, 64, 82]},
+            {"wo2-x360": sheet, "box": [0, 84, 64, 168], "at": [0, 84]}]}]}
+    hires_sheet(served, mapping, 4074, 0, plate=(64, 168, 168, 0))  # 4074.0: a header sheet
+    assert lettered == ["Alder", "Birch", "Cedar", "Dogwood"]
 
 
 def _wo1_pc_pointers(value, path=""):
