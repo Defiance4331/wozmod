@@ -31,7 +31,9 @@ ref STEP...: per step (text, voices, art), the reference build of this tree's st
 (out/, staging/, the read gate's trace.jsonl and unread.json, build.log, build.json), reused while the key exists,
 made with the read gate enforcing; its diff.txt against the merge base's build of the same step; then the slow tests
 that read it (the checklist's [readers]). The triggered rows whose run has `ref STEP` items share one such run, with
-their tests: each tree is exported once, each step built or reused once, each reader run once.
+their tests: each tree is exported once, each step built or reused once, each reader run once. A side whose
+data/art/lettering.json the machine's lettering bundle (WOZMOD_LETTERING) was not rendered for gets one its own code
+renders, kept by recipe in work/verify/builds/lettering/.
 
 release: everything, strict (a missing input fails): the slow suite (with the release pins against fresh builds,
 tests/test_release_pins.py), the reference builds and their readers (the end-to-end install among them, kept from
@@ -67,6 +69,7 @@ import tempfile
 import time
 import tomllib
 import xml.etree.ElementTree as ET
+import zipfile
 from pathlib import Path
 
 JUDGE = ("tools/verify.py", "tools/verify_checks.toml")
@@ -551,6 +554,46 @@ def side_environment(repo: Path, folder: Path) -> dict:
     return env | export_env(repo, folder) | exported_path(folder)
 
 
+LETTERING_RECIPE = "data/art/lettering.json"  # the requests a lettering bundle holds; compose refuses another's
+
+
+def bundle_recipe(bundle: Path) -> str | None:
+    """The recipe SHA-256 a lettering bundle was rendered for (its index.json), or None for none readable."""
+    try:
+        with zipfile.ZipFile(bundle) as archive:
+            return json.loads(archive.read("index.json")).get("recipe_sha256")
+    except (OSError, KeyError, ValueError, zipfile.BadZipFile):
+        return None
+
+
+def side_lettering(repo: Path, folder: Path, python: list[str], env: dict) -> str | None:
+    """The lettering bundle for the export in folder: None where the machine's (WOZMOD_LETTERING) was rendered for its
+    recipe, else one its own code renders for it, kept in work/verify/builds/lettering/RECIPE_SHA.zip. One bundle
+    serves only one recipe, so a change to data/art/lettering.json would otherwise build this tree or its merge base
+    against the other's bundle, which the art build refuses."""
+    recipe, machine = folder / LETTERING_RECIPE, env.get("WOZMOD_LETTERING")
+    if not recipe.is_file() or not machine:
+        return None
+    sha = hashlib.sha256(recipe.read_bytes()).hexdigest()
+    if bundle_recipe(Path(machine)) == sha:
+        return None
+    made = work(repo) / "verify/builds/lettering" / f"{sha}.zip"
+    made.parent.mkdir(parents=True, exist_ok=True)
+    with made.with_suffix(".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)  # another run that needs the same recipe waits and reuses it
+        if not made.is_file():
+            partial, log = made.with_suffix(".partial.zip"), made.with_suffix(".log")
+            with log.open("w", encoding="utf-8") as out:
+                code = subprocess.run([*python, "-m", "wozmod.art", "render", str(partial),
+                                       "--text-donors", env.get("WOZMOD_DONORS", "")],
+                                      cwd=folder, env=env, stdout=out, stderr=subprocess.STDOUT).returncode
+            if code:
+                raise SystemExit(f"verify: rendering the lettering of recipe {sha[:12]} failed (exit {code}), "
+                                 f"see {log}")
+            partial.rename(made)
+    return str(made)
+
+
 def step_keys(python: list[str], folder: Path, env: dict) -> dict[str, str]:
     run = subprocess.run([*python, "-c", KEYS], cwd=folder, env=env, capture_output=True, encoding="utf-8")
     if run.returncode:
@@ -658,6 +701,8 @@ def _references(repo: Path, tree: str, base: str, steps: list[str], tests: list[
             folder = export(repo, side, trees_dir(repo, fast=False) / f"{side}.{os.getpid()}")  # another run may build it
             python = venv(repo, side, folder)
             env = side_environment(repo, folder)
+            if lettering := side_lettering(repo, folder, python, env):
+                env["WOZMOD_LETTERING"] = lettering
             sides[side] = (folder, python, env)
             keys = step_keys(python, folder, env)
             for step in steps:
@@ -676,7 +721,8 @@ def _references(repo: Path, tree: str, base: str, steps: list[str], tests: list[
         if not readers and not tests:
             return []
         folder, python, env = sides[tree]
-        env = environment(repo, True) | {"PYTHONPATH": env["PYTHONPATH"]} | inputs
+        env = environment(repo, True) | {"PYTHONPATH": env["PYTHONPATH"]} | inputs | \
+            ({"WOZMOD_LETTERING": env["WOZMOD_LETTERING"]} if "WOZMOD_LETTERING" in env else {})
         env |= {f"WOZMOD_REFERENCE_{step.upper()}": str(made[tree, step]) for step in steps}
         found = pytest(folder, run_folder(repo, tree, "readers"), [*readers, *tests, *extra], env, python)
         expected = [name for name in collected(folder, env, python)

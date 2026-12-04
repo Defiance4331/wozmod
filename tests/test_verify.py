@@ -3,6 +3,7 @@ checklist rows a diff triggers, and when a run's test set is narrower than a ful
 
 from __future__ import annotations
 
+import hashlib
 import os
 import shutil
 import subprocess
@@ -293,6 +294,32 @@ def test_two_runs_that_need_the_same_step_key_at_once_build_it_once(tmp_path):
     assert (errors, sorted(how.split(" in ")[0] for _, how in found), log.read_text(encoding="utf-8").split()) == \
         ([], ["built", "reused"], ["built"])
     assert (tmp_path / "b/text/KEY/out").is_dir()
+
+
+def test_each_side_builds_against_a_lettering_bundle_rendered_for_its_own_recipe(tmp_path):
+    # Bug: both sides of a change to data/art/lettering.json get the machine's bundle, so the side it was not rendered
+    # for fails its art build (the merge base's "bundle recipe SHA-256 mismatch"), or a matching bundle is rendered
+    # again on every run.
+    import json
+    import zipfile
+
+    repo = _repository(tmp_path / "repo", {"data/art/lettering.json": "old recipe"})
+    machine = tmp_path / "lettering.zip"
+    with zipfile.ZipFile(machine, "w") as archive:
+        archive.writestr("index.json", json.dumps({"recipe_sha256": hashlib.sha256(b"old recipe").hexdigest()}))
+    renders = tmp_path / "renders.log"
+    render = [sys.executable, "-c", f"import sys; open({str(renders)!r}, 'a').write(sys.argv[4] + '\\n'); "
+              "open(sys.argv[4], 'w').write('bundle')"]  # argv: -c -m wozmod.art render OUT --text-donors D
+    env = {"WOZMOD_LETTERING": str(machine), "WOZMOD_DONORS": str(tmp_path)}
+    assert verify.side_lettering(repo, repo, render, env) is None
+    changed = tmp_path / "changed"
+    (changed / "data/art").mkdir(parents=True)
+    (changed / "data/art/lettering.json").write_text("new recipe", encoding="utf-8")
+    first = verify.side_lettering(repo, changed, render, env)
+    assert first == str(verify.work(repo) / f"verify/builds/lettering/{hashlib.sha256(b'new recipe').hexdigest()}.zip")
+    assert (verify.side_lettering(repo, changed, render, env), Path(first).read_text(encoding="utf-8")) == \
+        (first, "bundle")
+    assert len(renders.read_text(encoding="utf-8").split()) == 1
 
 
 def test_a_hand_back_exits_on_the_linux_verdict_and_wait_on_both(tmp_path):
