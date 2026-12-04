@@ -39,8 +39,9 @@ the builds), the first install, timed alone, and the Windows run. It fails when 
 other than a system mark (linux_only, real_windows), or left out a test a full collection finds: a narrowed test set.
 
 Verdicts are local git notes (refs/notes/verify) on the tree object, one JSON line per run, so every commit of the
-tree has them (an amend, the squashed commit that lands); logs and junit files are in the main checkout's
-work/verify/runs/TREE/. The judge (this file and tools/verify_checks.toml) runs from the merge
+tree has them (an amend, the squashed commit that lands). A run's line names the tests it failed and its log; each
+run has its own folder of log and junit file in the main checkout's work/verify/runs/TREE/CHECK/TIME-PID/, so a
+--rerun of a flaky test keeps the red run's evidence. The judge (this file and tools/verify_checks.toml) runs from the merge
 base with main, so a change cannot edit the check that judges it: when the tree edits either, it is said, and every
 checklist row counts as triggered. Each run holds the machine lock (tools/machine_lock.py) for what it is: the
 reference builds as a build and the test runs as test runs, both shared, beside games and other runs (a test run on
@@ -54,6 +55,7 @@ import contextlib
 import fcntl
 import fnmatch
 import hashlib
+import itertools
 import json
 import os
 import re
@@ -148,6 +150,28 @@ def runs(repo: Path, tree: str) -> Path:
     return work(repo) / "verify/runs" / tree
 
 
+def run_folder(repo: Path, tree: str, check: str) -> Path:
+    """A new folder for one run of check (linux, windows, rows/NAME...) on tree: every run keeps its own log and junit
+    file, so a rerun leaves the red run's evidence where its record points."""
+    base = runs(repo, tree) / check
+    base.mkdir(parents=True, exist_ok=True)
+    stamp = f"{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}-{os.getpid()}"
+    for n in itertools.count():
+        folder = base / (stamp if n == 0 else f"{stamp}-{n}")
+        try:
+            folder.mkdir()
+            return folder
+        except FileExistsError:
+            pass
+
+
+def verdict_entry(check: str, found: dict) -> dict:
+    """The record of a run of check: its verdict, summary and failed tests (junit's ids), the judge, the time."""
+    return {"check": check, "verdict": found["verdict"], "summary": found["summary"],
+            "failed": found.get("failed", []), "judge": os.environ[JUDGED],
+            "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+
+
 def trees_dir(repo: Path, fast: bool = False) -> Path:
     """Where ephemeral git exports go: /tmp (tmpfs in RAM) for fast suites when available, else work/verify/trees
     (slow runs build multi-GB temp trees that can fill tmpfs)."""
@@ -240,27 +264,40 @@ def within(node: str, name: str) -> bool:
 
 
 def outcome(junit: Path, code: int) -> dict:
-    """What a pytest run did, from its junit file and exit code: its verdict, counts, test ids, skips and failures."""
-    found = {"verdict": "fail", "code": code, "ran": [], "skips": {}, "broken": [], "counts": {}}
+    """What a pytest run did, from its junit file and exit code: its verdict, counts, test ids, skips and failed tests
+    (failures and errors), whose ids the summary names beside their count."""
+    found = {"verdict": "fail", "code": code, "ran": [], "skips": {}, "failed": [], "counts": {}}
     if not junit.is_file():
         found["summary"] = f"pytest wrote no results (exit {code})"
         return found
     counts = dict.fromkeys(("passed", "failed", "errors", "skipped"), 0)
+    named = {"failed": [], "errors": []}
     for case in ET.parse(junit).getroot().iter("testcase"):
         test, at, group = case.get("name").rpartition("@")
         # xdist's loadgroup names a grouped test test@group (tests/conftest.py groups those sharing a module fixture)
         name = f"{case.get('classname')}::{test if at and ']' not in group else case.get('name')}"
         found["ran"].append(name)
         kind = next((child.tag for child in case if child.tag in ("failure", "error", "skipped")), "passed")
-        counts[{"failure": "failed", "error": "errors"}.get(kind, kind)] += 1
+        kind = {"failure": "failed", "error": "errors"}.get(kind, kind)
+        counts[kind] += 1
         if kind == "skipped":
             found["skips"][name] = (case.find("skipped").get("message") or "").removeprefix("Skipped: ")
         elif kind != "passed":
-            found["broken"].append(name)
+            found["failed"].append(name)
+            named[kind].append(name)
     found["counts"] = counts
-    found["verdict"] = "pass" if code == 0 and counts["passed"] and not found["broken"] else "fail"
-    found["summary"] = ", ".join(f"{n} {kind}" for kind, n in counts.items() if n) + f" (exit {code})"
+    found["verdict"] = "pass" if code == 0 and counts["passed"] and not found["failed"] else "fail"
+    found["summary"] = ", ".join(f"{n} {kind}{ids(named.get(kind))}" for kind, n in counts.items() if n) + \
+        f" (exit {code})"
     return found
+
+
+def ids(names: list[str] | None, shown: int = 10) -> str:
+    """names for a summary, in parentheses: the first shown of them, then how many more the record's list holds."""
+    if not names:
+        return ""
+    more = f", and {len(names) - shown} more" if len(names) > shown else ""
+    return f" ({', '.join(names[:shown])}{more})"
 
 
 def stopped(code: int, what: str) -> None:
@@ -379,18 +416,17 @@ def linux(repo: Path, tree: str, rerun: bool, exact: bool = False) -> dict:
     (exact) on an export of tree, in tree's own environment (venv), so it runs what the tree holds."""
     if not rerun and (found := recorded(repo, tree, "linux")):
         return found | {"reused": True}
-    out = runs(repo, tree) / "linux"
+    out = run_folder(repo, tree, "linux")
     if exact:
         found = on_export(repo, tree, out, [], False, f"the Linux run of {tree[:12]}")
     else:
         found = pytest(repo, out, [], environment(repo, False), LIVE)
-    entry = {"check": "linux", "verdict": found["verdict"], "summary": found["summary"], "judge": os.environ[JUDGED],
-             "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+    made = verdict_entry("linux", found)
     if not exact and (now := tree_id(repo)) != tree:
-        return entry | {"verdict": "fail", "summary": f"{found['summary']}; not recorded: the checkout changed to tree "
-                                                      f"{now[:12]} during the run"}
-    record(repo, tree, entry)
-    return entry
+        return made | {"verdict": "fail", "summary": f"{found['summary']}; not recorded: the checkout changed to tree "
+                                                     f"{now[:12]} during the run"}
+    record(repo, tree, made)
+    return made
 
 
 def tree_lock(repo: Path, tree: str) -> int:
@@ -420,7 +456,7 @@ def windows_run(repo: Path, tree: str, arguments: list[str], held: int | None = 
             fcntl.flock(lock, fcntl.LOCK_EX)
         with shared_machine(repo, f"the Windows run of {tree[:12]}"):
             folder = export(repo, tree, trees_dir(repo, fast=True) / f"{tree}.{os.getpid()}")
-            out = runs(repo, tree) / "windows"
+            out = run_folder(repo, tree, "windows")
             out.mkdir(parents=True, exist_ok=True)
             try:
                 with (out / "windows_suite.log").open("w", encoding="utf-8") as log:
@@ -434,8 +470,7 @@ def windows_run(repo: Path, tree: str, arguments: list[str], held: int | None = 
             finally:
                 shutil.rmtree(folder, ignore_errors=True)
         found["summary"] += f", log {out / 'pytest.log'}"
-        record(repo, tree, {"check": "windows", "verdict": found["verdict"], "summary": found["summary"],
-                            "judge": os.environ[JUDGED], "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())})
+        record(repo, tree, verdict_entry("windows", found))
         return found
 
 
@@ -636,23 +671,22 @@ def _references(repo: Path, tree: str, base: str, steps: list[str], tests: list[
                 text = diff(made[tree, step], made[base_tree, step])
             (made[tree, step] / "diff.txt").write_text(text, encoding="utf-8")
             print(f"ref {step}: {trace_summary(made[tree, step])}\nref {step}: {text.splitlines()[0]}", flush=True)
-            record(repo, tree, {"check": f"ref {step}", "verdict": "pass", "summary": str(made[tree, step]),
-                                "judge": os.environ[JUDGED], "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())})
+            record(repo, tree, verdict_entry(f"ref {step}", {"verdict": "pass", "summary": str(made[tree, step])}))
         readers = [node for step in steps for node in checklist(repo).get("readers", {}).get(step, [])]
         if not readers and not tests:
             return []
         folder, python, env = sides[tree]
         env = environment(repo, True) | {"PYTHONPATH": env["PYTHONPATH"]} | inputs
         env |= {f"WOZMOD_REFERENCE_{step.upper()}": str(made[tree, step]) for step in steps}
-        found = pytest(folder, runs(repo, tree) / "readers", [*readers, *tests, *extra], env, python)
+        found = pytest(folder, run_folder(repo, tree, "readers"), [*readers, *tests, *extra], env, python)
         expected = [name for name in collected(folder, env, python)
                     if any(within(node, name) for node in (*readers, *tests))]
         problems = narrowed(expected, found)
         verdict = "fail" if problems or found["verdict"] == "fail" else "pass"
         print(f"readers of {', '.join(steps)}: {verdict}: {found['summary']}", *problems, sep="\n  ", flush=True)
-        record(repo, tree, {"check": f"readers {' '.join(steps)}", "verdict": verdict, "summary": found["summary"],
-                            "judge": os.environ[JUDGED], "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())})
-        return [found | {"verdict": verdict, "problems": problems}]
+        found |= {"verdict": verdict, "problems": problems}
+        record(repo, tree, verdict_entry(f"readers {' '.join(steps)}", found))
+        return [found]
     finally:
         for folder, _, _ in sides.values():
             shutil.rmtree(folder, ignore_errors=True)
@@ -696,11 +730,12 @@ def run_rows(repo: Path, tree: str, base: str, rows: list[dict], rerun: bool, ex
         if check["steps"]:  # the rows' tests run with the readers, against the reference builds
             done = references(repo, tree, base, check["steps"], check["tests"])
         else:
-            out = runs(repo, tree) / "rows" / re.sub(r"\W+", "-", check["rows"][0])
+            out = run_folder(repo, tree, "rows/" + re.sub(r"\W+", "-", check["rows"][0]))
             done = [on_export(repo, tree, out, check["tests"], True, f"row {check['rows'][0]} of {tree[:12]}")
                     if exact else pytest(repo, out, check["tests"], environment(repo, True), LIVE)]
         verdict = "pass" if all(found["verdict"] == "pass" for found in done) else "fail"
         summary = "; ".join(found["summary"] for found in done)
+        failed = [name for found in done for name in found["failed"]]
         if not exact and (now := tree_id(repo)) != tree:
             print(f"{', '.join(check['rows'])}: {verdict}: {summary}; not recorded: the checkout changed to tree "
                   f"{now[:12]} during the run", flush=True)
@@ -708,8 +743,7 @@ def run_rows(repo: Path, tree: str, base: str, rows: list[dict], rerun: bool, ex
             continue
         for name in check["rows"]:
             print(f"{name}: {verdict}: {summary}", flush=True)
-            record(repo, tree, {"check": f"row {name}", "verdict": verdict, "summary": summary,
-                                "judge": os.environ[JUDGED], "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())})
+            record(repo, tree, verdict_entry(f"row {name}", {"verdict": verdict, "summary": summary, "failed": failed}))
         ok &= verdict == "pass"
     return ok
 
@@ -717,8 +751,9 @@ def run_rows(repo: Path, tree: str, base: str, rows: list[dict], rerun: bool, ex
 # Release
 
 
-def release(repo: Path, tree: str, base: str, extra: list[str]) -> bool:
-    """Everything, strict, each run held to the tests a full collection finds; stops at the first red run."""
+def release(repo: Path, tree: str, base: str, extra: list[str]) -> dict:
+    """Everything, strict, each run held to the tests a full collection finds; stops at the first red run. Returns
+    its verdict, summary and the red run's failed tests."""
     env = environment(repo, True)
     every = collected(repo, env, LIVE)
     # the readers, and the tests of the rows that run with the reference builds (they read them too)
@@ -735,19 +770,22 @@ def release(repo: Path, tree: str, base: str, extra: list[str]) -> bool:
             print(f"  ... and {len(problems) - 40} more")
         return verdict == "pass"
 
-    out = runs(repo, tree) / "release"
+    red = lambda label, found: {"verdict": "fail", "summary": f"{label}: {found['summary']}", "failed": found["failed"]}
+    out = run_folder(repo, tree, "release")
     slow = pytest(repo, out / "linux", [f"--ignore={E2E}", *(f"--deselect={n}" for n in readers), *extra], env, LIVE)
     if not judged("the slow suite on Linux", slow, [n for n in every if not reads(n) and not e2e(n)]):
-        return False
+        return red("the slow suite on Linux", slow)
     for found in references(repo, tree, base, list(STEPS), bound, extra):
         if found["verdict"] != "pass":
-            return False
+            return red("the readers", found)
     with machine_lock(repo).holding("measure", f"the timed install of release on {tree[:12]}"):
         alone = pytest(repo, out / "e2e", ["-n0", E2E, *extra], env, LIVE)
     if not judged("the timed install, alone", alone, [n for n in every if e2e(n)]):
-        return False
+        return red("the timed install", alone)
     # The Windows run is the fast suite: its slow tests skip, saying which switch they need.
-    return judged("Windows", windows_run(repo, tree, extra), every, (*ELSEWHERE, "set WOZMOD_"))
+    if not judged("Windows", won := windows_run(repo, tree, extra), every, (*ELSEWHERE, "set WOZMOD_")):
+        return red("Windows", won)
+    return {"verdict": "pass", "summary": " ".join(extra), "failed": []}
 
 
 # The gate on main
@@ -906,11 +944,10 @@ def main(argv: list[str]) -> int:
         return 0 if all(found["verdict"] == "pass" for found in references(repo, tree, base, steps, [])) else 1
     if mode == "release":
         extra = argv[argv.index("--") + 1:] if "--" in argv else []
-        verdict = "pass" if release(repo, tree, base, extra) else "fail"
-        record(repo, tree, {"check": "release", "verdict": verdict, "judge": judge, "summary": " ".join(extra),
-                            "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())})
-        print(f"release: {verdict}")
-        return 0 if verdict == "pass" else 1
+        found = release(repo, tree, base, extra)
+        record(repo, tree, verdict_entry("release", found))
+        print(f"release: {found['verdict']}: {found['summary']}")
+        return 0 if found["verdict"] == "pass" else 1
     print("checklist rows the diff triggers" + (" (run with --triggered):" if not (options.triggered or exact) else ":")
           if rows else "checklist rows the diff triggers: none")
     for row in rows:
@@ -919,12 +956,17 @@ def main(argv: list[str]) -> int:
         return 0
     if exact:
         tree_lock(repo, tree)
+    def warn_flaky(label: str, check: str) -> None:
+        seen = [r for r in records(repo, tree) if r["check"] == check]
+        if len({r["verdict"] for r in seen}) > 1:
+            flipped = list(dict.fromkeys(name for r in seen for name in r.get("failed", [])))
+            print(f"{label}: this tree has both a pass and a fail recorded: a flaky test{ids(flipped)}, to root-cause "
+                  f"or delete")
+
     found = linux(repo, tree, options.rerun, exact)
     print(f"Linux: {found['verdict']}{' (recorded ' + found['at'] + ')' if found.get('reused') else ''}: "
           f"{found['summary']}", flush=True)
-    flaky = {r["verdict"] for r in records(repo, tree) if r["check"] == "linux"}
-    if len(flaky) > 1:
-        print("Linux: this tree has both a pass and a fail recorded: a flaky test, to root-cause or delete")
+    warn_flaky("Linux", "linux")
     if exact:  # everything main needs (gate), in this process
         won = windows_here(repo, tree, options.rerun)
         state = (f"{won['verdict']}{' (recorded ' + won['at'] + ')' if won.get('reused') else ''}: "
@@ -932,6 +974,7 @@ def main(argv: list[str]) -> int:
     else:
         state = windows(repo, tree, options.rerun, options.wait)
     print(f"Windows: {state}", flush=True)
+    warn_flaky("Windows", "windows")
     # The default mode exits on the Linux verdict; main needs every one (gate), which --wait and --commit wait for.
     ok = found["verdict"] == "pass" and (not (options.wait or exact) or state.startswith("pass"))
     if options.triggered or exact:

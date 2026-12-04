@@ -297,10 +297,6 @@ def judged(red: list[str], red_on_tree: bool, on_tree: list[str]) -> tuple[str, 
     return "cannot judge", red
 
 
-def broken(junit: Path) -> list[str]:
-    return verify.outcome(junit, 0)["broken"] if junit.is_file() else []
-
-
 def without_pythonpath(run):
     """run (the Windows run) without this process's PYTHONPATH, which names Linux folders: Wine passes it on."""
     def wrapped(*arguments, **options):
@@ -323,13 +319,12 @@ class Run:
 
     def tier(self, name: str, tree: str) -> tuple[bool, list[str], str]:
         """Run tier name on tree, which the scratch worktree holds: (red, the tests that went red, a summary)."""
-        runs = verify.runs(self.repo, tree)
         if name == LINUX:
             found = verify.linux(self.repo, tree, rerun=False)
-            return found["verdict"] != "pass", broken(runs / "linux/junit.xml"), found["summary"]
+            return found["verdict"] != "pass", found.get("failed", []), found["summary"]
         if name == WINDOWS:
             found = verify.recorded(self.repo, tree, "windows") or verify.windows_run(self.repo, tree, [])
-            return found["verdict"] != "pass", broken(runs / "windows/junit.xml"), found["summary"]
+            return found["verdict"] != "pass", found.get("failed", []), found["summary"]
         if name == REFERENCE:
             if (found := verify.recorded(self.repo, tree, f"readers {' '.join(self.steps)}")) and \
                     found["verdict"] == "pass":
@@ -342,7 +337,7 @@ class Run:
                 return True, [str(error).splitlines()[0]], str(error).splitlines()[0]
             if not results:
                 return False, [], "built; no readers"
-            return (results[0]["verdict"] != "pass", results[0]["broken"] + results[0]["problems"],
+            return (results[0]["verdict"] != "pass", results[0]["failed"] + results[0]["problems"],
                     results[0]["summary"])
         if name == ROWS:
             order = lambda row: (row.get("alone", False), any(i.startswith("ref ") for i in row["run"]))
@@ -350,13 +345,11 @@ class Run:
                 if verify.run_rows(self.repo, tree, self.base, [row], rerun=False):
                     continue
                 self.red_row = row
-                refs = any(item.startswith("ref ") for item in row["run"])
-                junit = runs / ("readers" if refs else "rows/" + re.sub(r"\W+", "-", row["name"])) / "junit.xml"
-                return True, broken(junit), f"row {row['name']}"
+                found = verify.recorded(self.repo, tree, f"row {row['name']}")
+                return True, found.get("failed", []) if found else [], f"row {row['name']}"
             return False, [], f"{len(self.rows)} rows passed"
-        ok = verify.release(self.repo, tree, self.base, [])
-        red = [n for part in ("release/linux", "readers", "release/e2e", "windows") for n in broken(runs / part / "junit.xml")]
-        return not ok, red, "release passed" if ok else "release failed"
+        found = verify.release(self.repo, tree, self.base, [])
+        return found["verdict"] != "pass", found["failed"], f"release: {found['verdict']}: {found['summary']}"
 
 
 def replay(repo: Path, tree: str, fix: Fix) -> dict:

@@ -219,6 +219,40 @@ def test_a_commit_run_tests_the_commits_own_tree_not_the_checkout(tmp_path, monk
             verify.recorded(repo, verify.tree_id(repo), "linux")) == ("pass", "1 passed", "pass", None), found
 
 
+def test_a_rerun_after_a_failure_keeps_which_test_failed(tmp_path, monkeypatch):
+    # Bug: the note says only "1 failed", and --rerun writes its log over the red run's, so a flaky test that passes on
+    # the rerun leaves no trace of which test it was.
+    mark = tmp_path / "ran-once"
+    flaky = f"from pathlib import Path\n\ndef test_flips():\n    first = not Path({str(mark)!r}).exists()\n" \
+            f"    Path({str(mark)!r}).touch()\n    assert not first\n\ndef test_steady():\n    pass\n"
+    repo = _repository(tmp_path / "repo", {"tests/test_flaky.py": flaky})
+    for name in ("machine_lock.py", "checkout.py"):
+        (repo / "tools").mkdir(exist_ok=True)
+        shutil.copy2(REPO / "tools" / name, repo / "tools" / name)
+    monkeypatch.setenv("WOZMOD_MACHINE_LOCK", "test")
+    monkeypatch.setenv(verify.JUDGED, "tree")
+    monkeypatch.setattr(verify, "venv", lambda repo, tree, folder: [sys.executable])
+    monkeypatch.setattr(verify.time, "strftime", lambda *_: "20261204T000000Z")
+    tree = _git(repo, "rev-parse", "HEAD^{tree}").strip()
+    verify.linux(repo, tree, rerun=False, exact=True)
+    verify.linux(repo, tree, rerun=True, exact=True)
+    red, green = (r for r in verify.records(repo, tree) if r["check"] == "linux")
+    log = Path(red["summary"].rsplit(", log ", 1)[1])
+    assert (red["verdict"], red["failed"], green["verdict"], green["failed"]) == \
+        ("fail", ["tests.test_flaky::test_flips"], "pass", []), (red, green)
+    assert "tests.test_flaky::test_flips" in red["summary"], red["summary"]  # what verify prints after a red check
+    assert "1 failed, 1 passed" in log.read_text(encoding="utf-8"), log  # the red run's log, not the rerun's
+    mark.unlink()
+    row = [{"name": "flaky row", "run": ["tests/test_flaky.py"]}]
+    assert not verify.run_rows(repo, tree, "HEAD", row, rerun=False, exact=True)
+    assert verify.run_rows(repo, tree, "HEAD", row, rerun=True, exact=True)
+    assert verify.run_rows(repo, tree, "HEAD", row, rerun=False, exact=True)
+    row_red, row_green = (r for r in verify.records(repo, tree) if r["check"] == "row flaky row")
+    assert (row_red["verdict"], len(row_red["failed"]), row_green["verdict"], row_green["failed"]) == \
+        ("fail", 1, "pass", []), (row_red, row_green)
+    assert row_red["failed"][0].endswith("tests.test_flaky::test_flips"), row_red
+
+
 def test_the_tools_of_an_export_use_the_main_checkouts_work_folder(tmp_path):
     # Bug: a run on an export (no .git) takes the export's own empty work/ for the machine's, so a check that reads
     # what the machine keeps there (the ASR transcripts, the caches) fails on every export and passes in a checkout.
