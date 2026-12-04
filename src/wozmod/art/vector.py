@@ -4,12 +4,10 @@ from __future__ import annotations
 
 import json
 import math
-import struct
 import sys
-import zlib
 from pathlib import Path
 from statistics import mode
-from typing import BinaryIO
+from typing import BinaryIO, Callable, Iterator, NamedTuple
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
@@ -19,12 +17,15 @@ from wozmod.progress import report as report_progress
 from wozmod.workers import ordered_map
 from . import lettering, words
 from .hires import HIRES_SCALE, HiresRow, hires_bank, hires_blocks
-from wozmod.formats.textures import G1T_TEXTURE_HEADER, G1tFile, parse_g1t, parse_texture_package
+from wozmod.formats.textures import G1tFile, parse_texture_package
 from wozmod.fonts.menu_plates import X360_PLATES, clean_substrate
 from wozmod.fonts.menu_references import reference
 from wozmod.fonts.word_key import word_key
 from .imaging import ink, restriped, rgba, tinted
-from .faces import BASELINE, gaps, ink_rows, source_image
+from .faces import (
+    BANNER_LINES, BANNER_SAMPLE_WIDTH, BANNER_SINGLE_CENTRE, BASELINE, CARD_CENTRE, DREAM_NAME_BASELINES,
+    gaps, ink_rows, source_image,
+)
 
 
 TIME_LABEL_LAYOUT = {
@@ -35,8 +36,8 @@ TIME_LABEL_LAYOUT = {
     (4085, 9): ("time-x360", 8.0, 24.0),
 }
 
-def menu_render_options(entry: int, item: int, row: int, piece: dict, style: str,
-                        *, destination: tuple[int, int] | None = None) -> list[str]:
+def _menu_render_options(entry: int, item: int, row: int, piece: dict, style: str,
+                         *, destination: tuple[int, int] | None = None) -> list[str]:
 
     from wozmod.fonts.menu_styles import help_treatment
 
@@ -54,13 +55,134 @@ def menu_render_options(entry: int, item: int, row: int, piece: dict, style: str
 
 HIRES_NATIVE_MENU = {(4079, item) for item in [*range(60, 78), 80]}
 
-ABILITY_QUAD_MINIMUM = {(4079, 69): 144, (4079, 71): 156, (4079, 75): 132}
+_ABILITY_QUAD_MINIMUM = {(4079, 69): 144, (4079, 71): 156, (4079, 75): 132}
 
-def menu_label_key(style: str, text: str, role: str | None = None) -> tuple:
+def expanded(edit: dict):
+    """Each (entry, recipe) a texture recipe stands for: its count steps the item and its WO1 X360 or WO2 X360 pointer alike."""
+    for entry, first in [(edit["entry"], edit.get("item")), *edit.get("also", [])]:
+        for k in range(edit.get("count", 1)):
+            step = dict(edit, entry=entry, item=first + k) if first is not None else dict(edit, entry=entry)
+            for key in (WO1_X360.name, WO2_X360.name):
+                if k and key in edit:
+                    step[key] = [edit[key][0], edit[key][1] + k, edit[key][2]]
+            yield entry, step
+
+def _recipe_step(mapping: dict, entry: int, item: int) -> dict:
+    """The recipe step that serves entry.item."""
+    return next(step for edit in mapping["textures"] for at, step in expanded(edit)
+                if (at, step.get("item")) == (entry, item))
+
+# The native menu labels: the menu faces' labels (lettering.native), drawn in one batch before the entries are built
+# and served from the donors by (style, role, text). Each family places its labels its own way: the stage-name strips
+# by the label's ink, the Sound rows at their row's pen position, the abilities on their donor's fill, and the officer
+# banners' and Dream cards' name lines centred on their authored baselines.
+
+class _Slot(NamedTuple):
+    """One native menu label: where it letters (entry, item, row), what (style, text, role), the window its quad
+    samples, and place(donors), which gives its pen position (left, baseline) once the labels are drawn."""
+    entry: int
+    item: int
+    row: int
+    style: str
+    text: str
+    role: str | None
+    window: list
+    place: Callable[[dict], tuple[float, int]]
+
+def _slots(mapping: dict) -> Iterator[_Slot]:
+    """Every native menu label the art letters, in drawing order."""
+    stages = mapping.get("stage_names", {})
+    for strips in stages.get("strips", []):
+        width, height = (432, 42) if strips["entry"] == 4108 else (440, 35)
+        for k, text in enumerate(stages["names"][:strips["count"]]):
+            yield _Slot(strips["entry"], strips["item"] + k, 0, "stage.stage", text, None, [0, 0, width, height],
+                        lambda donors, text=text: _stage_pen(*_native_menu_label(donors, "stage.stage", text)))
+    for item in (23, 24, 25):
+        for row in _sound_menu_rows(mapping, item):
+            top = row["row"] * 42
+            window = [54 if item == 25 else 0, top, 614 if item == 25 else 600, top + 42]
+            yield _Slot(4069, item, row["row"], "sound.sound", row["text"], None, window,
+                        lambda donors, at=tuple(row["at"]): at)
+    for edit in mapping.get("textures", []):
+        for entry, step in expanded(edit):
+            item = step.get("item")
+            if entry == 4079 and (60 <= (item or 0) < 78 or item == 80):
+                ability = item != 80
+                yield _Slot(entry, item, 0, "rounded.ability" if ability else "rounded.base",
+                            _native_menu_text(entry, item), _native_menu_role(entry, item) if ability else None,
+                            [0, 0, 112 if ability else 140, 35 if ability else 31],
+                            lambda donors, step=step: _ability_pen(step, donors))
+            spec = step.get("banner") or step.get("card")
+            if not spec or "lines" not in spec:
+                continue
+            count = len(spec["lines"])
+            baselines = DREAM_NAME_BASELINES[count] if "card" in step else BANNER_LINES[count][1]
+            centre, window = ((BANNER_SINGLE_CENTRE, [0, 0, BANNER_SAMPLE_WIDTH, 112]) if "banner" in step
+                              else (CARD_CENTRE, [0, 0, 2 * CARD_CENTRE, 196]))
+            for row, (text, baseline) in enumerate(zip(spec["lines"], baselines, strict=True)):
+                style, role = _name_style(spec), _officer_name_role(step, row)
+                yield _Slot(entry, item, row, style, text, role, window,
+                            lambda donors, key=(style, text, role), centre=centre, baseline=baseline:
+                            (_centred_left(*_native_menu_label(donors, *key), centre), baseline))
+
+def _name_style(spec: dict) -> str:
+    """The style of a banner's or card's name lines: one large line or two small ones."""
+    return BANNER_LINES[len(spec["lines"])][0].replace("_", ".")
+
+def _officer_name_role(edit: dict, row: int = 0) -> str | None:
+
+    lines = edit.get("card", {}).get("lines")
+    if edit.get("entry") != 4095 or not lines:
+        return None
+    position = "single" if len(lines) == 1 else "first" if row == 0 else "second"
+    return f"dream-x360-{position}"
+
+def prepare_native_labels(mapping: dict, keep: Path | None = None, entries: set[int] | None = None) -> dict:
+    """The donors' native menu labels, drawn in one batch: all of them, or only those the edits of entries letter;
+    keep holds the batch's files."""
+    requests = {}
+    for slot in _slots(mapping):
+        if entries is None or slot.entry in entries:
+            requests.setdefault(_menu_label_key(slot.style, slot.text, slot.role),
+                                {"style": slot.style, "text": slot.text, **({"role": slot.role} if slot.role else {})})
+    return {"menu_labels": dict(zip(requests, lettering.native(list(requests.values()), keep), strict=True)),
+            "menu_sound_rows": {item: _sound_menu_rows(mapping, item) for item in (23, 24, 25)}}
+
+def native_menu_widths(mapping: dict, donors: dict) -> dict:
+    """The developer report of where each native menu label sits at its natural width, and which would leave the
+    window its quad samples."""
+    rows = []
+    for slot in _slots(mapping):
+        label, metrics = _native_menu_label(donors, slot.style, slot.text, slot.role)
+        left, baseline = slot.place(donors)
+        window = slot.window
+        x, y = round(left - metrics["ink"][0]), baseline - metrics["baseline"]
+        box = [value + offset for value, offset in zip(label.getbbox(), (x, y, x, y), strict=True)]
+        rows.append({"entry": slot.entry, "item": slot.item, "row": slot.row, "text": slot.text,
+                     "style": slot.style, "role": slot.role, "left": left, "baseline": baseline,
+                     "natural_fill_width": metrics["ink"][2] - metrics["ink"][0],
+                     "natural_alpha_width": label.getbbox()[2] - label.getbbox()[0],
+                     "placed_alpha_bbox": box, "sampled_window": window,
+                     "required_right": max(window[2], box[2]),
+                     "required_bottom": max(window[3], box[3]) if window[3] is not None else None,
+                     "left_clipping_needed": box[0] < window[0],
+                     "top_clipping_needed": box[1] < window[1],
+                     "widening_needed": box[2] > window[2],
+                     "height_growth_needed": window[3] is not None and box[3] > window[3]})
+        if slot.style == "stage.stage":
+            rows[-1]["placement_delta"] = [left - 2, baseline - BASELINE]
+    return {"schema": "moz-native-menu-widths-v1", "rows": rows,
+            "widenings": [row for row in rows if row["widening_needed"] or row["height_growth_needed"]],
+            "clippings": [row for row in rows if row["left_clipping_needed"] or row["top_clipping_needed"]],
+            "stage_vertical_adjustments": [row for row in rows if row["style"] == "stage.stage"
+                                           and row["placement_delta"][1]],
+            "note": "Natural public-render fill and full alpha bounds; no row condensation. Banner windows are authored lettering boxes; other widths are the statically proven source windows. Texture growth alone does not widen a sampled quad."}
+
+def _menu_label_key(style: str, text: str, role: str | None = None) -> tuple:
 
     return style, role, text
 
-def sound_menu_rows(mapping: dict, item: int) -> list[dict]:
+def _sound_menu_rows(mapping: dict, item: int) -> list[dict]:
 
     rows = {}
     for source in mapping.get("faces", {}).get("sound", {}).get("rows", []):
@@ -80,36 +202,34 @@ def sound_menu_rows(mapping: dict, item: int) -> list[dict]:
                     rows[piece["at"][1] // 42] = {"text": piece["text"], "at": piece["at"]}
     return [{"row": k, **row} for k, row in sorted(rows.items())]
 
-def native_menu_text(entry: int, item: int, texture: int = 0, donors: dict | None = None) -> str:
+def _native_menu_text(entry: int, item: int) -> str:
 
-    text = (donors or {}).get("menu_native_texts", {}).get((entry, item, texture))
-    record = reference(f"{entry}.{item}", 0)
-    text = text or words.resolved((record or {}).get("pc_text"))
+    text = words.resolved((reference(f"{entry}.{item}", 0) or {}).get("pc_text"))
     if not text:
-        raise ValueError(f"native menu label {entry}.{item}.{texture} has no PC wording")
+        raise ValueError(f"native menu label {entry}.{item} has no PC wording")
     return text
 
-def native_menu_role(entry: int, item: int) -> str:
+def _native_menu_role(entry: int, item: int) -> str:
 
     role = (reference(f"{entry}.{item}", 0) or {}).get("role_variant")
     if role not in {"blue", "pink", "yellow"}:
         raise ValueError(f"native ability {entry}.{item} has no confirmed colour role")
     return role
 
-def native_menu_label(donors: dict, style: str, text: str, role: str | None = None) -> tuple:
+def _native_menu_label(donors: dict, style: str, text: str, role: str | None = None) -> tuple:
 
-    key = menu_label_key(style, text, role)
+    key = _menu_label_key(style, text, role)
     if key not in donors.get("menu_labels", {}):
         raise ValueError(f"native menu label was not prepared: {key}")
     return donors["menu_labels"][key]
 
-def squished_native_label(donors: dict, style: str, text: str, role=None,
-                          *, entry: int, item: int, row: int = 0, room: float,
-                          scale: int = 1, label=None, metrics=None, wo2_x360: bool = True) -> tuple:
+def _squished_native_label(donors: dict, style: str, text: str, role=None,
+                           *, entry: int, item: int, row: int = 0, room: float,
+                           scale: int = 1, label=None, metrics=None, wo2_x360: bool = True) -> tuple:
     """Condense a native label to the width its X360 counterpart fills, or (wo2_x360=False or no
     counterpart) only as far as it overflows `room`."""
     if label is None:
-        label, metrics = native_menu_label(donors, style, text, role)
+        label, metrics = _native_menu_label(donors, style, text, role)
     if not donors.get("squish"):
         return label, metrics
     original = (reference(f"{entry}.{item}", row) or {}).get("original", {})
@@ -128,6 +248,12 @@ def squished_native_label(donors: dict, style: str, text: str, role=None,
         geometry = (0, target / scale, 0)
     return lettering.squeezed(label, metrics, geometry, scale, True)
 
+def native_name_label(donors: dict, edit: dict, row: int, room: float) -> tuple:
+    """(label, metrics) of name line `row` of an officer banner or Dream card recipe, condensed into room."""
+    spec = edit.get("banner") or edit["card"]
+    return _squished_native_label(donors, _name_style(spec), spec["lines"][row], _officer_name_role(edit, row),
+                                  entry=edit["entry"], item=edit["item"], row=row, room=room)
+
 
 def native_reference_entries(mapping: dict) -> set[int]:
     keys = {(4079, item) for item in [*range(60, 78), 80]}
@@ -140,9 +266,9 @@ def native_reference_entries(mapping: dict) -> set[int]:
             if record.get("original", {}).get("donor") == "wo2-x360"
             and record["original"].get("ens")}
 
-def draw_native_menu_label(image: Image.Image, label: Image.Image, metrics: dict,
-                           left: float, baseline: int,
-                           sampled_window: tuple[int, int, int, int] | None = None) -> None:
+def _draw_native_menu_label(image: Image.Image, label: Image.Image, metrics: dict,
+                            left: float, baseline: int,
+                            sampled_window: tuple[int, int, int, int] | None = None) -> None:
 
     x, y = round(left - metrics["ink"][0]), baseline - metrics["baseline"]
     box = label.getbbox()
@@ -157,51 +283,65 @@ def draw_native_menu_label(image: Image.Image, label: Image.Image, metrics: dict
                          f"inside {image.width}x{image.height}")
     image.alpha_composite(label, (x, y))
 
-def native_stage_left(label: Image.Image, metrics: dict) -> int:
-
+def _stage_pen(label: Image.Image, metrics: dict) -> tuple[int, int]:
+    """A stage name's pen position: 2 px in on the strip's baseline, moved right and down until no halo clips."""
     left = round(2 - metrics["ink"][0]) + label.getbbox()[0]
-    return 2 + max(0, -left)
-
-def native_stage_baseline(label: Image.Image, metrics: dict) -> int:
-
     top = BASELINE - metrics["baseline"] + label.getbbox()[1]
-    return BASELINE + max(0, -top)
+    return 2 + max(0, -left), BASELINE + max(0, -top)
 
-def native_menu_layout(edit: dict, donors: dict) -> dict | None:
+def _centred_left(label: Image.Image, metrics: dict, centre: int) -> int:
+    """The pen's left for a name line whose alpha box centres on centre."""
+    box = label.getbbox()
+    return centre - (box[2] - box[0]) // 2 - box[0] + metrics["ink"][0]
+
+def _ability_pen(edit: dict, donors: dict) -> tuple[float, int]:
+    """An ability's pen position: its donor's fill's left edge and baseline."""
+    source = source_image(edit, donors, None)
+    geometry = row_geometry(source, lambda r, g, b, a: a / 255 * max(0, (max(r, g, b) - 100) / 140))
+    if geometry is None:
+        raise ValueError(f"native menu source {(edit.get('entry'), edit.get('item'))} has no measurable fill")
+    return geometry[0], geometry[2]
+
+def _native_menu_layout(edit: dict, donors: dict) -> dict | None:
 
     key = edit.get("entry"), edit.get("item")
-    if key[0] == 4079 and (60 <= (key[1] or 0) < 78 or key[1] == 80):
-        text = native_menu_text(*key, edit.get("texture", 0), donors)
-        ability = key[1] != 80
-        style = "rounded.ability" if ability else "rounded.base"
-        role = native_menu_role(*key) if ability else None
-        label, metrics = squished_native_label(donors, style, text, role, entry=key[0], item=key[1],
-                                               room=112 if ability else 140)
-        source = source_image(edit, donors, None)
-        geometry = row_geometry(source, lambda r, g, b, a: a / 255 * max(0, (max(r, g, b) - 100) / 140))
-        if geometry is None:
-            raise ValueError(f"native menu source {key} has no measurable fill")
-        left, baseline = geometry[0], geometry[2]
-        window = [0, 0, 112 if ability else 140, 35 if ability else 31]
-        x, y = round(left - metrics["ink"][0]), baseline - metrics["baseline"]
-    else:
+    if not (key[0] == 4079 and (60 <= (key[1] or 0) < 78 or key[1] == 80)):
         return None
+    text = _native_menu_text(*key)
+    ability = key[1] != 80
+    style = "rounded.ability" if ability else "rounded.base"
+    role = _native_menu_role(*key) if ability else None
+    label, metrics = _squished_native_label(donors, style, text, role, entry=key[0], item=key[1],
+                                            room=112 if ability else 140)
+    left, baseline = _ability_pen(edit, donors)
+    window = [0, 0, 112 if ability else 140, 35 if ability else 31]
+    x, y = round(left - metrics["ink"][0]), baseline - metrics["baseline"]
     return {"style": style, "role": role, "text": text, "left": left, "baseline": baseline,
             "x": x, "y": y, "sampled_window": window,
             "alpha_bbox": [value + offset for value, offset in zip(label.getbbox(), (x, y, x, y), strict=True)],
             "metrics": metrics, "label": label}
 
-def native_menu_payload(target, edit: dict, donors: dict) -> bytes | None:
+def native_extent(edit: dict, donors: dict) -> tuple[int, int] | None:
+    """The texture (width, height) an ability's native label needs: its placed alpha box, and at least the width
+    its quad samples; None for any other recipe."""
+    layout = _native_menu_layout(edit, donors)
+    if not layout:
+        return None
+    right, bottom = layout["alpha_bbox"][2:]
+    minimum = _ABILITY_QUAD_MINIMUM.get((edit.get("entry"), edit.get("item")), 0)
+    return max(1, math.ceil(right), minimum), max(1, math.ceil(bottom))
 
+def native_menu_payload(target, edit: dict, donors: dict) -> bytes | None:
+    """The texture payload of a stage-name strip, a Sound list or an ability, lettered with its native labels;
+    None for any other recipe."""
     key = edit.get("entry"), edit.get("item")
     if "stage_name" in edit:
         width, height = (432, 42) if key[0] == 4108 else (440, 35)
         # MOZ strips: a stage name condenses only where it overflows its own strip.
-        label, metrics = squished_native_label(donors, "stage.stage", edit["stage_name"],
-                                               entry=key[0], item=key[1], room=width - 2, wo2_x360=False)
+        label, metrics = _squished_native_label(donors, "stage.stage", edit["stage_name"],
+                                                entry=key[0], item=key[1], room=width - 2, wo2_x360=False)
         image = Image.new("RGBA", (target.width, target.height))
-        draw_native_menu_label(image, label, metrics, native_stage_left(label, metrics),
-                               native_stage_baseline(label, metrics), (0, 0, width, height))
+        _draw_native_menu_label(image, label, metrics, *_stage_pen(label, metrics), (0, 0, width, height))
         return target.encode_rgba(image.tobytes())
     if key[0] == 4069 and key[1] in (23, 24, 25):
         image = rgba(target)
@@ -211,23 +351,18 @@ def native_menu_payload(target, edit: dict, donors: dict) -> bytes | None:
             left = 53 if key[1] == 25 else 0
             top = row["row"] * 42
             image = restriped(image, (left, top, image.width, top + 42), image.width - 1)
-            label, metrics = squished_native_label(donors, "sound.sound", row["text"],
-                                                   entry=key[0], item=key[1], row=row["row"],
-                                                   room=(614 if key[1] == 25 else 600) - row["at"][0])
-            draw_native_menu_label(image, label, metrics, row["at"][0], row["at"][1])
+            label, metrics = _squished_native_label(donors, "sound.sound", row["text"],
+                                                    entry=key[0], item=key[1], row=row["row"],
+                                                    room=(614 if key[1] == 25 else 600) - row["at"][0])
+            _draw_native_menu_label(image, label, metrics, row["at"][0], row["at"][1])
         return target.encode_rgba(image.tobytes())
-    layout = native_menu_layout(edit, donors)
+    layout = _native_menu_layout(edit, donors)
     if layout:
         label, metrics = layout["label"], layout["metrics"]
         image = Image.new("RGBA", (target.width, target.height))
-        draw_native_menu_label(image, label, metrics, layout["left"], layout["baseline"])
+        _draw_native_menu_label(image, label, metrics, layout["left"], layout["baseline"])
         return target.encode_rgba(image.tobytes())
     return None
-
-def rekeyed(g1t: G1tFile) -> G1tFile:
-
-    data = g1t.encode()
-    return parse_g1t(data[:4] + struct.pack("<I", zlib.crc32(data)) + data[8:])
 
 # The header sheets: their rows letter in the header face.
 HEADER_HIRES = [(4060, 33, 1024, 1024, 56, 0), (4064, 4, 1024, 392, 56, 0), (4069, 26, 512, 512, 56, 0),
@@ -255,12 +390,12 @@ HIRES = [(4069, 2, 512, 1596, 42, 19), (4079, 43, 512, 256, 35, 0), (4085, 16, 5
          (4080, 41, 128, 84, 42, 0)]
 
 HEADER = {h[:2] for h in HEADER_HIRES}
-HEADER_RASTER = "wozmod.fonts.headerraster"
+_HEADER_RASTER = "wozmod.fonts.headerraster"
 
 COMPACT_HEADER = {(4060, 33, 3): ("CHARACTER GROWTH", 0.774252, 1.5)}
 
 MAIN = {(4085, 5): "lit", (4085, 6): "dim", (4085, 7): "lit2", (4085, 8): "dim2"}
-MAIN_RASTER = "wozmod.fonts.mainraster"
+_MAIN_RASTER = "wozmod.fonts.mainraster"
 # The main menu (loop 0x568F40) draws sheet row r of 4085.5-8 at r * 84 (imul 0x54 at 0x5694BA), r taken from its
 # slot array (filled at 0x569E2C): so main_rows[r] letters sheet row r. Which mode each row opens is not traced.
 MAIN_PITCH, MAIN_STREAK_END, MAIN_EDGE_FADE = 84, 506, 8
@@ -271,7 +406,7 @@ HEADER_TEXTS = {(12, 0, 0): ["NEW CHARACTER", "RESULTS", "ABILITY ACQUIRED", "WE
 PAGE_LABEL = {(4079, 43), (4085, 16)}
 # The page labels are the first rows of the main menu (the art data's main_rows), right-aligned at these x.
 PAGE_RIGHT = [256.8 + 0.15] * 5 + [256.8 + 0.54, 256.8 - 0.69]
-LABEL_RASTER = "wozmod.fonts.labelraster"
+_LABEL_RASTER = "wozmod.fonts.labelraster"
 HIRES_TWIN = {(4080, 45): (4080, 44)}  
 
 VALUE = {(4069, 14): "value_dim", (4069, 15): "value_lit", (4077, 20): "choice_dim", (4077, 21): "choice_lit",
@@ -279,7 +414,7 @@ VALUE = {(4069, 14): "value_dim", (4069, 15): "value_lit", (4077, 20): "choice_d
          (4079, 20): "confirm_dim", (4079, 21): "confirm_lit", (4080, 40): "value_dim", (4080, 41): "value_lit"}
 VALUE_LEVELS = {"value_dim": (156, 49), "value_lit": (253, 49), "choice_dim": (201, 48), "choice_lit": (251, 53),
                 "confirm_dim": (205, 82), "confirm_lit": (254, 82)}
-VALUE_RASTER = "wozmod.fonts.valueraster"
+_VALUE_RASTER = "wozmod.fonts.valueraster"
 # The Options values are lettered in the option labels' face, white art multiplied by the quad colours the
 # runtime tints its own values with (runtime value_dim and value_lit: R, G, B, 0x80 = 1).
 VALUE_TINT = {"value_dim": (0x4E, 0x4E, 0x4E), "value_lit": (0x7F, 0x77, 0x4E)}
@@ -300,7 +435,9 @@ ATTRIBUTE_ROOM = 96
 ATTRIBUTE_QUAD_MINIMUM = {(4079, 83): 76, (4079, 84): 48, (4079, 85): 52, (4079, 86): 72, (4079, 87): 56,
                           (4079, 88): 68, (4079, 89): 92, (4079, 90): 52, (4079, 91): 76, (4079, 92): 80,
                           (4079, 93): 64, (4079, 94): 80, (4079, 95): 72, (4079, 96): 68}
-MENU_RASTER = "wozmod.fonts.menu"
+_MENU_RASTER = "wozmod.fonts.menu"
+# every raster module the sheets letter with
+RASTERS = frozenset({_HEADER_RASTER, _MAIN_RASTER, _LABEL_RASTER, _VALUE_RASTER, _MENU_RASTER})
 MENU_STYLE = {name: f"dark.{name}" for name in
               ("pause", "help", "controls", "plate", "records", "results", "camp", "attributes")}
 
@@ -385,7 +522,7 @@ def page_label_art(rows: list[str], scale: int, width: int = 512, served: Image.
 
     art = Image.new("RGBA", (width * scale, 256 * scale))
     for i, text in enumerate(rows[:len(PAGE_RIGHT)]):
-        label, metrics = lettering.header(text, scale, LABEL_RASTER)
+        label, metrics = lettering.header(text, scale, _LABEL_RASTER)
         geometry = row_geometry(served.crop((0, 35 * i, width, 35 * (i + 1))),
                                 lambda r, g, b, a: (250 - (r + g + b) / 3) / 180
                                 if a > 204 else 0) if squeeze and served is not None else None
@@ -470,14 +607,21 @@ def hires_texts(edit: dict, mapping: dict, donors: dict) -> list[str | None]:
                for row, text in enumerate(out)]
     return out
 
-def value_label(text: str, scale: int, look: str, *ref: str) -> tuple:
+def _value_label(text: str, scale: int, look: str, *ref: str) -> tuple:
     """A value in its look's face: the Options values in the option labels' (white, tinted after any squeeze)."""
     if look in VALUE_TINT:
         return lettering.button(text, scale, TRACK_AUTHORED)
-    return lettering.header(text, scale, VALUE_RASTER, "--look", look, *ref)
+    return lettering.header(text, scale, _VALUE_RASTER, "--look", look, *ref)
 
-def value_tinted(label: Image.Image, look: str | None) -> Image.Image:
+def _value_tinted(label: Image.Image, look: str | None) -> Image.Image:
     return tinted(label, [c / 0x80 for c in VALUE_TINT[look]]) if look in VALUE_TINT else label
+
+def row_piece(entry: int, item: int, spec: dict) -> Image.Image:
+    """A draw piece that names a value look or a menu style, at 1x as its hires row letters it."""
+    if "look" in spec:
+        return _value_tinted(_value_label(spec["text"], 1, spec["look"])[0], spec["look"])
+    options = _menu_render_options(entry, item, 0, spec, spec["style"])
+    return lettering.header(spec["text"], 1, _MENU_RASTER, *options)[0]
 
 def value_cover(look: str):
 
@@ -572,9 +716,9 @@ def vector_art(edit: dict, served: Image.Image, texts: list, scale: int, window=
             if not text or geometry is None:
                 continue
             piece = (edit.get("rows") or [edit["draw"]])[k][0]
-            options = menu_render_options(render_entry, render_item, k, piece, "help",
-                                          destination=(edit["entry"], edit["item"]))
-            label, metrics = lettering.header(text, scale, MENU_RASTER, *options)
+            options = _menu_render_options(render_entry, render_item, k, piece, "help",
+                                           destination=(edit["entry"], edit["item"]))
+            label, metrics = lettering.header(text, scale, _MENU_RASTER, *options)
             label, metrics = lettering.squeezed(label, metrics, help_fit(geometry, piece), scale, squeeze)
             help_labels[k] = label, metrics
             geometries.append(geometry)
@@ -615,17 +759,17 @@ def vector_art(edit: dict, served: Image.Image, texts: list, scale: int, window=
         ref = ["--ref", "{}.{}".format(*piece[WO1_X360.name][:2])] if WO1_X360.name in piece else []
         if look or style:  
             if look:
-                label, metrics = value_label(text, scale, look, *ref)
+                label, metrics = _value_label(text, scale, look, *ref)
             else:
-                options = menu_render_options(render_entry, render_item, k, piece, style,
-                                              destination=(edit["entry"], edit["item"]))
+                options = _menu_render_options(render_entry, render_item, k, piece, style,
+                                               destination=(edit["entry"], edit["item"]))
                 label, metrics = help_labels[k] if k in help_labels else lettering.header(
-                    text, scale, MENU_RASTER, *options)
+                    text, scale, _MENU_RASTER, *options)
             fit = (geometry[0], geometry[0] + ATTRIBUTE_ROOM, geometry[2]) if style == "attributes" else geometry
             label, metrics = lettering.squeezed(label, metrics, fit, scale, squeeze)
             if "tint" in edit:
                 label = tinted(label, edit["tint"])
-            label = value_tinted(label, look)
+            label = _value_tinted(label, look)
             if look in VALUE_TINT:  # on the baseline the runtime's own values keep
                 geometry = (geometry[0], geometry[1], OPTION_BASELINES[1])
             if style == "attributes":
@@ -652,7 +796,7 @@ def vector_art(edit: dict, served: Image.Image, texts: list, scale: int, window=
                 if text != compact[0]:
                     raise ValueError("compact Camp title no longer resolves to CHARACTER GROWTH")
                 ref += ["--hscale", str(compact[1])]
-            label, metrics = lettering.header(text, scale, HEADER_RASTER, *ref)
+            label, metrics = lettering.header(text, scale, _HEADER_RASTER, *ref)
             label, metrics = lettering.squeezed(label, metrics, geometry, scale, squeeze)
             x, y = row_offset(geometry, metrics, scale, "left")
             if compact:
@@ -719,7 +863,7 @@ def main_art(rows: list[str], served: Image.Image, scale: int, style: str, squee
     official_geometry = geometry.copy()
     geometry[-1] = geometry[-2]  
     for k, ((top, bottom), text, (left, right, baseline)) in enumerate(zip(bands, rows, geometry, strict=True)):
-        label, metrics = lettering.header(text, scale, MAIN_RASTER, "--style", style, "--room", str(MAIN_STREAK_END - left))
+        label, metrics = lettering.header(text, scale, _MAIN_RASTER, "--style", style, "--room", str(MAIN_STREAK_END - left))
         label, metrics = lettering.squeezed(label, metrics, official_geometry[k], scale, squeeze)
         band = Image.new("RGBA", (art.width, MAIN_PITCH * scale))
         band.paste(label, row_offset((left, right, baseline), metrics, scale, "left"))
@@ -747,20 +891,6 @@ def option_rows_art(scale: int, squeeze: bool) -> Image.Image:
 def plate_cover(r: int, g: int, b: int, a: int) -> float:
 
     return (220 - (r + g + b) / 3) / 180 if a > 16 else 0.0
-
-def native_plate(g1t: G1tFile, image: Image.Image) -> G1tFile:
-
-    if len(g1t.textures) != 1 or g1t.textures[0].mipmap_count != 1:
-        raise ValueError("a native plate needs one single-mip texture")
-    texture = g1t.textures[0]
-    if image.size != (texture.width, texture.height):
-        raise ValueError("native plate pixels must keep their original dimensions")
-    header = G1T_TEXTURE_HEADER.pack(0x10, 1,
-                                    (texture.width.bit_length() - 1) | (texture.height.bit_length() - 1) << 4,
-                                    texture.flags)
-    changed = bytearray(g1t.source[:texture.offset] + header + image.tobytes("raw", "BGRA"))
-    struct.pack_into("<I", changed, 8, len(changed))
-    return parse_g1t(bytes(changed))
 
 def plate_lettering(served: Image.Image, badge: bool = False) -> tuple[Image.Image, Image.Image, tuple]:
 
@@ -819,8 +949,8 @@ def plate_art(entry: int, item: int, g1t, edit: dict, text: str, scale: int,
         _, left, baseline = TIME_LABEL_LAYOUT[(entry, item)]
         geometry = (left, left, baseline)
     piece = edit["rows"][0][0]
-    options = menu_render_options(entry, item, 0, piece, style)
-    label, metrics = lettering.header(text, scale, MENU_RASTER, *options)
+    options = _menu_render_options(entry, item, 0, piece, style)
+    label, metrics = lettering.header(text, scale, _MENU_RASTER, *options)
     label, metrics = lettering.squeezed(label, metrics, geometry, scale, squeeze)
     if badge:
         alpha = label.getchannel("A")
@@ -847,7 +977,7 @@ def plate_art(entry: int, item: int, g1t, edit: dict, text: str, scale: int,
         )
         if (texture.width, texture.height) != clean.size:
             g1t = g1t.with_texture_resized(0, *clean.size, bytes(4 * canvas_width * served.height))
-        native = native_plate(g1t, clean)
+        native = g1t.with_texture_bgra8(0, clean.tobytes())
         overlay = Image.new("RGBA", (canvas_width * scale, served.height * scale))
         if x + metrics["ink"][0] < 0 or x + metrics["ink"][2] > overlay.width:
             raise ValueError(f"{entry}.{item}: full-width vector leaves its X360 plate")
@@ -872,36 +1002,31 @@ def plate_art(entry: int, item: int, g1t, edit: dict, text: str, scale: int,
         clean.paste(stripe.resize((width - old_right, served.height), Image.Resampling.NEAREST),
                     (old_right - end, 0))
         clean.paste(slant, (width - end, 0))
-    return native_plate(g1t, clean), overlay, width
+    return g1t.with_texture_bgra8(0, clean.tobytes()), overlay, width
 
 
-def cleaned_plate(entry: int, item: int, g1t, mapping: dict, donors: dict, squeeze: bool):
-    """A dark plate's 1x texture with its lettering cleaned off and room made for the hires label that letters it."""
+def cleaned_plate(edit: dict, g1t: G1tFile, donors: dict) -> G1tFile:
+    """g1t, or for a dark plate its 1x texture with its lettering cleaned off and room made for the hires label that
+    letters it."""
+    entry, item, mapping = edit.get("entry"), edit["item"], donors["mapping"]
+    if (entry, item) not in DARK_PLATE:
+        return g1t
     edit = rows_edit(entry, item, mapping, rgba(g1t.textures[0]), style=DARK[(entry, item)])
-    return plate_art(entry, item, g1t, edit, hires_texts(edit, mapping, donors)[0], HIRES_SCALE, squeeze, donors)[0]
+    return plate_art(entry, item, g1t, edit, hires_texts(edit, mapping, donors)[0], HIRES_SCALE, donors["squish"],
+                     donors)[0]
 
-def native_menu_art(entry: int, item: int, served: Image.Image, mapping: dict,
+def native_menu_art(entry: int, item: int, layout: dict, served: Image.Image,
                     donors: dict, scale: int, squeeze: bool = False) -> Image.Image:
-
-    edit = next((e for e in mapping["textures"]
-                 if (e["entry"], e.get("item")) == (entry, item)
-                 or [entry, item] in e.get("also", [])), None)
-    if edit is None:
-        edit = next(e for e in mapping["textures"] if e["entry"] == entry
-                    and 0 < item - e["item"] < e.get("count", 1))
-        sheet = edit[WO1_X360.name]
-        edit = {**edit, WO1_X360.name: [sheet[0], sheet[1] + item - edit["item"], 0]}
-    edit = dict(edit, entry=entry, item=item)
-    layout = native_menu_layout(edit, donors)
+    """An ability's hires label at scale, placed by its 1x layout (as _native_menu_layout gives it)."""
     options = ["--style", layout["style"]]
     if layout["role"]:
         options += ["--role", layout["role"]]
-    label, metrics = lettering.header(layout["text"], scale, MENU_RASTER, *options)
+    label, metrics = lettering.header(layout["text"], scale, _MENU_RASTER, *options)
     if squeeze:
-        label, metrics = squished_native_label(dict(donors, squish=True), layout["style"], layout["text"],
-                                               layout["role"], entry=entry, item=item,
-                                               room=layout["sampled_window"][2], scale=scale,
-                                               label=label, metrics=metrics)
+        label, metrics = _squished_native_label(dict(donors, squish=True), layout["style"], layout["text"],
+                                                layout["role"], entry=entry, item=item,
+                                                room=layout["sampled_window"][2], scale=scale,
+                                                label=label, metrics=metrics)
     art = Image.new("RGBA", (served.width * scale, served.height * scale))
     x = round(layout["left"] * scale - metrics["ink"][0])
     y = round(layout["baseline"] * scale - metrics["baseline"])
@@ -922,12 +1047,18 @@ def native_menu_art(entry: int, item: int, served: Image.Image, mapping: dict,
 
     fits = not box or box[2] <= layout["sampled_window"][2] * scale
     natural_minimum = 0 if fits else 4 * math.ceil((box[2] / scale + 2) / 4)
-    art.info["minimum"] = max(natural_minimum, ABILITY_QUAD_MINIMUM.get((entry, item), 0))
+    art.info["minimum"] = max(natural_minimum, _ABILITY_QUAD_MINIMUM.get((entry, item), 0))
     art.info["native_layout"] = dict({k: v for k, v in layout.items() if k != "label"}, hires_placement={
         "scale": scale, "x": x, "y": y, "vertical_shift": vertical_shift, "horizontal_shift": horizontal_shift,
         "sampled_height": sampled_height, "alpha_bbox": list(box) if box else None,
     })
     return art
+
+def hires_wo1_entries(mapping: dict) -> set[int]:
+    """The WO1 X360 entries hires_bin reads: those its sheets' boxed donor pieces name, and entries 1 and 16."""
+    pieces = [p for e in mapping["textures"] if (e["entry"], e.get("item")) in {h[:2] for h in HIRES} | set(DARK)
+              for row in e.get("rows") or [e.get("draw", [])] for p in row]
+    return {p[WO1_X360.name][0] for p in pieces if "box" in p and WO1_X360.name in p} | {1, 16}
 
 def hires_bin(entries: Path, vector: tuple, out: BinaryIO, squeeze: bool = False, jobs: int = 1,
               review: Path | None = None) -> None:
@@ -972,7 +1103,8 @@ def _hires_sheets(entries: Path, vector: tuple, squeeze: bool, review: Path | No
         else:
             mapping, donors = vector
             if (entry, item) in HIRES_NATIVE_MENU:
-                art = native_menu_art(entry, item, served, mapping, donors, scale, squeeze)
+                layout = _native_menu_layout(_recipe_step(mapping, entry, item), donors)
+                art = native_menu_art(entry, item, layout, served, donors, scale, squeeze)
                 if review:
                     details = review / "native-menu-layout"
                     details.mkdir(parents=True, exist_ok=True)

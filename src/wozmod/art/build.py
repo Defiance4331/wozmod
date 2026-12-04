@@ -43,39 +43,19 @@ from .stage_titles import title_members, title_sources
 from .logos import logo_image, resolved
 from .packing import packed_lzp2
 from .faces import (
-    BANNER_LINES, BANNER_SAMPLE_WIDTH, BANNER_SINGLE_CENTRE, BASELINE, CARD_CENTRE, CARD_DROP, DREAM_NAME_BASELINES,
+    BANNER_LINES, BANNER_SINGLE_CENTRE, CARD_CENTRE, CARD_DROP, DREAM_NAME_BASELINES,
     FILLS, faces, ink_rows, lettering_layer, nearest, source_image, stock_image, strokes, text_lines, used_faces,
 )
 from .vector import (
-    ABILITY_QUAD_MINIMUM, DARK, HIRES, MENU_RASTER, hires_bin, menu_label_key, menu_render_options,
-    native_menu_label, native_menu_layout, native_menu_payload, native_menu_role, native_menu_text, native_plate,
-    native_reference_entries, native_stage_baseline, native_stage_left, rekeyed, DARK_PLATE, cleaned_plate,
-    sound_menu_rows, squished_native_label, value_label, value_tinted,
+    cleaned_plate, expanded, hires_bin, hires_wo1_entries, native_extent, native_menu_payload, native_menu_widths,
+    native_name_label, native_reference_entries, prepare_native_labels, row_piece,
 )
 MAPPING = REPO / "data/art/menu_textures.json"
 PACKAGE_MAGIC = 0x33B59
 
-def expanded(edit: dict):
-    """Each (entry, recipe) a texture recipe stands for: its count steps the item and its WO1 X360 or WO2 X360 pointer alike."""
-    for entry, first in [(edit["entry"], edit.get("item")), *edit.get("also", [])]:
-        for k in range(edit.get("count", 1)):
-            step = dict(edit, entry=entry, item=first + k) if first is not None else dict(edit, entry=entry)
-            for key in (WO1_X360.name, WO2_X360.name):
-                if k and key in edit:
-                    step[key] = [edit[key][0], edit[key][1] + k, edit[key][2]]
-            yield entry, step
-
 def native_officer_source(edit: dict) -> tuple[int, int, int] | None:
     """The WO2 X360 member an officer banner is served whole from, if its recipe names one."""
     return tuple(edit[WO2_X360.name]) if edit.get("entry") == 4063 and WO2_X360.name in edit else None
-
-def officer_name_role(edit: dict, row: int = 0) -> str | None:
-
-    lines = edit.get("card", {}).get("lines")
-    if edit.get("entry") != 4095 or not lines:
-        return None
-    position = "single" if len(lines) == 1 else "first" if row == 0 else "second"
-    return f"dream-x360-{position}"
 
 def native_dream_card(g1t: G1tFile, edit: dict, donors: dict) -> G1tFile | None:
 
@@ -98,7 +78,7 @@ def native_dream_card(g1t: G1tFile, edit: dict, donors: dict) -> G1tFile | None:
         raise ValueError("native Dream card allocation cannot hold the stock square window")
     image = Image.new("RGBA", (texture.width, texture.height))
     image.paste(source.crop(box), (0, 0))
-    return native_plate(g1t, image)
+    return g1t.with_texture_bgra8(edit["texture"], image.tobytes())
 
 def donor_g1ts(data: bytes) -> dict[int, G1tFile]:
 
@@ -223,107 +203,6 @@ def recoloured(image: Image.Image, edit: dict) -> Image.Image:
         image = glowed(image, *edit["glow"])
     return image
 
-def prepare_menu_labels(mapping: dict, output_dir: Path | None = None, entries: set[int] | None = None) -> dict:
-    """The native menu labels, drawn in one batch: all of them, or only those the edits of entries letter."""
-    requests = {}
-    wanted = lambda *ordinals: entries is None or not entries.isdisjoint(ordinals)
-
-    def add(style, text, role=None):
-        requests.setdefault(menu_label_key(style, text, role),
-                            {"style": style, "text": text, **({"role": role} if role else {})})
-
-    stages = mapping.get("stage_names", {})
-    if wanted(*(strips["entry"] for strips in stages.get("strips", []))):
-        for text in stages.get("names", []):
-            add("stage.stage", text)
-    if wanted(4069):
-        for item in (23, 24, 25):
-            for row in sound_menu_rows(mapping, item):
-                add("sound.sound", row["text"])
-    if wanted(4079):
-        for item in range(60, 78):
-            add("rounded.ability", native_menu_text(4079, item),
-                native_menu_role(4079, item))
-        add("rounded.base", native_menu_text(4079, 80))
-    for edit in mapping.get("textures", []):
-        spec = edit.get("banner") or edit.get("card")
-        if spec and "lines" in spec and wanted(*(ordinal for ordinal, _ in expanded(edit))):
-            style = "banner.large" if len(spec["lines"]) == 1 else "banner.small"
-            for row, text in enumerate(spec["lines"]):
-                add(style, text, officer_name_role(edit, row))
-    ordered = list(requests.values())
-    return {menu_label_key(r["style"], r["text"], r.get("role")): label
-            for r, label in zip(ordered, lettering.native(ordered, output_dir), strict=True)}
-
-def native_menu_widths(mapping: dict, donors: dict) -> dict:
-
-    rows = []
-
-    def record(entry, item, row, style, text, left, baseline, window, role=None):
-        label, metrics = native_menu_label(donors, style, text, role)
-        x, y = round(left - metrics["ink"][0]), baseline - metrics["baseline"]
-        box = [value + offset for value, offset in zip(label.getbbox(), (x, y, x, y), strict=True)]
-        required_right = max(window[2], box[2])
-        required_bottom = max(window[3], box[3]) if window[3] is not None else None
-        rows.append({"entry": entry, "item": item, "row": row, "text": text,
-                     "style": style, "role": role, "left": left, "baseline": baseline,
-                     "natural_fill_width": metrics["ink"][2] - metrics["ink"][0],
-                     "natural_alpha_width": label.getbbox()[2] - label.getbbox()[0],
-                     "placed_alpha_bbox": box, "sampled_window": window,
-                     "required_right": required_right, "required_bottom": required_bottom,
-                     "left_clipping_needed": box[0] < window[0],
-                     "top_clipping_needed": box[1] < window[1],
-                     "widening_needed": box[2] > window[2],
-                     "height_growth_needed": window[3] is not None and box[3] > window[3]})
-
-    stages = mapping.get("stage_names", {})
-    for strips in stages.get("strips", []):
-        width, height = (432, 42) if strips["entry"] == 4108 else (440, 35)
-        for k, text in enumerate(stages["names"][:strips["count"]]):
-            label, metrics = native_menu_label(donors, "stage.stage", text)
-            left, baseline = native_stage_left(label, metrics), native_stage_baseline(label, metrics)
-            record(strips["entry"], strips["item"] + k, 0, "stage.stage", text,
-                   left, baseline, [0, 0, width, height])
-            rows[-1]["placement_delta"] = [left - 2, baseline - BASELINE]
-    for item in (23, 24, 25):
-        for row in sound_menu_rows(mapping, item):
-            top = row["row"] * 42
-            window = [54 if item == 25 else 0, top, 614 if item == 25 else 600, top + 42]
-            record(4069, item, row["row"], "sound.sound", row["text"],
-                   *row["at"], window)
-    for edit in mapping.get("textures", []):
-        for entry, step in expanded(edit):
-            layout = native_menu_layout(step, donors)
-            if layout:
-                record(entry, step["item"], 0, layout["style"], layout["text"],
-                       layout["left"], layout["baseline"], layout["sampled_window"], layout["role"])
-            spec = step.get("banner") or step.get("card")
-            if not spec or "lines" not in spec:
-                continue
-            name, baselines = BANNER_LINES[len(spec["lines"])]
-            if "card" in step:
-                baselines = DREAM_NAME_BASELINES[len(spec["lines"])]
-            style = name.replace("_", ".")
-            for row, (text, baseline) in enumerate(zip(spec["lines"], baselines, strict=True)):
-                role = officer_name_role(step, row)
-                label, metrics = native_menu_label(donors, style, text, role)
-                box = label.getbbox()
-                width = box[2] - box[0]
-                if "banner" in step:
-                    x = BANNER_SINGLE_CENTRE - width // 2
-                    window = [0, 0, BANNER_SAMPLE_WIDTH, 112]
-                else:
-                    x = CARD_CENTRE - width // 2
-                    window = [0, 0, 2 * CARD_CENTRE, 196]
-                record(entry, step["item"], row, style, text,
-                       x - box[0] + metrics["ink"][0], baseline, window, role)
-    return {"schema": "moz-native-menu-widths-v1", "rows": rows,
-            "widenings": [row for row in rows if row["widening_needed"] or row["height_growth_needed"]],
-            "clippings": [row for row in rows if row["left_clipping_needed"] or row["top_clipping_needed"]],
-            "stage_vertical_adjustments": [row for row in rows if row["style"] == "stage.stage"
-                                           and row["placement_delta"][1]],
-            "note": "Natural public-render fill and full alpha bounds; no row condensation. Banner windows are authored lettering boxes; other widths are the statically proven source windows. Texture growth alone does not widen a sampled quad."}
-
 def whole_copy_fits(edit: dict, source, stock) -> None:
     """A row that serves a donor texture whole names one of the stock texture's size or of the size the row declares
     (its "size"): a donor of any other size is a wrong pointer, which would otherwise be re-placed into the stock
@@ -379,10 +258,9 @@ def payload(target, edit: dict, donors: dict, package) -> bytes:
         layer = Image.new("RGBA", donor.size)
         layer.paste(donor, (0, 0), mask.filter(ImageFilter.MaxFilter(3)))
         image.alpha_composite(layer)
-        name, baselines = BANNER_LINES[1]  # an authored banner has one name line
+        baselines = BANNER_LINES[1][1]  # an authored banner has one name line
         for row, (text, baseline) in enumerate(zip(spec["lines"], baselines, strict=True)):
-            line, metrics = squished_native_label(donors, name.replace("_", "."), text,
-                                                  entry=edit["entry"], item=edit["item"], row=row, room=172)
+            line, metrics = native_name_label(donors, edit, row, room=172)
             top = metrics["baseline"]
             x0, y0, x1, _ = line.getbbox()
             x = BANNER_SINGLE_CENTRE - (x1 - x0) // 2
@@ -405,13 +283,10 @@ def payload(target, edit: dict, donors: dict, package) -> bytes:
             baselines = [b - spec["box"][1] for b in BANNER_LINES[2][1]]  
             lines += [(line, spec["box"][1] + top) for line, top in text_lines(layer, baselines)]
         else:  
-            name = BANNER_LINES[len(spec["lines"])][0]
             baselines = DREAM_NAME_BASELINES[len(spec["lines"])]
             drop = 0
             for row, (text, baseline) in enumerate(zip(spec["lines"], baselines, strict=True)):
-                line, metrics = squished_native_label(donors, name.replace("_", "."), text,
-                                                      officer_name_role(edit, row),
-                                                      entry=edit["entry"], item=edit["item"], row=row, room=196)
+                line, metrics = native_name_label(donors, edit, row, room=196)
                 top = metrics["baseline"]
                 x0, y0, x1, y1 = line.getbbox()
                 lines.append((line.crop((x0, y0, x1, y1)), baseline - top + y0))
@@ -465,11 +340,8 @@ def payload(target, edit: dict, donors: dict, package) -> bytes:
                 piece, top = donors["faces"][spec["face"]].render(spec["text"], mark)
             elif "button" in spec:
                 piece = button_1x(spec)
-            elif "look" in spec:  # the value face at 1x
-                piece = value_tinted(value_label(spec["text"], 1, spec["look"])[0], spec["look"])
-            elif "style" in spec:  # a menu style at 1x, as its hi-res row draws it
-                options = menu_render_options(edit["entry"], edit["item"], 0, spec, spec["style"])
-                piece = lettering.header(spec["text"], 1, MENU_RASTER, *options)[0]
+            elif "look" in spec or "style" in spec:  # the value face or a menu style at 1x, as its hi-res row draws it
+                piece = row_piece(edit["entry"], edit["item"], spec)
             else:
                 piece = source_image(spec, donors, stock).crop(spec.get("box"))
             if "key" in spec:
@@ -509,13 +381,9 @@ def enlarged(g1t: G1tFile, edit: dict, donors: dict | None = None) -> G1tFile:
 
     texture = g1t.textures[edit["texture"]]
     size = list(edit.get("size", [texture.width, texture.height]))
-    layout = native_menu_layout(edit, donors) if donors else None
-    if layout:
-        sample_minimum = ABILITY_QUAD_MINIMUM.get((edit.get("entry"), edit.get("item")), 0)
-        for axis, extent in enumerate(layout["alpha_bbox"][2:]):
-            required = max(1, math.ceil(extent), sample_minimum if axis == 0 else 0)
-            if required > size[axis]:
-                size[axis] = 1 << (required - 1).bit_length()
+    for axis, required in enumerate((native_extent(edit, donors) if donors else None) or ()):
+        if required > size[axis]:
+            size[axis] = 1 << (required - 1).bit_length()
     if size == [texture.width, texture.height]:
         return g1t
     canvas = Image.new("RGBA", tuple(size))
@@ -548,12 +416,11 @@ def edited_entry(data: bytes, edits: list[dict], donors: dict, preview: Path | N
             g1t = enlarged(package.items[edit["item"]].g1t, edit, donors)
             if edit.get("entry") == 4095 and "lines" in edit.get("card", {}):
 
-                g1t = native_plate(g1t, rgba(g1t.textures[edit["texture"]]))
+                g1t = g1t.with_texture_bgra8(edit["texture"], rgba(g1t.textures[edit["texture"]]).tobytes())
             g1t = g1t.with_texture_payload(edit["texture"], payload(g1t.textures[edit["texture"]], edit, donors, package))
-            if (edit.get("entry"), edit["item"]) in DARK_PLATE:  # its words are the hires label's, over the clean plate
-                g1t = cleaned_plate(edit["entry"], edit["item"], g1t, donors["mapping"], donors, donors["squish"])
+            g1t = cleaned_plate(edit, g1t, donors)  # a dark plate's words are the hires label's, over the clean plate
         if g1t.encode() != donors["stock"].items[edit["item"]].source:
-            g1t = rekeyed(g1t)
+            g1t = g1t.rekeyed()
         package = package.with_g1t(edit["item"], g1t)
         if preview:
             preview_png(Path(f"{preview}.{edit['item']}.{edit['texture']}.png"),
@@ -584,7 +451,7 @@ GLYPH_SHEET = 1024  # px square of the runtime's glyph sheet (runtime/english_ru
 def glyph_sheet_header(atlas: bytes, size: int = GLYPH_SHEET) -> bytes:
     """Everything of a G1T before the pixels, for one blank BGRA8 texture size x size: the runtime appends the
     pixels and hands it to the game's texture loader. Header fields as in the stock font atlas; its identity is the
-    CRC of the blank file, as rekeyed() keys a texture."""
+    CRC of the blank file, as G1tFile.rekeyed() keys a texture."""
     source = parse_g1t(atlas)
     magic, _, _, table, _, *fields = G1T_HEADER.unpack_from(atlas)
     texture = G1T_TEXTURE_HEADER.pack(1 << 4, PIXEL_FORMAT_BGRA8, (size.bit_length() - 1) * 0x11,
@@ -611,12 +478,12 @@ def pad_prompts(stock: bytes, wo2: dict[int, G1tFile], family: str) -> bytes:
     package = parse_texture_package(stock)
     for slot, icon in pad_icons(family).items():  # uncompressed: DXT5 blurs a 32-texel icon
         moz = parse_g1t(package.items[slot].source)
-        package = package.with_g1t(slot, rekeyed(moz.with_texture_resized(0, *icon.size, icon.tobytes(),
-                                                                          PIXEL_FORMAT_BGRA8)))
+        package = package.with_g1t(slot, moz.with_texture_resized(0, *icon.size, icon.tobytes(),
+                                                                  PIXEL_FORMAT_BGRA8).rekeyed())
     moz = parse_g1t(package.items[TWO_P_SLOT].source)
     art = rgba(moz.textures[0])
     art.paste(rgba(wo2[TWO_P_SLOT].textures[0]).crop((0, 0, art.width, TWO_P_ROWS)), (0, 0))
-    return package.with_g1t(TWO_P_SLOT, rekeyed(moz.with_texture_rgba(0, art.tobytes()))).encode()
+    return package.with_g1t(TWO_P_SLOT, moz.with_texture_rgba(0, art.tobytes()).rekeyed()).encode()
 
 PROMPT_HIRES_SCALES = (2, 4)  # the runtime's copies for large displays: 2x up to 1440 lines, 4x above
 
@@ -674,7 +541,7 @@ def edited_lone(data: bytes, edits: list[dict], donors: dict, preview: Path | No
     for edit in edits:
         at = edit["g1t_at"]
         stock = parse_g1t(data[at:at + struct.unpack_from("<I", data, at + 8)[0]])
-        g1t = rekeyed(stock.with_texture_payload(edit["texture"], payload(stock.textures[edit["texture"]], edit, donors, None)))
+        g1t = stock.with_texture_payload(edit["texture"], payload(stock.textures[edit["texture"]], edit, donors, None)).rekeyed()
         encoded = g1t.encode()
         if len(encoded) != len(stock.encode()):
             raise ValueError(f"G1T at {at} changed size: an in-place edit keeps the stock geometry")
@@ -801,9 +668,8 @@ def build_art(game: Path, wo1_x360: Path | None, wo2: Path | None, text_donors: 
                for k in sorted({e[key][0] for e in flat for key in ("against", "base", "footprint", "cover") if key in e})}
     donors["faces"] = faces(mapping, donors, jobs, used_faces(list(edits.values())))
     review_dir = output_dir / "review" if output_dir else preview_dir or entries_dir
-    donors["menu_labels"] = prepare_menu_labels(mapping, review_dir / "native-menu-labels" if review else None,
-                                                set(edits) if entries else None)
-    donors["menu_sound_rows"] = {item: sound_menu_rows(mapping, item) for item in (23, 24, 25)}
+    donors |= prepare_native_labels(mapping, review_dir / "native-menu-labels" if review else None,
+                                    set(edits) if entries else None)
     if preview_dir:
         preview_dir.mkdir(parents=True, exist_ok=True)
     if review and lettering.ACTIVE is None and not entries:  # its rows cover every entry
@@ -928,12 +794,10 @@ def write_hires(output_dir: Path, wo1_x360: Path | None, wo2: Path | None, squee
     """Write output_dir/wozmod/hires.bin from the built entries, which it reads and never changes; review as for
     build_art."""
     mapping = words.load(MAPPING)
-    pieces = [p for e in mapping["textures"] if (e["entry"], e.get("item")) in {h[:2] for h in HIRES} | set(DARK)
-              for row in e.get("rows") or [e.get("draw", [])] for p in row]
-    donors = wo1_donors(wo1_x360, {p[WO1_X360.name][0] for p in pieces if "box" in p and WO1_X360.name in p} | {1, 16})
+    donors = wo1_donors(wo1_x360, hires_wo1_entries(mapping))
     donors |= {(WO2_X360.name, k): members for k, members in x360_entries(
         wo2, set(X360_PLATE_ENTRIES) | native_reference_entries(mapping)).items()}
-    donors["menu_labels"] = prepare_menu_labels(mapping)
+    donors |= prepare_native_labels(mapping)
     donors["squish"] = squeeze
     with open(output_dir / "wozmod/hires.bin", "wb") as out:
         hires_bin(output_dir / "wozmod/entries", (mapping, donors), out, squeeze, jobs, output_dir if review else None)

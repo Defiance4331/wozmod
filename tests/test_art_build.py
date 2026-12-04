@@ -205,24 +205,6 @@ def test_a_plate_widened_past_its_source_texture_keeps_its_right_end():
     assert plate.getpixel((137, 5)) == (200, 0, 0, 255)
 
 
-def test_native_plate_does_not_requantize_surrounding_pixels():
-    import struct
-    from wozmod.formats.textures import G1T_HEADER, G1T_TEXTURE_HEADER
-
-    blocks = [struct.pack("<BB6sHHI", 204, 201, bytes(6), 0xDEF8 + i, 0xAD55 + i, 0x55555555)
-              for i in range(4)]
-    size = G1T_HEADER.size + 4 + G1T_TEXTURE_HEADER.size + 64
-    g1t = build.parse_g1t(G1T_HEADER.pack(b"GT1G", b"0000", size, G1T_HEADER.size, 1, 0, 0, 0)
-                          + struct.pack("<I", 4) + G1T_TEXTURE_HEADER.pack(0x10, 8, 0x33, 0)
-                          + b"".join(blocks))
-    original = imaging.rgba(g1t.textures[0])
-    image = original.copy()
-    image.paste((220, 221, 220, 204), (1, 1, 3, 3))
-    native = vector.native_plate(g1t, image)
-    assert native.textures[0].pixel_format == 1
-    assert imaging.rgba(native.textures[0]).tobytes() == image.tobytes()
-
-
 def test_vector_overflow_fails_instead_of_leaving_native_pixels(letters):
     import pytest
 
@@ -560,7 +542,7 @@ def test_officer_banner_recipe_serves_each_banner_its_own_whole_x360_member():
     donors = {("wo2-x360", 3): {0: build.parse_g1t(texture(8, 4, red)), 1: build.parse_g1t(texture(8, 4, green))}}
     recipe = {"entry": 4063, "item": 0, "texture": 0, "wo2-x360": [3, 0, 0], "count": 2}
     edited = build.parse_texture_package(build.edited_entry(
-        package, [step for _, step in build.expanded(recipe)], donors))
+        package, [step for _, step in vector.expanded(recipe)], donors))
     served = [(t.width, t.height, t.decode_rgba()) for t in (item.g1t.textures[0] for item in edited.items)]
     assert served == [(8, 4, bytes(red) * 32), (8, 4, bytes(green) * 32)]
 
@@ -629,24 +611,24 @@ def test_native_ability_bank_does_not_grow_fitting_ink_or_drop_fixed_reserve(mon
     (entries / "4079.bin").write_bytes(member * 77)
     monkeypatch.setattr(vector, "HIRES", [])
     monkeypatch.setattr(vector, "DARK", {})
-    monkeypatch.setattr(vector, "native_menu_layout", lambda edit, donors: {
-        "style": "rounded.ability", "role": "yellow", "text": edit["text"],
-        "left": 0, "baseline": 28, "sampled_window": [0, 0, 112, 35],
-        "alpha_bbox": [0, 2, int(edit["text"]), 28],
-    })
+    fill = Image.new("RGBA", (128, 64))
+    fill.paste((255, 255, 255, 255), (0, 2, 50, 28))  # the donor's fill: the label's pen at left 0, baseline 28
+    donor = {16: {0: type("G", (), {"textures": [Texture(fill)]})()}}
 
-    def rendered_label(request):
-        width = int(request["text"]) * request["scale"]
+    def rendered_label(request):  # a label as wide as its text says, at its scale
+        width = int(request["text"]) * request.get("scale", 1)
         image = Image.new("RGBA", (width, 64))
         image.paste((220, 180, 40, 255), (0, 2, width, 56))
         return image, {"ink": [0, 2, width, 56], "baseline": 56}
 
-    letters(rendered_label)
+    letters(rendered_label, native=lambda requests, keep: [rendered_label(request) for request in requests])
     failures = []
     for item, right, minimum in ((76, 112, 0), (76, 113, 116), (69, 126, 144)):
         monkeypatch.setattr(vector, "HIRES_NATIVE_MENU", {(4079, item)})
-        mapping = {"textures": [{"entry": 4079, "item": item, "texture": 0, "text": str(right)}]}
-        bank = hires_bin(entries, (mapping, {}))
+        monkeypatch.setattr(vector, "reference", lambda texture, row, text=str(right): {
+            "pc_text": text, "role_variant": "yellow"})
+        mapping = {"textures": [{"entry": 4079, "item": item, "texture": 0, "wo1-x360": [16, 0, 0]}]}
+        bank = hires_bin(entries, (mapping, donor | vector.prepare_native_labels(mapping, entries={4079})))
         row, = read_hires_bank(bank)
         actual = row.minimum
         if actual != minimum:
@@ -747,7 +729,7 @@ def test_every_official_sheet_a_face_names_is_a_donor_the_recipes_pass() -> None
                 yield from donors(child)
 
     passed = {sheet for edit in json.loads(build.MAPPING.read_text(encoding="utf-8"))["textures"]
-              for _, step in build.expanded(edit) for sheet in donors(step)}
+              for _, step in vector.expanded(edit) for sheet in donors(step)}
     faces = "".join((build.REPO / "src/wozmod/fonts" / f"{face}.py").read_text(encoding="utf-8") for face in ("headervec", "valuevec"))
     named = set(re.findall(r"""['"][^'"@]+@(\d+\.\d+)['"]""", faces))
     assert named and named <= passed, named - passed

@@ -33,8 +33,6 @@ RENDERER_SOURCES = ("src/wozmod/fonts", "src/wozmod/art/lettering.py", "src/wozm
 FONT_SETUP = """import sys, cairo, fontforge, numpy, PIL
 print(sys.version, fontforge.version(), cairo.version, cairo.cairo_version_string(), numpy.__version__, PIL.__version__)"""
 SYSTEM_PACKAGES = (Path("/usr/lib/sysimage/rpm/rpmdb.sqlite"), Path("/usr/lib/sysimage/rpm/rpmdb.sqlite-wal"))
-_RASTERS = {vector.HEADER_RASTER, vector.VALUE_RASTER, vector.MAIN_RASTER,
-            vector.LABEL_RASTER, vector.MENU_RASTER}
 
 
 def _strings(value):
@@ -112,7 +110,7 @@ def _validate(request: dict) -> None:
     if "style" in request and not isinstance(request["style"], str):
         raise ValueError("lettering request style must be a string")
     if kind == "header":
-        if request["raster"] not in _RASTERS:
+        if request["raster"] not in vector.RASTERS:
             raise ValueError("unsupported lettering rasterizer")
         if (not isinstance(request["options"], list)
                 or any(not isinstance(item, str) for item in request["options"])):

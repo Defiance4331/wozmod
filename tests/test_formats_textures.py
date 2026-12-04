@@ -313,6 +313,21 @@ def test_a_texture_resized_into_bgra8_keeps_every_pixel_and_says_bgra8() -> None
         g1t.with_texture_resized(0, 8, 8, rgba, 0x7F)
 
 
+def test_a_bgra8_replacement_does_not_requantize_a_dxt_texture() -> None:
+    # Bug: the replacement keeps the stock DXT5 format, so every pixel around a cleaned plate's edit is
+    # re-encoded and drifts from the stock art.
+    blocks = b"".join(struct.pack("<BB6sHHI", 204, 201, bytes(6), 0xDEF8 + i, 0xAD55 + i, 0x55555555)
+                      for i in range(4))
+    g1t = parse_g1t(_g1t((textures.PIXEL_FORMAT_DXT5, 3, 3, blocks)))
+    rgba = bytearray(g1t.textures[0].decode_rgba())
+    rgba[(1 * 8 + 1) * 4:(1 * 8 + 3) * 4] = bytes((220, 221, 220, 204)) * 2
+
+    plain = g1t.with_texture_bgra8(0, bytes(rgba)).textures[0]
+
+    assert (plain.pixel_format, plain.width, plain.height) == (textures.PIXEL_FORMAT_BGRA8, 8, 8)
+    assert plain.decode_rgba() == bytes(rgba)
+
+
 def test_a_parsed_g1t_holds_its_bytes_once():
     # Bug: each texture keeps its payload as a copy beside the G1T's own bytes, so the art step's donor textures and
     # the entries the hi-res sheets read take twice their size (about 0.5 GB of the art step's peak in 2026-11).

@@ -16,6 +16,7 @@ from wozmod.art.bundle import MetricsOnly, read_bundle
 
 
 renderer = importlib.import_module("wozmod.art.render")
+RASTER = sorted(vector.RASTERS)[0]  # any raster the sheets letter with: the producer is a stand-in
 
 
 def _digest(text):
@@ -29,7 +30,7 @@ def _recipe(tmp_path, monkeypatch):
     recipe = tmp_path / "recipe.json"
     monkeypatch.setattr(renderer, "RECIPE", recipe)
     request = {"kind": "header", "text": "ALPHA", "scale": 2,
-               "raster": vector.VALUE_RASTER, "options": ["--look", "value_dim"]}
+               "raster": RASTER, "options": ["--look", "value_dim"]}
     identity = lettering.key(request)
     encoded = dict(request, text={"text_sha256": _digest("ALPHA")})
     squish = {"kind": "squish", "base": identity, "width": 3, "fill": [2, 6]}
@@ -151,9 +152,9 @@ def test_traced_build_cannot_ship_a_full_width_label_it_draws_without_pixels(tmp
     letters(drawn)
     bases = {}
     for text in ("FITS", "OVERFLOWS"):
-        bases[text] = lettering.key({"kind": "header", "text": text, "scale": 1, "raster": vector.HEADER_RASTER,
+        bases[text] = lettering.key({"kind": "header", "text": text, "scale": 1, "raster": RASTER,
                                      "options": []})
-        label, metrics = lettering.header(text, 1, vector.HEADER_RASTER)
+        label, metrics = lettering.header(text, 1, RASTER)
         label, metrics = lettering.squeezed(label, metrics, (0, 20 if text == "FITS" else 5, 4), 1, True)
         Image.new("RGBA", (40, 8)).paste(label, (2, 2))
     renderer.write_recipe([tmp_path / "trace"])
@@ -169,7 +170,7 @@ def _cached_recipe(tmp_path, monkeypatch):
     monkeypatch.setattr(renderer, "TEXT_SOURCES", (source,))
     recipe = tmp_path / "recipe.json"
     monkeypatch.setattr(renderer, "RECIPE", recipe)
-    plain = [{"kind": "header", "text": text, "scale": 2, "raster": vector.VALUE_RASTER, "options": []}
+    plain = [{"kind": "header", "text": text, "scale": 2, "raster": RASTER, "options": []}
              for text in texts[:2]]
     plain += [{"kind": "native", "text": text, "style": "sound.sound"} for text in texts[2:]]
     plain.append({"kind": "squish", "base": lettering.key(plain[0]), "width": 3, "fill": None})

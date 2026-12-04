@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import struct
+import zlib
 from dataclasses import dataclass, field, replace
 from functools import cached_property, lru_cache
 from itertools import pairwise
@@ -148,6 +149,18 @@ class G1tFile:
 
         texture = self.textures[texture_index]
         return self.with_texture_payload(texture_index, texture.encode_rgba(rgba))
+
+    def with_texture_bgra8(self, texture_index: int, rgba: bytes) -> G1tFile:
+        """Replace a single-mip texture with uncompressed BGRA8 pixels of its size, so no pixel is requantised."""
+
+        texture = self.textures[texture_index]
+        return self.with_texture_resized(texture_index, texture.width, texture.height, rgba, PIXEL_FORMAT_BGRA8)
+
+    def rekeyed(self) -> G1tFile:
+        """The same G1T with its identity the CRC-32 of its bytes, the key a changed texture gets."""
+
+        data = self.encode()
+        return parse_g1t(data[:4] + struct.pack("<I", zlib.crc32(data)) + data[8:])
 
     def with_texture_resized(
         self, texture_index: int, width: int, height: int, rgba: bytes, pixel_format: int | None = None

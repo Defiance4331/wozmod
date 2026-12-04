@@ -9,7 +9,8 @@ from pathlib import Path
 
 import pytest
 
-from wozmod.art.build import MAPPING, expanded
+from wozmod.art.build import MAPPING
+from wozmod.art.vector import expanded
 from wozmod.art.stage_titles import title_members, title_sources
 from wozmod.formats import pe
 from wozmod.formats.linkdata import archive, wo1_entries
