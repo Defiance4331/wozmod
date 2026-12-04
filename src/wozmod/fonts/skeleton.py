@@ -4,7 +4,8 @@ import math
 import fontforge
 
 
-def _layer(*contours):
+def layer_of(*contours):
+    """A fontforge layer holding contours."""
     l = fontforge.layer()
     for c in contours:
         l += c
@@ -84,7 +85,7 @@ class Skeleton:
 
         l.removeOverlap()
         l.correctDirection()
-        r = _layer(self.rect(x0, y0, x1, y1))
+        r = layer_of(self.rect(x0, y0, x1, y1))
         r.correctDirection()
         for c in r:
             l += c
@@ -93,18 +94,18 @@ class Skeleton:
 
     def stroke(self, pts, r=0, closed=False, pen=None, box=None):
         pen = pen or self.pen
-        l = _layer(self.contour(pts, r, closed))
+        l = layer_of(self.contour(pts, r, closed))
         l.stroke('elliptical', pen[0] * self.u, pen[1] * self.u, pen[2] if len(pen) > 2 else 0, 'butt', 'miter')
         l.correctDirection()
         return self.clip(l, *box) if box else l
 
     def fill(self, x0, y0, x1, y1):
-        l = _layer(self.rect(x0, y0, x1, y1))
+        l = layer_of(self.rect(x0, y0, x1, y1))
         l.correctDirection()
         return l
 
     def poly(self, pts):
-        l = _layer(self.contour(pts, 0, True))
+        l = layer_of(self.contour(pts, 0, True))
         l.correctDirection()
         return l
 
@@ -122,7 +123,7 @@ class Skeleton:
         for i in range(0, len(cps), 3):
             c.cubicTo(*(self.fp(*q) for q in cps[i:i + 3]))
         c.closed = closed
-        l = _layer(c)
+        l = layer_of(c)
         l.stroke('elliptical', pen[0] * self.u, pen[1] * self.u, pen[2] if len(pen) > 2 else 0, 'butt', 'miter')
         l.correctDirection()
         return self.clip(l, *box) if box else l
@@ -139,7 +140,7 @@ class Skeleton:
 
         qx, qy = j[0] + n[0] * d, j[1] + n[1] * d
         tx, ty = -n[1] * 60, n[0] * 60
-        r = _layer(self.contour([(qx + tx, qy + ty), (qx - tx, qy - ty), (qx - tx - n[0] * 60, qy - ty - n[1] * 60),
+        r = layer_of(self.contour([(qx + tx, qy + ty), (qx - tx, qy - ty), (qx - tx - n[0] * 60, qy - ty - n[1] * 60),
                                  (qx + tx - n[0] * 60, qy + ty - n[1] * 60)], 0, True))
         r.correctDirection()
         l.removeOverlap()

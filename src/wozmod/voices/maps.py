@@ -7,21 +7,19 @@ from collections import defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from wozmod.donors import WO1_X360, WO2_X360
+from wozmod.donors import WO1_X360, WO2_PSP, WO2_X360
 from wozmod.formats.voice_ids import (
-    MOZ_VOICE_IDS, PSP_BRIEFING_VOICES, PSP_CLIP_BASE, PSP_SELECT_VOICES, WO1_EVENT_VOICES, WO1_NARRATION_VOICES,
-    WO1_RECORD_BASE, WO1_STAGES, WO1_SUFFIX_BASE, WO2_CLIP_BASE, WO2_EVENT_VOICES, WO2_NARRATION_VOICES,
-    WO2_NEW_OFFICER_SELECT_VOICES, WO2_SELECT_VOICES, WO2_STAGES, WO2_SUFFIX_BASE, quote_voice, stage_line_voices,
+    EVENT_VOICES, MOZ_VOICE_IDS, NARRATION_VOICES, PSP_BRIEFING_VOICES, RECORD_BASE, SELECT_VOICES, WO1_STAGES,
+    WO1_SUFFIX_BASE, WO2_NEW_OFFICER_SELECT_VOICES, WO2_STAGES, WO2_SUFFIX_BASE, quote_voice, stage_line_voices,
     voice_suffix,
 )
 from wozmod.formats.scripts import Script
-from wozmod.text.script_alignment import DREAM_SCRIPTS, StageJoin, _voices, quote_slot_read, stage_joins
+from wozmod.text.script_alignment import DREAM_SCRIPTS, StageJoin, quote_slot_read, stage_joins
 
 
-# The story stages each mode runs, with the id base its speak commands default to and the record base of the donor
-# disc whose stage scripts they pair with.
-STORY = ((WO1_X360.name, WO1_STAGES, WO1_SUFFIX_BASE, WO1_RECORD_BASE),
-         (WO2_X360.name, WO2_STAGES, WO2_SUFFIX_BASE, WO2_CLIP_BASE))
+# The story stages each mode runs, with the id base its speak commands default to, by the donor disc whose stage
+# scripts they pair with.
+STORY = ((WO1_X360.name, WO1_STAGES, WO1_SUFFIX_BASE), (WO2_X360.name, WO2_STAGES, WO2_SUFFIX_BASE))
 
 
 def stage_triggers(moz: dict[int, Script], joins: dict[int, StageJoin],
@@ -29,24 +27,23 @@ def stage_triggers(moz: dict[int, Script], joins: dict[int, StageJoin],
     """Each spoken story or Dream line an Xbox 360 join pairs, by (stage ordinal, line): the voice ids its speak
     commands play (their bank flags included) beside the donor and the record of the donor line its moment speaks
     (stage_join), whatever words either says (decisions ledger text rows 22 and 49)."""
-    base = {WO1_X360.name: WO1_RECORD_BASE, WO2_X360.name: WO2_CLIP_BASE}
     dream = {o for o, _ in DREAM_SCRIPTS}
     found = {}
     for o, join in joins.items():
-        if not any(o in stages and join.source == source for source, stages, _, _ in STORY) and o not in dream:
+        if not any(o in stages and join.source == source for source, stages, _ in STORY) and o not in dream:
             continue
         for i, ids in stage_line_voices(o, moz[o]).items():
             if ids and (d := join.pairs.get(("dialog", i))) is not None:
                 if suffix := join.donor.dialog.records[d].dialog_suffix:
-                    found[o, i] = (ids, join.source, int(suffix[1:]) - 1 + base[join.source])
+                    found[o, i] = (ids, join.source, int(suffix[1:]) - 1 + RECORD_BASE[join.source])
     return found
 
 
 def _own_record(moz_id: int) -> tuple[str, int]:
     """The donor record that files a stock voice id's take under its number: the same suffix in the same bank."""
     if moz_id < WO2_SUFFIX_BASE:
-        return WO1_X360.name, moz_id - WO1_SUFFIX_BASE + WO1_RECORD_BASE
-    return WO2_X360.name, moz_id - WO2_SUFFIX_BASE + WO2_CLIP_BASE
+        return WO1_X360.name, moz_id - WO1_SUFFIX_BASE + RECORD_BASE[WO1_X360.name]
+    return WO2_X360.name, moz_id - WO2_SUFFIX_BASE + RECORD_BASE[WO2_X360.name]
 
 
 def story_voice_maps(moz: dict[int, Script], joins: dict[int, StageJoin],
@@ -59,11 +56,12 @@ def story_voice_maps(moz: dict[int, Script], joins: dict[int, StageJoin],
     maps: dict[str, dict[int, int]] = {WO1_X360.name: {}, WO2_X360.name: {}}
     spoken = {i for o, script in moz.items() for ids in stage_line_voices(o, script).values() for i in ids}
     story = set()
-    for source, stages, suffix_base, base in STORY:
+    for source, stages, suffix_base in STORY:
         for o, join in joins.items():
             if o in stages and join.source == source:
                 story.add(o)
-                maps[source] |= {n - 1 + suffix_base: n - 1 + base for v in _voices(moz[o]) & _voices(join.donor)
+                maps[source] |= {n - 1 + suffix_base: n - 1 + RECORD_BASE[source]
+                                 for v in moz[o].dialog_suffixes & join.donor.dialog_suffixes
                                  if (n := int(v[1:])) - 1 + suffix_base not in spoken}
     wanted: dict[int, set[tuple[str, int]]] = defaultdict(set)
     for ids, source, record in triggers.values():
@@ -175,20 +173,20 @@ def dialogue_voice_maps(
     (script_alignment.stage_joins)."""
     story = story_voice_maps(moz, joins, stage_triggers(moz, joins))
     wo1, wo2 = story[WO1_X360.name], story[WO2_X360.name]
-    for block in (WO1_EVENT_VOICES, *WO1_NARRATION_VOICES):
+    for block in (EVENT_VOICES[WO1_X360.name], *NARRATION_VOICES[WO1_X360.name]):
         wo1 |= block_voice_map(block)
-    for block in (WO2_EVENT_VOICES, WO2_SELECT_VOICES, *WO2_NARRATION_VOICES):
+    for block in (EVENT_VOICES[WO2_X360.name], SELECT_VOICES[WO2_X360.name], *NARRATION_VOICES[WO2_X360.name]):
         wo2 |= block_voice_map(block)
     wo2 |= WO2_NEW_OFFICER_SELECT_VOICES
     # A WO1 X360 quote voices its slot (the same slot join as X360's), whatever its words: it plays only where the
     # X360 clip is missing or a placeholder.
-    wo1 |= slot_voice_map(quote_slots(wo1_quote_tables), WO1_RECORD_BASE)
+    wo1 |= slot_voice_map(quote_slots(wo1_quote_tables), RECORD_BASE[WO1_X360.name])
     slots = quote_slots(wo2_quote_tables)
     # A Dream line takes the take of the donor line its moment speaks (stage_join).
     dream = {o for o, _ in DREAM_SCRIPTS}
     slots += _joined_lines(moz, {o: j for o, j in joins.items() if o in dream})
     # A Dream slot cannot replace a different story clip.
-    wo2 |= {i: clip for i, clip in slot_voice_map(slots, WO2_CLIP_BASE).items()
+    wo2 |= {i: clip for i, clip in slot_voice_map(slots, RECORD_BASE[WO2_X360.name]).items()
             if wo2.get(i, clip) == clip}
     return wo1, wo2
 
@@ -229,5 +227,5 @@ def psp_voice_map(moz: dict[int, Script], psp_stages: dict[int, Script],
     stock ordinal), the quote slots both games voice by line suffix, the two new officers' select voices and the Z
     Dream briefings. The PSP voices its other quote slots with codes no bank holds, so those stay unmapped."""
     slots = _joined_lines(moz, stage_joins(moz, {}, {}, psp_stages))
-    return (block_voice_map(PSP_SELECT_VOICES) | block_voice_map(PSP_BRIEFING_VOICES)
-            | slot_voice_map(slots + quote_slots(quote_tables), PSP_CLIP_BASE))
+    return (block_voice_map(SELECT_VOICES[WO2_PSP.name]) | block_voice_map(PSP_BRIEFING_VOICES)
+            | slot_voice_map(slots + quote_slots(quote_tables), RECORD_BASE[WO2_PSP.name]))

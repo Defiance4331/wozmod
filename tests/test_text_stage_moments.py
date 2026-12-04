@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from wozmod.formats.scripts import Line, Script, Table
-from wozmod.text.script_alignment import _stage_join, stage_join
+from wozmod.text.script_alignment import stage_join
 
 AND, RAN, TEAM, KILLED = 0xFF, 0x11, 0x23, 0x30  # KILLED: any test the matching compares as a plain leaf
 
@@ -50,7 +50,7 @@ def _stage(lines: int, *events: tuple[tuple, tuple]) -> Script:
 
 
 def _join(stock: Script, donor: Script, team: frozenset[int] | None = None) -> dict[int, int]:
-    return {r: d for (_, r), d in stage_join(stock, donor, {p: p for p in range(100)}, team).items()}
+    return {r: d for (_, r), d in stage_join(stock, donor, {p: p for p in range(100)}, team)[0].items()}
 
 
 A, B = _leaf(KILLED, 1), _leaf(KILLED, 2)
@@ -123,7 +123,7 @@ def test_a_fallback_the_donor_team_leaves_open_stands_in_for_the_scene_it_shares
     donor = _stage(2, (A, (_speak(7, 0),)), (_leaf(KILLED + 1, 1), (_speak(8, 1),)))
     stock = _stage(4, (_all(A, _team(44, True)), (_speak(7, 0),)), (_all(A, _not_run(2)), (_speak(9, 1),)),
                    (B, ()), (_all(A, _not_run(0)), (_speak(9, 2),)), (_all(A, _team(44, True)), (_speak(8, 3),)))
-    pairs, stand_ins = _stage_join(stock, donor, {p: p for p in range(100)}, frozenset({44}), False)
+    pairs, stand_ins = stage_join(stock, donor, {p: p for p in range(100)}, frozenset({44}))
     assert (pairs[("dialog", 3)], stand_ins) == (1, {1: 0})
 
 

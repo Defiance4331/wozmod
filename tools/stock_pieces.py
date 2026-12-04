@@ -113,7 +113,7 @@ def served_pieces(outs: list[Path]) -> tuple[dict[str, set[int]], set[int]]:
 def pieces_document(game: Path, records: list[dict], outs: list[Path]) -> dict:
     """data/stock_pieces.json from the read gate's records of the steps' builds (gate.records) and their output."""
     from wozmod.formats import pe
-    from wozmod.install.stock import ARCHIVES, EXE, NEEDED, STEPS, VOICE, _decoded
+    from wozmod.install.stock import ARCHIVES, EXE, NEEDED, STEPS, VOICE, decoded_parts
 
     spans: dict[str, list[tuple[int, int, str]]] = {}  # file -> (start, end, step)
     entries: dict[str, dict[int, tuple[set[str], set[str]]]] = {name: {} for name in ARCHIVES}  # -> (steps, forms)
@@ -148,7 +148,7 @@ def pieces_document(game: Path, records: list[dict], outs: list[Path]) -> dict:
                     parts.append(stream.read(size))
                     offset += -(-size // 2048) * 2048
                 readers, forms = entries[name].get(entry, (set(), set()))
-                decoded = _sha(_decoded(parts)) if forms == {"decoded"} and _decoded(parts) is not None else None
+                decoded = _sha(unpacked) if forms == {"decoded"} and (unpacked := decoded_parts(parts)) is not None else None
                 rows.append([entry, _sha(b"".join(parts)), decoded, order(readers), int(entry in served[name])])
         document["pieces"][name] = rows
     with (game / VOICE).open("rb") as stream:

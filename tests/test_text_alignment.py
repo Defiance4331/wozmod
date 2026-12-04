@@ -97,7 +97,7 @@ def test_stage_join_pairs_lines_through_the_commands_that_speak_them():
     stock = replace(_script([b"N0", b"N2"], [(None, b"D0"), (None, b"Inserted"), (None, b"Old D1"), (None, b"D2"),
                                              (None, b"D1")]), events=(
         (_notice(0), _speak(5, 0)), (_speak(9, 1),), (_notice(1), _speak(22, 4)), (_speak(23, 3),)))
-    assert stage_join(stock, donor, {5: 5, 22: 6, 23: 7}) == {("dialog", 0): 0, ("dialog", 3): 2, ("dialog", 4): 1}
+    assert stage_join(stock, donor, {5: 5, 22: 6, 23: 7})[0] == {("dialog", 0): 0, ("dialog", 3): 2, ("dialog", 4): 1}
 
 
 def test_person_map_learns_a_person_a_copied_event_hides_and_one_stock_names_by_two_ids():
@@ -125,7 +125,7 @@ def test_stage_join_pairs_the_lines_between_aligned_neighbours_where_each_side_h
 
     donor = replace(_script([], [(None, b"d%d" % i) for i in range(6)]), events=speaks(5, 8, 5, None, 6, 6))
     stock = replace(_script([], [(None, b"D%d" % i) for i in range(7)]), events=speaks(5, 21, 5, 22, 6, 30, 6))
-    assert stage_join(stock, donor, {5: 5, 6: 6}) == {("dialog", i): d for i, d in ((0, 0), (1, 1), (2, 2), (3, 3),
+    assert stage_join(stock, donor, {5: 5, 6: 6})[0] == {("dialog", i): d for i, d in ((0, 0), (1, 1), (2, 2), (3, 3),
                                                                                     (4, 4), (6, 5))}
 
 
@@ -138,7 +138,7 @@ def test_the_table_gives_no_line_the_donor_line_a_moment_gives_another():
     donor = replace(_script([], [(None, b"d0"), (None, b"d1")]), events=((_speak(1, 0), a), (b, _speak(32, 1), c)))
     stock = replace(_script([], [(None, b"D0"), (None, b"Other words"), (None, b"D1")]), events=(
         (_speak(1, 0), a), (b, _speak(32, 2), c), (d, _speak(32, 1))))
-    assert stage_join(stock, donor, {1: 1, 32: 32}) == {("dialog", 0): 0, ("dialog", 2): 1}
+    assert stage_join(stock, donor, {1: 1, 32: 32})[0] == {("dialog", 0): 0, ("dialog", 2): 1}
 
 
 def test_a_new_line_spoken_where_the_donor_repeats_a_line_takes_that_line_too():
@@ -148,7 +148,7 @@ def test_a_new_line_spoken_where_the_donor_repeats_a_line_takes_that_line_too():
     a, b = ((op, 0, 0, 0, 0, 0, 0, 0) for op in (5, 6))
     donor = replace(_script([], [(None, b"d0"), (None, b"d1")]), events=((a, _speak(1, 0)), (b, _speak(1, 0))))
     stock = replace(_script([], [(None, b"D0"), (None, b"New")]), events=((a, _speak(1, 0)), (b, _speak(1, 1))))
-    assert stage_join(stock, donor, {1: 1}) == {("dialog", 0): 0, ("dialog", 1): 0}
+    assert stage_join(stock, donor, {1: 1})[0] == {("dialog", 0): 0, ("dialog", 1): 0}
 
 
 def test_notice_join_pairs_each_notice_with_the_one_its_commands_counterpart_shows():

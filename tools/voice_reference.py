@@ -76,17 +76,16 @@ def verdict(context, recorded: dict[str, set[str]]) -> str:
 def _number(context) -> str:
     """same or other: whether a stage line's or quote's take is the donor record of the stock line's own suffix;
     dream for a Dream stage line, which MOZ numbers anew whatever donor line it reuses."""
-    from wozmod.formats.voice_ids import PSP_CLIP_BASE, WO1_RECORD_BASE, WO2_CLIP_BASE
+    from wozmod.formats.voice_ids import RECORD_BASE
     from wozmod.text.script_alignment import DREAM_SCRIPTS
 
-    base = {"wo1-x360": WO1_RECORD_BASE, "wo2-x360": WO2_CLIP_BASE, "wo2-psp": PSP_CLIP_BASE}
     suffix = re.search(rb"@([0-9]+)$", context.stock)
     if context.kind not in ("stage", "quote") or not context.banked or not suffix:
         return "-"
     if context.kind == "stage" and int(context.id[5:].split(".")[0]) in {o for o, _ in DREAM_SCRIPTS}:
         return "dream"
     donor, record = context.banked
-    return "same" if record == int(suffix[1]) - 1 + base[donor] else "other"
+    return "same" if record == int(suffix[1]) - 1 + RECORD_BASE[donor] else "other"
 
 
 class Speech(NamedTuple):
@@ -101,11 +100,11 @@ def stage_speech(moz: dict) -> dict[str, Speech]:
     stage 66 speaks its new line 41 right after line 12). The speakers beside it are whom the line answers and who
     answers it, which a player's report names. A speak names its speaker in word 1 (scripts.SPEAK), a cast id: MOZ's
     handler 0x4F17E0 reads that cast record (0x9C8FD0 + 36 * word 1)."""
-    from wozmod.text.script_alignment import SPEAK, _commands
+    from wozmod.formats.scripts import SPEAK
 
     first, speakers = {}, defaultdict(dict)
     for o, script in moz.items():
-        speaks = [(f"stage{o}.{args[2]}", args[1]) for (op, *_), args in _commands(script) if op == SPEAK]
+        speaks = [(f"stage{o}.{c[2]}", c[1]) for event in script.events for c in event if c[0] == SPEAK]
         for i, (line, speaker) in enumerate(speaks):
             first.setdefault(line, (speaks[i - 1] if i else ("-", None), speaks[i + 1:i + 2]))
             speakers[line][speaker] = None

@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from wozmod.formats import pe
-from wozmod.formats.voice_ids import WO1_EVENT_VOICES, WO2_EVENT_VOICES
+from wozmod.formats.voice_ids import EVENT_VOICES
 from wozmod.text.keys import event_voice_form
 
 
@@ -34,7 +34,8 @@ const char *key_of(const char *s, unsigned int mode, char *key, unsigned int siz
         return lib.key_of(ctypes.cast(ctypes.addressof(buffer) + len(prefix), ctypes.c_char_p), mode, out, size)
 
     wrong = []
-    for mode, (base, _, _), indexes in ((1, WO1_EVENT_VOICES, (0, 36, 438, 0x1FE)), (0, WO2_EVENT_VOICES, (0, 7, 0x14F))):
+    for mode, (base, _, _), indexes in ((1, EVENT_VOICES["wo1-x360"], (0, 36, 438, 0x1FE)),
+                                        (0, EVENT_VOICES["wo2-x360"], (0, 7, 0x14F))):
         for index in indexes:
             record = b"\xff" * 4 + struct.pack("<HH", index, 0x70)  # u32 -1, u16 voice index, u16 size, then the text
             if (found := key(record, mode)) != event_voice_form(text, base + index):

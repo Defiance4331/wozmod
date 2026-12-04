@@ -14,11 +14,21 @@ _COMMENTS = re.compile(r"/\*.*?\*/|//[^\n]*", re.S)
 _INTEGER = re.compile(r"(-?(?:0x[0-9A-Fa-f]+|\d+))[uU]?")
 
 
+def without_comments(source: str) -> str:
+    """C source with its comments removed."""
+    return _COMMENTS.sub("", source)
+
+
+def c_integer(token: str) -> int | None:
+    """The value of a C integer literal (decimal or hex, an optional u suffix), or None for any other token."""
+    return int(found[1], 0) if (found := _INTEGER.fullmatch(token)) else None
+
+
 def defines(source: str) -> dict[str, int]:
     """Read every #define whose value is one integer: bare, in parentheses or behind casts (``0x1F``, ``(-3)``,
     ``((void (*)(u32))0x4F4230)``). Defines of anything else (an expression, a float, a macro) are left out."""
     found = {}
-    for name, value in re.findall(r"^[ \t]*#define[ \t]+(\w+)[ \t]+(.*?)[ \t]*$", _COMMENTS.sub("", source), re.M):
+    for name, value in re.findall(r"^[ \t]*#define[ \t]+(\w+)[ \t]+(.*?)[ \t]*$", without_comments(source), re.M):
         literal = re.search(rf"{_INTEGER.pattern}(\)*)$", value)
         if literal is None:
             continue

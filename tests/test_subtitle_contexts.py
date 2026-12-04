@@ -219,9 +219,7 @@ def test_contexts_cover_every_subtitle_and_every_voice_id(world, contexts) -> No
     # or the game plays a voice that has no line (the notice clips), so every other test here passes without looking
     # at it. Oracle: text.inventory (the stock strings and their draw sites), the installer's voice choice and the
     # stock voice index, three enumerations the contexts do not use.
-    from wozmod.formats.voice_ids import (
-        PSP_BRIEFING_VOICES, WO1_EVENT_VOICES, WO1_NARRATION_VOICES, WO2_EVENT_VOICES, WO2_NARRATION_VOICES,
-    )
+    from wozmod.formats.voice_ids import EVENT_VOICES, NARRATION_VOICES, PSP_BRIEFING_VOICES
     from wozmod.formats.scripts import quote_text
     from wozmod.text.inventory import inventory
 
@@ -269,7 +267,8 @@ def test_contexts_cover_every_subtitle_and_every_voice_id(world, contexts) -> No
     carried |= {suffix for _, _, suffix in quotes}
     played |= {quote_voice(suffix) for t, k, suffix in quotes if quote_slot_read(t, k)}
     spoken = {event_voice(o, w.index) for o in DREAM_EVENTS for w in event_scenes(world.linkdata2[o]).windows}
-    dream = range(WO2_EVENT_VOICES[0] + WO2_EVENT_VOICES[2], WO2_EVENT_VOICES[0] + MOZ_EVENT_LINES["wo2-x360"])
+    wo2_events = EVENT_VOICES["wo2-x360"]
+    dream = range(wo2_events[0] + wo2_events[2], wo2_events[0] + MOZ_EVENT_LINES["wo2-x360"])
     wordless = {event_voice(o, w.index) for o in DREAM_EVENTS for w in event_scenes(world.linkdata2[o]).windows
                 if not w.text.strip(b" \n\x81\x40")}  # a Z Dream scene's voiced sound: a take with no subtitle
     suffix_ids = range(WO1_SUFFIX_BASE, len(table) // 8 - 1)
@@ -289,10 +288,10 @@ def test_contexts_cover_every_subtitle_and_every_voice_id(world, contexts) -> No
               "notice ids (slots 0-3 play a take every donor records as stock; slot 4 never plays)":
                   range(NOTICE_VOICES[0], WO1_SUFFIX_BASE),
               **unplayed}
-    for base, _, count in (*WO1_NARRATION_VOICES, *WO2_NARRATION_VOICES, PSP_BRIEFING_VOICES):
+    for base, _, count in (*NARRATION_VOICES["wo1-x360"], *NARRATION_VOICES["wo2-x360"], PSP_BRIEFING_VOICES):
         blocks[f"narration ids {base}+"] = range(base, base + count)
-    for name, (base, _, count) in (("WO1 event", WO1_EVENT_VOICES), ("WO2 event", WO2_EVENT_VOICES)):
-        blocks[f"{name} ids"] = range(base, base + count)
+    for donor, (base, _, count) in EVENT_VOICES.items():
+        blocks[f"{donor} event ids"] = range(base, base + count)
     by_block = Counter()
     lost = []
     for voice_id in sorted((bank | set(world.voices)) - voiced):

@@ -11,7 +11,7 @@ from wozmod.text.script_alignment import stage_joins
 from wozmod.voices import (
     VoiceSlot, dialogue_voice_maps, lines_apart, psp_voice_map, slot_records, stage_triggers, voice_slots,
 )
-from wozmod.formats.voice_ids import PSP_BRIEFING_VOICES, PSP_CLIP_BASE, PSP_SELECT_VOICES
+from wozmod.formats.voice_ids import PSP_BRIEFING_VOICES, RECORD_BASE, SELECT_VOICES
 from wozmod.voices.maps import story_voice_maps
 
 
@@ -305,7 +305,6 @@ def test_each_line_of_a_shared_voice_id_plays_its_own_trigger_take_and_shows_its
     import hashlib
 
     from wozmod.text.contexts import lookup_keys
-    from wozmod.formats.voice_ids import WO1_RECORD_BASE, WO2_CLIP_BASE
 
     one, two, moz, joins, slots = stock_maps.wo1, stock_maps.wo2, stock_maps.moz, stock_maps.joins, stock_maps.slots
     triggers = stock_maps.triggers
@@ -316,7 +315,6 @@ def test_each_line_of_a_shared_voice_id_plays_its_own_trigger_take_and_shows_its
         (110, 66): ("wo1-x360", 8830), (113, 8): ("wo1-x360", 1526)}
     rows = {r["key"]: r for r in json.loads((Path(__file__).resolve().parents[1] / "data/text/table.json").read_text(
         encoding="utf-8"))["rows"]}
-    base = {"wo1-x360": WO1_RECORD_BASE, "wo2-x360": WO2_CLIP_BASE}
 
     def shown(o: int, i: int) -> tuple[str, int] | None:
         """The take the donor plays with the donor line the line's subtitle row points at."""
@@ -324,7 +322,7 @@ def test_each_line_of_a_shared_voice_id_plays_its_own_trigger_take_and_shows_its
             if row := rows.get(hashlib.sha256(key).hexdigest()):
                 source, _, entry, _, d = row["ref"]
                 donor = next(j.donor for j in joins.values() if (j.source, j.entry) == (source, entry))
-                return source, int(donor.dialog.records[d].dialog_suffix[1:]) - 1 + base[source]
+                return source, int(donor.dialog.records[d].dialog_suffix[1:]) - 1 + RECORD_BASE[source]
         return None
 
     partners = {(p, k) for o, i in slots for p, script in moz.items() for k, r in enumerate(script.dialog.records)
@@ -366,12 +364,12 @@ def test_a_quote_slot_voice_drops_ambiguous_ids_and_unsuffixed_slots_without_shi
     tables = [([b"a@100", b"b", b"c@102"], [b"d@7", b"e@8", b"f@9"]), ([b"g@100", b"h@103"], [b"i@11", b"j@12"])]
 
     quotes = {i: r for i, r in psp_voice_map({}, {}, tables).items() if i >= 0x3078}
-    assert quotes == {0x3078 + 101: PSP_CLIP_BASE + 8, 0x3078 + 102: PSP_CLIP_BASE + 11}
+    assert quotes == {0x3078 + 101: RECORD_BASE["wo2-psp"] + 8, 0x3078 + 102: RECORD_BASE["wo2-psp"] + 11}
 
 
 def test_a_voice_run_keeps_its_last_id() -> None:
     # Bug: a run of ids mapped by count (the PSP select voices and Z Dream briefings) drops its last id, which then
     # keeps its stock take.
     mapping = psp_voice_map({}, {}, [])
-    for base, record, count in (PSP_SELECT_VOICES, PSP_BRIEFING_VOICES):
+    for base, record, count in (SELECT_VOICES["wo2-psp"], PSP_BRIEFING_VOICES):
         assert (mapping.get(base + count - 1), base + count in mapping) == (record + count - 1, False)

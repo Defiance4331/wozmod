@@ -62,18 +62,18 @@ def test_quote_voices_and_rows_follow_the_slot_the_quote_pickers_read(files, map
     # table for the same event (script_alignment.QUOTE_SLOTS), so the stock line at slot k plays the donor clip at
     # slot k (a WO1 clip whatever its words, a fallback for a missing X360 clip) and its row shows that donor line's
     # words. A row keyed by a string several slots show passes when it shows one of their lines.
-    from wozmod.formats.voice_ids import WO1_RECORD_BASE, WO2_CLIP_BASE, quote_voice
+    from wozmod.formats.voice_ids import RECORD_BASE, quote_voice
     from wozmod.formats.scripts import quote_tables, quote_text
     from wozmod.text.script_alignment import QUOTE_INSERT, QUOTE_SLOTS, WO1_QUOTE_INSERT
     from wozmod.text.keys import stock_key
 
     stock = quote_tables(files["stock"])
-    donors = {"wo2-x360": (quote_tables(files["wo2"], ">"), QUOTE_INSERT, WO2_CLIP_BASE, 17),
-              "wo1-x360": (quote_tables(files["wo1"], ">"), WO1_QUOTE_INSERT, WO1_RECORD_BASE, 21)}
+    donors = {"wo2-x360": (quote_tables(files["wo2"], ">"), QUOTE_INSERT, 17),
+              "wo1-x360": (quote_tables(files["wo1"], ">"), WO1_QUOTE_INSERT, 21)}
     wo1_map, wo2_map = maps
 
     def joined(donor: str, t: int, k: int) -> bytes:
-        tables, insert, _, _ = donors[donor]
+        tables, insert, _ = donors[donor]
         at = _donor_table(t, insert)
         return tables[at][k] if at is not None and at < len(tables) and k < len(tables[at]) else b""
 
@@ -92,17 +92,17 @@ def test_quote_voices_and_rows_follow_the_slot_the_quote_pickers_read(files, map
             voice, x360, wo1 = quote_voice(suffix), joined("wo2-x360", t, k), joined("wo1-x360", t, k)
             if (clip := _suffix(x360)) is not None:
                 voiced += 1
-                if wo2_map.get(voice) != WO2_CLIP_BASE + clip - 1:
+                if wo2_map.get(voice) != RECORD_BASE["wo2-x360"] + clip - 1:
                     failing.append(f"quote {t}.{k} voice {voice:#x}: X360 {wo2_map.get(voice)}, "
-                                   f"slot {WO2_CLIP_BASE + clip - 1}")
+                                   f"slot {RECORD_BASE['wo2-x360'] + clip - 1}")
             if (clip := _suffix(wo1)) is not None:
-                if wo1_map.get(voice) != WO1_RECORD_BASE + clip - 1:
+                if wo1_map.get(voice) != RECORD_BASE["wo1-x360"] + clip - 1:
                     failing.append(f"quote {t}.{k} voice {voice:#x}: WO1 {wo1_map.get(voice)}, "
-                                   f"slot {WO1_RECORD_BASE + clip - 1}")
+                                   f"slot {RECORD_BASE['wo1-x360'] + clip - 1}")
     checked = 0
     for key, slots in shown.items():
         ref = rows[key].get("ref")
-        if not ref or ref[0] not in donors or ref[1:4] != ["ens", donors[ref[0]][3], "quotes"]:
+        if not ref or ref[0] not in donors or ref[1:4] != ["ens", donors[ref[0]][2], "quotes"]:
             continue
         words = quote_text(donors[ref[0]][0][ref[4]][ref[5]])
         answers = {quote_text(line) for t, k in slots if (line := joined(ref[0], t, k))}
@@ -118,7 +118,7 @@ def test_psp_quote_voices_and_rows_follow_the_slot_both_pickers_read(files) -> N
     # shows another line. Oracle: MOZ and the PSP read slot k of officer table t for the same event, with no table
     # inserted (script_alignment.PSP_QUOTE_INSERT), so the stock line at slot k plays the clip of PSP slot k's @NNNN
     # and a PSP row shows PSP slot k's words (any one of them, for a string several slots show).
-    from wozmod.formats.voice_ids import PSP_CLIP_BASE, quote_voice
+    from wozmod.formats.voice_ids import RECORD_BASE, quote_voice
     from wozmod.formats.linkdata import ps2_members
     from wozmod.formats.scripts import quote_tables, quote_text
     from wozmod.text.psp_alignment import psp_quote_text
@@ -146,8 +146,8 @@ def test_psp_quote_voices_and_rows_follow_the_slot_both_pickers_read(files) -> N
                 shown.setdefault(key, []).append((t, k))
             if (suffix := _suffix(line)) is not None and (clip := _suffix(joined(t, k))) is not None:
                 voiced += 1
-                if voices.get(quote_voice(suffix)) != PSP_CLIP_BASE + clip - 1:
-                    failing.append(f"quote {t}.{k}: PSP {voices.get(quote_voice(suffix))}, slot {PSP_CLIP_BASE + clip - 1}")
+                if voices.get(quote_voice(suffix)) != (slot := RECORD_BASE["wo2-psp"] + clip - 1):
+                    failing.append(f"quote {t}.{k}: PSP {voices.get(quote_voice(suffix))}, slot {slot}")
     checked = 0
     for key, slots in shown.items():
         ref = rows[key].get("ref")

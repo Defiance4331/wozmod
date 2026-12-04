@@ -10,7 +10,7 @@ import struct
 
 from wozmod import resources
 
-from .shared import _COMMENTS, _INTEGER, SHARED_H, defines
+from .shared import SHARED_H, c_integer, defines, without_comments
 
 C_SOURCE = resources.root() / "runtime" / "english_runtime.c"
 SOURCE = SHARED_H.read_text(encoding="utf-8") + C_SOURCE.read_text(encoding="utf-8")  # as the compiler sees it
@@ -20,7 +20,7 @@ def c_array(name: str, source: str = SOURCE) -> list:
     """Read the initializer of C array ``name``: an int per element of a one-dimensional array, a tuple per row of a
     two-dimensional one. An element must be an integer or a define; any other raises ValueError rather than
     dropping its row."""
-    array = re.search(rf"\b{name}\s*((?:\[[^\]]*\]\s*){{1,2}})=\s*\{{(.*?)\}}\s*;", _COMMENTS.sub("", source), re.S)
+    array = re.search(rf"\b{name}\s*((?:\[[^\]]*\]\s*){{1,2}})=\s*\{{(.*?)\}}\s*;", without_comments(source), re.S)
     if array is None:
         raise ValueError(f"{name} array initializer is missing")
     sizes, body = re.findall(r"\[\s*(\w*)\s*\]", array[1]), array[2]
@@ -35,8 +35,8 @@ def c_array(name: str, source: str = SOURCE) -> list:
     for index, row in enumerate(rows, 1):
         row_values = []
         for token in (t.strip() for t in row.strip(" \t\r\n,").split(",")):
-            if number := _INTEGER.fullmatch(token):
-                row_values.append(int(number[1], 0))
+            if (number := c_integer(token)) is not None:
+                row_values.append(number)
             elif token in (known := known or defines(source)):
                 row_values.append(known[token])
             else:
@@ -87,7 +87,7 @@ def runtime_writes(source: str = SOURCE) -> list[tuple[str, int, bytes | None, i
     the site arrays the display, the weapon texture table and edge HUD code loop over, and from every stock_at or
     write_at call at a fixed address; a call at a loop variable writes one of those arrays' sites."""
     known = defines(source)
-    code = _COMMENTS.sub("", source)
+    code = without_comments(source)
     rows = [(name, va, struct.pack("<I", value), 4) for name in ("to_window", "to_scene", "weapon_slot_sites")
             for va, value in c_array(name, source)]
     rows += [(name, va, b"\xe8" + struct.pack("<i", known["FTOL"] - va - 5), 5) for name in ("ftol_x", "ftol_y")
@@ -102,9 +102,9 @@ def runtime_writes(source: str = SOURCE) -> list[tuple[str, int, bytes | None, i
         rows.append((name, _address(name, known), stock, len(stock)))
     for name, offset, size in re.findall(r"\bwrite_at\(\s*(\w+)(?:\s*\+\s*(0x[0-9A-Fa-f]+|\d+))?\s*,[^;]*?,\s*(\d+)\s*\)",
                                          code):
-        if name in known or _INTEGER.fullmatch(name):  # else a loop variable over the arrays above
+        if name in known or c_integer(name) is not None:  # else a loop variable over the arrays above
             rows.append((name, _address(name, known) + int(offset or "0", 0), None, int(size)))
     return rows
 
 def _address(name: str, known: dict[str, int]) -> int:
-    return int(name, 0) if _INTEGER.fullmatch(name) else known[name]
+    return number if (number := c_integer(name)) is not None else known[name]

@@ -62,6 +62,11 @@ class Script:
     conditions: tuple[tuple[tuple[int, tuple[int, ...]], ...], ...] = field(default=(), compare=False)
     casts: tuple[int, ...] = field(default=(), compare=False)
 
+    @property
+    def dialog_suffixes(self) -> set[bytes]:
+        """The @NNNN voice suffixes its spoken lines carry."""
+        return {r.dialog_suffix for r in self.dialog.records if r.dialog_suffix}
+
 
 def _table(data: bytes, spoken: bool, order: str = "<") -> Table:
     """u32 count, count u32 offsets, then NUL-terminated CP932 strings."""

@@ -2,7 +2,7 @@ import math
 
 import fontforge
 
-from .skeleton import Skeleton, _layer, merge
+from .skeleton import Skeleton, layer_of, merge
 
 U = 50
 CAP = 45.438
@@ -101,7 +101,7 @@ def shape(s, pts):
         if need > have:
             k[i] = min(k[i], have / need)
             k[j] = min(k[j], have / need)
-    l = _layer(s.contour(xy, [ri * ki for ri, ki in zip(r, k, strict=True)], True))
+    l = layer_of(s.contour(xy, [ri * ki for ri, ki in zip(r, k, strict=True)], True))
     l.correctDirection()
     return l
 
@@ -119,7 +119,7 @@ def spline(s, nodes):
             c.cubicTo(s.fp(a[0] + a[5] * math.cos(ao), a[1] + a[5] * math.sin(ao)),
                       s.fp(b[0] - b[4] * math.cos(ai), b[1] - b[4] * math.sin(ai)), s.fp(*b[:2]))
     c.closed = True
-    l = _layer(c)
+    l = layer_of(c)
     l.correctDirection()
     return l
 
@@ -194,7 +194,7 @@ def cove(s, x, y, dx, dy, r=None, m=0.0):
               s.fp(x, y + dy * r))
     c.lineTo(*s.fp(x - dx * o, y + dy * r))
     c.closed = True
-    l = _layer(c)
+    l = layer_of(c)
     l.correctDirection()
     return l
 

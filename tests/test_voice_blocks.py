@@ -1,4 +1,4 @@
-"""The voice blocks the installer maps by count (formats.voice_ids *_EVENT_VOICES, *_NARRATION_VOICES) and the story
+"""The voice blocks the installer maps by count (formats.voice_ids EVENT_VOICES, NARRATION_VOICES) and the story
 record bases, joined line by line with what the donor programs play for the same page, scene, record or stage."""
 
 from __future__ import annotations
@@ -10,9 +10,7 @@ from pathlib import Path
 import pytest
 
 from wozmod.formats import pe
-from wozmod.formats.voice_ids import (
-    MOZ_EVENT_LINES, WO1_EVENT_VOICES, WO1_NARRATION_VOICES, WO1_RECORD_BASE, WO2_CLIP_BASE, WO2_EVENT_VOICES, WO2_NARRATION_VOICES,
-)
+from wozmod.formats.voice_ids import EVENT_VOICES, MOZ_EVENT_LINES, NARRATION_VOICES, RECORD_BASE
 from wozmod.voices.maps import block_voice_map
 from wozmod.formats.linkdata import archive
 from wozmod.formats.scripts import mesc_blocks
@@ -77,7 +75,7 @@ def inputs():
 
 
 def test_story_and_event_voice_bases_are_the_ones_the_x360_players_add(inputs) -> None:
-    # Bug: a record base or a voiced-line limit differs from the X360 player's (or MOZ's) (WO2_CLIP_BASE off by one moves every
+    # Bug: a record base or a voiced-line limit differs from the X360 player's (or MOZ's) (the WO2 record base off by one moves every
     # WO2 story, Dream and quote voice to the next line's; an event count above 0xF1 maps ids no X360 line plays).
     # The voiced-subtitle contexts reuse these constants, so only the program can catch them.
     wo1, wo2, exe = inputs["wo1"], inputs["wo2"], inputs["exe"]
@@ -90,16 +88,16 @@ def test_story_and_event_voice_bases_are_the_ones_the_x360_players_add(inputs) -
 
     rows = [  # (what, ours, the program's)
         # MOZ's event voice start (0x513731): base and voiced lines, ebx and esi, by the WO1 voice mode
-        ("MOZ WO2-mode events", (WO2_EVENT_VOICES[0], MOZ_EVENT_LINES["wo2-x360"]), (mov(0x513740, 0xBB),
-                                                                                    mov(0x51373B, 0xBE))),
-        ("MOZ WO1-mode events", (WO1_EVENT_VOICES[0], MOZ_EVENT_LINES["wo1-x360"]), (mov(0x51374C, 0xBB),
-                                                                                    mov(0x513747, 0xBE))),
+        ("MOZ WO2-mode events", (EVENT_VOICES["wo2-x360"][0], MOZ_EVENT_LINES["wo2-x360"]),
+         (mov(0x513740, 0xBB), mov(0x51373B, 0xBE))),
+        ("MOZ WO1-mode events", (EVENT_VOICES["wo1-x360"][0], MOZ_EVENT_LINES["wo1-x360"]),
+         (mov(0x51374C, 0xBB), mov(0x513747, 0xBE))),
         # the speak command keeps @NNNN - 1 (WO1 0x821A11F4, WO2 0x821BD5DC), as maps pairs suffix - 1
         ("WO1 story id", -1, _imm(wo1, 0x821A11F4, 14)), ("WO2 story id", -1, _imm(wo2, 0x821BD5DC, 14)),
-        ("WO1 story base", WO1_RECORD_BASE, _imm(wo1, 0x821889E0, 14)),
-        ("WO2 story base", WO2_CLIP_BASE, _imm(wo2, 0x8219F9C8, 14)),
-        ("WO1 event lines", WO1_EVENT_VOICES[1:], (_imm(wo1, 0x82188944, 14), _imm(wo1, 0x82188920, 11))),
-        ("WO2 event lines", WO2_EVENT_VOICES[1:], (_imm(wo2, 0x8219F930, 14), _imm(wo2, 0x8219F908, 11))),
+        ("WO1 story base", RECORD_BASE["wo1-x360"], _imm(wo1, 0x821889E0, 14)),
+        ("WO2 story base", RECORD_BASE["wo2-x360"], _imm(wo2, 0x8219F9C8, 14)),
+        ("WO1 event lines", EVENT_VOICES["wo1-x360"][1:], (_imm(wo1, 0x82188944, 14), _imm(wo1, 0x82188920, 11))),
+        ("WO2 event lines", EVENT_VOICES["wo2-x360"][1:], (_imm(wo2, 0x8219F930, 14), _imm(wo2, 0x8219F908, 11))),
         # base plus limit is the whole voice index: the story block ends the disc's records
         ("WO1 records", inputs["counts"]["wo1-x360"], _imm(wo1, 0x821889E0, 14) + _imm(wo1, 0x821889D0, 11)),
         ("WO2 records", inputs["counts"]["wo2-x360"], _imm(wo2, 0x8219F9C8, 14) + _imm(wo2, 0x8219F9B8, 11)),
@@ -209,8 +207,7 @@ def test_narration_blocks_give_each_line_the_record_its_donor_plays_with_the_sam
              {4071: _imm(program, 0x822B05A8, 14) - 0xEEA, 4103: _imm(program, 0x822DDE28, 14) - 0xEEA})
     assert {n: e for n, (s, e) in DONOR_MESC.items() if s == donor} == loads  # the ENS entries the donor loads
     items = _wo1_items(inputs) if donor == "wo1-x360" else _wo2_items(inputs)
-    runs = WO1_NARRATION_VOICES if donor == "wo1-x360" else WO2_NARRATION_VOICES
-    mapped = {i: r for run in runs for i, r in block_voice_map(run).items()}
+    mapped = {i: r for run in NARRATION_VOICES[donor] for i, r in block_voice_map(run).items()}
     joined = {voice: record for _, voice, record, _, _ in items}
     wrong = [f"{name}: voice {voice} maps to {mapped.get(voice)}, the donor plays {record}"
              for name, voice, record, _, _ in items if mapped.get(voice) != record]

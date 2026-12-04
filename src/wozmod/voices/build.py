@@ -12,7 +12,7 @@ from wozmod.formats.audio import (
     voice_gains,
 )
 from wozmod.formats.shouts import english_se_bank
-from wozmod.formats.voice_ids import WO1_EVENT_VOICES, WO2_EVENT_VOICES
+from wozmod.formats.voice_ids import EVENT_VOICES
 from wozmod.formats.linkdata import LINKDATA2_FIRST, archive, decoded_member, ps2_members
 from wozmod.formats.scripts import Script, guarded, parse_script
 from wozmod.text.resolver import DonorResolver
@@ -114,11 +114,12 @@ def guarded_stages(stages: dict[int, bytes], joins: dict[int, StageJoin]) -> dic
 def said(clips: dict[int, bytes], sources: dict[int, str], donor_events: dict, stock_events: list[tuple[int, bytes]],
          resolver: DonorResolver) -> dict[int, str]:
     """The English each clip of an event line says, where it is known. A clip from an Xbox 360 disc says the donor's
-    own event line for its record, from donor_events {source: (voice id to record, event files, byte order, (first
-    event record, event lines))}; a clip from the PSP (the Z Dream scenes) says what the game shows under it, the
+    own event line for its record (its line index on the source's event block, formats.voice_ids.EVENT_VOICES), from
+    donor_events {source: (voice id to record, event files, byte order)}; a clip from the PSP (the Z Dream scenes) says what the game shows under it, the
     translation of its stock line from stock_events (voice base, event file)."""
     found = {}
-    for source, (records, events, order, (first, count)) in donor_events.items():
+    for source, (records, events, order) in donor_events.items():
+        _, first, count = EVENT_VOICES[source]
         lines = phones.donor_lines(events, order)
         found |= {voice: lines[records[voice] - first] for voice in clips if sources[voice] == source
                   and voice in records and 0 <= records[voice] - first < count and records[voice] - first in lines}
@@ -176,16 +177,16 @@ def build_voice_banks(stock: Path, donors: Path, speech: Path, separator: Path, 
                               {WO1_X360.name: (wo1_events, ">"), WO2_X360.name: (wo2_events, wo2_donor.order)})
         # A line with no donor block gets its stock block stretched to the English clip: the Z Dream ones too (0xAF3 +
         # index, formats.voice_ids.event_voice).
-        stock_bases = ([(WO2_EVENT_VOICES[0] if source == WO2_X360.name else WO1_EVENT_VOICES[0], stock_events[o])
-                        for ordinals, source, _ in EVENTS for o in ordinals]
-                       + [(WO2_EVENT_VOICES[0], data) for _, data in sorted(dream_events.items())])
+        stock_bases = ([(EVENT_VOICES[source][0], stock_events[o]) for ordinals, source, _ in EVENTS for o in ordinals]
+                       + [(EVENT_VOICES[WO2_X360.name][0], data) for _, data in sorted(dream_events.items())])
         lips, _ = english_lips(clips, sources, stock_lips(stock_bases), {
-            "wo1-x360": (one, donor_lips(wo1_events.values(), ">", *WO1_EVENT_VOICES[1:]), wo1_fits),
-            "wo2-x360": (two, donor_lips(wo2_events.values(), wo2_donor.order, *WO2_EVENT_VOICES[1:]), x360_fits),
+            "wo1-x360": (one, donor_lips(wo1_events.values(), ">", *EVENT_VOICES[WO1_X360.name][1:]), wo1_fits),
+            "wo2-x360": (two, donor_lips(wo2_events.values(), wo2_donor.order, *EVENT_VOICES[WO2_X360.name][1:]),
+                         x360_fits),
             "wo2-psp": (three, {}, x360_fits),  # the PSP plays its scenes as movies: no voiced line has a lip block
         }, lambda some, rate: decoded_clips(some, rate, jobs, "reading voices for lip sync", (0.85, 0.85)),
-            said(clips, sources, {WO1_X360.name: (one, wo1_events.values(), ">", WO1_EVENT_VOICES[1:]),
-                                  WO2_X360.name: (two, wo2_events.values(), wo2_donor.order, WO2_EVENT_VOICES[1:])},
+            said(clips, sources, {WO1_X360.name: (one, wo1_events.values(), ">"),
+                                  WO2_X360.name: (two, wo2_events.values(), wo2_donor.order)},
                  stock_bases, DonorResolver(donors)), phones.Listener(speech, jobs))
         (destination / "Lips.bin").write_bytes(lip_bank(lips))
     stages = linkdata2.read([o for o, join in maps.joins.items() if join.stand_ins])

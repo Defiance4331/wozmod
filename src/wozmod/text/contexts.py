@@ -27,8 +27,7 @@ from wozmod import game_files, resources
 from wozmod.donors import DonorsFolder
 from wozmod.formats.audio import Bank, dialogue_banks, donor_voice_choice
 from wozmod.formats.voice_ids import (
-    PSP_CLIP_BASE, WO1_EVENT_VOICES, WO1_NARRATION_VOICES, WO1_RECORD_BASE, WO2_CLIP_BASE, WO2_EVENT_VOICES,
-    WO2_NARRATION_VOICES, event_voice, quote_voice, stage_line_voices, voice_suffix,
+    EVENT_VOICES, NARRATION_VOICES, RECORD_BASE, event_voice, quote_voice, stage_line_voices, voice_suffix,
 )
 from wozmod.formats.events import EventScene, EventWindow, event_file, event_scenes
 from wozmod.formats.linkdata import LINKDATA2_FIRST, archive, decoded_member, ps2_members
@@ -108,7 +107,7 @@ def shown_text(table: bytes, kind: str, raw: bytes, voice_id: int | None = None,
 CAMP_TALK = 4105  # the LINKDATA1 entry of the WO1 still events
 # Narration and camp talk: LINKDATA1 entry -> the donor and its ENS entry holding the same lines in the same blocks
 # (script_alignment.NARRATION). Each plays the ids narration_voices gives it; the donor line in the same place plays
-# the record the installer's narration block maps that id to (formats.voice_ids *_NARRATION_VOICES), as both programs
+# the record the installer's narration block maps that id to (formats.voice_ids NARRATION_VOICES), as both programs
 # pick the line and its voice by the same page, scene or record (tests/test_voice_blocks.py).
 DONOR_MESC = {stock: (donor, X360_ENS[member] if donor == "wo2-x360" else member)
               for stock, donor, member in NARRATION}
@@ -120,7 +119,7 @@ PSP_SCRIPTS = range(270, 282)  # WO2 PSP FNS: the Z Dream stage scripts
 
 def narration_record(donor: str, voice_id: int) -> int | None:
     """The donor record the installer's narration blocks map a narration voice id to."""
-    for base, record, count in WO1_NARRATION_VOICES if donor == "wo1-x360" else WO2_NARRATION_VOICES:
+    for base, record, count in NARRATION_VOICES[donor]:
         if base <= voice_id < base + count:
             return record + voice_id - base
     return None
@@ -145,28 +144,29 @@ def _line(donor: str, pointer: tuple, raw: bytes) -> DonorLine | None:
     return DonorLine(donor, pointer, text) if text and text.strip() else None
 
 
-def script_records(donor: str, archive_name: str, entry: int, dialog: list[bytes], base: int,
+def script_records(donor: str, archive_name: str, entry: int, dialog: list[bytes],
                    ) -> Iterator[tuple[Clip, DonorLine]]:
-    """A donor stage script's spoken lines by clip: a line ending @NNNN plays record base + NNNN - 1."""
+    """A donor stage script's spoken lines by clip: a line ending @NNNN plays the donor's record base + NNNN - 1."""
     for i, value in enumerate(dialog):
         if (suffix := voice_suffix(value)) and (line := _line(donor, (donor, archive_name, entry, "dialog", i),
                                                          quote_text(value))):
-            yield (donor, base + suffix - 1), line
+            yield (donor, RECORD_BASE[donor] + suffix - 1), line
 
 
-def quote_records(donor: str, archive_name: str, entry: int, tables: list[list[bytes]], base: int,
+def quote_records(donor: str, archive_name: str, entry: int, tables: list[list[bytes]],
                   ) -> Iterator[tuple[Clip, DonorLine]]:
     for t, table in enumerate(tables):
         for k, value in enumerate(table):
             if (suffix := voice_suffix(value)) and (line := _line(donor, (donor, archive_name, entry, "quotes", t, k),
                                                              quote_text(value))):
-                yield (donor, base + suffix - 1), line
+                yield (donor, RECORD_BASE[donor] + suffix - 1), line
 
 
-def event_records(donor: str, entries: dict[int, bytes], order: str, first: int, count: int,
-                  ) -> Iterator[tuple[Clip, DonorLine]]:
-    """Every donor event line by clip: line index i plays record first + i in every event file of the donor, so a
-    line is found in whichever file holds it."""
+def event_records(donor: str, entries: dict[int, bytes], order: str) -> Iterator[tuple[Clip, DonorLine]]:
+    """Every donor event line by clip: line index i plays the donor's event record of line 0 + i
+    (formats.voice_ids.EVENT_VOICES) in every event file of the donor, so a line is found in whichever file holds
+    it."""
+    _, first, count = EVENT_VOICES[donor]
     for entry, data in entries.items():
         if event_file(data, order):
             for index, raw in event_lines(data, order).items():
@@ -364,19 +364,17 @@ class World:
                 found.setdefault(clip, []).append(line)
 
         for entry, data in self.wo1_ens.read(WO1_SCRIPTS).items():
-            add(script_records("wo1-x360", "ens", entry, [r.value for r in parse_script(data, ">").dialog.records],
-                               WO1_RECORD_BASE))
+            add(script_records("wo1-x360", "ens", entry, [r.value for r in parse_script(data, ">").dialog.records]))
         for entry, data in self.wo2_ens.read(WO2_SCRIPTS).items():
-            add(script_records("wo2-x360", "ens", entry, [r.value for r in parse_script(data, ">").dialog.records],
-                               WO2_CLIP_BASE))
+            add(script_records("wo2-x360", "ens", entry, [r.value for r in parse_script(data, ">").dialog.records]))
         for member in PSP_SCRIPTS:
             add(script_records("wo2-psp", "fns", member,
-                               [r.value for r in parse_script(self.psp[member]).dialog.records], PSP_CLIP_BASE))
-        add(quote_records("wo1-x360", "ens", WO1_QUOTES, quote_tables(self.wo1_ens[WO1_QUOTES], ">"), WO1_RECORD_BASE))
-        add(quote_records("wo2-x360", "ens", WO2_QUOTES, quote_tables(self.wo2_ens[WO2_QUOTES], ">"), WO2_CLIP_BASE))
-        add(quote_records("wo2-psp", "fns", PSP_QUOTES, quote_tables(self.psp[PSP_QUOTES]), PSP_CLIP_BASE))
-        add(event_records("wo1-x360", self.wo1_events, ">", WO1_EVENT_VOICES[1], WO1_EVENT_VOICES[2]))
-        add(event_records("wo2-x360", self.wo2_events, ">", WO2_EVENT_VOICES[1], WO2_EVENT_VOICES[2]))
+                               [r.value for r in parse_script(self.psp[member]).dialog.records]))
+        add(quote_records("wo1-x360", "ens", WO1_QUOTES, quote_tables(self.wo1_ens[WO1_QUOTES], ">")))
+        add(quote_records("wo2-x360", "ens", WO2_QUOTES, quote_tables(self.wo2_ens[WO2_QUOTES], ">")))
+        add(quote_records("wo2-psp", "fns", PSP_QUOTES, quote_tables(self.psp[PSP_QUOTES])))
+        add(event_records("wo1-x360", self.wo1_events, ">"))
+        add(event_records("wo2-x360", self.wo2_events, ">"))
         for stock_entry, (donor, entry) in DONOR_MESC.items():
             ens = self.wo1_ens if donor == "wo1-x360" else self.wo2_ens
             add(mesc_records(donor, entry, mesc_blocks(ens[entry]), self.narration_voices[stock_entry]))

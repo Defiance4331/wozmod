@@ -211,16 +211,16 @@ def test_only_the_psp_clips_recorded_in_stereo_are_raised(tmp_path: Path) -> Non
     assert [i for i, gain in enumerate(gains) if gain] == [12] and gains[12] > 0  # 10 Xbox 360 stereo, 11 PSP mono, 12 PSP stereo
 
 
-def _atrac3plus_riff(frames: int, fact: tuple[int, int]) -> bytes:
-    """A mono 44.1 kHz ATRAC3plus RIFF laid out as the PSP bank's are (192-byte frames of 2048 samples), silent,
-    with the bank's fact chunk (sample count, samples to skip)."""
+def _atrac3plus_riff(frames: int, fact: tuple[int, int] | None, stereo: bool = False) -> bytes:
+    """An ATRAC3plus RIFF labeled 44.1 kHz, laid out as the PSP bank's are (frames of 2048 samples: 192 bytes mono,
+    280 stereo), silent, with the bank's fact chunk (sample count, samples to skip) when fact is given."""
     import uuid
-    block = 192
+    channels, block, mask = (2, 280, 3) if stereo else (1, 192, 4)
     frame = bytes((0b0110_0000,)) + bytes(block - 1)  # a zero start bit, then the channel-unit terminator
     subtype = uuid.UUID("e923aabf-cb58-4471-a119-fffa01e4ce62").bytes_le  # KSDATAFORMAT_SUBTYPE_ATRAC3PLUS
-    fmt = struct.pack("<HHIIHHHHI", 0xFFFE, 1, 44_100, block * 44_100 // 2048, block, 0, 22, 2048, 4) + subtype
+    fmt = struct.pack("<HHIIHHHHI", 0xFFFE, channels, 44_100, block * 44_100 // 2048, block, 0, 22, 2048, mask) + subtype
     data = frame * frames
-    facts = b"fact" + struct.pack("<III", 8, *fact)
+    facts = b"fact" + struct.pack("<III", 8, *fact) if fact else b""
     body = b"WAVEfmt " + struct.pack("<I", len(fmt)) + fmt + facts + b"data" + struct.pack("<I", len(data)) + data
     return b"RIFF" + struct.pack("<I", len(body)) + body
 
@@ -240,6 +240,22 @@ def test_psp_atrac3plus_clip_declares_the_length_its_fact_chunk_counts(tmp_path:
 
     assert abs(parse_kovs_record(clips[12])[2].sample_count - count * 48_000 / 44_100) <= 1  # the resampler rounds
     voice_bank(clips)
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs ffmpeg")
+def test_a_psp_stereo_dialogue_clip_read_from_its_bank_decodes_at_its_real_rate(tmp_path: Path) -> None:
+    # Bug: donor_clips hands out a WO2 PSP stereo dialogue clip with the bank's 44100 header, so a developer tool that
+    # decodes it (text.contexts.audible_ends without the text stage's event-audible.json, tools/asr_audit.py) plays
+    # its 22050 Hz recording at twice its speed: the audible end measures half, the transcript is of sped-up speech.
+    # Oracle: each ATRAC3plus frame is 2048 samples of the 22050 Hz recording.
+    from synthetic import write_ps2_archive
+
+    from wozmod.formats.audio import decoded_clips, donor_clips
+
+    bank = write_ps2_archive(tmp_path / "voice_na.bns", {0: _atrac3plus_riff(16, None, stereo=True)})
+    pcm = decoded_clips(donor_clips(dialogue_banks(psp=bank), [("wo2-psp", 0)]), 16_000)[("wo2-psp", 0)]
+
+    assert abs(len(pcm) // 2 - 16 * 2048 * 16_000 / 22_050) <= 1  # the resampler rounds
 
 
 @pytest.mark.skipif(os.environ.get("WOZMOD_AUDIO") != "1" or not os.environ.get("WOZMOD_DONORS")
@@ -317,14 +333,15 @@ def test_psp_stereo_dialogue_keeps_the_samples_of_a_22050_hz_source(tmp_path: Pa
     from synthetic import write_ps2_archive
 
     from wozmod.formats.linkdata import ps2_members
-    from wozmod.formats.voice_ids import PSP_CLIP_BASE
+    from wozmod.formats.voice_ids import RECORD_BASE
 
+    dialogue = RECORD_BASE["wo2-psp"]
     bank_path = Path(os.environ["WOZMOD_DONORS"]) / "wo2-psp/PSP_GAME/USRDIR/sound/voice_na.bns"
-    members = ps2_members(bank_path, [0, PSP_CLIP_BASE])
+    members = ps2_members(bank_path, [0, dialogue])
     bank = write_ps2_archive(tmp_path / "voice_na.bns", members)
-    clips, *_ = english_voice_clips({"wo2-psp": {1: 0, 2: PSP_CLIP_BASE}}, dialogue_banks(psp=bank), no_stock(tmp_path))
+    clips, *_ = english_voice_clips({"wo2-psp": {1: 0, 2: dialogue}}, dialogue_banks(psp=bank), no_stock(tmp_path))
 
-    for moz_id, member, rate in ((1, 0, 44_100), (2, PSP_CLIP_BASE, 22_050)):
+    for moz_id, member, rate in ((1, 0, 44_100), (2, dialogue, 22_050)):
         fact = members[member].find(b"fact")
         count = struct.unpack_from("<I", members[member], fact + 8)[0]  # the samples the encoder counted
         samples = parse_kovs_record(clips[moz_id])[2].sample_count

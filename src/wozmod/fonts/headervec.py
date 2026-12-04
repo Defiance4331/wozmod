@@ -4,7 +4,7 @@ import fontforge
 import psMat
 
 from .buttonvec import line_seg, rounded
-from .skeleton import Skeleton, _layer, merge
+from .skeleton import Skeleton, layer_of, merge
 
 U = 50
 CAP = 31.169
@@ -192,7 +192,7 @@ def shape(s, pts):
         if need > have:
             k[i] = min(k[i], have / need)
             k[j] = min(k[j], have / need)
-    l = _layer(s.contour(xy, [ri * ki for ri, ki in zip(r, k, strict=True)], True))
+    l = layer_of(s.contour(xy, [ri * ki for ri, ki in zip(r, k, strict=True)], True))
     l.correctDirection()
     return l
 
@@ -203,7 +203,7 @@ def blob(s, segs):
     for seg in segs:
         c.cubicTo(*(s.fp(*q) for q in seg[1:]))
     c.closed = True
-    l = _layer(c)
+    l = layer_of(c)
     l.correctDirection()
     return l
 

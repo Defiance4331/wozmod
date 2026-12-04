@@ -288,14 +288,22 @@ def dialogue_banks(*, wo1: Path | None = None, wo2: Path | None = None, psp: Pat
 
 
 def donor_clips(banks: Mapping[str, Bank], clips: Iterable[tuple[str, int]]) -> dict[tuple[str, int], bytes]:
-    """Each (donor, record) clip as its donor's bank holds it: a RIFF WAVE, Xbox 360 XMA or PSP ATRAC3plus."""
+    """Each (donor, record) clip, a RIFF WAVE (Xbox 360 XMA or PSP ATRAC3plus), as ffmpeg should decode it
+    (_donor_clip)."""
     wanted = sorted(set(clips))
     found = {}
     for source in sorted({donor for donor, _ in wanted}):
         records, bank = banks[source]
         with bank.open("rb") as stream:
-            found |= {clip: _read_at(stream, *records[clip[1]]) for clip in wanted if clip[0] == source}
+            found |= {clip: _donor_clip(source, stream, records[clip[1]]) for clip in wanted if clip[0] == source}
     return found
+
+
+def _donor_clip(source: str, stream: BinaryIO, extent: tuple[int, int]) -> bytes:
+    """The clip at extent (byte offset, size) of source's open bank: as the bank holds it, but a WO2 PSP stereo
+    dialogue clip, whose header gives twice its rate, relabeled at its real rate (_psp_dialogue_riff)."""
+    data = _read_at(stream, *extent)
+    return _psp_dialogue_riff(data) if source == "wo2-psp" else data
 
 
 def _x360_voice_records(index: bytes) -> list[tuple[int, int]]:
@@ -337,7 +345,7 @@ def decoded_clips(clips: Mapping, rate: int, jobs: int | None = None, label: str
     sample_format (s16le: 16-bit little-endian; f32le: 32-bit float), by key; jobs caps the ffmpeg processes, label
     and span are what the progress view shows (ffmpeg.each). Each clip is looked up once, as its batch starts: a
     mapping that makes its values on demand (OnDemand) keeps the clips out of memory. A RIFF clip is decoded as its
-    header describes it, which for WO2 PSP stereo dialogue is twice its rate (_psp_dialogue_riff)."""
+    header describes it."""
     keys = list(clips)
 
     def jobs_of():
@@ -366,10 +374,10 @@ def donor_voice_choice(maps: Mapping[str, dict[int, int]], banks: Mapping[str, B
     return chosen
 
 
-# KSDATAFORMAT_SUBTYPE_ATRAC3PLUS. Stereo dialogue in voice_na.bns (members from PSP_CLIP_BASE on, 280-byte
-# frames) is 22050 Hz audio in a header that says 44100: the same line on the Xbox 360 disc is twice as long and
-# an octave lower, and rewriting this rate makes them match, apart from the Xbox clip's trailing padding. Mono
-# clips earlier in the bank are the stock takes at the labeled 44100.
+# KSDATAFORMAT_SUBTYPE_ATRAC3PLUS. Stereo dialogue in voice_na.bns (members from voice_ids.RECORD_BASE["wo2-psp"]
+# on, 280-byte frames) is 22050 Hz audio in a header that says 44100: the same line on the Xbox 360 disc is twice as
+# long and an octave lower, and rewriting this rate makes them match, apart from the Xbox clip's trailing padding.
+# Mono clips earlier in the bank are the stock takes at the labeled 44100.
 ATRAC3PLUS_GUID = bytes.fromhex("bfaa23e958cb7144a119fffa01e4ce62")
 
 
@@ -460,8 +468,7 @@ def _donor_voice_clips(maps: Mapping[str, dict[int, int]], banks: Mapping[str, B
 
         def job(moz_id: int) -> tuple[list[str], bytes, str]:
             stream, records = streams[sources[moz_id]]
-            data = _read_at(stream, *records[chosen[moz_id][1]])
-            riff = _psp_dialogue_riff(data) if sources[moz_id] == "wo2-psp" else data
+            riff = _donor_clip(sources[moz_id], stream, records[chosen[moz_id][1]])
             return ["-threads", "1", "-f", "wav"], riff, filters(riff)
 
         return vorbis_records(OnDemand(list(sources), job), jobs, "converting voice clips", (0.1, 0.8)), sources

@@ -119,7 +119,7 @@ PSP_QUOTE_INSERT = (0, 0)
 # rival step 0x157C08 adds 3 times the place; format event 1 reads entry 3 at 0x15A4D8), except that its event 12 has
 # the event officer say slot 1 (0x158A98) where MOZ 0x4F7AA0 picks 1, 2, 3 or 22 + 3i; the PSP data still labels
 # each line of those slots with its slot (@SVnnn_kk, kk = k). The PSP voices only a line ending @NNNN (slots 0, 1 and
-# 70): 0x1568C4 reads NNNN - 1 and 0x1BE014 plays it (formats.voice_ids.PSP_CLIP_BASE).
+# 70): 0x1568C4 reads NNNN - 1 and 0x1BE014 plays it (formats.voice_ids.RECORD_BASE).
 QUOTE_SLOTS = (*range(16), *range(22, 71))
 
 
@@ -179,16 +179,12 @@ def wo2_x360(ens: Path) -> Wo2Donor:
     return Wo2Donor(partial(x360_members, ens), ">", "wo2-x360")
 
 
-def _voices(entry: Script) -> set[bytes]:
-    return {r.dialog_suffix for r in entry.dialog.records if r.dialog_suffix}
-
-
 def pair_scripts(moz: dict[int, Script], donors: list[Script]) -> dict[int, Script]:
     """Pair stock scripts with donors sharing at least 90% of the voice union."""
     pairs = {}
-    donor_voices = [(_voices(d), d) for d in donors]
+    donor_voices = [(d.dialog_suffixes, d) for d in donors]
     for ordinal, entry in moz.items():
-        voices = _voices(entry)
+        voices = entry.dialog_suffixes
         if not voices or not donor_voices:
             continue
         best = max(donor_voices, key=lambda v: len(voices & v[0]) / len(voices | v[0]))
@@ -293,13 +289,7 @@ def _record_keys(script: Script, table: str, key: Callable[[tuple], object]) -> 
 
 
 def stage_join(moz: Script, donor: Script, persons: dict[int, int], team: frozenset[int] | None = None,
-               wo1: bool = False) -> dict[tuple[str, int], int]:
-    """_stage_join's line pairs."""
-    return _stage_join(moz, donor, persons, team, wo1)[0]
-
-
-def _stage_join(moz: Script, donor: Script, persons: dict[int, int], team: frozenset[int] | None,
-                wo1: bool) -> tuple[dict[tuple[str, int], int], dict[int, int]]:
+               wo1: bool = False) -> tuple[dict[tuple[str, int], int], dict[int, int]]:
     """Pair a stock stage script's spoken lines with its donor script's: ("dialog", stock line) to donor line
     (decisions ledger text row 49). persons are the stock persons' donor persons, team the donor's fixed team (Dream
     stages 40-67, dream_teams), wo1 whether the donor is WO1 X360 (its condition types are numbered apart).
@@ -369,8 +359,8 @@ def stage_joins(moz: dict[int, Script], wo1: dict[int, Script], wo2: dict[int, S
         raise ValueError(f"Dream stages {missing} pair with WO2 X360 but have no WO2 team (dream_teams)")
     joins = {}
     for o, (source, entry, d) in paired.items():
-        pairs, stand_ins = _stage_join(moz[o], d, persons[source], (teams or {}).get(o) if o in dream else None,
-                                       source == WO1_X360.name)
+        pairs, stand_ins = stage_join(moz[o], d, persons[source], (teams or {}).get(o) if o in dream else None,
+                                      source == WO1_X360.name)
         joins[o] = StageJoin(source, entry, d, pairs, persons[source], moz[o], stand_ins)
     return joins
 

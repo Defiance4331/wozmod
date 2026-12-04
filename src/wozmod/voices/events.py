@@ -266,11 +266,10 @@ def clip_pcm(clips: dict[int, bytes], jobs: int | None = None) -> dict[int, byte
 
 def event_voice_bases() -> dict[int, int]:
     """Each event file the English voices speak (LINKDATA2 entry) and the voice id of its line 0."""
-    from wozmod.formats.voice_ids import WO1_EVENT_VOICES, WO2_EVENT_VOICES
+    from wozmod.formats.voice_ids import EVENT_VOICES
     from wozmod.text.script_alignment import EVENTS
 
-    return {o: (WO2_EVENT_VOICES if source == "wo2-x360" else WO1_EVENT_VOICES)[0]
-            for ordinals, source, _ in EVENTS for o in ordinals}
+    return {o: EVENT_VOICES[source][0] for ordinals, source, _ in EVENTS for o in ordinals}
 
 
 def donor_files(ordinal: int) -> tuple[str, list[int]]:

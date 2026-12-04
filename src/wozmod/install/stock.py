@@ -236,7 +236,7 @@ def _player_index(game: Path, name: str):
         return None
 
 
-def _decoded(parts: list[bytes]) -> bytes | None:
+def decoded_parts(parts: list[bytes]) -> bytes | None:
     """The parts unpacked as the build's readers unpack them, or None when one does not unpack."""
     try:
         return b"".join(parse_lzp2(part).decoded if part[:4] == LZP2_MAGIC else part for part in parts)
@@ -259,7 +259,7 @@ def _changed_entries(game: Path, name: str, index, pieces: list[Piece]) -> list[
                 offset += align(size)
             if step_keys.digest(b"".join(parts)) == piece.sha256:
                 continue
-            if piece.decoded_sha256 and (decoded := _decoded(parts)) is not None and step_keys.digest(decoded) == piece.decoded_sha256:
+            if piece.decoded_sha256 and (decoded := decoded_parts(parts)) is not None and step_keys.digest(decoded) == piece.decoded_sha256:
                 continue
             changed.append(piece)
     return changed

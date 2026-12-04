@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from wozmod.formats.voice_ids import WO1_EVENT_VOICES, event_voice
+from wozmod.formats.voice_ids import EVENT_VOICES, event_voice
 from wozmod.formats.events import event_scenes
 from wozmod.runtime import layout
 from wozmod.runtime.text_table import table_blob
@@ -69,10 +69,11 @@ def test_a_wo1_event_line_finds_its_donor_line_by_voice_record_in_any_ens_entry(
     files = {265: event_file([(10.0, 20.0, 5, b"Other line")], 50.0, ">"),
              249: event_file([(10.0, 20.0, 150, b"Own line")], 50.0, ">"),
              12: b"\x00\x00\x00\x02not an event file at all"}
-    lines = dict(contexts.event_records("wo1-x360", files, ">", WO1_EVENT_VOICES[1], WO1_EVENT_VOICES[2]))
+    lines = dict(contexts.event_records("wo1-x360", files, ">"))
     voice = event_voice(283, 150)
-    assert voice == WO1_EVENT_VOICES[0] + 150
-    record = WO1_EVENT_VOICES[1] + voice - WO1_EVENT_VOICES[0]  # the WO1 event block maps id to record one to one
+    base, first, _ = EVENT_VOICES["wo1-x360"]
+    assert voice == base + 150
+    record = first + voice - base  # the WO1 event block maps id to record one to one
     assert (lines[("wo1-x360", record)].pointer, lines[("wo1-x360", record)].text) == (
         ("wo1-x360", "ens", 249, "event", 150), "Own line")
 

@@ -4,7 +4,7 @@ import struct
 
 import pytest
 
-from wozmod.formats.voice_ids import WO1_EVENT_VOICES, WO2_EVENT_VOICES
+from wozmod.formats.voice_ids import EVENT_VOICES
 from wozmod.voices.lips import (
     SPEECH_RATE, TAG, X360_TAG, Speech, donor_lips, english_lips, learned_shapes, lip_bank, mouthed, retimed, shapes,
     stock_lips, wo1_fits, x360_fits,
@@ -89,8 +89,8 @@ def test_each_english_clip_gets_the_block_its_donor_plays_with_it_or_one_made_fr
         return {voice: _speech(speech) for voice in some}
 
     lips, tiers = english_lips(clips, sources, stock_lips([(196, stock)]), {
-        "wo2-x360": ({100: 1401, 101: 1402}, donor_lips([x360], ">", *WO2_EVENT_VOICES[1:]), x360_fits),
-        "wo1-x360": ({200: 960, 201: 961}, donor_lips([wo1], ">", *WO1_EVENT_VOICES[1:]), wo1_fits),
+        "wo2-x360": ({100: 1401, 101: 1402}, donor_lips([x360], ">", *EVENT_VOICES["wo2-x360"][1:]), x360_fits),
+        "wo1-x360": ({200: 960, 201: 961}, donor_lips([wo1], ">", *EVENT_VOICES["wo1-x360"][1:]), wo1_fits),
     }, decode, {}, Deaf())
 
     assert lips[100] == _block("<", 20, tracks)  # X360 line 3 plays clip 1398 + 3 and runs the whole clip
@@ -158,7 +158,7 @@ def test_a_line_without_its_own_block_gets_the_shapes_its_sound_had_in_the_lines
     x360 = _event(">", [(voice, b"", block) for voice, block in sorted(blocks.items())])
     lips, tiers = english_lips({voice: _clip(len(line)) for voice, line in (lines | {99: unseen}).items()},
                                dict.fromkeys([*lines, 99], "wo2-x360"), {}, {
-        "wo2-x360": ({voice: 1398 + voice for voice in blocks}, donor_lips([x360], ">", *WO2_EVENT_VOICES[1:]),
+        "wo2-x360": ({voice: 1398 + voice for voice in blocks}, donor_lips([x360], ">", *EVENT_VOICES["wo2-x360"][1:]),
                      x360_fits)}, lambda some, rate: {voice: speech[voice] for voice in some}, {}, Deaf())
     assert tiers == {"donor": 12, "generated": 1}
     assert list(shapes(lips[99])) == unseen
