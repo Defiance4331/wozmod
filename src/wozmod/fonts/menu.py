@@ -31,7 +31,7 @@ def _style(style):
     unknown = st.keys() - fields
     if unknown:
         raise ValueError(f"unknown menu style fields: {', '.join(sorted(unknown))}")
-    if st.get("face") != "menusans":
+    if st.get("face", "menusans") != "menusans":
         raise ValueError(f"unknown menu face: {st.get('face')!r}")
     axes = dict(st.get("axes", {}))
     for key in ("pen", "pinch", "g_pen"):
@@ -93,11 +93,10 @@ def _layout(text, glyphs, track, space, layout=None):
         for original in text:
 
 
-            ch = layout.get("glyph_map", {}).get(
-                original, menusans.ALIASES.get(original, original))
+            ch = layout.get("glyph_map", {}).get(original, original)
             if ch != " ":
                 if ch not in glyphs:
-                    raise ValueError(f"menusans has no glyph for {original!r}")
+                    raise ValueError(f"menusans has no glyph for {ch!r}")
                 box = glyphs[ch][1]
 
 
@@ -105,8 +104,7 @@ def _layout(text, glyphs, track, space, layout=None):
                 placed.append((ch, x - (box[0] + box[2]) / 2))
             pen += pitch * layout.get("spans", {}).get(ch, 1)
         return placed, pen
-    for i, original in enumerate(text):
-        ch = menusans.ALIASES.get(original, original)
+    for i, ch in enumerate(text):
         if i:
             pen += track
         if ch == " ":
@@ -114,7 +112,7 @@ def _layout(text, glyphs, track, space, layout=None):
             previous = None
             continue
         if ch not in glyphs:
-            raise ValueError(f"menusans has no glyph for {original!r}")
+            raise ValueError(f"menusans has no glyph for {ch!r}")
         box = glyphs[ch][1]
         if previous is not None:
             pen += menusans.KERNING.get(previous + ch, 0.0)
@@ -180,7 +178,7 @@ def _draw_line(ctx, glyphs, placed, sx, sy, ox, baseline, slant=0):
     ctx.restore()
 
 
-def _render(text, style, *, origin=None, canvas=None):
+def render(text: str, style: str | Mapping) -> Image.Image:
     st = _style(style)
     glyphs = menusans.glyphs(st["axes"])
     track = st.get("tracking_overrides", {}).get(word_key(text), st.get("track", 0.0))
@@ -213,15 +211,6 @@ def _render(text, style, *, origin=None, canvas=None):
         xmin = xmax = ymin = ymax = 0.0
     ox = pad - xmin * sx
     width = max(1, math.ceil((xmax - xmin) * sx) + 2 * pad)
-    if origin is not None:
-
-
-        ox = origin[0] - xmin * sx
-        baseline = origin[1]
-        width = max(width, math.ceil(ox + xmax * sx) + pad)
-        height = max(height, math.ceil(baseline + desc * sy) + pad)
-    if canvas is not None:
-        width, height = max(width, canvas[0]), max(height, canvas[1])
 
     def draw(ctx):
         _draw_line(ctx, glyphs, placed, sx, sy, ox, baseline, st["axes"].slant)
@@ -264,12 +253,7 @@ def _render(text, style, *, origin=None, canvas=None):
     image.info.update(baseline=baseline,
                       ink=(ox + xmin * sx, baseline + ymin * sy, ox + xmax * sx, baseline + ymax * sy),
                       pen=ox, advance=advance * sx)
-    return image, fill
-
-
-def render(text: str, style: str | Mapping) -> Image.Image:
-
-    return _render(text, style)[0]
+    return image
 
 
 if __name__ == "__main__":

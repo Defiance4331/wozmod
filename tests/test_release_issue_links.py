@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import importlib.util
 import os
-import subprocess
 import tomllib
 from pathlib import Path
 
@@ -16,8 +15,6 @@ spec = importlib.util.spec_from_file_location("close_released_issues", REPO / "p
 closing = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(closing)
 
-GIT_ENV = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "GIT_AUTHOR_NAME": "t",
-           "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
 CHANGELOG = """\
 # Changelog
 
@@ -37,12 +34,7 @@ CHANGELOG = """\
 """
 
 
-def _git(repo: Path, *args: str) -> None:
-    subprocess.run(["git", *args], cwd=repo, env=GIT_ENV, check=True)
-
-
-def _commit(repo: Path, message: str) -> None:
-    _git(repo, "commit", "-q", "--allow-empty", "-m", message)
+from synthetic import git_commit as _commit, git_run as _git
 
 
 @pytest.mark.linux_only("the Windows run has no git on its path; releases are built on the Linux host")

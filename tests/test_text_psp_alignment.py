@@ -64,15 +64,8 @@ def _event():
 
 
 def _write_psp_archive(path, entries):
-    sector, index, body = 2, b"", b""
-    for ordinal in range(282):
-        data = entries.get(ordinal, b"")
-        index += struct.pack("<II", sector, len(data))
-        padded = data + bytes(-len(data) % 2048)
-        body += padded
-        sector += len(padded) // 2048
-    header = struct.pack("<4I", 0x33B59, 282, 2048, 0) + index
-    path.write_bytes(header + bytes(4096 - len(header)) + body)
+    from synthetic import write_ps2_archive
+    write_ps2_archive(path, entries, count=282)
 
 
 def test_psp_candidate_reader_keeps_duplicate_occurrences_at_their_original_member_and_slot(tmp_path):

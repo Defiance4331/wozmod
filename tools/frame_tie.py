@@ -6,7 +6,6 @@ frame rate makes N/60 times as fast (data/true_rate/) can be shown found.
     uv run python tools/frame_tie.py check                  # exit 1 when an open candidate has no verdict, or a
                                                             # row names no open candidate; lists the per-tick
                                                             # rows no reading has judged
-    uv run python tools/frame_tie.py oracle ...             # drive a running --test game (see `oracle --help`)
 
 The exe is WOZMOD_GAME's and the Ghidra dump WOZMOD_GHIDRA's census.txt (tools/ghidra/DumpCensus.java), from
 `[tests]` in work/harness.toml.

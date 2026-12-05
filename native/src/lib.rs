@@ -225,15 +225,11 @@ fn endpoints(pixels: &[Pixel; 16], visible: i32) -> (i32, i32) {
     (c0, c1)
 }
 
-/// The palette a block with these endpoints shows: four colours, or three before the transparent one.
-fn palette(c0: i32, c1: i32, transparent: bool) -> Vec<[i32; 3]> {
+/// The four-colour palette a DXT5 block with these endpoints shows.
+fn palette(c0: i32, c1: i32) -> [[i32; 3]; 4] {
     let (a, b) = (from565(c0), from565(c1));
     let mix = |l: i32, r: i32, d: i32| -> [i32; 3] { std::array::from_fn(|i| (a[i] * l + b[i] * r) / d) };
-    if transparent {
-        vec![a, b, mix(1, 1, 2)]
-    } else {
-        vec![a, b, mix(2, 1, 3), mix(1, 2, 3)]
-    }
+    [a, b, mix(2, 1, 3), mix(1, 2, 3)]
 }
 
 fn distance(p: &[i32; 3], c: &[i32; 3]) -> i64 {
@@ -252,21 +248,11 @@ fn nearest(p: &[i32; 3], pal: &[[i32; 3]]) -> (u32, i64) {
     best
 }
 
-/// Squared colour error weighted by squared alpha.
-fn visible_error(pixels: &[Pixel; 16], (c0, c1): (i32, i32)) -> i64 {
-    let pal = palette(c0, c1, false);
-    pixels
-        .iter()
-        .filter(|p| p[3] != 0)
-        .map(|p| i64::from(p[3] * p[3]) * nearest(&[p[0], p[1], p[2]], &pal).1)
-        .sum()
-}
-
 /// A colour and what an error in it costs (squared alpha).
 type Weighted = ([i32; 3], i64);
 
 fn color_error(colors: &[Weighted], c0: i32, c1: i32) -> i64 {
-    let pal = palette(c0, c1, false);
+    let pal = palette(c0, c1);
     colors.iter().map(|(rgb, w)| w * nearest(rgb, &pal).1).sum()
 }
 
@@ -277,7 +263,7 @@ fn rounded_quotient(numerator: i128, denominator: i128) -> i128 {
 /// Endpoints that best fit the pixels each palette index claims now; None when they cannot move.
 fn least_squares_endpoints(colors: &[Weighted], c0: i32, c1: i32) -> Option<(i32, i32)> {
     const SHARES: [(i128, i128); 4] = [(3, 0), (0, 3), (2, 1), (1, 2)];
-    let pal = palette(c0, c1, false);
+    let pal = palette(c0, c1);
     let (mut aa, mut ab, mut bb) = (0i128, 0i128, 0i128);
     let (mut xa, mut xb) = ([0i128; 3], [0i128; 3]);
     for (rgb, w) in colors {
@@ -466,11 +452,6 @@ fn encode_block(pixels: &[Pixel; 16], out: &mut Vec<u8>, cache: &mut AlphaCache)
     out.push(a1 as u8);
     out.extend_from_slice(&alpha_bits.to_le_bytes()[..6]);
 
-    let mut ends = endpoints(pixels, 128);
-    let lit = endpoints(pixels, 1);
-    if lit != ends && visible_error(pixels, lit) < visible_error(pixels, ends) {
-        ends = lit;
-    }
     let mut colors: Vec<Weighted> = Vec::with_capacity(16);
     for p in pixels {
         let weight = i64::from(p[3] * p[3]);
@@ -482,6 +463,11 @@ fn encode_block(pixels: &[Pixel; 16], out: &mut Vec<u8>, cache: &mut AlphaCache)
             }
         }
     }
+    let mut ends = endpoints(pixels, 128);
+    let lit = endpoints(pixels, 1);
+    if lit != ends && color_error(&colors, lit.0, lit.1) < color_error(&colors, ends.0, ends.1) {
+        ends = lit;
+    }
     if !colors.is_empty() {
         let low: [i32; 3] = std::array::from_fn(|k| colors.iter().map(|(c, _)| c[k]).min().unwrap());
         let high: [i32; 3] = std::array::from_fn(|k| colors.iter().map(|(c, _)| c[k]).max().unwrap());
@@ -492,7 +478,7 @@ fn encode_block(pixels: &[Pixel; 16], out: &mut Vec<u8>, cache: &mut AlphaCache)
         }
         ends = search_color(&colors, &starts);
     }
-    let pal = palette(ends.0, ends.1, false);
+    let pal = palette(ends.0, ends.1);
     let mut indices = 0u32;
     for (n, p) in pixels.iter().enumerate() {
         indices |= nearest(&[p[0], p[1], p[2]], &pal).0 << (n * 2);

@@ -25,8 +25,6 @@ const uint NONE = 0xffffffffu;
 // K and V tiles; after the loop the same memory stages the output (4 x 16 x SS floats = 1088 uvec4), so the kernel
 // takes 18 KB of shared memory and several workgroups fit an SM
 shared uvec4 sKV[2 * 64 * FSV];
-#define sK_(i) sKV[(i)]
-#define sV_(i) sKV[64 * FSV + (i)]
 #define OBASE(sg) ((sg) * 16 * SS / 4)
 #define Acc coopmat<float, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator>
 

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import subprocess
 import sys
 import time
 from pathlib import Path
@@ -18,8 +17,11 @@ if sys.platform == "linux":  # cleanup imports fcntl, so elsewhere it cannot loa
 NOW = time.time()
 
 
+from synthetic import git_repo, git_run
+
+
 def _git(*args: str, cwd: Path) -> str:
-    return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True, encoding="utf-8").stdout
+    return git_run(cwd, *args).stdout
 
 
 def _folder(path: Path, days: float, files: int = 1) -> Path:
@@ -34,21 +36,10 @@ def _folder(path: Path, days: float, files: int = 1) -> Path:
 @pytest.fixture
 def repo(tmp_path, monkeypatch) -> Path:
     """A main checkout with one commit on main, and no process using any of it."""
-    for name in ("AUTHOR", "COMMITTER"):
-        monkeypatch.setenv(f"GIT_{name}_NAME", "t")
-        monkeypatch.setenv(f"GIT_{name}_EMAIL", "t@example.invalid")
-    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
-    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
     monkeypatch.delenv("WOZMOD_HARNESS_CONFIG", raising=False)
     monkeypatch.setattr(cleanup, "pace", lambda: None)
     monkeypatch.setattr(cleanup, "processes", lambda: [])
-    root = tmp_path / "repo"
-    root.mkdir()
-    _git("init", "-q", "-b", "main", cwd=root)
-    (root / ".gitignore").write_text("work/\n", encoding="utf-8")
-    (root / "tracked.txt").write_text("one\n", encoding="utf-8")
-    _git("add", ".", cwd=root)
-    _git("commit", "-q", "-m", "first", cwd=root)
+    root = git_repo(tmp_path / "repo", {"tracked.txt": "one\n"}, message="first")
     (root / "work/runtime-tests").mkdir(parents=True)
     return root
 

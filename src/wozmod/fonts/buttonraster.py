@@ -3,10 +3,9 @@ import math
 from functools import lru_cache
 
 import numpy as np
-from PIL import Image
 
 from . import buttonvec as V
-from .menu_effects import Label, blur, coverage, path, outline_table, pen_layout
+from .menu_effects import Label, blur, canvas, coverage, gradient, outline_table, pen_layout, rgba_image
 from .word_key import word_key
 
 NAVY = (33, 32, 49)
@@ -351,31 +350,9 @@ def render(text, scale=1.0, cap=V.DESIGN_CAP, style="501.3", hscale=1.0, *, trac
     sx = s * hscale
     st = STYLES[style]
     pad = math.ceil((OUTLINE + 3 * GLOW_SIGMA) * s) + 1
-    asc = max(cap - b[1] for _, b, _ in g.values())
-    desc = max(b[3] - cap for _, b, _ in g.values())
-    baseline = pad + math.ceil(asc * s)
-    h = baseline + math.ceil(desc * s) + pad
-    if placed:
-        xmin = min(x + g[ch][1][0] for ch, x in placed)
-        xmax = max(x + g[ch][1][2] for ch, x in placed)
-        ymin = min(g[ch][1][1] for ch, _ in placed) - cap
-        ymax = max(g[ch][1][3] for ch, _ in placed) - cap
-    else:
-        xmin = xmax = ymin = ymax = 0.0
-
-
-    phase_x, phase_y = ROW_PHASE.get((style, key), (0.25, 0.035)) if track is not None else (0.0, 0.0)
-    ox = pad - xmin * sx + phase_x * s
-    w = math.ceil((xmax - xmin) * sx) + 2 * pad
-
-    def draw(ctx):
-        ctx.save()
-        ctx.translate(ox, baseline - cap * s + phase_y * s)
-        ctx.scale(hscale, 1.0)
-        for ch, x in placed:
-            path(ctx, g[ch][0], x * s, 0, s)
-        ctx.restore()
-
+    phase = ROW_PHASE.get((style, key), (0.25, 0.035)) if track is not None else (0.0, 0.0)
+    w, h, baseline, ox, ink, draw, _ = canvas(
+        placed, g, cap, s, hscale=hscale, pad_x=pad, pad_y=pad, phase=phase, scale_ctx=True)
     F = coverage(draw, w, h)
     O = coverage(draw, w, h, OUTLINE * s)
     G = np.clip(GLOW_K * blur(O, GLOW_SIGMA * s), 0, 1)
@@ -387,11 +364,7 @@ def render(text, scale=1.0, cap=V.DESIGN_CAP, style="501.3", hscale=1.0, *, trac
     glow = np.array(st["far"], float) + near * (np.array(st["near"], float) - np.array(st["far"], float))
     pre = (F[..., None] * fill + ((1 - F) * O)[..., None] * np.array(NAVY, float)
            + ((1 - F) * (1 - O) * G)[..., None] * glow)
-    rgb = pre / np.maximum(alpha, 1e-9)[..., None]
-    rgba = np.dstack([np.clip(rgb + 0.5, 0, 255), np.clip(alpha * 255 + 0.5, 0, 255)]).astype(np.uint8)
-    return Label(Image.fromarray(rgba, "RGBA"), baseline,
-                 (pad, baseline + ymin * s, ox + xmax * sx, baseline + ymax * s), ox, advance * sx,
-                 F.max(0).tolist())
+    return Label(rgba_image(pre, alpha), baseline, ink, ox, advance * sx, F.max(0).tolist())
 
 
 X360_PAUSE_GRADIENT = (
@@ -418,58 +391,23 @@ def render_x360_pause(text, scale=1.0, cap=V.DESIGN_CAP, *,
     if target_width is not None and target_width <= 0:
         raise ValueError("The target button fill width must be positive")
     g = glyphs(cap, "508.0")
-    placed, pen, gaps = [], 0.0, 0
-    for ch in text:
-        if ch == " ":
-            pen += V.SPACE * cap / V.DESIGN_CAP
-            gaps += 1
-            continue
-        if ch not in g:
-            raise KeyError(f"buttonvec has no glyph for {ch!r} in {text!r}")
-        ls, rs = V.BEARINGS[ch]
-        x0, _, x1, _ = g[ch][1]
-        placed.append((ch, pen + ls - x0 + gaps * track))
-        pen += ls + x1 - x0 + rs
-        gaps += 1
-    if placed:
+    placed, advance = pen_layout(text, V, g, track=track, space=V.SPACE * cap / V.DESIGN_CAP)
+    if placed and target_width is not None:
         xmin = min(x + g[ch][1][0] for ch, x in placed)
         xmax = max(x + g[ch][1][2] for ch, x in placed)
-        ymin = min(g[ch][1][1] for ch, _ in placed) - cap
-        ymax = max(g[ch][1][3] for ch, _ in placed) - cap
-        if target_width is not None:
-            hscale = target_width / (xmax - xmin)
-    else:
-        xmin = xmax = ymin = ymax = 0.0
+        hscale = target_width / (xmax - xmin)
     outline = X360_PAUSE_EFFECTS["outline"]
     sigma = X360_PAUSE_EFFECTS["sigma"]
     glow_strength = X360_PAUSE_EFFECTS["glow"]
     pad = math.ceil((outline + 4 * sigma) * scale) + 1
-    asc = max(cap - b[1] for _, b, _ in g.values())
-    desc = max(b[3] - cap for _, b, _ in g.values())
-    baseline = pad + math.ceil(asc * scale)
-    h = baseline + math.ceil(desc * scale) + pad
+    w, h, baseline, ox, ink, draw, width = canvas(
+        placed, g, cap, scale, hscale=hscale, pad_x=pad, pad_y=pad, scale_ctx=True)
     sx = scale * hscale
-    ox = pad - xmin * sx
-    w = math.ceil((xmax - xmin) * sx) + 2 * pad
-
-    def draw(ctx):
-        ctx.save()
-        ctx.translate(ox, baseline - cap * scale)
-        ctx.scale(hscale, 1.0)
-        for ch, x in placed:
-            path(ctx, g[ch][0], x * scale, 0, scale)
-        ctx.restore()
-
     F = coverage(draw, w, h)
     O = coverage(draw, w, h, outline * scale)
     G = np.clip(glow_strength * blur(O, sigma * scale), 0, 1)
-    depth = ((np.arange(h) + 0.5) - (baseline - cap * scale)) / scale
-    depth *= V.DESIGN_CAP / cap
-    stops = [d for d, _ in X360_PAUSE_GRADIENT]
-    fill = np.stack([np.interp(depth, stops, [c[k] for _, c in X360_PAUSE_GRADIENT])
-                     for k in range(3)], axis=-1)[:, None, :]
-
-
+    depth = ((np.arange(h) + 0.5) - (baseline - cap * scale)) / scale * V.DESIGN_CAP / cap
+    fill = gradient(depth, X360_PAUSE_GRADIENT)[:, None, :]
     inner = (X360_PAUSE_EFFECTS["inner"]
              * blur(1.0 - F, X360_PAUSE_EFFECTS["inner_sigma"] * scale))
     fill = fill * (1.0 - inner[..., None]) + np.array(X360_PAUSE_NAVY) * inner[..., None]
@@ -477,10 +415,5 @@ def render_x360_pause(text, scale=1.0, cap=V.DESIGN_CAP, *,
     pre = (F[..., None] * fill
            + ((1 - F) * O)[..., None] * np.array(X360_PAUSE_NAVY)
            + ((1 - F) * (1 - O) * G)[..., None] * np.array(X360_PAUSE_HALO))
-    rgb = pre / np.maximum(alpha, 1e-9)[..., None]
-    rgba = np.dstack([np.clip(rgb + 0.5, 0, 255),
-                      np.clip(alpha * 255 + 0.5, 0, 255)]).astype(np.uint8)
-    return Label(Image.fromarray(rgba, "RGBA"), baseline,
-                 (pad, baseline + ymin * scale, pad + (xmax - xmin) * sx,
-                  baseline + ymax * scale), ox,
-                 (pen + max(0, gaps - 1) * track) * sx, F.max(0).tolist())
+    return Label(rgba_image(pre, alpha), baseline, (pad, ink[1], pad + width * sx, ink[3]), ox,
+                 advance * sx, F.max(0).tolist())

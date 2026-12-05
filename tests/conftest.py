@@ -206,6 +206,22 @@ def font_python() -> str:
     return python
 
 
+@pytest.fixture
+def run_font_python(font_python, tmp_path):
+    """run(code, *args): what code prints (JSON) under the font Python, in tmp_path, with src/ importable."""
+    import json
+
+    def run(code: str, *args):
+        env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
+        env["PYTHONPATH"] = os.pathsep.join(filter(None, (env.get("PYTHONPATH", ""), str(RUNTIME.parent / "src"))))
+        done = subprocess.run([font_python, "-c", code, *map(str, args)],
+                              cwd=tmp_path, env=env, capture_output=True, text=True, encoding="utf-8")
+        assert done.returncode == 0, done.stdout + done.stderr
+        return json.loads(done.stdout)
+
+    return run
+
+
 @pytest.fixture(scope="session")
 def built():
     """built(step, folder): the folder of an installer step's build on the real inputs, holding out/ (what the step
@@ -263,20 +279,16 @@ def hires_sheet(monkeypatch, tmp_path):
     that layout or a native menu label; art is each row's 3x sheet (level 0) decoded back from its DXT5 blocks.
     options go to hires_bin."""
     import io
-    import struct
 
     from PIL import Image
 
+    from synthetic import g1t as synthetic_g1t
     from wozmod.art import vector
     from wozmod.art.hires import HIRES_PACKINGS, hires_extent, read_hires_bank
-    from wozmod.formats.textures import (G1T_HEADER, G1T_TEXTURE_HEADER, PIXEL_FORMAT_BGRA8, PIXEL_FORMAT_DXT5,
-                                         parse_g1t)
+    from wozmod.formats.textures import PIXEL_FORMAT_BGRA8, PIXEL_FORMAT_DXT5, parse_g1t
 
     def g1t(pixel_format: int, width: int, height: int, payload: bytes) -> bytes:
-        size = G1T_HEADER.size + 4 + G1T_TEXTURE_HEADER.size + len(payload)
-        sides = (width.bit_length() - 1) | (height.bit_length() - 1) << 4
-        return (G1T_HEADER.pack(b"GT1G", b"0000", size, G1T_HEADER.size, 1, 0, 0, 0) + struct.pack("<I", 4)
-                + G1T_TEXTURE_HEADER.pack(0x10, pixel_format, sides, 0) + payload)
+        return synthetic_g1t((pixel_format, width.bit_length() - 1, height.bit_length() - 1, payload))
 
     def decoded(row) -> Image.Image:
         scale, levels = HIRES_PACKINGS[0]

@@ -16,7 +16,6 @@ CAP = 17.2
 BASE = 19.3
 U = 1000
 OVERSHOOT = 0.3
-ALIASES = {}
 REDRAWN = "BDPRSsabdefghjmnpqrtuyŌōū()."
 JOINTS = "RZz"
 

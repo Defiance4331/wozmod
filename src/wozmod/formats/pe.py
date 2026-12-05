@@ -15,11 +15,16 @@ def _unpack(fmt: str, image, at: int) -> tuple:
     return struct.unpack(fmt, image[at:at + struct.calcsize(fmt)])
 
 
-def sections(header: bytes) -> list[dict]:
-    """Name, vsize, rva, raw_size and raw of each section; the table follows the optional header's own size."""
+def _pe_offset(header: bytes) -> int:
     pe = _unpack("<I", header, 0x3C)[0]
     if header[pe:pe + 4] != b"PE\0\0" or _unpack("<H", header, pe + 4)[0] != 0x14C:
         raise PEError("not an i386 PE image")
+    return pe
+
+
+def sections(header: bytes) -> list[dict]:
+    """Name, vsize, rva, raw_size and raw of each section; the table follows the optional header's own size."""
+    pe = _pe_offset(header)
     table = pe + 24 + _unpack("<H", header, pe + 20)[0]
     found = []
     for i in range(_unpack("<H", header, pe + 6)[0]):
@@ -30,9 +35,7 @@ def sections(header: bytes) -> list[dict]:
 
 def build_stamp(header: bytes) -> tuple[int, int]:
     """The image's TimeDateStamp (the linker's build time, Unix seconds) and SizeOfImage, from its headers."""
-    pe = _unpack("<I", header, 0x3C)[0]
-    if header[pe:pe + 4] != b"PE\0\0" or _unpack("<H", header, pe + 4)[0] != 0x14C:
-        raise PEError("not an i386 PE image")
+    pe = _pe_offset(header)
     return _unpack("<I", header, pe + 8)[0], _unpack("<I", header, pe + 24 + 56)[0]
 
 

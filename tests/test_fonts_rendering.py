@@ -1,31 +1,15 @@
 """Font rendering regressions through public image interfaces."""
 
-import json
 import os
-from pathlib import Path
-import subprocess
 
 import pytest
 
-REPO = Path(__file__).resolve().parents[1]
+GEOMETRY = pytest.mark.skipif(os.environ.get("WOZMOD_FONT_GEOMETRY") != "1",
+                              reason="set WOZMOD_FONT_GEOMETRY=1 for outline geometry checks")
 
 
-@pytest.fixture
-def system_python(font_python):
-    """run(code, tmp_path, *args): what code prints (JSON) under the font Python, in tmp_path, with src/ importable."""
-    def run(code, tmp_path, *args):
-        environment = dict(os.environ)
-        environment["PYTHONPATH"] = os.pathsep.join(
-            filter(None, (environment.get("PYTHONPATH", ""), str(REPO / "src"))))
-        result = subprocess.run([font_python, "-c", code, *map(str, args)],
-                                cwd=tmp_path, env=environment, capture_output=True, text=True, encoding="utf-8")
-        assert result.returncode == 0, result.stdout + result.stderr
-        return json.loads(result.stdout)
-    return run
-
-
-def test_shadow_translation_cannot_wrap_pixels_onto_the_opposite_edge(system_python, tmp_path):
-    actual = system_python("""
+def test_shadow_translation_cannot_wrap_pixels_onto_the_opposite_edge(run_font_python):
+    actual = run_font_python("""
 import json
 import numpy as np
 from wozmod.fonts.menu_effects import paint
@@ -35,15 +19,15 @@ image = paint(fill, lambda dilation: fill,
               {'fill': [255, 255, 255], 'shadow_offset': [1, 1],
                'shadow_fill': [20, 30, 40], 'shadow_alpha': .5}, 1, 1, 1)
 print(json.dumps(image.tolist()))
-""", tmp_path)
+""")
     assert actual == [
         [[255, 255, 255, 255], [0, 0, 0, 0], [0, 0, 0, 0], [255, 255, 255, 255]],
         [[0, 0, 0, 0], [20, 30, 40, 128], [0, 0, 0, 0], [0, 0, 0, 0]],
     ]
 
 
-def test_latin_cli_cannot_change_the_drawn_cells_or_drop_a_slot(system_python, tmp_path):
-    result = system_python("""
+def test_latin_cli_cannot_change_the_drawn_cells_or_drop_a_slot(run_font_python):
+    result = run_font_python("""
 import hashlib,json,sys
 from pathlib import Path
 import subprocess
@@ -52,12 +36,12 @@ subprocess.run([sys.executable,'-m','wozmod.fonts.raster','latin.png','--px','24
                capture_output=True,text=True,check=True)
 image = Image.open('latin.png')
 print(json.dumps([list(image.size),hashlib.sha256(image.tobytes()).hexdigest()]))
-""", tmp_path)
+""")
     assert result == [[2376, 24], "87858af86a1c382624913442dcddfb7c3ff1826739bb065cf6dd876b5986784b"]
 
 
-def test_menu_batch_cli_cannot_drop_a_request_or_overwrite_its_neighbours(system_python, tmp_path):
-    result = system_python("""
+def test_menu_batch_cli_cannot_drop_a_request_or_overwrite_its_neighbours(run_font_python):
+    result = run_font_python("""
 import hashlib,json,sys
 from pathlib import Path
 import subprocess
@@ -75,7 +59,7 @@ for row in manifest:
                  image.mode,list(image.size) == row['size'],
                  hashlib.sha256(image.tobytes()).hexdigest()])
 print(json.dumps(rows))
-""", tmp_path)
+""")
     assert [row[:5] for row in result] == [
         [0, "000000.png", {"text": "A", "style": "dark.controls"}, "RGBA", True],
         [1, "000001.png", {"text": "W", "style": "dark.controls"}, "RGBA", True],
@@ -83,8 +67,8 @@ print(json.dumps(rows))
     assert result[0][5] != result[1][5]
 
 
-def test_unknown_style_cannot_silently_render_the_default_menu_face(system_python, tmp_path):
-    result = system_python("""
+def test_unknown_style_cannot_silently_render_the_default_menu_face(run_font_python):
+    result = run_font_python("""
 import json, sys
 from wozmod.fonts import menu
 try:
@@ -93,14 +77,13 @@ except ValueError as error:
     print(json.dumps({'error': str(error)}))
 else:
     raise AssertionError('unknown style rendered')
-""", tmp_path)
+""")
     assert result["error"] == "unknown menu style: 'dark.misspelling'"
 
 
-@pytest.mark.skipif(os.environ.get("WOZMOD_FONT_GEOMETRY") != "1",
-                    reason="set WOZMOD_FONT_GEOMETRY=1 for outline geometry checks")
-def test_stage_short_descender_does_not_leak_into_banner_or_wo1(system_python, tmp_path):
-    result = system_python("""
+@GEOMETRY
+def test_stage_short_descender_does_not_leak_into_banner_or_wo1(run_font_python):
+    result = run_font_python("""
 import json, sys
 import numpy as np
 from wozmod.fonts import menu, wo1vec
@@ -129,14 +112,14 @@ banner_after, again = letter('banner.large')
 print(json.dumps(dict(wo1_unchanged=original==signature(),
                      banner_unchanged=bool(np.array_equal(banner_before,banner_after)),
                      full=full, short=short, again=again)))
-""", tmp_path)
+""")
     assert result["wo1_unchanged"] and result["banner_unchanged"]
     assert abs(result["short"] / result["full"] - 0.5) < 0.04
     assert result["full"] == result["again"]
 
 
-def test_long_menu_label_widens_its_box_without_condensing_each_letter(system_python, tmp_path):
-    result = system_python("""
+def test_long_menu_label_widens_its_box_without_condensing_each_letter(run_font_python):
+    result = run_font_python("""
 import json, sys
 import numpy as np
 from wozmod.fonts import menu
@@ -152,7 +135,7 @@ def widths(image):
 print(json.dumps(dict(one=widths(one).tolist(), many=widths(many).tolist(),
                      size=many.width, one_mass=float(np.asarray(one)[...,3].sum()),
                      mean_mass=float(np.asarray(many)[...,3].sum())/80)))
-""", tmp_path)
+""")
     assert len(result["many"]) == 80
     # Native pixel support changes by one texel with phase. Integrated area
     # catches actual geometric condensation without requiring hinted phases.
@@ -160,10 +143,9 @@ print(json.dumps(dict(one=widths(one).tolist(), many=widths(many).tolist(),
     assert result["size"] > 1000
 
 
-@pytest.mark.skipif(os.environ.get("WOZMOD_FONT_GEOMETRY") != "1",
-                    reason="set WOZMOD_FONT_GEOMETRY=1 for outline geometry checks")
-def test_light_menu_i_cannot_keep_a_medium_weight_rectangular_dot(system_python, tmp_path):
-    result = system_python("""
+@GEOMETRY
+def test_light_menu_i_cannot_keep_a_medium_weight_rectangular_dot(run_font_python):
+    result = run_font_python("""
 import json, sys
 import numpy as np
 from wozmod.fonts import menu
@@ -174,14 +156,13 @@ def mass(gain):
     dot = np.asarray(im)[:int(im.info['baseline']-20*8*.79),:,3]
     return float(dot.sum())
 print(json.dumps({'ratio': mass(.65)/mass(1.)}))
-""", tmp_path)
+""")
     assert abs(result["ratio"] - 0.65**2) < 0.02
 
 
-@pytest.mark.skipif(os.environ.get("WOZMOD_FONT_GEOMETRY") != "1",
-                    reason="set WOZMOD_FONT_GEOMETRY=1 for outline geometry checks")
-def test_lowercase_w_width_axis_cannot_widen_capital_W(system_python, tmp_path):
-    result = system_python("""
+@GEOMETRY
+def test_lowercase_w_width_axis_cannot_widen_capital_W(run_font_python):
+    result = run_font_python("""
 import json, sys
 import numpy as np
 from wozmod.fonts import menu
@@ -191,13 +172,13 @@ def image(ch,gain):
     return np.asarray(menu.render(ch,st))
 print(json.dumps(dict(capital_same=bool(np.array_equal(image('W',1),image('W',1.3))),
                      small_widths=[image('w',g).shape[1] for g in (1,1.3)])))
-""", tmp_path)
+""")
     assert result["capital_same"]
     assert result["small_widths"][1] > result["small_widths"][0]
 
 
-def test_narrow_figure_one_cannot_change_the_digit_pitch(system_python, tmp_path):
-    result = system_python("""
+def test_narrow_figure_one_cannot_change_the_digit_pitch(run_font_python):
+    result = run_font_python("""
 import json, sys
 import numpy as np
 from wozmod.fonts import menu
@@ -213,13 +194,13 @@ def pitch(text):
     if len(centres)!=2: raise AssertionError('two separated figures expected')
     return centres[1]-centres[0]
 print(json.dumps({'one':pitch('11'),'two':pitch('22')}))
-""", tmp_path)
+""")
     assert abs(result["one"] - 18) < 0.02
     assert abs(result["two"] - 18) < 0.02
 
 
-def test_figures_double_quote_cannot_collapse_its_blank_display_cell_before_plus(system_python, tmp_path):
-    result = system_python("""
+def test_figures_double_quote_cannot_collapse_its_blank_display_cell_before_plus(run_font_python):
+    result = run_font_python("""
 import json, sys
 import numpy as np
 from wozmod.fonts import menu
@@ -234,15 +215,14 @@ if len(spans)!=3: raise AssertionError('two quote strokes and one plus expected'
 centres = [float((np.arange(lo,hi)*profile[lo:hi]).sum()/profile[lo:hi].sum())/8
            for lo,hi in spans]
 print(json.dumps({'quote_to_plus':centres[2]-(centres[0]+centres[1])/2}))
-""", tmp_path)
+""")
     # Two 21-texel cells plus the symbol offsets.
     assert abs(result["quote_to_plus"] - 43.4951) < 0.15
 
 
-@pytest.mark.skipif(os.environ.get("WOZMOD_FONT_GEOMETRY") != "1",
-                    reason="set WOZMOD_FONT_GEOMETRY=1 for outline geometry checks")
-def test_italic_Y_overhang_cannot_push_the_following_u_away_at_the_baseline(system_python, tmp_path):
-    result = system_python("""
+@GEOMETRY
+def test_italic_Y_overhang_cannot_push_the_following_u_away_at_the_baseline(run_font_python):
+    result = run_font_python("""
 import json, sys
 import numpy as np
 from wozmod.fonts import menu
@@ -259,15 +239,14 @@ def gap(slant):
     right = spans[0][1]-1+row[spans[0][1]-1]
     return float((left-right)/16)
 print(json.dumps({'upright':gap(0),'italic':gap(.2)}))
-""", tmp_path)
+""")
     assert abs(result["italic"] - result["upright"]) < 0.08
 
 
-@pytest.mark.skipif(os.environ.get("WOZMOD_FONT_GEOMETRY") != "1",
-                    reason="set WOZMOD_FONT_GEOMETRY=1 for outline geometry checks")
-def test_banner_outline_does_not_draw_dark_pixels_inside_neighboring_glyph_fill(system_python, tmp_path):
+@GEOMETRY
+def test_banner_outline_does_not_draw_dark_pixels_inside_neighboring_glyph_fill(run_font_python):
     """Closely set names retain their fill colours when the renderer paints purple edges."""
-    result = system_python("""
+    result = run_font_python("""
 import json, sys
 import numpy as np
 from PIL import Image, ImageFilter
@@ -291,19 +270,19 @@ for style in ('banner.small', 'banner.large'):
         rows.append(dict(style=style, text=text, core=int(on.sum()),
                          dark=int((on & (difference.max(2)>1)).sum())))
 print(json.dumps(rows))
-""", tmp_path)
+""")
     assert all(row["core"] > 0 and row["dark"] == 0 for row in result), result
 
 
-def test_the_games_width_table_is_the_spacing_of_the_current_font(system_python, tmp_path):
+def test_the_games_width_table_is_the_spacing_of_the_current_font(run_font_python):
     # Catches a font edit that leaves the stored width table (latin_font.ADVANCES) stale, so the game steps by
     # widths spaced for the old letter shapes.
-    result = system_python("""
+    result = run_font_python("""
 import json
 from wozmod.fonts import raster, side_spacing
 from wozmod.runtime.latin_font import ADVANCES, OFFICIAL
 spacing = side_spacing.font_spacing()
 print(json.dumps({ch: [spacing[ch][0] if ch in spacing else OFFICIAL[i], ADVANCES[i]]
                   for i, ch in enumerate(raster.CHARS)}))
-""", tmp_path)
+""")
     assert {ch: v for ch, v in result.items() if v[0] != v[1]} == {}

@@ -13,7 +13,9 @@ import pytest
 from wozmod.text.build import (
     TableBuildError, _load_data, resolved_text, table_index, table_pairs, table_parts, write_table,
 )
-from synthetic import pe_image, script as synthetic_script
+from synthetic import (
+    mesc as _mesc, pe_image, script as synthetic_script, spans as _spans, strings as _strings, write_stock_archive,
+)
 from wozmod.text.keys import stock_key
 from wozmod.text.stock import resolve_stock_ref, stock_strings
 
@@ -36,34 +38,8 @@ def _token(role: str) -> bytes:
     return (chr(0x3042) * 2 + role).encode("cp932")
 
 
-def _strings(*values: bytes) -> bytes:
-    header = 4 + 4 * len(values)
-    parts = [value + b"\0" for value in values]
-    offsets = [header + sum(map(len, parts[:index])) for index in range(len(parts))]
-    return struct.pack(f"<{len(values) + 1}I", len(values), *offsets) + b"".join(parts)
-
-
-def _spans(parts: list[bytes], head: bytes = b"") -> bytes:
-    at = len(head) + 8 * len(parts)
-    table = bytearray()
-    for part in parts:
-        table.extend(struct.pack("<II", at, len(part)))
-        at += len(part)
-    return head + bytes(table) + b"".join(parts)
-
-
-def _mesc(value: bytes) -> bytes:
-    return b"MESC" + struct.pack("<III", 1, 17 + len(value), 16) + value + b"\0"
-
-
 def _archive(directory: Path, number: int, payloads: dict[int, bytes]) -> None:
-    index, body = bytearray(), bytearray()
-    for ordinal in range(max(payloads) + 1):
-        payload = payloads.get(ordinal, b"")
-        index.extend(struct.pack("<III", len(payload), 0, 0))
-        body.extend(payload + bytes(-len(payload) % 2048))
-    (directory / f"LINKDATA{number}.IDX").write_bytes(index)
-    (directory / f"LINKDATA{number}.BIN").write_bytes(body)
+    write_stock_archive(directory, f"LINKDATA{number}", payloads)
 
 
 def _stock_pe(common: bytes, missing: bytes, message: bytes) -> bytes:

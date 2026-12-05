@@ -184,11 +184,6 @@ def _left(seconds: float | None) -> str:
 BAR = 20
 
 
-def _bar(fraction: float) -> str:
-    filled = round(fraction * BAR)
-    return "█" * filled + "░" * (BAR - filled)
-
-
 def enable_ansi(stream) -> bool:
     """True when the stream is a terminal that understands ANSI cursor codes (Windows 10 consoles need a switch)."""
     if not stream.isatty() or os.environ.get("TERM") == "dumb":

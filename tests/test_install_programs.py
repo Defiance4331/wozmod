@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import os
-import struct
 from dataclasses import replace
 from pathlib import Path
 
@@ -14,22 +13,12 @@ import wozmod.donors as donors
 import wozmod.install as installer
 from wozmod.donors import ProgramIdentity
 from wozmod.install import InstallError, decrypt_with_tool
+from synthetic import xdvdfs_image
 from test_donors_programs import ENCRYPTED, PAYLOAD as DECRYPTED, fake
 
 
-
 def _xbox_image(tmp_path: Path, name: bytes, content: bytes) -> Path:
-    """A one-file Xbox 360 disc image."""
-    image = bytearray(34 * 2048 + len(content) + 2048)
-    descriptor = memoryview(image)[32 * 2048:33 * 2048]
-    descriptor[:20] = descriptor[-20:] = b"MICROSOFT*XBOX*MEDIA"
-    struct.pack_into("<II", descriptor, 20, 33, 2048)
-    record = struct.pack("<HHIIBB", 0, 0, 34, len(content), 0x20, len(name)) + name
-    image[33 * 2048:33 * 2048 + len(record)] = record
-    image[34 * 2048:34 * 2048 + len(content)] = content
-    path = tmp_path / "wo2-x360.iso"
-    path.write_bytes(image)
-    return path
+    return xdvdfs_image(tmp_path / "wo2-x360.iso", name, content)
 
 
 def pin_synthetic_programs(monkeypatch) -> None:

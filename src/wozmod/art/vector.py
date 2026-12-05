@@ -710,6 +710,13 @@ def help_layout(entry: int, item: int, right: float, width: float) -> tuple[floa
     minimum = max(quad, 4 * math.ceil((width + quad - right + 2) / 4))
     return right + minimum - quad, minimum if minimum > quad else 0
 
+def _paste_band(art: Image.Image, label: Image.Image, top: int, height: int, pos: tuple[int, int],
+                *, composite: bool = False) -> None:
+    band = Image.new("RGBA", (art.width, height))
+    band.paste(label, pos)
+    (art.alpha_composite if composite else art.paste)(band, (0, top))
+
+
 def vector_art(edit: dict, served: Image.Image, texts: list, scale: int, window=None,
                squeeze: bool = False) -> Image.Image:
 
@@ -800,9 +807,7 @@ def vector_art(edit: dict, served: Image.Image, texts: list, scale: int, window=
                 raise ValueError(f"{edit['entry']}.{edit['item']} row {k} {text}: full-width ink "
                                  f"{x / scale:.1f}-{(x + metrics['ink'][2]) / scale:.1f} "
                                  f"leaves the {served.width}-wide texture")
-            band = Image.new("RGBA", (art.width, (bottom - top) * scale))
-            band.paste(label, (x, y))
-            art.alpha_composite(band, (0, top * scale))
+            _paste_band(art, label, top * scale, (bottom - top) * scale, (x, y), composite=True)
             continue
         if header:
             if "text" in piece and official_left is not None:  
@@ -820,9 +825,7 @@ def vector_art(edit: dict, served: Image.Image, texts: list, scale: int, window=
             if window and x + metrics["ink"][2] > window[1] * scale:
                 print(f"{edit['entry']}.{edit['item']} row {k} {text}: ink to {(x + metrics['ink'][2]) / scale:.1f} "
                       f"leaves the quad window {window[1]}", file=sys.stderr)
-            band = Image.new("RGBA", (art.width, (bottom - top) * scale))
-            band.paste(label, (x, y))
-            art.alpha_composite(band, (0, top * scale))
+            _paste_band(art, label, top * scale, (bottom - top) * scale, (x, y), composite=True)
             continue
         pause = PAUSE_BUTTON_ROWS.get((edit["entry"], edit["item"], k))
         if pause:
@@ -837,9 +840,7 @@ def vector_art(edit: dict, served: Image.Image, texts: list, scale: int, window=
             x, y = row_offset(placement, metrics, scale, "full" if centre is not None else "left")
             if (edit["entry"], edit["item"]) in {(4080, 44), (4080, 45)}:
                 x = max(x, 0)  
-            band = Image.new("RGBA", (art.width, (bottom - top) * scale))
-            band.paste(label, (x, y))
-            art.paste(band, (0, top * scale))
+            _paste_band(art, label, top * scale, (bottom - top) * scale, (x, y))
             continue
         track = row_track(edit["entry"], edit["item"], piece)
         if WO1_X360.name in piece:  
@@ -866,9 +867,7 @@ def vector_art(edit: dict, served: Image.Image, texts: list, scale: int, window=
             print(f"{edit['entry']}.{edit['item']} row {k} {text}: ink {drawn[0]}-{drawn[1]} "
                   f"leaves the quad window "
                   f"{quad[0] * scale}-{quad[1] * scale}", file=sys.stderr)
-        band = Image.new("RGBA", (art.width, (bottom - top) * scale))
-        band.paste(label, (x, y))  
-        art.paste(band, (0, top * scale))
+        _paste_band(art, label, top * scale, (bottom - top) * scale, (x, y))
     return art
 
 def main_art(rows: list[str], served: Image.Image, scale: int, style: str, squeeze: bool = False) -> Image.Image:
@@ -881,9 +880,8 @@ def main_art(rows: list[str], served: Image.Image, scale: int, style: str, squee
     for k, ((top, bottom), text, (left, right, baseline)) in enumerate(zip(bands, rows, geometry, strict=True)):
         label, metrics = lettering.header(text, scale, _MAIN_RASTER, "--style", style, "--room", str(MAIN_STREAK_END - left))
         label, metrics = lettering.squeezed(label, metrics, official_geometry[k], scale, squeeze)
-        band = Image.new("RGBA", (art.width, MAIN_PITCH * scale))
-        band.paste(label, row_offset((left, right, baseline), metrics, scale, "left"))
-        art.alpha_composite(band, (0, top * scale))
+        _paste_band(art, label, top * scale, MAIN_PITCH * scale,
+                    row_offset((left, right, baseline), metrics, scale, "left"), composite=True)
     fade = Image.new("L", art.size, 255)  
     for x in range(MAIN_EDGE_FADE * scale):
         fade.paste(round(255 * (x + 0.5) / (MAIN_EDGE_FADE * scale)), (x, 0, x + 1, art.height))
@@ -899,9 +897,7 @@ def option_rows_art(scale: int, squeeze: bool) -> Image.Image:
         label, metrics = lettering.button(text, scale, TRACK_AUTHORED)
         label, metrics = lettering.squeezed(label, metrics, geometry, scale, squeeze)
         x, y = row_offset(geometry, metrics, scale, "full")
-        band = Image.new("RGBA", (art.width, OPTION_BAND * scale))
-        band.paste(label, (x, y))
-        art.paste(band, (0, k * OPTION_BAND * scale))
+        _paste_band(art, label, k * OPTION_BAND * scale, OPTION_BAND * scale, (x, y))
     return art
 
 def plate_cover(r: int, g: int, b: int, a: int) -> float:

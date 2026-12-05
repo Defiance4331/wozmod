@@ -25,6 +25,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "packaging"))
+sys.path.insert(0, str(ROOT / "src"))
 import notices  # noqa: E402  the licence notices for the third-party code in the program
 import pins  # noqa: E402  packaging/pins.py: the release pins and where the proven ffmpeg is
 import separator_runtime  # noqa: E402  the pinned wheels
@@ -58,7 +59,6 @@ def prepare_ffmpeg() -> Path:
 def add_setup_launcher(stage: Path) -> None:
     """wozmod-setup beside wozmod, which it starts in window mode: on Windows the small windowed launcher
     packaging/build_windows.sh builds (packaging/setup_launcher.c), on Linux a script."""
-    sys.path.insert(0, str(ROOT / "src"))
     from wozmod.__main__ import SETUP_WINDOW
 
     if WINDOWS:
@@ -73,7 +73,6 @@ def add_setup_launcher(stage: Path) -> None:
 
 def add_speech_model(source: Path, stage: Path) -> None:
     """The pinned speech model files, and only those, at _internal/speech/ (where the release looks for them)."""
-    sys.path.insert(0, str(ROOT / "src"))
     from wozmod.voices.phones import MODEL, model_problem
 
     if problem := model_problem(source):
@@ -84,16 +83,11 @@ def add_speech_model(source: Path, stage: Path) -> None:
         shutil.copy2(source / name, target)
 
 
-def _runtime_wheel() -> str:
-    return pins.pins()["separator"]["imports"]["windows"]
-
-
 def add_separator(source: Path, stage: Path) -> None:
     """The Dream voice separator at _internal/dream-voice/ (where the release looks for it): the pinned model files,
     the pinned Vulkan shaders as SPIR-V (which packaging/separator_kernels.py compiles), this system's ONNX
     Runtime as packaging/pins.json pins it, and their notices in licenses/. No CUDA kernels: that engine is out of
     every build (native/src/cuda.rs)."""
-    sys.path.insert(0, str(ROOT / "src"))
     from wozmod.voices.separation import MODEL, SHADERS, model_problem, pinned_problem
 
     if problem := (pins.separator_problem(PLATFORM, source) or model_problem(source) or pinned_problem(source, SHADERS)):
@@ -105,7 +99,8 @@ def add_separator(source: Path, stage: Path) -> None:
     for pin in pins.pins()["separator"]["files"][PLATFORM]:
         shutil.copy2(source / PLATFORM / pin["file"], target / PLATFORM / pin["file"])
         if PLATFORM == "windows":  # with the Visual C++ runtime it imports, which no Windows has by itself
-            windows_imports.bundle(target / PLATFORM / pin["file"], separator_runtime.wheel(source, _runtime_wheel()))
+            windows_imports.bundle(target / PLATFORM / pin["file"],
+                                   separator_runtime.wheel(source, pins.pins()["separator"]["imports"]["windows"]))
     shutil.copy2(ROOT / "packaging/SEPARATOR-NOTICE.txt", stage / "licenses")
     for licence in sorted((ROOT / "packaging/separator/licenses").iterdir()):  # the network's design
         shutil.copy2(licence, stage / "licenses")
@@ -140,7 +135,6 @@ def write_step_keys(folder: Path) -> Path:
     """Ship the mod's part of each install step's key and the source parts of its manifest, made from this source
     tree, where the frozen installer finds them (resources.root()): an update keeps the steps whose key did not change,
     the read gate holds each step to its manifest, and players have no source to make either from."""
-    sys.path.insert(0, str(ROOT / "src"))
     from wozmod.install import manifest, step_keys
 
     path = folder / manifest.SHIPPED
@@ -192,7 +186,8 @@ def main() -> int:
         raise SystemExit("the packaged program lacks the Rust codecs or ffmpeg")
     internal = stage / "_internal"
     for codec in internal.rglob("wozmod_native*.pyd"):  # Windows: what our own library imports, as for ONNX Runtime
-        windows_imports.bundle(codec, separator_runtime.wheel(args.separator, _runtime_wheel()), also=internal)
+        windows_imports.bundle(codec, separator_runtime.wheel(
+            args.separator, pins.pins()["separator"]["imports"]["windows"]), also=internal)
     tk_data = all((internal / folder).is_dir() for folder in ("_tcl_data", "_tk_data")) or all(
         list(internal.glob(f"libt{name}*.zip")) for name in ("cl", "k"))  # Tcl 9 on Windows ships zips
     if not (stage / SETUP).is_file() or not tk_data:

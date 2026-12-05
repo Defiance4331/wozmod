@@ -13,16 +13,12 @@ from typing import Callable
 
 from wozmod import game_files, native
 from wozmod.donors import WO1_X360, WO2_PSP, WO2_X360
-from wozmod.formats.linkdata import (
-    archive, decoded_member,
-)
+from wozmod.formats.linkdata import archive
 from wozmod.formats.scripts import (
     LEAD, NOTICE, SPEAK, Script, ScriptError, caption_cues, donor_text, event_captions,
     event_lines, mesc_blocks, parse_script, quote_tables, quote_text, speak_flags,
 )
-from wozmod.movies import movie_rows
 
-from .movie_captions import x360_schedules
 from .narration_voices import container
 from .stage_moments import StageMoments
 
@@ -454,13 +450,6 @@ def _notice_pairs(stock: Script, donor: Script, persons: dict[int, int], lines: 
     return {r: d for r, (d, *more) in latest.items() if not more and earliest.get(r) == {d}}
 
 
-def joined_pairs(moz: Script, join: StageJoin, tables: tuple[str, ...]) -> list[tuple[bytes, str]]:
-    """The stock and donor text of each record pair a stage join makes in tables (notices through notice_join)."""
-    pairs = join.pairs | (join.notices if "notices" in tables else {})
-    return _decoded((getattr(moz, t).records[r].text_bytes, getattr(join.donor, t).records[d].text_bytes)
-                    for (t, r), d in pairs.items() if t in tables)
-
-
 def _decoded(pairs) -> list[tuple[bytes, str]]:
     """Keep pairs with nonblank stock text and valid nonblank donor English."""
     return [(jp, text) for jp, en in pairs
@@ -509,11 +498,6 @@ def narration_pairs(entry: int, moz: bytes, donor: bytes) -> list[tuple[bytes, s
     """The stock and donor text of each narration line pair narration_places gives."""
     ours, theirs = mesc_blocks(moz), mesc_blocks(donor)
     return _decoded((ours[a][j], theirs[b][k]) for (a, j), (b, k) in narration_places(entry, moz, donor))
-
-
-def briefing_pairs(moz: bytes, donors: list[bytes]) -> list[tuple[bytes, str]]:
-    """The stock and donor text of each briefing: block e with the string of donors[e] (BRIEFINGS)."""
-    return _decoded((block[0], mesc_blocks(donor)[0][0]) for block, donor in zip(mesc_blocks(moz), donors, strict=False))
 
 
 def donor_event_lines(events, order: str) -> dict[int, bytes]:
@@ -566,64 +550,3 @@ def quote_pairs(moz: bytes, donor: bytes, officers: bool = True, order: str = "<
     tables = paired_quote_tables(moz, donor, order, insert)
     tables = tables if officers else tables[:2]
     return _decoded((quote_text(m), quote_text(d)) for a, b in tables for m, d in zip(a, b, strict=False) if m and d)
-
-
-def official_pairs(stock: Path, wo1: Path, wo2_donor: Wo2Donor, teams: dict[int, frozenset[int]]
-                   ) -> dict[bytes, tuple[str, str]]:
-    """Re-derive stock bytes to (English, source), preserving baseline votes and suffixes; teams are WO2's Dream
-    teams (dream_teams)."""
-    linkdata1, linkdata2 = game_files.archive(stock / "LINKDATA1"), game_files.archive(stock / "LINKDATA2")
-    moz = moz_scripts(stock / "LINKDATA2")
-    wo1_by_ordinal, wo2 = wo1_scripts(wo1), wo2_donor.scripts()
-    # A spoken line, story or Dream, pairs with the donor line its speak command's counterpart speaks.
-    found = [(joined_pairs(moz[o], j, ("notices", "dialog")), j.source)
-             for o, j in stage_joins(moz, wo1_by_ordinal, wo2, teams=teams).items()]
-    events = [(o, source, o + shift) for ordinals, source, shift in EVENTS for o in ordinals]
-    briefing_entry, briefing_members, _ = BRIEFINGS
-    quotes_entry, wo1_quotes, wo2_quotes = QUOTES
-    wanted = {WO1_X360.name: {wo1_quotes}, WO2_X360.name: {*briefing_members, wo2_quotes}}
-    for _, source, entry in NARRATION:
-        wanted[source].add(entry)
-    for source in wanted:
-        wanted[source].update(donor_event_entries(source))
-    donor = {(WO1_X360.name, k): v for k, v in archive(wo1).read(sorted(wanted[WO1_X360.name])).items()}
-    donor |= {(WO2_X360.name, k): v for k, v in wo2_donor.members(sorted(wanted[WO2_X360.name])).items()}
-    narration = linkdata1.read([*(n for n, _, _ in NARRATION), briefing_entry, quotes_entry])
-    found += [(narration_pairs(n, narration[n], donor[s, d]), s) for n, s, d in NARRATION]
-                                                                                             
-    found += [(quote_pairs(narration[quotes_entry], donor[WO1_X360.name, wo1_quotes], officers=False, order=">",
-                           insert=WO1_QUOTE_INSERT), WO1_X360.name),
-              (quote_pairs(narration[quotes_entry], donor[WO2_X360.name, wo2_quotes], order=wo2_donor.order), WO2_X360.name)]
-    found.append((briefing_pairs(narration[briefing_entry], [decoded_member(donor[WO2_X360.name, m])
-                                                             for m in briefing_members]), WO2_X360.name))
-    scenes = linkdata2.read([o for o, _, _ in events])
-    lines = {s: donor_event_lines((donor[s, e] for e in donor_event_entries(s)), wo2_donor.order if s == WO2_X360.name
-                                  else ">") for s in wanted}
-    found += [(event_pairs(scenes[o], lines[s]), s) for o, s, _ in events]
-    # WO1 X360 holds German, not English, at many of its caption sites, so only the WO2 X360 captions pair.
-    found += [(event_caption_pairs(scenes[o], donor[s, d], wo2_donor.order), s) for o, s, d in events if s == WO2_X360.name]
-    member = {ens: m for m, ens in X360_ENS.items()}
-    schedules = {o: member[ens] for o, ens in x360_schedules(movie_rows()).items()}  # stock entry -> PS2 member
-    movies, captions = linkdata2.read(list(schedules)), wo2_donor.members(list(schedules.values()))
-    # A movie cue takes its English by its place (text.movie_captions), so a movie caption votes only for a string
-    # no other site shows: the row of a shared string serves the other sites.
-    elsewhere = {japanese for pairs, _ in found for japanese, _ in pairs}
-    found += [([pair for pair in _decoded(caption_pairs(movies[o], captions[m]))
-                if pair[0] not in elsewhere], WO2_X360.name) for o, m in schedules.items()]
-    votes: dict[bytes, dict[str, list]] = {}
-    for pairs, source in found:
-        for japanese, english in pairs:
-            vote = votes.setdefault(japanese, {}).setdefault(english, [0, set()])
-            vote[0] += 1
-            vote[1].add(source)
-    official = {japanese: (english, WO1_X360.name if WO1_X360.name in sources else wo2_donor.source)
-                for japanese, counts in votes.items()
-                for english, (_, sources) in [max(counts.items(), key=lambda item: item[1][0])]}
-                                                                                                  
-                                                                                                        
-    tables = paired_quote_tables(narration[quotes_entry], donor[WO2_X360.name, wo2_quotes], wo2_donor.order)[2:]
-    for m, d in ((m, d) for ours, theirs in tables for m, d in zip(ours, theirs, strict=False)):
-        for japanese, english in _decoded([(quote_text(m), quote_text(d))]):
-            if m[2:] != japanese and english != official[japanese][0]:
-                official[m[2:]] = (english, wo2_donor.source)
-    return official

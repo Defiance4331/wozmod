@@ -21,6 +21,46 @@ class DiscFile:
     size: int
 
 
+class _DiscReader:
+    """Shared file handle, bounds-checked read, and filename guard for disc image readers."""
+
+    _FORMAT = "disc"
+
+    def __init__(self, path: str | Path):
+        self.path = Path(path)
+        self._source = self.path.open("rb")
+        self._size = os.fstat(self._source.fileno()).st_size
+
+    def __enter__(self):
+        self._check_open()
+        return self
+
+    def __exit__(self, *args: object) -> None:
+        self.close()
+
+    def close(self) -> None:
+        self._source.close()
+
+    def _check_open(self) -> None:
+        if self._source.closed:
+            raise ValueError(f"{self._FORMAT} reader is closed")
+
+    def _read_at(self, offset: int, size: int) -> bytes:
+        if offset < 0 or size < 0 or offset + size > self._size:
+            raise DiscError(f"{self._FORMAT} read extends beyond the image")
+        self._source.seek(offset)
+        result = self._source.read(size)
+        if len(result) != size:
+            raise DiscError(f"Truncated {self._FORMAT} image")
+        return result
+
+    @classmethod
+    def _validate_name(cls, name: str) -> str:
+        if not name or name in (".", "..") or any(c in name for c in "/\\\x00"):
+            raise DiscError(f"Unsafe {cls._FORMAT} filename")
+        return name
+
+
 class ExtentStream(io.RawIOBase):
     """A seekable, read-only view over ordered byte extents."""
 

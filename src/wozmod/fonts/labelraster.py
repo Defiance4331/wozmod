@@ -5,10 +5,9 @@ from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
-from PIL import Image
 
 from . import labelvec as V
-from .menu_effects import Label, blur, coverage, outline_table, path, pen_layout
+from .menu_effects import Label, blur, canvas, coverage, ink_layout, outline_table, pen_layout, rgba_image
 from .word_key import word_key
 
 FILL_A = 0.908100490
@@ -25,53 +24,26 @@ def glyphs():
 
 
 def layout(text):
-
-
-    g = glyphs()
-
-
-    lefts = V.SETS.get(word_key(text))
+    g, key = glyphs(), word_key(text)
+    lefts = V.SETS.get(key)
     if lefts is not None:
-        chars = text.replace(" ", "")
-        ls = V.BEARINGS[chars[0]][0]
-        placed = [(ch, ls + x - g[ch][1][0]) for ch, x in zip(chars, lefts, strict=True)]
-        last = chars[-1]
-        advance = ls + lefts[-1] + g[last][1][2] - g[last][1][0] + V.BEARINGS[last][1]
-        return placed, advance
-    return pen_layout(text, V, g, *V.ROWS.get(word_key(text), (0.0, V.SPACE)))
+        return ink_layout(text, V, g, lefts)
+    return pen_layout(text, V, g, *V.ROWS.get(key, (0.0, V.SPACE)))
 
 
 def render(text, scale=1.0):
-
-
     g = glyphs()
     placed, advance = layout(text)
     s = scale
     pad = math.ceil((HALO_R + 3 * HALO_SIGMA) * s) + 1
-    asc, desc = 17.5, 0.3
-    baseline = pad + math.ceil(asc * s)
-    h = baseline + math.ceil(desc * s) + pad
-    xmin = min(x + g[ch][1][0] for ch, x in placed)
-    xmax = max(x + g[ch][1][2] for ch, x in placed)
-    ymin = min(g[ch][1][1] for ch, _ in placed) - V.CAP
-    ymax = max(g[ch][1][3] for ch, _ in placed) - V.CAP
-    ox = pad - xmin * s
-    w = math.ceil((xmax - xmin) * s) + 2 * pad
-
-    def draw(ctx):
-        for ch, x in placed:
-            path(ctx, g[ch][0], ox + x * s, baseline - V.CAP * s, s)
-
+    w, h, baseline, ox, ink, draw, _ = canvas(placed, g, V.CAP, s, pad_x=pad, pad_y=pad, asc=17.5, desc=0.3)
     F = coverage(draw, w, h)
     H = np.clip(HALO_K * blur(coverage(draw, w, h, HALO_R * s), HALO_SIGMA * s), 0, 1)
     depth = ((np.arange(h) + 0.5) - (baseline - V.CAP * s)) / s
     grey = np.interp(depth, np.arange(len(FILL_GREY)) + 0.1, FILL_GREY)[:, None]
     alpha = FILL_A * F + (1 - F) * H
-    pre = FILL_A * F * grey + (1 - F) * H * HALO_GREY
-    rgb = pre / np.maximum(alpha, 1e-9)
-    rgba = np.dstack([np.clip(rgb + 0.5, 0, 255)] * 3 + [np.clip(alpha * 255 + 0.5, 0, 255)]).astype(np.uint8)
-    return Label(Image.fromarray(rgba, "RGBA"), baseline,
-                 (pad, baseline + ymin * s, ox + xmax * s, baseline + ymax * s), ox, advance * s)
+    pre = (FILL_A * F * grey + (1 - F) * H * HALO_GREY)[..., None].repeat(3, axis=-1)
+    return Label(rgba_image(pre, alpha), baseline, ink, ox, advance * s)
 
 
 if __name__ == "__main__":

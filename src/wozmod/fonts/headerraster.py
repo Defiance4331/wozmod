@@ -4,12 +4,10 @@ import math
 from functools import lru_cache
 from pathlib import Path
 
-import cairo
 import numpy as np
-from PIL import Image
 
 from . import headervec as V
-from .menu_effects import Label, coverage, ink_layout, outline_table, path
+from .menu_effects import Label, canvas, coverage, gradient, ink_layout, outline_table, rgba_image
 from .word_key import word_key
 
 FILL = ((0.00, (255.3, 254.0, 235.2)), (0.10, (250.1, 246.0, 220.5)), (0.19, (247.1, 242.2, 212.8)),
@@ -38,52 +36,18 @@ def layout(text, ref=None):
     return ink_layout(text, V, glyphs(text), V.SETS.get(f"{word_key(text)}@{ref}", V.SETS.get(word_key(text))))
 
 
-def edge_coverage(draw, w, h, rx, ry):
-
-    surf = cairo.ImageSurface(cairo.FORMAT_A8, w, h)
-    ctx = cairo.Context(surf)
-    ctx.set_fill_rule(cairo.FILL_RULE_WINDING)
-    draw(ctx)
-    ctx.fill_preserve()
-    ctx.scale(1, ry / rx)
-    ctx.set_line_width(2 * rx)
-    ctx.set_line_join(cairo.LINE_JOIN_ROUND)
-    ctx.stroke()
-    surf.flush()
-    return np.ndarray((h, surf.get_stride()), np.uint8, surf.get_data())[:, :w] / 255.0
-
-
 def render(text, scale=1.0, hscale=1.0, ref=None):
-
-
     g = glyphs(text)
     placed, advance = layout(text, ref)
     s, sx = scale, scale * hscale
     px, py = (math.ceil(e * s) + 2 for e in (EDGE, EDGE_Y))
-    asc = max(V.CAP - b[1] for _, b, _ in g.values())
-    desc = max(b[3] - V.CAP for _, b, _ in g.values())
-    baseline = py + math.ceil(asc * s)
-    h = baseline + math.ceil(desc * s) + py
-    xmin = min(x + g[ch][1][0] for ch, x in placed)
-    xmax = max(x + g[ch][1][2] for ch, x in placed)
-    ymin = min(g[ch][1][1] for ch, _ in placed) - V.CAP
-    ymax = max(g[ch][1][3] for ch, _ in placed) - V.CAP
-    ox = px - xmin * sx
-    w = math.ceil((xmax - xmin) * sx) + 2 * px
-
-    def draw(ctx):
-        for ch, x in placed:
-            path(ctx, g[ch][0], ox + x * sx, baseline - V.CAP * s, sx, s)
-
+    w, h, baseline, ox, ink, draw, _ = canvas(placed, g, V.CAP, s, hscale=hscale, pad_x=px, pad_y=py)
     F = coverage(draw, w, h)
-    O = np.maximum(edge_coverage(draw, w, h, EDGE * s, EDGE_Y * s), F)
+    O = np.maximum(coverage(draw, w, h, EDGE * s, EDGE_Y * s), F)
     depth = ((np.arange(h) + 0.5) - (baseline - V.CAP * s)) / s / V.CAP
-    fill = np.stack([np.interp(depth, [d for d, _ in FILL], [c[k] for _, c in FILL]) for k in range(3)], -1)
+    fill = gradient(depth, FILL)
     pre = F[..., None] * fill[:, None, :] + (O - F)[..., None] * np.array(EDGE_RGB, float)
-    rgb = pre / np.maximum(O, 1e-9)[..., None]
-    rgba = np.dstack([np.clip(rgb + 0.5, 0, 255), np.clip(O * 255 + 0.5, 0, 255)]).astype(np.uint8)
-    return Label(Image.fromarray(rgba, "RGBA"), baseline,
-                 (px, baseline + ymin * s, ox + xmax * sx, baseline + ymax * s), ox, advance * sx)
+    return Label(rgba_image(pre, O), baseline, ink, ox, advance * sx)
 
 
 if __name__ == "__main__":

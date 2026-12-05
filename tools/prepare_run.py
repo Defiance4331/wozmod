@@ -50,11 +50,8 @@ OVERLAID = ("prefix",)  # template parts a run sees through an overlay instead o
 
 
 def sha256(path: Path) -> str:
-    digest = hashlib.sha256()
     with path.open("rb") as stream:
-        while block := stream.read(1 << 24):
-            digest.update(block)
-    return digest.hexdigest()
+        return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
 def file_stamp(path: Path) -> list[int]:

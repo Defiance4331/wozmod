@@ -9,8 +9,50 @@ from wozmod.version import __version__
 from wozmod.install import steps
 from wozmod.install import (FILES, IMAGE_FIRST, INPUTS, PROGRAMS, REINSTALL_QUESTION, TOOLS, InstallError, check_input,
                             existing_install, install, install_state, program_status, uninstall)
-from wozmod.interactive import ask_choice, ask_path, ask_yes, interactive
 from wozmod.progress import Cancelled, Progress, TerminalView, duration
+
+
+def interactive() -> bool:
+    return bool(sys.stdin and sys.stdin.isatty())
+
+
+def ask_yes(question: str, default: bool) -> bool:
+    while True:
+        answer = input(f"{question} [{'Y/n' if default else 'y/N'}] ").strip().lower()
+        if not answer:
+            return default
+        if answer in ("y", "yes"):
+            return True
+        if answer in ("n", "no"):
+            return False
+
+
+def ask_choice(options: list[str]) -> int | None:
+    """Show a numbered menu and return the 1-based pick; the last option is Quit and returns None."""
+    for number, text in enumerate(options, 1):
+        print(f"  {number}) {text}")
+    while True:
+        answer = input(f"Choose 1-{len(options)}: ").strip()
+        if answer.isdecimal() and 1 <= int(answer) <= len(options):
+            return None if int(answer) == len(options) else int(answer)
+
+
+def ask_path(label: str, offered: str | None, check, keep: tuple[str, ...] = ()) -> Path:
+    """Ask until the answer passes the check; an empty answer takes the remembered path. A problem in `keep` belongs
+    to another input, so the answer cannot fix it: it is shown, and the answer kept."""
+    while True:
+        raw = input(f"{label}{f' [{offered}]' if offered else ''}: ").strip()
+        if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in "\"'":
+            raw = raw[1:-1].strip()
+        answer = raw or offered or ""
+        if not answer:
+            continue
+        print("  checking...", flush=True)
+        problem = check(Path(answer))
+        if problem is None or problem in keep:
+            print(f"  {problem or '✓ OK'}")
+            return Path(answer)
+        print(f"  {problem}")
 
 ASKED = ("game", *PROGRAMS, *TOOLS)  # the inputs the terminal asks for when they are missing
 SEPARATOR_WORKER = "--separator-worker"  # voices.separation.WORKER, named here so that only the worker imports the voices

@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO
 
-from .common import DiscError, DiscFile, ExtentStream
+from .common import DiscError, DiscFile, ExtentStream, _DiscReader
 
 
 _SECTOR = 2048
@@ -27,13 +27,13 @@ class _Record:
     flags: int
 
 
-class Iso9660:
+class Iso9660(_DiscReader):
     """Read a single-session ISO 9660 or Joliet file tree."""
 
+    _FORMAT = "ISO"
+
     def __init__(self, path: str | Path):
-        self.path = Path(path)
-        self._source = self.path.open("rb")
-        self._size = self.path.stat().st_size
+        super().__init__(path)
         self._entries: dict[str, tuple[tuple[int, int], ...]] | None = None
         try:
             primary: bytes | None = None
@@ -75,29 +75,6 @@ class Iso9660:
             self._source.close()
             raise
 
-    def __enter__(self) -> Iso9660:
-        self._check_open()
-        return self
-
-    def __exit__(self, *args: object) -> None:
-        self.close()
-
-    def close(self) -> None:
-        self._source.close()
-
-    def _check_open(self) -> None:
-        if self._source.closed:
-            raise ValueError("ISO reader is closed")
-
-    def _read_at(self, offset: int, size: int) -> bytes:
-        if offset < 0 or size < 0 or offset + size > self._size:
-            raise DiscError("ISO read extends beyond the image")
-        self._source.seek(offset)
-        result = self._source.read(size)
-        if len(result) != size:
-            raise DiscError("Truncated ISO image")
-        return result
-
     def _record(self, data: bytes) -> _Record:
         if len(data) < 34 or data[0] != len(data):
             raise DiscError("Invalid ISO directory record length")
@@ -125,9 +102,7 @@ class Iso9660:
                 name = stem
         if name.endswith("."):
             name = name[:-1]
-        if not name or name in (".", "..") or any(c in name for c in "/\\\x00"):
-            raise DiscError("Unsafe ISO file identifier")
-        return name
+        return self._validate_name(name)
 
     def _directory(self, directory: _Record):
         position = 0

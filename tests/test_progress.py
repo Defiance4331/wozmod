@@ -115,8 +115,7 @@ def game(tmp_path, monkeypatch):
     return folder
 
 
-def _tree(root):
-    return {p.relative_to(root).as_posix(): p.read_bytes() if p.is_file() else None for p in root.rglob("*")}
+from synthetic import tree_snapshot as _tree
 
 
 @pytest.mark.parametrize("stage", ["check", "discs", "text", "voices", "art", "place"])

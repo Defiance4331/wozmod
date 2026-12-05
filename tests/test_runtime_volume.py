@@ -63,12 +63,6 @@ def test_each_level_is_3_db_under_the_next_and_level_0_is_silent(c_library):
 
 # ---- the stock code the hooks and edits sit in ----
 
-REGISTERS = ("eax", "ecx", "edx", "ebx", "esp", "ebp", "esi", "edi")
-PARTS = {**{f"{r}x": (f"e{r}x", 0, 16) for r in "abcd"}, **{f"{r}l": (f"e{r}x", 0, 8) for r in "abcd"},
-         **{f"{r}h": (f"e{r}x", 8, 8) for r in "abcd"}, **{r[1:]: (r, 0, 16) for r in ("esi", "edi", "ebp", "esp")},
-         **{r: (r, 0, 32) for r in REGISTERS}}
-
-
 def _image():
     exe = Path(os.environ.get("WOZMOD_GAME") or "", "OROCHI_Z.exe")
     if not exe.is_file():
@@ -77,93 +71,7 @@ def _image():
     return image, pe.layout(image)
 
 
-class _Machine:
-    """Straight-line x86 for the few instructions these level and gain computations use, over the stock image with
-    edits applied; any other instruction fails the test instead of being skipped."""
-
-    def __init__(self, image: bytes, layout: dict, edits: list = ()):
-        import capstone
-        from capstone import x86
-
-        self.image, self.layout, self.x86 = image, layout, x86
-        self.edited = {va + i: byte for va, _, after in edits for i, byte in enumerate(after)}
-        self.md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_32)
-        self.md.detail = True
-        self.regs, self.memory = {r: 0 for r in REGISTERS}, {}
-
-    def code(self, va: int, size: int = 16) -> bytes:
-        at = pe.file_offset(self.layout, va)
-        return bytes(self.edited.get(va + i, self.image[at + i]) for i in range(size))
-
-    def read(self, addr: int, size: int) -> int:
-        return int.from_bytes(bytes(self.memory.get(addr + i, 0) for i in range(size)), "little")
-
-    def write(self, addr: int, size: int, value: int) -> None:
-        data = (value & (1 << 8 * size) - 1).to_bytes(size, "little")
-        self.memory.update(zip(range(addr, addr + size), data, strict=True))
-
-    def reg(self, name: str) -> int:
-        parent, shift, bits = PARTS[name]
-        return self.regs[parent] >> shift & (1 << bits) - 1
-
-    def set_reg(self, name: str, value: int) -> None:
-        parent, shift, bits = PARTS[name]
-        mask = (1 << bits) - 1 << shift
-        self.regs[parent] = self.regs[parent] & ~mask | (value << shift & mask)
-
-    def address(self, op) -> int:
-        mem = op.mem
-        base = self.reg(self.md.reg_name(mem.base)) if mem.base else 0
-        index = self.reg(self.md.reg_name(mem.index)) * mem.scale if mem.index else 0
-        return base + index + mem.disp & 0xFFFFFFFF
-
-    def get(self, op) -> int:
-        if op.type == self.x86.X86_OP_REG:
-            return self.reg(self.md.reg_name(op.reg))
-        if op.type == self.x86.X86_OP_IMM:
-            return op.imm & (1 << 8 * op.size) - 1
-        return self.read(self.address(op), op.size)
-
-    def put(self, op, value: int) -> None:
-        if op.type == self.x86.X86_OP_REG:
-            self.set_reg(self.md.reg_name(op.reg), value)
-        else:
-            self.write(self.address(op), op.size, value)
-
-    def push(self, value: int) -> None:
-        self.regs["esp"] -= 4
-        self.write(self.regs["esp"], 4, value)
-
-    def run(self, start: int, stop: int) -> None:
-        """From start to the instruction at stop, which is not run."""
-        eip = start
-        while eip != stop:
-            [ins] = self.md.disasm(self.code(eip), eip, count=1)
-            eip, ops, name = ins.address + ins.size, ins.operands, ins.mnemonic
-            if name in ("mov", "movzx"):
-                self.put(ops[0], self.get(ops[1]))
-            elif name == "lea":
-                self.put(ops[0], self.address(ops[1]))
-            elif name in ("add", "and"):
-                a, b = self.get(ops[0]), self.get(ops[1])
-                self.put(ops[0], a + b if name == "add" else a & b)
-            elif name in ("shr", "sar"):
-                bits = ops[0].size * 8
-                value = self.get(ops[0]) if name == "shr" else signed(self.get(ops[0]), bits)
-                self.put(ops[0], value >> (self.get(ops[1]) if len(ops) > 1 else 1))
-            elif name == "imul" and len(ops) == 3:
-                self.put(ops[0], signed(self.get(ops[1]), 32) * signed(self.get(ops[2]), 32))
-            elif name == "imul":
-                product = signed(self.regs["eax"], 32) * signed(self.get(ops[0]), 32)
-                self.regs["eax"], self.regs["edx"] = product & 0xFFFFFFFF, product >> 32 & 0xFFFFFFFF
-            elif name == "cdq":
-                self.regs["edx"] = 0xFFFFFFFF if self.regs["eax"] >> 31 else 0
-            elif name == "push":
-                self.push(self.get(ops[0]))
-            elif name == "jmp":
-                eip = ops[0].imm
-            elif name != "nop":
-                raise AssertionError(f"{ins.address:#x}: {name} {ins.op_str} is outside this machine")
+from synthetic import X86Machine as _Machine, _X86_REGS as REGISTERS  # noqa: E402
 
 
 def signed(value: int, bits: int) -> int:

@@ -53,9 +53,6 @@ from .vector import (
 MAPPING = REPO / "data/art/menu_textures.json"
 PACKAGE_MAGIC = 0x33B59
 
-def native_officer_source(edit: dict) -> tuple[int, int, int] | None:
-    """The WO2 X360 member an officer banner is served whole from, if its recipe names one."""
-    return tuple(edit[WO2_X360.name]) if edit.get("entry") == 4063 and WO2_X360.name in edit else None
 
 def native_dream_card(g1t: G1tFile, edit: dict, donors: dict) -> G1tFile | None:
 
@@ -107,10 +104,6 @@ def x360_entries(stem: Path, entries) -> dict[int, X360Entry]:
     """An Xbox 360 donor's art entries from its linkdata_ens archive at stem, each member converted when first used."""
     return {k: X360Entry(read) for k, read in wo1_entry_readers(stem.with_suffix(".lnk"), stem.with_suffix(".idx"),
                                                                sorted(entries)).items()}
-
-def wo2_g1ts(data: bytes) -> dict[int, G1tFile]:
-
-    return x360_members(data)
 
 def only_strokes(image: Image.Image, spec: dict) -> Image.Image:
 
@@ -406,7 +399,8 @@ def edited_entry(data: bytes, edits: list[dict], donors: dict, preview: Path | N
     package = parse_texture_package(data)
     donors = donors | {"stock": package}
     for edit in edits:
-        if native_source := native_officer_source(edit):
+        if edit.get("entry") == 4063 and WO2_X360.name in edit:
+            native_source = tuple(edit[WO2_X360.name])
             entry, member, _ = native_source
 
             g1t = donors[(WO2_X360.name, entry)][member]
@@ -706,7 +700,7 @@ def build_art(game: Path, wo1_x360: Path | None, wo2: Path | None, text_donors: 
     prompts = read_entry(linkdata1, PROMPT_ENTRY)[0]
     wo2_prompts = wo1_entries(wo2.with_suffix(".lnk"), wo2.with_suffix(".idx"), [13])[13]
     for family in PROMPT_FAMILIES:
-        (output_dir / f"wozmod/prompts-{family}.bin").write_bytes(pad_prompts(prompts, wo2_g1ts(wo2_prompts), family))
+        (output_dir / f"wozmod/prompts-{family}.bin").write_bytes(pad_prompts(prompts, x360_members(wo2_prompts), family))
         (output_dir / f"wozmod/prompts-{family}-hires.bin").write_bytes(prompt_hires(family))
     # an install takes the outlines from the lettering bundle: players have no FontForge
     outlines = lettering.outlines(working)

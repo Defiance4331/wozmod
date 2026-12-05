@@ -22,11 +22,8 @@ def _program(donor: str) -> bytes:
 
 
 def _immediate(program: bytes, va: int, opcode: int) -> int:
-    """The signed 16-bit immediate of the instruction at va, which must have the given primary opcode."""
-    word = struct.unpack_from(">I", program, va - X360_BASE)[0]
-    assert word >> 26 == opcode, f"{va:#x} holds {word:#010x}, not the instruction the loader had"
-    value = word & 0xFFFF
-    return value - 0x10000 * (value >= 0x8000 and opcode != 10)
+    from synthetic import ppc_immediate
+    return ppc_immediate(program, va, opcode, base=X360_BASE)
 
 
 @pytest.mark.parametrize("donor", ["wo2-x360", "wo1-x360"])

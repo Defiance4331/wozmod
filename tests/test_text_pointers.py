@@ -9,6 +9,30 @@ import pytest
 
 TABLE = Path(__file__).resolve().parents[1] / "data/text/table.json"
 
+
+@pytest.fixture
+def resolver():
+    from wozmod.text.resolver import DonorResolver
+
+    root = os.environ.get("WOZMOD_DONORS")
+    if not root:
+        pytest.skip("set WOZMOD_DONORS to extracted donor folders")
+    return DonorResolver(Path(root))
+
+
+@pytest.fixture
+def game_dir() -> Path:
+    root = os.environ.get("WOZMOD_GAME")
+    if not root:
+        pytest.skip("set WOZMOD_GAME to the stock game folder")
+    return Path(root)
+
+
+@pytest.fixture
+def table_rows() -> list[dict]:
+    return json.loads(TABLE.read_text(encoding="utf-8"))["rows"]
+
+
 # Stock strings that are themselves placeholders or developer markers, so a placeholder translation fits them.
 PLACEHOLDER_STOCK = {
     "0ebb59da0ccaa5fe11a50907daca4b979e86cdabdb8c5278661bb35d4b43ef0a",
@@ -18,26 +42,19 @@ PLACEHOLDER_STOCK = {
 }
 
 
-@pytest.mark.skipif(not os.environ.get("WOZMOD_DONORS"), reason="set WOZMOD_DONORS to extracted donor folders")
-def test_no_pointer_lands_on_a_donor_placeholder_record():
+def test_no_pointer_lands_on_a_donor_placeholder_record(resolver, table_rows):
     # Catches a row pointed at a donor's unused placeholder record, which the game then shows as the English.
-    from wozmod.text.resolver import DonorResolver
-
-    resolver = DonorResolver(Path(os.environ["WOZMOD_DONORS"]))
-    placeholders = {row["key"] for row in json.loads(TABLE.read_text(encoding="utf-8"))["rows"] if "ref" in row
+    placeholders = {row["key"] for row in table_rows if "ref" in row
                     and re.fullmatch(r"\s*\d*\s*dummy\s*", resolver.resolve_row(row), re.IGNORECASE)}
     assert placeholders - PLACEHOLDER_STOCK == set()
 
 
-@pytest.mark.skipif(not os.environ.get("WOZMOD_DONORS"), reason="set WOZMOD_DONORS to extracted donor folders")
-def test_every_string_pointer_starts_at_a_donor_string():
+def test_every_string_pointer_starts_at_a_donor_string(resolver, table_rows):
     # Catches a pointer shifted into the middle of a donor string, or into another language's copy of it, which
     # still resolves to plausible text. A string starts after the NUL that ends the one before it, or in an
     # archive entry after the ffffffff marker that opens its record (an event line's after its id and length).
-    from wozmod.text.resolver import DonorResolver
-
-    resolver, mid = DonorResolver(Path(os.environ["WOZMOD_DONORS"])), []
-    for row in json.loads(TABLE.read_text(encoding="utf-8"))["rows"]:
+    mid = []
+    for row in table_rows:
         for ref in [row.get("ref"), *(edit[2] for edit in row.get("edits", []) if isinstance(edit[2], list))]:
             match ref:
                 case [donor, "pe", int(at)]:
@@ -80,35 +97,26 @@ EDIT_POINTER_TEXT = {
 }
 
 
-@pytest.mark.skipif(not os.environ.get("WOZMOD_DONORS"), reason="set WOZMOD_DONORS to extracted donor folders")
-def test_rows_that_insert_a_donor_string_read_as_they_did():
+def test_rows_that_insert_a_donor_string_read_as_they_did(resolver, table_rows):
     # Catches an edit pointer at the wrong string, or an insert on the wrong side of a space: the screen would show
     # different text from the words the pointer replaced.
     import hashlib
 
-    from wozmod.text.resolver import DonorResolver
-
-    resolver = DonorResolver(Path(os.environ["WOZMOD_DONORS"]))
-    rows = {row["key"]: row for row in json.loads(TABLE.read_text(encoding="utf-8"))["rows"]
-            if any(isinstance(edit[2], list) for edit in row.get("edits", []))}
+    rows = {row["key"]: row for row in table_rows if any(isinstance(edit[2], list) for edit in row.get("edits", []))}
     assert set(rows) == set(EDIT_POINTER_TEXT)
     built = {key: hashlib.sha256(resolver.resolve_row(row).encode()).hexdigest() for key, row in rows.items()}
     assert built == EDIT_POINTER_TEXT
 
 
-@pytest.mark.skipif(not (os.environ.get("WOZMOD_DONORS") and os.environ.get("WOZMOD_GAME")),
-                    reason="set WOZMOD_DONORS and WOZMOD_GAME")
 @pytest.mark.slow_first
-def test_the_real_table_builds_from_the_shipped_rows(tmp_path):
+def test_the_real_table_builds_from_the_shipped_rows(tmp_path, resolver, game_dir, table_rows):
     # Catches a row whose donor text the renderer cannot draw or whose stock string is gone, which only the
     # build from real files sees.
     from wozmod.text.build import resolved_text, write_table
-    from wozmod.text.resolver import DonorResolver
 
-    rows, pairs, parts = resolved_text(Path(os.environ["WOZMOD_GAME"]), DonorResolver(Path(os.environ["WOZMOD_DONORS"])),
-                                       TABLE)
+    rows, pairs, parts = resolved_text(game_dir, resolver, TABLE)
     write_table(pairs, parts, tmp_path / "table.bin")
-    assert len(rows) == len(json.loads(TABLE.read_text(encoding="utf-8"))["rows"])
+    assert len(rows) == len(table_rows)
 
 
 # Western number minus Japanese number. The first Dynasty Warriors was a fighting game, so the Japanese
@@ -116,25 +124,21 @@ def test_the_real_table_builds_from_the_shipped_rows(tmp_path):
 SERIES_OFFSET = {"Dynasty Warriors": 1, "Samurai Warriors": 0}
 
 
-@pytest.mark.skipif(not (os.environ.get("WOZMOD_DONORS") and os.environ.get("WOZMOD_GAME")),
-                    reason="set WOZMOD_DONORS and WOZMOD_GAME")
-def test_series_titles_use_the_western_number():
+def test_series_titles_use_the_western_number(resolver, game_dir, table_rows):
     # Catches a title that carries the Japanese series number into English, such as an edit that renumbers
     # the official title down by one or a pointer paired to the title with the same digit.
     import unicodedata
 
     from wozmod.game_files import STRING as EXE_STRING
-    from wozmod.text.resolver import DonorResolver
     from wozmod.text.keys import stock_key
 
-    resolver = DonorResolver(Path(os.environ["WOZMOD_DONORS"]))
     # The gallery titles are program strings; scanning only the program keeps this test fast.
     stock = {}
-    for match in EXE_STRING.finditer((Path(os.environ["WOZMOD_GAME"]) / "OROCHI_Z.exe").read_bytes()):
+    for match in EXE_STRING.finditer((game_dir / "OROCHI_Z.exe").read_bytes()):
         if keyed := stock_key(match.group()):
             stock[keyed[0]] = keyed[1].decode("cp932")
     wrong, checked = [], 0
-    for row in json.loads(TABLE.read_text(encoding="utf-8"))["rows"]:
+    for row in table_rows:
         title = re.match(rf"({'|'.join(SERIES_OFFSET)})(?: (\d))?\b", resolver.resolve_row(row))
         if title is None:
             continue
@@ -146,10 +150,8 @@ def test_series_titles_use_the_western_number():
     assert checked and wrong == []
 
 
-@pytest.mark.skipif(not (os.environ.get("WOZMOD_DONORS") and os.environ.get("WOZMOD_GAME")),
-                    reason="set WOZMOD_DONORS and WOZMOD_GAME")
 @pytest.mark.slow_first
-def test_each_shown_notice_and_spoken_line_takes_the_donor_record_its_command_shows():
+def test_each_shown_notice_and_spoken_line_takes_the_donor_record_its_command_shows(resolver, game_dir, table_rows):
     # Bugs: a notice or Dream line row paired by its place in its table, so a record MOZ inserts or drops (Dream stage
     # 46's notices) puts every later row one donor record off; a pointer typed one record off; a shared string's row
     # (one that points into another donor file than the stages that show it) whose words none of those stages gives.
@@ -160,18 +162,15 @@ def test_each_shown_notice_and_spoken_line_takes_the_donor_record_its_command_sh
     # lines pair as Dream lines do, by the speak command's counterpart (WO1 82.11 shows the line its trigger speaks,
     # decisions ledger text row 22), not by voice suffix.
     from wozmod import game_files
-    from wozmod.donors import DonorsFolder
     from wozmod.formats.linkdata import decoded_member, ps2_members
     from wozmod.formats.scripts import NOTICE, SPEAK, donor_text, parse_script, quote_tables, quote_text
-    from wozmod.text.resolver import DonorResolver
     from wozmod.text.script_alignment import (
         PSP_STAGE_MEMBERS, dream_teams, moz_scripts, stage_joins, wo1_scripts, wo2_x360,
     )
     from wozmod.text.keys import stock_key
     from wozmod.voices.build import PSP_TEXT
 
-    stock = Path(os.environ["WOZMOD_GAME"])
-    folders = DonorsFolder(Path(os.environ["WOZMOD_DONORS"]))
+    stock, folders = game_dir, resolver.donors
     moz = moz_scripts(stock / "LINKDATA2")
     quote_keys = {k[0] for tbl in quote_tables(game_files.archive(stock / "LINKDATA1")[4084])
                   for line in tbl if (k := stock_key(quote_text(line)))}
@@ -180,8 +179,7 @@ def test_each_shown_notice_and_spoken_line_takes_the_donor_record_its_command_sh
     joins = stage_joins(moz, wo1_scripts(folders.folder("wo1-x360") / "linkdata_ens"),
                         wo2_x360(folders.folder("wo2-x360") / "linkdata_ens").scripts(), psp,
                         teams=dream_teams(folders.program("wo2-x360")))
-    rows = {row["key"]: row for row in json.loads(TABLE.read_text(encoding="utf-8"))["rows"]}
-    resolver = DonorResolver(Path(os.environ["WOZMOD_DONORS"]))
+    rows = {row["key"]: row for row in table_rows}
 
     sites, backs, claims = [], {}, {}
     for o, join in joins.items():
@@ -234,9 +232,7 @@ def test_each_shown_notice_and_spoken_line_takes_the_donor_record_its_command_sh
     assert reviewed <= excepted, f"stale reviewed notices: {sorted(reviewed - excepted)}"
 
 
-@pytest.mark.skipif(not (os.environ.get("WOZMOD_DONORS") and os.environ.get("WOZMOD_GAME")),
-                    reason="set WOZMOD_DONORS and WOZMOD_GAME")
-def test_each_shown_notice_names_the_same_officer_as_stock():
+def test_each_shown_notice_names_the_same_officer_as_stock(resolver, game_dir):
     # Bugs: MOZ replaces a stage's officer (Battle of Honnoji, stage 124 notices 2/7/8/32/33: Toshiie Maeda ->
     # Kazumasu Takigawa, issue #29; stage 61 notice 33: NPC Gyuki -> Coltan) and notice_join still pairs the rewritten
     # Japanese notice with the old donor notice; a mispaired notice (stage 46.91) names a different force or drops the
@@ -245,7 +241,6 @@ def test_each_shown_notice_names_the_same_officer_as_stock():
     # Coalition Army mistranslated as Orochi Army).
     # Oracle: NAME_TABLE in stock OROCHI_Z.exe resolved to English via table_parts plus LINKDATA1[65] cast records,
     # checked both ways (stock JP [0N...] -> EN, and EN [0N...] -> stock JP) across every shown stage notice.
-    import re
     import struct
 
     from wozmod import game_files
@@ -253,12 +248,10 @@ def test_each_shown_notice_names_the_same_officer_as_stock():
     from wozmod.formats.pe import pointer_strings
     from wozmod.formats.scripts import NOTICE
     from wozmod.text.build import NAME_PARTS, NAME_TABLE, resolved_text
-    from wozmod.text.resolver import DonorResolver
     from wozmod.text.script_alignment import moz_scripts
 
-    stock = Path(os.environ["WOZMOD_GAME"])
-    donors = Path(os.environ["WOZMOD_DONORS"])
-    rows, _, parts = resolved_text(stock, DonorResolver(donors), TABLE)
+    stock = game_dir
+    rows, _, parts = resolved_text(stock, resolver, TABLE)
     by_ja = {row["ja"]: row["en"] for row in rows}
     exe = game_files.exe(stock)
     part_en: dict[str, set[str]] = {}
@@ -356,9 +349,7 @@ def test_each_shown_notice_names_the_same_officer_as_stock():
     assert reviewed <= excepted, f"stale reviewed notice_names: {sorted(reviewed - excepted)}"
 
 
-@pytest.mark.skipif(not (os.environ.get("WOZMOD_DONORS") and os.environ.get("WOZMOD_GAME")),
-                    reason="set WOZMOD_DONORS and WOZMOD_GAME")
-def test_each_briefing_takes_the_donor_string_its_stage_shows():
+def test_each_briefing_takes_the_donor_string_its_stage_shows(resolver, game_dir, table_rows):
     # Bugs: a briefing paired by its place among the 40 blocks, so a count one off where the PSP blocks start (block
     # 28, PSP member 61) gives every PSP stage its neighbour's briefing; a briefing pointer typed into the wrong entry.
     # Oracle: the stage each program shows a briefing for, read from the programs: MOZ block s - 0x28, or s - 0x68
@@ -369,12 +360,10 @@ def test_each_briefing_takes_the_donor_string_its_stage_shows():
     from wozmod.formats.linkdata import archive
     from wozmod.formats.scripts import mesc_blocks
     from wozmod.text.script_alignment import PSP_STAGE_MEMBERS
-    from wozmod.text.resolver import DonorResolver
     from wozmod.text.keys import stock_key
 
-    donors, game = Path(os.environ["WOZMOD_DONORS"]), Path(os.environ["WOZMOD_GAME"])
-    exe = (game / "OROCHI_Z.exe").read_bytes()
-    x360, psp = (donors / "wo2-x360/default.pe").read_bytes(), (donors / "wo2-psp/eboot.prx").read_bytes()
+    exe = (game_dir / "OROCHI_Z.exe").read_bytes()
+    x360, psp = resolver.donors.program("wo2-x360"), resolver.donors.program("wo2-psp")
 
     def moz(va: int, size: int) -> int:  # the immediate ending a MOZ instruction of `size` bytes
         from wozmod.formats import pe
@@ -394,9 +383,8 @@ def test_each_briefing_takes_the_donor_string_its_stage_shows():
     split, late, early = moz(0x548C4F, 5), moz(0x548C56, 3), moz(0x548C5B, 3)
     x360_shift = ppc(0x822B05D0) - ppc(0x822B05D4)
     psp_split, psp_late, psp_script = mips(0x2111CC, 10), mips(0x2111DC, 9), mips(0x1524E4, 9)
-    rows = {row["key"]: row for row in json.loads(TABLE.read_text(encoding="utf-8"))["rows"]}
-    resolver = DonorResolver(donors)
-    blocks = mesc_blocks(archive(game / "LINKDATA1").read([4190])[4190])
+    rows = {row["key"]: row for row in table_rows}
+    blocks = mesc_blocks(archive(game_dir / "LINKDATA1").read([4190])[4190])
     stages = [*range(early, early + 28), *range(split, split + 12)]
     assert [s - (late if s >= split else early) for s in stages] == list(range(len(blocks)))
     wrong = []

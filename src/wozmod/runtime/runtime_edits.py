@@ -134,24 +134,18 @@ CODE_EDITS = [
     # which falls behind spoken English on 426 of 1,604 lines across the four unpatched screens, up to 21.9 chars/sec).
     # - WO1 chapter narration (4073): runtime speed variable [0xC2F254] (callback 0x560E20).
     (0x560A5E, bytes.fromhex("c70554f2c20004000000"), bytes.fromhex("c70554f2c20002000000")),
-    # - Z chapter narration (4071): count *4 (0x55E726) and glyph fade callback 0x55EDC0 (*4 and 4-tick lerp clamp).
-    (0x55E726, bytes.fromhex("03c0"), bytes.fromhex("9090")),
-    (0x55EE5A, bytes.fromhex("03c9"), bytes.fromhex("9090")),
-    (0x55EE6A, bytes.fromhex("83f804"), bytes.fromhex("83f802")),
-    (0x55EE6F, bytes.fromhex("b804000000"), bytes.fromhex("b802000000")),
-    (0x55EE74, bytes.fromhex("6a04"), bytes.fromhex("6a02")),
-    # - Z still events (4103): count *4 (0x5995DE) and glyph fade callback 0x59A480 (*4 and 4-tick lerp clamp).
-    (0x5995DE, bytes.fromhex("03c0"), bytes.fromhex("9090")),
-    (0x59A4DB, bytes.fromhex("03d2"), bytes.fromhex("9090")),
-    (0x59A4E9, bytes.fromhex("83f804"), bytes.fromhex("83f802")),
-    (0x59A4EE, bytes.fromhex("b804000000"), bytes.fromhex("b802000000")),
-    (0x59A4F3, bytes.fromhex("6a04"), bytes.fromhex("6a02")),
-    # - Stage briefings (4190): count *4 (0x548C7D) and glyph fade callback 0x548CA0 (*4 and 4-tick lerp clamp).
-    (0x548C7D, bytes.fromhex("03c0"), bytes.fromhex("9090")),
-    (0x548CF4, bytes.fromhex("03c9"), bytes.fromhex("9090")),
-    (0x548D04, bytes.fromhex("83f804"), bytes.fromhex("83f802")),
-    (0x548D09, bytes.fromhex("b804000000"), bytes.fromhex("b802000000")),
-    (0x548D0E, bytes.fromhex("6a04"), bytes.fromhex("6a02")),
+    # - Z chapter narration (4071), Z still events (4103), and stage briefings (4190): count *4 and 4-tick lerp clamp.
+    *[edit for count_va, mul_va, mul_op, cmp_va in (
+        (0x55E726, 0x55EE5A, "03c9", 0x55EE6A),
+        (0x5995DE, 0x59A4DB, "03d2", 0x59A4E9),
+        (0x548C7D, 0x548CF4, "03c9", 0x548D04),
+    ) for edit in (
+        (count_va, bytes.fromhex("03c0"), bytes.fromhex("9090")),
+        (mul_va, bytes.fromhex(mul_op), bytes.fromhex("9090")),
+        (cmp_va, bytes.fromhex("83f804"), bytes.fromhex("83f802")),
+        (cmp_va + 5, bytes.fromhex("b804000000"), bytes.fromhex("b802000000")),
+        (cmp_va + 10, bytes.fromhex("6a04"), bytes.fromhex("6a02")),
+    )],
     # - WO1 camp talks (4105): five count *4 sites and glyph fade callback 0x59C4C0 (*4, +4, %4, step 0x80//5 -> 0x80//3).
     *[(va, bytes.fromhex("03c0"), bytes.fromhex("9090"))
       for va in (0x59B7E6, 0x59B87F, 0x59B890, 0x59B8D9, 0x59C9A0)],

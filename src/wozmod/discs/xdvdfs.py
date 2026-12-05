@@ -1,11 +1,10 @@
 from __future__ import annotations
 
-import os
 import struct
 from pathlib import Path
 from typing import BinaryIO
 
-from .common import DiscError, DiscFile, ExtentStream
+from .common import DiscError, DiscFile, ExtentStream, _DiscReader
 
 
 _SECTOR = 2048
@@ -14,13 +13,13 @@ _PARTITIONS = (0, 0x0FD90000, 0x02080000, 0x18300000)
 _ENTRY = struct.Struct("<HHIIBB")
 
 
-class Xdvdfs:
+class Xdvdfs(_DiscReader):
     """List and stream files in a game partition without extracting it."""
 
+    _FORMAT = "XDVDFS"
+
     def __init__(self, path: str | Path):
-        self.path = Path(path)
-        self._source = self.path.open("rb")
-        self._size = os.fstat(self._source.fileno()).st_size
+        super().__init__(path)
         self._entries: dict[str, tuple[str, int, int]] | None = None
         try:
             for base in _PARTITIONS:
@@ -41,41 +40,15 @@ class Xdvdfs:
             self._source.close()
             raise
 
-    def __enter__(self) -> Xdvdfs:
-        self._check_open()
-        return self
-
-    def __exit__(self, *args: object) -> None:
-        self.close()
-
-    def close(self) -> None:
-        self._source.close()
-
-    def _check_open(self) -> None:
-        if self._source.closed:
-            raise ValueError("XDVDFS reader is closed")
-
-    def _read_at(self, offset: int, size: int) -> bytes:
-        if offset < 0 or size < 0 or offset + size > self._size:
-            raise DiscError("XDVDFS record is outside the image")
-        self._source.seek(offset)
-        data = self._source.read(size)
-        if len(data) != size:
-            raise DiscError("Truncated XDVDFS record")
-        return data
-
     def _validate_extent(self, sector: int, size: int) -> int:
         offset = self.partition_offset + sector * _SECTOR
         if offset + size > self._size:
             raise DiscError("XDVDFS extent is outside the image")
         return offset
 
-    @staticmethod
-    def _name(raw: bytes) -> str:
-        name = raw.decode("latin-1")
-        if not name or name in (".", "..") or any(c in name for c in "/\\\0"):
-            raise DiscError("Invalid XDVDFS filename")
-        return name
+    @classmethod
+    def _name(cls, raw: bytes) -> str:
+        return cls._validate_name(raw.decode("latin-1"))
 
     def _index(self) -> dict[str, tuple[str, int, int]]:
         self._check_open()

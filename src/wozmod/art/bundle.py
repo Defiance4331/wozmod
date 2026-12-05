@@ -114,18 +114,18 @@ def write_bundle(path: str | Path, layers: dict[str, tuple[Image.Image, dict]],
         archive.writestr(_zip_member(OUTLINES), outlines)
 
 
-def _unique_object(pairs: list[tuple[str, object]]) -> dict:
+def unique_object(pairs: list[tuple[str, object]], kind: str = "JSON") -> dict:
     result = {}
     for key, value in pairs:
         if key in result:
-            raise ValueError(f"duplicate JSON key: {key}")
+            raise ValueError(f"duplicate {kind} key: {key}")
         result[key] = value
     return result
 
 
 def _read_index(payload: bytes) -> dict:
     try:
-        index = json.loads(payload, object_pairs_hook=_unique_object)
+        index = json.loads(payload, object_pairs_hook=unique_object)
     except (UnicodeDecodeError, json.JSONDecodeError) as error:
         raise ValueError("invalid bundle index JSON") from error
     if not isinstance(index, dict) or set(index) != _INDEX_FIELDS:

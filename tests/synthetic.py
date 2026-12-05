@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import os
 import struct
+import subprocess
 from pathlib import Path
 
 SECTOR = 2048
@@ -58,15 +60,263 @@ def mesc(*lines: bytes) -> bytes:
     return b"MESC" + struct.pack(f"<II{len(lines)}I", len(lines), 12 + 4 * len(lines) + len(body), *offsets) + body
 
 
-def container(*entries: bytes) -> bytes:
-    """A LINKDATA1 container: magic, count, 8 bytes, (offset, size) pairs in 16-byte units, each entry 16-aligned."""
+def container(*entries: bytes, align: int = 0) -> bytes:
+    """A LINKDATA1 container / texture package: magic, count, align word, 0, (offset, size) pairs in 16-byte units."""
     head = 16 + 8 * len(entries)
     at, pairs, body = -(-head // 16), [], b""
     for entry in entries:
         pairs += [at + len(body) // 16, len(entry)]
         body += entry + bytes(-len(entry) % 16)
-    return (struct.pack(f"<4I{2 * len(entries)}I", 0x33B59, len(entries), 0, 0, *pairs) + bytes(at * 16 - head)
+    return (struct.pack(f"<4I{2 * len(entries)}I", 0x33B59, len(entries), align, 0, *pairs) + bytes(at * 16 - head)
             + body)
+
+
+def g1t(*textures: tuple[int, int, int, bytes], mipmaps: int = 1) -> bytes:
+    """A GT1G container of (pixel_format, width_pow2, height_pow2, payload) entries."""
+    spans_ = [struct.pack("<BBHI", mipmaps << 4, fmt, wp | hp << 4, 0x11111) + payload
+              for fmt, wp, hp, payload in textures]
+    position, offsets = 4 * len(spans_), []
+    for span in spans_:
+        offsets.append(position)
+        position += len(span)
+    return (struct.pack("<4s4s6I", b"GT1G", b"test", 32 + position, 32, len(spans_), 0, 0, 0)
+            + struct.pack(f"<{len(offsets)}I", *offsets) + b"".join(spans_))
+
+
+def event_records(*lines: tuple[int, bytes], order: str = "<", size: int = 32) -> bytes:
+    """16-byte aligned 0xFFFFFFFF event-line records for script/event tests."""
+    data = b"\0" * 12
+    for index, text in lines:
+        data += b"\xff" * 4 + struct.pack(f"{order}HH", index, size) + text + b"\0"
+        data += b"\0" * ((12 - len(data)) % 16)
+    return data
+
+
+def xdvdfs_image(path: Path, name: bytes, content: bytes) -> Path:
+    """Write a minimal one-file XDVDFS disc image at path."""
+    image = bytearray(34 * SECTOR + len(content) + SECTOR)
+    descriptor = memoryview(image)[32 * SECTOR:33 * SECTOR]
+    descriptor[:20] = descriptor[-20:] = b"MICROSOFT*XBOX*MEDIA"
+    struct.pack_into("<II", descriptor, 20, 33, SECTOR)
+    record = struct.pack("<HHIIBB", 0, 0, 34, len(content), 0x20, len(name)) + name
+    image[33 * SECTOR:33 * SECTOR + len(record)] = record
+    image[34 * SECTOR:34 * SECTOR + len(content)] = content
+    path.write_bytes(image)
+    return path
+
+
+def iso9660_image(path: Path, name: bytes, content: bytes) -> Path:
+    """Write a minimal one-file ISO 9660 disc image at path."""
+    both = lambda value, width: value.to_bytes(width, "little") + value.to_bytes(width, "big")  # noqa: E731
+
+    def record(raw_name: bytes, sector: int, size: int, flags: int = 0) -> bytearray:
+        out = bytearray(33 + len(raw_name) + (len(raw_name) % 2 == 0))
+        out[0] = len(out)
+        out[2:10], out[10:18], out[25], out[28:32] = both(sector, 4), both(size, 4), flags, both(1, 2)
+        out[32], out[33:33 + len(raw_name)] = len(raw_name), raw_name
+        return out
+
+    sectors = 21 + max(1, -(-len(content) // SECTOR))
+    image = bytearray(sectors * SECTOR)
+    descriptor = memoryview(image)[16 * SECTOR:17 * SECTOR]
+    descriptor[:7] = b"\x01CD001\x01"
+    descriptor[80:88], descriptor[120:124], descriptor[128:132] = both(sectors, 4), both(1, 2), both(SECTOR, 2)
+    root = record(b"\0", 20, SECTOR, 2)
+    descriptor[156:156 + len(root)] = root
+    image[17 * SECTOR:17 * SECTOR + 7] = b"\xffCD001\x01"
+    entry = record(name, 21, len(content))
+    image[20 * SECTOR:20 * SECTOR + len(entry)] = entry
+    image[21 * SECTOR:21 * SECTOR + len(content)] = content
+    path.write_bytes(image)
+    return path
+
+
+def tree_snapshot(root: Path) -> dict[str, bytes | None]:
+    """Every path under root as {relative_posix_path: bytes or None for folders}."""
+    return {p.relative_to(root).as_posix(): p.read_bytes() if p.is_file() else None for p in root.rglob("*")}
+
+
+def git_run(repo: Path, *arguments: str, check: bool = True, clean_env: bool = True) -> subprocess.CompletedProcess:
+    env = ({k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "WOZMOD_"))}
+           | {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
+              "GIT_AUTHOR_NAME": "test", "GIT_AUTHOR_EMAIL": "test@example.invalid",
+              "GIT_COMMITTER_NAME": "test", "GIT_COMMITTER_EMAIL": "test@example.invalid"}) if clean_env else None
+    return subprocess.run(["git", *arguments], cwd=repo, env=env, check=check, capture_output=True, encoding="utf-8")
+
+
+def git_commit(repo: Path, message: str, files: dict[str, str] | None = None) -> str:
+    if files:
+        for name, text in files.items():
+            (repo / name).parent.mkdir(parents=True, exist_ok=True)
+            (repo / name).write_text(text, encoding="utf-8")
+        git_run(repo, "add", "-A")
+        git_run(repo, "commit", "-q", "-m", message)
+    else:
+        git_run(repo, "commit", "-q", "--allow-empty", "-m", message)
+    return git_run(repo, "rev-parse", "HEAD").stdout.strip()
+
+
+def git_repo(root: Path, files: dict[str, str] | None = None, *, message: str = "base",
+             gitignore: str | None = "work/\n") -> Path:
+    root.mkdir(parents=True, exist_ok=True)
+    git_run(root, "init", "-q", "-b", "main")
+    git_run(root, "config", "user.email", "test@example.invalid")
+    git_run(root, "config", "user.name", "test")
+    initial = {}
+    if gitignore is not None:
+        initial[".gitignore"] = gitignore
+    if files:
+        initial.update(files)
+    if initial and message is not None:
+        git_commit(root, message, initial)
+    elif initial:
+        for name, text in initial.items():
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / name).write_text(text, encoding="utf-8")
+    return root
+
+
+def ppc_immediate(program: bytes, va: int, opcode: int | None = None, *, base: int = 0x82000000) -> int:
+    """Decode a big-endian PowerPC 16-bit immediate at va (checking primary opcode when given)."""
+    word = struct.unpack_from(">I", program, va - base)[0]
+    found, value = word >> 26, word & 0xFFFF
+    if opcode is not None:
+        assert found == opcode, f"{va:#x} holds {word:#010x}, expected opcode {opcode}"
+        return value - 0x10000 * (value >= 0x8000 and opcode != 10)
+    if found in (7, 8, 11, 14):
+        return value - 0x10000 * (value >= 0x8000)
+    return value if found == 10 else word
+
+
+_X86_REGS = ("eax", "ebx", "ecx", "edx", "esi", "edi", "ebp", "esp")
+_X86_PARTS = {
+    **{r: (r, 0, 32) for r in _X86_REGS},
+    **{f"{c}x": (f"e{c}x", 0, 16) for c in "abcd"},
+    **{f"{c}l": (f"e{c}x", 0, 8) for c in "abcd"},
+    **{f"{c}h": (f"e{c}x", 8, 8) for c in "abcd"},
+    "si": ("esi", 0, 16), "di": ("edi", 0, 16), "bp": ("ebp", 0, 16), "sp": ("esp", 0, 16),
+}
+
+
+def _signed(value: int, bits: int) -> int:
+    return value - (1 << bits) if value >> (bits - 1) else value
+
+
+class X86Machine:
+    """Straight-line 32-bit x86 stepper over either an edited PE image or raw code bytes; fails on unknown ops."""
+
+    def __init__(self, image: bytes = b"", layout: dict | None = None, edits: list = (),
+                 *, code_bytes: bytes | None = None, code_start: int = 0,
+                 memory: dict[int, int] | None = None, regs: dict[str, int] | None = None):
+        import capstone
+        from capstone import x86
+
+        self.image, self.layout, self.x86 = image, layout, x86
+        self.code_bytes, self.code_start = code_bytes, code_start
+        self.edited = {va + i: byte for va, _, after in edits for i, byte in enumerate(after)}
+        self.md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_32)
+        self.md.detail = True
+        self.regs = {r: 0 for r in _X86_REGS}
+        if regs:
+            self.regs.update(regs)
+        self.memory = {} if memory is None else memory
+        self.flags = {"zf": False, "cf": False}
+
+    def code(self, va: int, size: int = 16) -> bytes:
+        if self.code_bytes is not None:
+            off = va - self.code_start
+            return self.code_bytes[off:off + size]
+        from wozmod.formats import pe
+
+        at = pe.file_offset(self.layout, va)
+        return bytes(self.edited.get(va + i, self.image[at + i]) for i in range(size))
+
+    def read(self, addr: int, size: int) -> int:
+        return int.from_bytes(bytes(self.memory.get(addr + i, 0) for i in range(size)), "little")
+
+    def write(self, addr: int, size: int, value: int) -> None:
+        data = (value & (1 << 8 * size) - 1).to_bytes(size, "little")
+        self.memory.update(zip(range(addr, addr + size), data, strict=True))
+
+    def reg(self, name: str) -> int:
+        parent, shift, bits = _X86_PARTS[name]
+        return self.regs[parent] >> shift & (1 << bits) - 1
+
+    def set_reg(self, name: str, value: int) -> None:
+        parent, shift, bits = _X86_PARTS[name]
+        mask = (1 << bits) - 1 << shift
+        self.regs[parent] = self.regs[parent] & ~mask | (value << shift & mask)
+
+    def address(self, op) -> int:
+        mem = op.mem
+        base = self.reg(self.md.reg_name(mem.base)) if mem.base else 0
+        index = self.reg(self.md.reg_name(mem.index)) * mem.scale if mem.index else 0
+        return base + index + mem.disp & 0xFFFFFFFF
+
+    def get(self, op) -> int:
+        if op.type == self.x86.X86_OP_REG:
+            return self.reg(self.md.reg_name(op.reg))
+        if op.type == self.x86.X86_OP_IMM:
+            return op.imm & (1 << 8 * op.size) - 1
+        return self.read(self.address(op), op.size)
+
+    def put(self, op, value: int) -> None:
+        if op.type == self.x86.X86_OP_REG:
+            self.set_reg(self.md.reg_name(op.reg), value)
+        else:
+            self.write(self.address(op), op.size, value)
+
+    def push(self, value: int) -> None:
+        self.regs["esp"] -= 4
+        self.write(self.regs["esp"], 4, value)
+
+    def run(self, start: int, stop: int | None = None) -> None:
+        """Run from start until eip == stop (or until ret when stop is None)."""
+        eip = start
+        while stop is None or eip != stop:
+            [ins] = self.md.disasm(self.code(eip), eip, count=1)
+            eip, ops, name = ins.address + ins.size, ins.operands, ins.mnemonic
+            if name in ("mov", "movzx"):
+                self.put(ops[0], self.get(ops[1]))
+            elif name == "lea":
+                self.put(ops[0], self.address(ops[1]))
+            elif name in ("cmp", "sub", "add"):
+                a, b = self.get(ops[0]), self.get(ops[1])
+                result = a + b if name == "add" else a - b
+                self.flags.update(zf=result & 0xFFFFFFFF == 0, cf=result > 0xFFFFFFFF if name == "add" else b > a)
+                if name != "cmp":
+                    self.put(ops[0], result)
+            elif name == "and":
+                self.put(ops[0], self.get(ops[0]) & self.get(ops[1]))
+            elif name == "test":
+                self.flags.update(zf=self.get(ops[0]) & self.get(ops[1]) == 0, cf=False)
+            elif name in ("shr", "sar"):
+                bits = ops[0].size * 8
+                value = self.get(ops[0]) if name == "shr" else _signed(self.get(ops[0]), bits)
+                self.put(ops[0], value >> (self.get(ops[1]) if len(ops) > 1 else 1))
+            elif name == "imul" and len(ops) == 3:
+                self.put(ops[0], _signed(self.get(ops[1]), 32) * _signed(self.get(ops[2]), 32))
+            elif name == "imul":
+                product = _signed(self.regs["eax"], 32) * _signed(self.get(ops[0]), 32)
+                self.regs["eax"], self.regs["edx"] = product & 0xFFFFFFFF, product >> 32 & 0xFFFFFFFF
+            elif name == "cdq":
+                self.regs["edx"] = 0xFFFFFFFF if self.regs["eax"] >> 31 else 0
+            elif name == "push":
+                self.push(self.get(ops[0]))
+            elif name == "pop":
+                self.put(ops[0], self.read(self.regs["esp"], 4))
+                self.regs["esp"] += 4
+            elif name == "jmp":
+                eip = ops[0].imm
+            elif name in ("je", "jne", "jbe"):
+                taken = {"je": self.flags["zf"], "jne": not self.flags["zf"], "jbe": self.flags["zf"] or self.flags["cf"]}[name]
+                eip = self.get(ops[0]) if taken else eip
+            elif name == "ret" and stop is None:
+                self.regs["eip"] = self.read(self.regs["esp"], 4)
+                self.regs["esp"] += 4
+                return
+            elif name != "nop":
+                raise AssertionError(f"{ins.address:#x}: {name} {ins.op_str} is outside this machine")
 
 
 def event_file(*scenes: list[tuple[int, int, bytes]], order: str = "<", gap: int = 0) -> tuple[bytes, list[int]]:

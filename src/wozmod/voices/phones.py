@@ -7,7 +7,6 @@ folder of the installer, checked against MODEL: they are CMU's, not ours, so woz
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import re
@@ -46,16 +45,10 @@ MODEL = {
 
 def model_problem(folder: Path | str | None) -> str | None:
     """None when folder holds every MODEL file as pinned, else what is wrong, naming the first file that is."""
+    from .separation import pinned_problem
     if folder is None or not Path(folder).is_dir():
         return "folder not found"
-    for name, (size, sha256) in MODEL.items():
-        path = Path(folder) / name
-        if not path.is_file():
-            return f"{name} is missing"
-        with path.open("rb") as stream:
-            if path.stat().st_size != size or hashlib.file_digest(stream, "sha256").hexdigest() != sha256:
-                return f"{name} is not the supported file (wrong size or SHA-256)"
-    return None
+    return pinned_problem(Path(folder), MODEL)
 
 
 def words(text: str) -> list[str]:

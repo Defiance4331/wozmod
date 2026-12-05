@@ -18,7 +18,7 @@ from PIL import Image
 from wozmod import platform
 from wozmod.workers import ordered_map
 from . import build, faces, lettering, vector, words
-from .bundle import write_bundle
+from .bundle import unique_object, write_bundle
 
 
 RECIPE = build.REPO / "data/art/lettering.json"
@@ -67,15 +67,6 @@ def _decode(value, texts: dict[str, str]):
     if isinstance(value, list):
         return [_decode(item, texts) for item in value]
     return value
-
-
-def _unique(pairs):
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError(f"duplicate lettering recipe key: {key}")
-        result[key] = value
-    return result
 
 
 def _number(request: dict, name: str, positive: bool = False) -> None:
@@ -131,7 +122,7 @@ def _validate(request: dict) -> None:
 
 def _load_requests() -> tuple[dict[str, dict], str, frozenset[str]]:
     payload = RECIPE.read_bytes()
-    recipe = json.loads(payload, object_pairs_hook=_unique)
+    recipe = json.loads(payload, object_pairs_hook=lambda pairs: unique_object(pairs, "lettering recipe"))
     if not isinstance(recipe, dict) or set(recipe) != {"format_version", "requests", "metrics_only"}:
         raise ValueError("invalid lettering recipe fields")
     if type(recipe["format_version"]) is not int or recipe["format_version"] != RECIPE_VERSION:

@@ -33,16 +33,7 @@ elif args[:2] == ["issue", "close"]:
 """
 
 
-GIT_ENV = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "GIT_AUTHOR_NAME": "t",
-           "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
-
-
-def _git(repo: Path, *args: str) -> None:
-    subprocess.run(["git", *args], cwd=repo, env=GIT_ENV, check=True)
-
-
-def _commit(repo: Path, message: str) -> None:
-    _git(repo, "commit", "-q", "--allow-empty", "-m", message)
+from synthetic import git_commit as _commit, git_run as _git
 
 
 @pytest.mark.linux_only("the close-issues workflow runs it on ubuntu-latest, its only caller")
@@ -73,7 +64,7 @@ def test_publishing_closes_each_open_issue_the_release_fixes_once(tmp_path: Path
               "9": {"state": "open"}, "10": {"state": "open"}}
     (bin_dir / "issues.json").write_text(json.dumps(issues), encoding="utf-8")
 
-    run_env = {**GIT_ENV, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "GITHUB_REPOSITORY": "o/r"}
+    run_env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "GITHUB_REPOSITORY": "o/r"}
     other = subprocess.run([sys.executable, str(SCRIPT), "tools", URL.replace("v2.0.0", "tools")], cwd=repo,
                              env=run_env, capture_output=True, text=True, encoding="utf-8")
     assert other.returncode == 0 and json.loads((bin_dir / "issues.json").read_text(encoding="utf-8")) == issues

@@ -220,3 +220,46 @@ def merge(parts):
     l.removeOverlap()
     l.correctDirection()
     return l
+
+
+def shape(s, pts):
+    """Closed polygon of (x, y[, radius]) vertices with corner radii clamped so neighbours do not overlap."""
+    xy = [p[:2] for p in pts]
+    r = [p[2] if len(p) > 2 else 0.0 for p in pts]
+    n = len(xy)
+
+    def tangent(i):
+        (ax, ay), (vx, vy), (bx, by) = xy[i - 1], xy[i], xy[(i + 1) % n]
+        u = (ax - vx, ay - vy), (bx - vx, by - vy)
+        la, lb = math.hypot(*u[0]), math.hypot(*u[1])
+        if la < 1e-9 or lb < 1e-9:
+            return 0.0
+        c = (u[0][0] * u[1][0] + u[0][1] * u[1][1]) / (la * lb)
+        th = math.acos(max(-1.0, min(1.0, c)))
+        return 0.0 if r[i] <= 0 or th < 1e-3 or abs(th - math.pi) < 1e-3 else r[i] / math.tan(th / 2)
+
+    d = [tangent(i) for i in range(n)]
+    k = [1.0] * n
+    for i in range(n):
+        j = (i + 1) % n
+        need, have = d[i] + d[j], math.dist(xy[i], xy[j])
+        if need > have:
+            k[i] = min(k[i], have / need)
+            k[j] = min(k[j], have / need)
+    l = layer_of(s.contour(xy, [ri * ki for ri, ki in zip(r, k, strict=True)], True))
+    l.correctDirection()
+    return l
+
+
+def serif_stroke(xt, xb, wt, wb, y0, y1, top, bot, *, serif, send, brk, tip):
+    """Vertical or slanted tapered stroke polygon with optional top/bottom serifs."""
+    L = lambda y: xt - wt / 2 + (xb - wb / 2 - xt + wt / 2) * (y - y0) / (y1 - y0)
+    R = lambda y: xt + wt / 2 + (xb + wb / 2 - xt - wt / 2) * (y - y0) / (y1 - y0)
+    (tl, tr), (bl, br) = top, bot
+    pts = [(L(y0) - tl, y0, tip if tl else 0.0)]
+    pts += [(R(y0) + tr, y0, tip), (R(y0) + tr, y0 + send, tip), (R(y0 + serif), y0 + serif, brk)] if tr else [(R(y0), y0)]
+    pts += [(R(y1 - serif), y1 - serif, brk), (R(y1) + br, y1 - send, tip), (R(y1) + br, y1, tip)] if br else [(R(y1), y1)]
+    pts += [(L(y1) - bl, y1, tip), (L(y1) - bl, y1 - send, tip), (L(y1 - serif), y1 - serif, brk)] if bl else [(L(y1), y1)]
+    if tl:
+        pts += [(L(y0 + serif), y0 + serif, brk), (L(y0) - tl, y0 + send, tip)]
+    return pts

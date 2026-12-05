@@ -136,12 +136,6 @@ class Box:
         top, bottom = self.art.edges
         return y + top * drawn / sampled, y + (bottom + growth) * drawn / sampled
 
-    @property
-    def height(self) -> float:
-        """From the top edge line to the bottom one."""
-        top, bottom = self.edges
-        return bottom - top
-
     def room(self, lines: int) -> tuple[float, float]:
         """The room a text of `lines` lines leaves between it and the edge lines: above, below."""
         top, bottom = self.edges

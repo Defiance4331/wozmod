@@ -162,7 +162,7 @@ def _hermite(p0, d0, p1, d1, dt):
     return np.array([p0, p0 + d0*dt/3, p1 - d1*dt/3, p1])
 
 
-def _approximate(fn, t0, t1, stats, level=0):
+def _approximate(fn, t0, t1, level=0):
     p0, d0 = fn(t0); p1, d1 = fn(t1)
     curve = _hermite(p0, d0, p1, d1, t1-t0)
     error = max(float(np.linalg.norm(_value(curve, u) - fn(t0 + (t1-t0)*u)[0]))
@@ -171,10 +171,7 @@ def _approximate(fn, t0, t1, stats, level=0):
         if level >= 18:
             raise ValueError("pinched stroke failed its analytic offset tolerance")
         middle = (t0+t1)/2
-        return (_approximate(fn,t0,middle,stats,level+1)
-                + _approximate(fn,middle,t1,stats,level+1))
-    stats['max_checked_offset_error'] = max(stats['max_checked_offset_error'], error)
-    stats['offset_cubics'] += 1
+        return _approximate(fn, t0, middle, level + 1) + _approximate(fn, middle, t1, level + 1)
     return [curve]
 
 
@@ -267,14 +264,6 @@ def pinched_stroke(skeleton, pts, radii, closed, pen, joins, depth, length, box=
     angle=-(pen[2] if len(pen)==3 else 0)
     rotation=np.array([[math.cos(angle),-math.sin(angle)],[math.sin(angle),math.cos(angle)]])
     ellipse=rotation@np.diag([(pen[0]/2)**2,(pen[1]/2)**2])@rotation.T
-    stats=dict(depth=depth,length=length,joins=len(joins),offset_cubics=0,
-               tolerance=OFFSET_TOLERANCE,max_checked_offset_error=0.0,
-               checks_per_interval=len(_CHECKS),centerline_length=total)
-    stats['pressure_station_count'] = sum(len(stations) for ws in windows.values()
-                                         for stations, _ in ws)
-    stats['internal_pressure_station_count'] = sum(len(stations) - 3
-                                                  for ws in windows.values()
-                                                  for stations, _ in ws)
     edges={1:[],-1:[]}
     for i,segment in enumerate(segments):
 
@@ -311,7 +300,7 @@ def pinched_stroke(skeleton, pts, radii, closed, pen, joins, depth, length, box=
                         v+dsupport-dn*depth*profile-n*depth*slope*speed)
             curves=[]
             bs=sorted(breaks)
-            for lo,hi in pairwise(bs):curves.extend(_approximate(edge,lo,hi,stats))
+            for lo,hi in pairwise(bs):curves.extend(_approximate(edge,lo,hi))
             edges[side].append(curves)
     layer=fontforge.layer()
     if closed:

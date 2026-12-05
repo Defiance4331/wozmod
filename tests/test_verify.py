@@ -20,24 +20,15 @@ if sys.platform == "linux":  # it imports fcntl, so elsewhere it cannot load
 REPO = Path(__file__).resolve().parents[1]
 
 
+from synthetic import git_repo, git_run
+
+
 def _git(repo: Path, *arguments: str) -> str:
-    env = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}  # not a hook's GIT_DIR
-    return subprocess.run(["git", *arguments], cwd=repo, env=env, check=True, capture_output=True,
-                          encoding="utf-8").stdout
+    return git_run(repo, *arguments).stdout
 
 
 def _repository(root: Path, files: dict[str, str]) -> Path:
-    """A repository at root whose main branch holds files, with work/ ignored as in ours."""
-    root.mkdir(parents=True, exist_ok=True)
-    _git(root, "init", "-q", "-b", "main")
-    _git(root, "config", "user.email", "test@example.invalid")
-    _git(root, "config", "user.name", "test")
-    for name, text in {".gitignore": "work/\nignored/\n", **files}.items():
-        (root / name).parent.mkdir(parents=True, exist_ok=True)
-        (root / name).write_text(text, encoding="utf-8")
-    _git(root, "add", "-A")
-    _git(root, "commit", "-q", "-m", "base")
-    return root
+    return git_repo(root, files, gitignore="work/\nignored/\n")
 
 
 def test_the_tree_name_holds_untracked_files_and_not_ignored_ones(tmp_path):

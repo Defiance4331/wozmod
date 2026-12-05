@@ -1,25 +1,15 @@
 import hashlib
 import os
-import struct
 
 import pytest
 
+from synthetic import iso9660_image, xdvdfs_image
 from wozmod.discs import DiscError
 from wozmod.donors import Donor, DonorFile, check_donor_image, extract_donor
 
 
 def _disc(tmp_path, content=b"authored"):
-    image = bytearray(35 * 2048)
-    descriptor = memoryview(image)[32 * 2048:33 * 2048]
-    descriptor[:20] = descriptor[-20:] = b"MICROSOFT*XBOX*MEDIA"
-    struct.pack_into("<II", descriptor, 20, 33, 2048)
-    name = b"item"
-    record = struct.pack("<HHIIBB", 0, 0, 34, len(content), 0x20, len(name)) + name
-    image[33 * 2048:33 * 2048 + len(record)] = record
-    image[34 * 2048:34 * 2048 + len(content)] = content
-    path = tmp_path / "image"
-    path.write_bytes(image)
-    return path
+    return xdvdfs_image(tmp_path / "image", b"item", content)
 
 
 def _donor(path="nested/result", content=b"authored"):
@@ -29,33 +19,7 @@ def _donor(path="nested/result", content=b"authored"):
 
 
 def _iso(tmp_path):
-    image = bytearray(22 * 2048)
-    def both(value, width):
-        return value.to_bytes(width, "little") + value.to_bytes(width, "big")
-    def record(name, sector, size, flags=0):
-        result = bytearray(33 + len(name) + (len(name) % 2 == 0))
-        result[0] = len(result)
-        result[2:10] = both(sector, 4)
-        result[10:18] = both(size, 4)
-        result[25] = flags
-        result[28:32] = both(1, 2)
-        result[32] = len(name)
-        result[33:33 + len(name)] = name
-        return result
-    descriptor = memoryview(image)[16 * 2048:17 * 2048]
-    descriptor[:7] = b"\x01CD001\x01"
-    descriptor[80:88] = both(22, 4)
-    descriptor[120:124] = both(1, 2)
-    descriptor[128:132] = both(2048, 2)
-    root = record(b"\0", 20, 2048, 2)
-    descriptor[156:156 + len(root)] = root
-    image[17 * 2048:17 * 2048 + 7] = b"\xffCD001\x01"
-    entry = record(b"ITEM;1", 21, 8)
-    image[20 * 2048:20 * 2048 + len(entry)] = entry
-    image[21 * 2048:21 * 2048 + 8] = b"authored"
-    path = tmp_path / "image"
-    path.write_bytes(image)
-    return path
+    return iso9660_image(tmp_path / "image", b"ITEM;1", b"authored")
 
 
 def test_source_member_is_written_to_its_manifest_destination(tmp_path):

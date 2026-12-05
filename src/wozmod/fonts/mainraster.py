@@ -5,10 +5,9 @@ from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
-from PIL import Image
 
 from . import mainvec as V
-from .menu_effects import Label, blur, coverage, ink_layout, outline_table, path
+from .menu_effects import Label, blur, canvas, coverage, ink_layout, outline_table, rgba_image
 from .word_key import word_key
 
 RING = 3.0
@@ -71,35 +70,17 @@ def streak(xr, d, width, room=None):
 
 
 def render(text, scale=1.0, style="lit", room=None):
-
-
     g = glyphs()
     placed, advance = layout(text)
     s, st = scale, STYLES[style]
     pad = math.ceil((HALO_R + 3 * HALO_SIGMA) * s) + 1
     left = math.ceil((STREAK_W / 2 - STREAK_L + 8 * STREAK_LEAN) * s)
-    asc = max(V.CAP - b[1] for _, b, _ in g.values())
-    desc = max(b[3] - V.CAP for _, b, _ in g.values())
-    baseline = pad + math.ceil(asc * s)
-    h = baseline + math.ceil(desc * s) + pad
-    if placed:
-        xmin = min(x + g[ch][1][0] for ch, x in placed)
-        xmax = max(x + g[ch][1][2] for ch, x in placed)
-        ymin = min(g[ch][1][1] for ch, _ in placed) - V.CAP
-        ymax = max(g[ch][1][3] for ch, _ in placed) - V.CAP
-    else:
-        xmin = xmax = ymin = ymax = 0.0
-    width = xmax - xmin
+    width = (max(x + g[ch][1][2] for ch, x in placed) - min(x + g[ch][1][0] for ch, x in placed)) if placed else 0.0
     tail = STREAK_U[-1] if room is None else min(STREAK_U[-1], max(room - width, 1.0))
     lpad = max(pad, left)
-    ox = lpad - xmin * s
-    w = math.ceil(width * s) + lpad + max(pad, math.ceil(tail * s) + 1)
+    w, h, baseline, ox, ink, draw, _ = canvas(
+        placed, g, V.CAP, s, pad_x=lpad, pad_y=pad, pad_right=max(pad, math.ceil(tail * s) + 1))
     cap = baseline - V.CAP * s
-
-    def draw(ctx):
-        for ch, x in placed:
-            path(ctx, g[ch][0], ox + x * s, cap, s)
-
     F = coverage(draw, w, h)
     O = coverage(draw, w, h, RING * s)
     H = np.clip(HALO_K * blur(coverage(draw, w, h, HALO_R * s), HALO_SIGMA * s), 0, 1)
@@ -114,10 +95,7 @@ def render(text, scale=1.0, style="lit", room=None):
         pre += (free * a)[..., None] * c
         alpha += free * a
         free = free * (1 - a)
-    rgb = pre / np.maximum(alpha, 1e-9)[..., None]
-    rgba = np.dstack([np.clip(rgb + 0.5, 0, 255), np.clip(alpha * 255 + 0.5, 0, 255)]).astype(np.uint8)
-    return Label(Image.fromarray(rgba, "RGBA"), baseline,
-                 (lpad, baseline + ymin * s, ox + xmax * s, baseline + ymax * s), ox, advance * s)
+    return Label(rgba_image(pre, alpha), baseline, ink, ox, advance * s)
 
 
 if __name__ == "__main__":

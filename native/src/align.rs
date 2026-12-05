@@ -6,6 +6,8 @@
 
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
+
+use crate::separator::f32_samples;
 use rustfft::FftPlanner;
 use rustfft::num_complex::Complex;
 
@@ -16,20 +18,7 @@ const REFINE: usize = 8;
 const SILENCE: f64 = 1e-6;
 
 fn samples(data: &[u8], what: &str) -> PyResult<Vec<f32>> {
-    if data.len() % 4 != 0 {
-        return Err(PyValueError::new_err(format!(
-            "{what}: {} bytes is not a whole number of 32-bit samples",
-            data.len()
-        )));
-    }
-    let found: Vec<f32> = data
-        .chunks_exact(4)
-        .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
-        .collect();
-    if let Some(at) = found.iter().position(|v| !v.is_finite()) {
-        return Err(PyValueError::new_err(format!("{what}: sample {at} is not a number")));
-    }
-    Ok(found)
+    f32_samples(data, what, true)
 }
 
 fn dot(a: &[f32], b: &[f32]) -> f64 {

@@ -8,27 +8,14 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
 
+use crate::separator::{bytes as f32_bytes, f32_samples};
+
 fn samples(data: &[u8], what: &str) -> PyResult<Vec<f32>> {
-    if data.len() % 4 != 0 {
-        return Err(PyValueError::new_err(format!(
-            "{what}: {} bytes is not a whole number of 32-bit samples",
-            data.len()
-        )));
-    }
-    Ok(data
-        .chunks_exact(4)
-        .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
-        .collect())
+    f32_samples(data, what, false)
 }
 
 fn to_bytes<'py>(py: Python<'py>, values: &[f32]) -> Bound<'py, PyBytes> {
-    PyBytes::new_with(py, values.len() * 4, |out| {
-        for (chunk, v) in out.chunks_exact_mut(4).zip(values) {
-            chunk.copy_from_slice(&v.to_le_bytes());
-        }
-        Ok(())
-    })
-    .expect("writing into a fresh bytes object cannot fail")
+    PyBytes::new(py, &f32_bytes(values))
 }
 
 /// samples[start .. start + length], silence where that runs past either end (dream_events._stretch).

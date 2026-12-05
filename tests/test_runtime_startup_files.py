@@ -133,17 +133,8 @@ def test_the_dll_reads_each_clips_gain_as_the_build_writes_it(files):
 
 
 def _package(items: list[bytes]) -> bytes:
-    """A texture package as the game and wozmod.formats.textures lay it out: magic, count, alignment 16, 0; per item
-    its offset in 16-byte units and its size; each item at its offset, padded to 16."""
-    head = struct.pack("<4I", 0x33B59, len(items), 16, 0)
-    position = (len(head) + 8 * len(items) + 15) // 16 * 16
-    records, body = b"", b""
-    for item in items:
-        records += struct.pack("<II", position // 16, len(item))
-        body += item + bytes(-len(item) % 16)
-        position += len(item) + -len(item) % 16
-    table = head + records
-    return table + bytes(-len(table) % 16) + body
+    from synthetic import container
+    return container(*items, align=16)
 
 
 def _g1t(size: int) -> bytes:

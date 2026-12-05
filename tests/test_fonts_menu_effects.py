@@ -1,15 +1,9 @@
 """The shared raster helpers in wozmod.fonts.menu_effects, on hand-built faces under the font Python."""
 from __future__ import annotations
 
-import json
-import os
-from pathlib import Path
-import subprocess
 import textwrap
 
 import pytest
-
-REPO = Path(__file__).resolve().parents[1]
 
 FACE = """
 import json
@@ -27,15 +21,8 @@ class Layer(list):
 
 
 @pytest.fixture
-def _run(font_python):
-    """run(code): what code prints (JSON) under the font Python, after FACE."""
-    def run(code: str):
-        done = subprocess.run([font_python, "-c", FACE + textwrap.dedent(code)], capture_output=True, text=True,
-                              env=dict(os.environ, PYTHONPATH=str(REPO / "src"), PYTHONDONTWRITEBYTECODE="1"),
-                              encoding="utf-8")
-        assert done.returncode == 0, done.stderr
-        return json.loads(done.stdout)
-    return run
+def _run(run_font_python):
+    return lambda code: run_font_python(FACE + textwrap.dedent(code))
 
 
 def test_a_face_table_holds_each_outline_in_cap_units_measured_down_from_the_cap_line(_run):

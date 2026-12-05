@@ -11,15 +11,62 @@ from PIL import Image
 from .skeleton import contours
 
 
+def rgba_image(pre, alpha):
+    """Unpremultiply `pre` over `alpha` and return a rounded 8-bit RGBA Image."""
+    rgb = pre / np.maximum(alpha, 1e-9)[..., None]
+    return Image.fromarray(
+        np.dstack([np.clip(rgb + 0.5, 0, 255), np.clip(alpha * 255 + 0.5, 0, 255)]).astype(np.uint8),
+        "RGBA",
+    )
+
+
+def gradient(depth, stops):
+    """Interpolate RGB `stops` ((pos, (r, g, b)), ...) along 1-D `depth`."""
+    xs = [d for d, _ in stops]
+    return np.stack([np.interp(depth, xs, [c[k] for _, c in stops]) for k in range(3)], -1)
+
+
+def canvas(placed, g, cap, scale, *, hscale=1.0, pad_x=0, pad_y=0, pad_right=None,
+           asc=None, desc=None, phase=(0.0, 0.0), scale_ctx=False):
+    """Size a raster canvas for `placed` glyphs and return (w, h, baseline, ox, ink, draw, width)."""
+    s, sx = scale, scale * hscale
+    asc = max(cap - b[1] for _, b, _ in g.values()) if asc is None else asc
+    desc = max(b[3] - cap for _, b, _ in g.values()) if desc is None else desc
+    baseline = pad_y + math.ceil(asc * s)
+    h = baseline + math.ceil(desc * s) + pad_y
+    if placed:
+        xmin = min(x + g[ch][1][0] for ch, x in placed)
+        xmax = max(x + g[ch][1][2] for ch, x in placed)
+        ymin = min(g[ch][1][1] for ch, _ in placed) - cap
+        ymax = max(g[ch][1][3] for ch, _ in placed) - cap
+    else:
+        xmin = xmax = ymin = ymax = 0.0
+    ox = pad_x - xmin * sx + phase[0] * s
+    pr = pad_x if pad_right is None else pad_right
+    w = math.ceil((xmax - xmin) * sx) + pad_x + pr
+    y0 = baseline - cap * s + phase[1] * s
+
+    def draw(ctx):
+        if scale_ctx:
+            ctx.save()
+            ctx.translate(ox, y0)
+            ctx.scale(hscale, 1.0)
+            for ch, x in placed:
+                path(ctx, g[ch][0], x * s, 0, s)
+            ctx.restore()
+        else:
+            for ch, x in placed:
+                path(ctx, g[ch][0], ox + x * sx, y0, sx, s)
+
+    ink = (pad_x, baseline + ymin * s, ox + xmax * sx, baseline + ymax * s)
+    return w, h, baseline, ox, ink, draw, xmax - xmin
+
+
 def composite(fill, colors, rings, glow=None, *, ring_mode="outside"):
-
-
     alpha = fill.copy()
     pre = fill[..., None] * colors
     for mask, color in rings:
         outer = np.maximum(alpha, mask)
-
-
         amount = (1 - fill) * mask if ring_mode == "over" else outer - alpha
         pre += amount[..., None] * np.asarray(color)
         alpha = outer
@@ -28,9 +75,7 @@ def composite(fill, colors, rings, glow=None, *, ring_mode="outside"):
         outer = np.maximum(alpha, mask)
         pre += (outer - alpha)[..., None] * np.asarray(color)
         alpha = outer
-    rgb = pre / np.maximum(alpha, 1e-9)[..., None]
-    return np.dstack([np.clip(rgb + 0.5, 0, 255),
-                      np.clip(alpha * 255 + 0.5, 0, 255)]).astype(np.uint8)
+    return np.asarray(rgba_image(pre, alpha))
 
 
 @dataclass
@@ -101,14 +146,13 @@ def pen_layout(text, face, g, track=0.0, space=None):
     space = face.SPACE if space is None else space
     pen, out = 0.0, []
     for k, ch in enumerate(text):
-        pen += track if k else 0.0
         if ch == " ":
             pen += space
             continue
         (ls, rs), (x0, _, x1, _) = face.BEARINGS[ch], g[ch][1]
-        out.append((ch, pen + ls - x0))
-        pen += ls + (x1 - x0) + rs
-    return out, pen
+        out.append((ch, pen + ls - x0 + k * track))
+        pen += ls + x1 - x0 + rs
+    return out, pen + max(0, len(text) - 1) * track
 
 
 def path(ctx, cs, x, y, s, sy=None):
@@ -125,9 +169,7 @@ def path(ctx, cs, x, y, s, sy=None):
         ctx.close_path()
 
 
-def coverage(draw, w, h, dilate=0.0):
-
-
+def coverage(draw, w, h, dilate=0.0, dilate_y=None):
     surf = cairo.ImageSurface(cairo.FORMAT_A8, w, h)
     ctx = cairo.Context(surf)
     ctx.set_fill_rule(cairo.FILL_RULE_WINDING)
@@ -135,9 +177,11 @@ def coverage(draw, w, h, dilate=0.0):
     draw(ctx)
     ctx.restore()
     if dilate:
+        ctx.fill_preserve()
+        if dilate_y is not None:
+            ctx.scale(1, dilate_y / dilate)
         ctx.set_line_width(2 * dilate)
         ctx.set_line_join(cairo.LINE_JOIN_ROUND)
-        ctx.fill_preserve()
         ctx.stroke()
     else:
         ctx.fill()
@@ -182,9 +226,7 @@ def paint(fill: np.ndarray, mask: Callable[[float], np.ndarray], st: dict,
     colors = np.empty((fill.shape[0], 3))
     if "gradient" in st:
         depth = ((np.arange(fill.shape[0]) + 0.5) - (baseline - cap_design * sy)) / sy
-        stops = [(d * cap_design / 20, c) for d, c in st["gradient"]]
-        colors = np.stack([np.interp(depth, [d for d, _ in stops],
-                                    [c[k] for _, c in stops]) for k in range(3)], -1)
+        colors = gradient(depth, [(d * cap_design / 20, c) for d, c in st["gradient"]])
     elif "bands" in st:
         hy = (baseline - (np.arange(fill.shape[0]) + 0.5)) * 20 / (st["cap"] * scale)
 

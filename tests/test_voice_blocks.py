@@ -31,11 +31,8 @@ def _word(program: bytes, va: int) -> int:
 
 
 def _imm(program: bytes, va: int, opcode: int) -> int:
-    """The signed 16-bit immediate of the instruction at va, which must have the primary opcode given (addi 14,
-    cmpwi 11)."""
-    word = _word(program, va)
-    assert word >> 26 == opcode, f"{va:#x} is not opcode {opcode}"
-    return (word & 0xFFFF) - 0x10000 * (word & 0x8000 > 0)
+    from synthetic import ppc_immediate
+    return ppc_immediate(program, va, opcode, base=X360_BASE)
 
 
 def _call(program: bytes, va: int) -> int:

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import subprocess
 import sys
 from pathlib import Path
 
@@ -14,25 +13,15 @@ if sys.platform == "linux":  # verify imports fcntl, so elsewhere it cannot load
     import verify
 
 
+from synthetic import git_commit as _commit, git_repo, git_run
+
+
 def _git(repo: Path, *arguments: str) -> str:
-    return subprocess.run(["git", *arguments], cwd=repo, check=True, capture_output=True, encoding="utf-8").stdout
-
-
-def _commit(repo: Path, message: str, files: dict[str, str]) -> str:
-    for name, text in files.items():
-        (repo / name).write_text(text, encoding="utf-8")
-    _git(repo, "add", "-A")
-    _git(repo, "commit", "-q", "-m", message)
-    return _git(repo, "rev-parse", "HEAD").strip()
+    return git_run(repo, *arguments).stdout
 
 
 def _repository(root: Path) -> Path:
-    root.mkdir(parents=True)
-    _git(root, "init", "-q", "-b", "main")
-    _git(root, "config", "user.email", "test@example.invalid")
-    _git(root, "config", "user.name", "test")
-    (root / ".gitignore").write_text("work/\n", encoding="utf-8")
-    return root
+    return git_repo(root, message=None)
 
 
 def _lines(*lines: str) -> str:

@@ -17,8 +17,7 @@ REAL_BUILD = installer._build
 BUILT = {"text": {"wozmod/table.bin": b"table"}, "voices": {}, "art": {"wozmod/entries/4059.bin": b"entry"}}
 
 
-def _tree(root: Path) -> dict[str, bytes | None]:
-    return {p.relative_to(root).as_posix(): p.read_bytes() if p.is_file() else None for p in root.rglob("*")}
+from synthetic import tree_snapshot as _tree
 
 
 @pytest.fixture
@@ -46,6 +45,11 @@ def game(tmp_path: Path, monkeypatch) -> Path:
 
     monkeypatch.setattr(installer, "_build", build)
     return folder
+
+
+@pytest.fixture
+def ok_inputs(monkeypatch):
+    monkeypatch.setattr(installer, "check_inputs", lambda game, inputs, log=None, rebuilt=None: [])
 
 
 def _inputs(tmp_path: Path) -> dict[str, Path]:
@@ -111,10 +115,9 @@ def test_the_notes_of_the_game_check_reach_the_player_once_the_files_are_placed(
     assert shown == [("Note: one", True), ("Note: two", True)]
 
 
-def test_install_over_the_same_version_rebuilds_and_a_newer_one_asks_first(game, tmp_path, monkeypatch):
+def test_install_over_the_same_version_rebuilds_and_a_newer_one_asks_first(game, ok_inputs, tmp_path):
     # Bug: a second install of the same version is refused (so "Reinstall" fails), or an install made by a
     # newer wozmod is silently replaced by this older one.
-    monkeypatch.setattr(installer, "check_inputs", lambda game, inputs, log=None, rebuilt=None: [])
     install(game, _inputs(tmp_path), log=lambda _: None)
     (game / "wozmod/settings.ini").write_bytes(b"player settings")
     assert installer.install_state(game) == ("reinstall", installer.VERSION)
@@ -131,10 +134,9 @@ def test_install_over_the_same_version_rebuilds_and_a_newer_one_asks_first(game,
     assert installer.installed_version(game) == installer.VERSION
 
 
-def test_a_reinstall_leaves_unchanged_files_in_place_and_replaces_changed_ones(game, tmp_path, monkeypatch):
+def test_a_reinstall_leaves_unchanged_files_in_place_and_replaces_changed_ones(game, ok_inputs, tmp_path, monkeypatch):
     # Bug: a rebuilt step writes every file anew (gigabytes of fresh disk blocks for the same bytes), or keeps a
     # file whose build changed, or one changed on disk since the last install.
-    monkeypatch.setattr(installer, "check_inputs", lambda game, inputs, log=None, rebuilt=None: [])
     install(game, _inputs(tmp_path), log=lambda _: None)
     inodes = {name: (game / name).stat().st_ino for name in ("d3d9.dll", "wozmod/entries/4059.bin", "wozmod/table.bin")}
     fake_step_keys(monkeypatch, {step: {"key": f"new {step} key", "parts": {}} for step in installer.STEPS})
@@ -160,10 +162,10 @@ FROZEN_FIRST_RECORD = """{
 """ % (hashlib.sha256(b"old dll").hexdigest(), hashlib.sha256(b"old table").hexdigest())
 
 
-def test_a_record_from_the_first_release_is_still_updated(game, tmp_path, monkeypatch):
-    # Bug: a later version requires a "version" key in install.json, so every install made by the first
-    # release is refused as unreadable or as a downgrade, and the player has to delete files by hand.
-    monkeypatch.setattr(installer, "check_inputs", lambda game, inputs, log=None, rebuilt=None: [])
+def test_a_record_from_the_first_release_is_still_updated(game, ok_inputs, tmp_path):
+    # Bug: a stock folder reads as "version 0" (announcing a first install as an update), or a later version requires
+    # a "version" key in install.json, so every install made by the first release is refused.
+    assert installer.existing_install(game) is None
     (game / "wozmod").mkdir()
     (game / "d3d9.dll").write_bytes(b"old dll")
     (game / "wozmod/table.bin").write_bytes(b"old table")
@@ -179,11 +181,6 @@ def test_a_record_from_the_first_release_is_still_updated(game, tmp_path, monkey
     assert installer.existing_install(game) == installer.VERSION
 
 
-def test_existing_install_is_none_on_a_stock_folder(game):
-    # Bug: a stock folder reads as "version 0", so a first install is announced as an update.
-    assert installer.existing_install(game) is None
-
-
 def test_a_record_from_the_first_release_is_still_uninstalled(game):
     # Bug: uninstall reads a "version" key the first release never wrote, so the player cannot remove it.
     stock_tree = _tree(game)
@@ -196,13 +193,12 @@ def test_a_record_from_the_first_release_is_still_uninstalled(game):
 
 
 @pytest.mark.parametrize("keep_settings", [False, True], ids=["remove-settings", "keep-settings"])
-def test_uninstall_leaves_the_stock_folder_and_only_the_files_the_game_wrote_when_kept(game, tmp_path, monkeypatch,
+def test_uninstall_leaves_the_stock_folder_and_only_the_files_the_game_wrote_when_kept(game, ok_inputs, tmp_path,
                                                                                          keep_settings):
     # Bugs: removing the settings leaves settings.ini and the runtime logs (written by the game, so not in
     # install.json) behind, with an otherwise empty wozmod/ folder, so the folder is no longer stock; or "keep my
     # settings" still deletes them (a later install starts from the defaults), or keeps more than the game wrote; or
     # install.json lists other files than the install wrote, so uninstall leaves some or reports them changed.
-    monkeypatch.setattr(installer, "check_inputs", lambda game, inputs, log=None, rebuilt=None: [])
     before = _tree(game)
     files = install(game, _inputs(tmp_path), log=lambda _: None)
     assert json.loads((game / "wozmod/install.json").read_text(encoding="utf-8"))["files"] == {
@@ -228,9 +224,8 @@ def test_the_version_in_the_code_is_the_version_of_the_release():
     assert tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"] == __version__
 
 
-def test_a_d3d9_dll_the_installer_did_not_write_is_refused_even_with_force(game, tmp_path, monkeypatch):
+def test_a_d3d9_dll_the_installer_did_not_write_is_refused_even_with_force(game, ok_inputs, tmp_path):
     # Bug: another mod's d3d9.dll is overwritten, and a later uninstall deletes it.
-    monkeypatch.setattr(installer, "check_inputs", lambda game, inputs, log=None, rebuilt=None: [])
     (game / "d3d9.dll").write_bytes(b"another mod")
 
     with pytest.raises(InstallError, match="d3d9.dll"):
@@ -239,9 +234,8 @@ def test_a_d3d9_dll_the_installer_did_not_write_is_refused_even_with_force(game,
     assert (game / "d3d9.dll").read_bytes() == b"another mod" and not (game / "wozmod").exists()
 
 
-def test_a_failure_while_placing_files_removes_what_this_run_wrote(game, tmp_path, monkeypatch):
+def test_a_failure_while_placing_files_removes_what_this_run_wrote(game, ok_inputs, tmp_path):
     # Bug: files placed before the failure (d3d9.dll, entries/) or the build folder are left behind.
-    monkeypatch.setattr(installer, "check_inputs", lambda game, inputs, log=None, rebuilt=None: [])
     (game / "wozmod/table.bin").mkdir(parents=True)  # a folder where the last file goes
     before = _tree(game)
 
@@ -251,9 +245,8 @@ def test_a_failure_while_placing_files_removes_what_this_run_wrote(game, tmp_pat
     assert _tree(game) == before
 
 
-def test_uninstall_leaves_changed_files_and_keeps_listing_them(game, tmp_path, monkeypatch):
+def test_uninstall_leaves_changed_files_and_keeps_listing_them(game, ok_inputs, tmp_path):
     # Bug: a file the player changed after install is deleted, or forgotten by install.json.
-    monkeypatch.setattr(installer, "check_inputs", lambda game, inputs, log=None, rebuilt=None: [])
     files = install(game, _inputs(tmp_path), log=lambda _: None)
     (game / "wozmod/table.bin").write_bytes(b"player edit")
     (game / "wozmod/settings.ini").write_bytes(b"written by the game")

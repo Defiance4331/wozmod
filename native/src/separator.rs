@@ -28,6 +28,22 @@ pub fn floats(data: &[u8]) -> Vec<f32> {
     data.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect()
 }
 
+pub fn f32_samples(data: &[u8], what: &str, finite: bool) -> PyResult<Vec<f32>> {
+    if data.len() % 4 != 0 {
+        return Err(PyValueError::new_err(format!(
+            "{what}: {} bytes is not a whole number of 32-bit samples",
+            data.len()
+        )));
+    }
+    let found = floats(data);
+    if finite {
+        if let Some(at) = found.iter().position(|v| !v.is_finite()) {
+            return Err(PyValueError::new_err(format!("{what}: sample {at} is not a number")));
+        }
+    }
+    Ok(found)
+}
+
 pub fn bytes(values: &[f32]) -> Vec<u8> {
     values.iter().flat_map(|v| v.to_le_bytes()).collect()
 }

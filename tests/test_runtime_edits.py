@@ -232,72 +232,11 @@ def test_3d_effects_start_at_full_volume_and_lose_only_the_mute_at_max_distance(
 
 
 def _step_x86(code: bytes, start: int, memory: dict[int, int], regs: dict[str, int]) -> None:
-    """Run code from start to its ret on a byte memory, for the few instructions a cell-list build's early exits use;
-    any other instruction fails the test instead of being skipped."""
-    import capstone
-    from capstone import x86 as cx
+    from synthetic import X86Machine
 
-    md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_32)
-    md.detail = True
-    flags = {"zf": False, "cf": False}
-
-    def read(addr: int, size: int) -> int:
-        return int.from_bytes(bytes(memory.get(addr + i, 0) for i in range(size)), "little")
-
-    def write(addr: int, size: int, value: int) -> None:
-        for i, byte in enumerate((value & (1 << 8 * size) - 1).to_bytes(size, "little")):
-            memory[addr + i] = byte
-
-    def address(op) -> int:
-        mem = op.mem
-        index = regs[md.reg_name(mem.index)] * mem.scale if mem.index else 0
-        return (regs[md.reg_name(mem.base)] if mem.base else 0) + index + mem.disp & 0xFFFFFFFF
-
-    def get(op) -> int:
-        if op.type == cx.X86_OP_REG:
-            return regs[md.reg_name(op.reg)]
-        if op.type == cx.X86_OP_IMM:
-            return op.imm & 0xFFFFFFFF
-        return read(address(op), op.size)
-
-    def put(op, value: int) -> None:
-        if op.type == cx.X86_OP_REG:
-            regs[md.reg_name(op.reg)] = value & 0xFFFFFFFF
-        else:
-            write(address(op), op.size, value)
-
-    eip = start
-    while True:
-        [ins] = md.disasm(code[eip - start:eip - start + 16], eip, count=1)
-        eip = ins.address + ins.size
-        ops, name = ins.operands, ins.mnemonic
-        if name in ("mov", "movzx"):
-            put(ops[0], get(ops[1]))
-        elif name == "lea":
-            put(ops[0], address(ops[1]))
-        elif name in ("cmp", "sub", "add"):
-            a, b = get(ops[0]), get(ops[1])
-            result = a - b if name != "add" else a + b
-            flags.update(zf=result & 0xFFFFFFFF == 0, cf=b > a if name != "add" else result > 0xFFFFFFFF)
-            if name != "cmp":
-                put(ops[0], result)
-        elif name == "test":
-            flags.update(zf=get(ops[0]) & get(ops[1]) == 0, cf=False)
-        elif name == "push":
-            regs["esp"] -= 4
-            write(regs["esp"], 4, get(ops[0]))
-        elif name == "pop":
-            put(ops[0], read(regs["esp"], 4))
-            regs["esp"] += 4
-        elif name in ("je", "jne", "jbe"):
-            taken = {"je": flags["zf"], "jne": not flags["zf"], "jbe": flags["zf"] or flags["cf"]}[name]
-            eip = get(ops[0]) if taken else eip
-        elif name == "ret":
-            regs["eip"] = read(regs["esp"], 4)
-            regs["esp"] += 4
-            return
-        else:
-            raise AssertionError(f"{ins.address:#x}: {name} {ins.op_str} is outside this stepper")
+    machine = X86Machine(code_bytes=code, code_start=start, memory=memory, regs=regs)
+    machine.run(start)
+    regs.update(machine.regs)
 
 
 LINK_LIST_BUILD = (0x4A9560, 0x4A963D)  # 0x4A9560 build_cell_link_list: ebx = the list wrapper {cell, head, built}

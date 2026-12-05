@@ -25,7 +25,9 @@ from wozmod.text.script_alignment import (
     stage_join,
     x360_members,
 )
-from synthetic import event_file, mesc, script, spans, strings, write_ens
+from synthetic import (
+    container as _container, event_file, event_records as _event, mesc, script, spans, strings, write_ens,
+)
 
 
 def _script(notices=(), dialog=()):
@@ -49,14 +51,6 @@ def _quotes(formats, officers, order="<"):
         struct.pack(f"{order}I", 3),
         order,
     )
-
-
-def _event(*lines, order="<"):
-    data = b"\0" * 12
-    for index, text in lines:
-        data += b"\xff" * 4 + struct.pack(f"{order}HH", index, 32) + text + b"\0"
-        data += b"\0" * ((12 - len(data)) % 16)
-    return data
 
 
 def _telop(*cues):
@@ -241,18 +235,6 @@ def test_the_native_stream_alignments_trace_the_pairs_the_python_table_did():
         if [list(d.items()) for d in got] != [list(d.items()) for d in want]:
             wrong.append((case, got, want))
     assert not wrong, wrong[:3]
-
-
-def _container(*entries):
-    """A little-endian LINKDATA1 container: magic, count, 8 bytes, then (offset / 16, size) per entry."""
-    head = 16 + 8 * len(entries)
-    at, pairs, body = head + -head % 16, [], b""
-    for entry in entries:
-        pairs += [at // 16, len(entry)]
-        body += entry + b"\0" * (-len(entry) % 16)
-        at += len(entry) + -len(entry) % 16
-    head_bytes = b"\x59\x3b\x03\x00" + struct.pack(f"<3I{len(pairs)}I", len(entries), 0, 0, *pairs)
-    return head_bytes + b"\0" * (-len(head_bytes) % 16) + body
 
 
 def test_camp_talk_lines_pair_by_scene_and_line_not_by_their_place_in_the_mesc():

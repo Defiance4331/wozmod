@@ -15,11 +15,8 @@ def _script(tag: bytes, order: str) -> bytes:
 
 
 def _events(tag: bytes, order: str) -> bytes:
-    body = bytearray(12)
-    for line_id, text in ((7, tag + b" event seven"), (11, tag + b" event eleven")):
-        body.extend(b"\xff" * 4 + struct.pack(f"{order}HH", line_id, 48) + text + b"\0")
-        body.extend(bytes((12 - len(body)) % 16))
-    return bytes(body)
+    from synthetic import event_records
+    return event_records((7, tag + b" event seven"), (11, tag + b" event eleven"), order=order, size=48)
 
 
 @pytest.fixture

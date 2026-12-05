@@ -156,16 +156,6 @@ def test_a_decaying_speed_covers_the_stock_distance_at_each_stock_tick(clock, ra
             assert pos == pytest.approx(stock[tick * 60 // rate], rel=1e-9)
 
 
-@pytest.mark.parametrize("rate", RATES)
-def test_a_decay_over_a_second_is_the_stock_decay(clock, rate):
-    """v *= f each tick: f^(60/N) over N ticks multiplies by f^60, as 60 stock ticks do."""
-    v = 1.0
-    f = clock.transform(2, 0.93, 60 / rate)
-    for _ in range(rate):
-        v *= f
-    assert v == pytest.approx(0.93 ** 60, rel=1e-9)
-
-
 def _stock_touch(contacts: list[list[tuple[int, int]]]) -> list[list[bool]]:
     """Stock's contact record (0x4C2920, 0x4C2A30, 0x4C4349): two sets swapped and cleared each tick; a contact hits
     when neither set holds its bit, and sets it in the current one. contacts[t]: the (slot, object) contacts of tick

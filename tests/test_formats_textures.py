@@ -6,32 +6,13 @@ import struct
 
 import pytest
 
+from synthetic import container, g1t as _g1t
 from wozmod.formats import textures
 from wozmod.formats.textures import TextureCodecError, parse_g1t, parse_texture_package, x360_g1t
 
 
-def _g1t(*textures: tuple[int, int, int, bytes], mipmaps: int = 1) -> bytes:
-    spans = [struct.pack("<BBHI", mipmaps << 4, fmt, wp | hp << 4, 0x11111) + payload
-             for fmt, wp, hp, payload in textures]
-    position = 4 * len(spans)
-    offsets = []
-    for span in spans:
-        offsets.append(position)
-        position += len(span)
-    return (struct.pack("<4s4s6I", b"GT1G", b"test", 32 + position, 32, len(spans), 0, 0, 0)
-            + struct.pack(f"<{len(offsets)}I", *offsets) + b"".join(spans))
-
-
 def _package(*items: bytes) -> bytes:
-    head = bytearray(struct.pack("<4I", 0x33B59, len(items), 16, 0))
-    position = (16 + len(items) * 8 + 15) // 16 * 16
-    body = bytearray()
-    for item in items:
-        head += struct.pack("<2I", position // 16, len(item))
-        padded = item + bytes(-len(item) % 16)
-        body += padded
-        position += len(padded)
-    return bytes(head + bytes(-len(head) % 16) + body)
+    return container(*items, align=16)
 
 
 def test_bgra_decode_does_not_leave_red_and_blue_swapped() -> None:

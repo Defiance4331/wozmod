@@ -381,7 +381,8 @@ def test_a_typed_program_path_runs_only_when_finished(shown, monkeypatch):
 @pytest.fixture
 def program_pins(monkeypatch):
     """Pin synthetic Xbox 360 programs, and let every row except the Xbox 360 program and its files pass."""
-    from test_install_programs import DECRYPTED, ENCRYPTED, _xbox_image, pin_synthetic_programs
+    from synthetic import xdvdfs_image
+    from test_install_programs import DECRYPTED, ENCRYPTED, pin_synthetic_programs
 
     pin_synthetic_programs(monkeypatch)
     real = window.check_row
@@ -389,7 +390,7 @@ def program_pins(monkeypatch):
         "x360-tool", "wo2-x360-file", "wo1-x360-file") else (None, "OK"))
     check = installer.check_input  # the disc image check is not under test; the decrypted file check is
     monkeypatch.setattr(installer, "check_input", lambda name, path: None if name in installer.DISCS else check(name, path))
-    return DECRYPTED, ENCRYPTED, _xbox_image
+    return DECRYPTED, ENCRYPTED, lambda root, name, content: xdvdfs_image(root / "wo2-x360.iso", name, content)
 
 
 def test_advanced_is_collapsed_by_default_and_opens_when_a_value_was_saved(shown):

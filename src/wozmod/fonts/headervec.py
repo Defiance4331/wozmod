@@ -4,7 +4,7 @@ import fontforge
 import psMat
 
 from .buttonvec import line_seg, rounded
-from .skeleton import Skeleton, layer_of, merge
+from .skeleton import Skeleton, layer_of, merge, serif_stroke, shape
 
 U = 50
 CAP = 31.169
@@ -173,30 +173,6 @@ TUNE = {
 }
 
 
-def shape(s, pts):
-    xy = [p[:2] for p in pts]
-    r = [p[2] if len(p) > 2 else 0.0 for p in pts]
-    n = len(xy)
-
-    def tangent(i):
-        (ax, ay), (vx, vy), (bx, by) = xy[i - 1], xy[i], xy[(i + 1) % n]
-        u = (ax - vx, ay - vy), (bx - vx, by - vy)
-        c = (u[0][0] * u[1][0] + u[0][1] * u[1][1]) / (math.hypot(*u[0]) * math.hypot(*u[1]))
-        th = math.acos(max(-1.0, min(1.0, c)))
-        return 0.0 if r[i] <= 0 or th < 1e-3 or abs(th - math.pi) < 1e-3 else r[i] / math.tan(th / 2)
-    d = [tangent(i) for i in range(n)]
-    k = [1.0] * n
-    for i in range(n):
-        j = (i + 1) % n
-        need, have = d[i] + d[j], math.dist(xy[i], xy[j])
-        if need > have:
-            k[i] = min(k[i], have / need)
-            k[j] = min(k[j], have / need)
-    l = layer_of(s.contour(xy, [ri * ki for ri, ki in zip(r, k, strict=True)], True))
-    l.correctDirection()
-    return l
-
-
 def blob(s, segs):
     c = fontforge.contour()
     c.moveTo(*s.fp(*segs[0][0]))
@@ -214,20 +190,8 @@ def minus(a, b):
 
 
 def stroke(xt, xb, wt, wb, y0=0.0, y1=None, top=(0, 0), bot=(0, 0)):
-    y1 = CAP if y1 is None else y1
-    L = lambda y: xt - wt / 2 + (xb - wb / 2 - xt + wt / 2) * (y - y0) / (y1 - y0)
-    R = lambda y: xt + wt / 2 + (xb + wb / 2 - xt - wt / 2) * (y - y0) / (y1 - y0)
-    (tl, tr), (bl, br) = top, bot
-    pts = [(L(y0) - tl, y0, TIP if tl else 0.0)]
-    pts += [(R(y0) + tr, y0, TIP), (R(y0) + tr, y0 + SERIF, TIP), (R(y0 + SERIF), y0 + SERIF, BRK)] if tr else \
-        [(R(y0), y0)]
-    pts += [(R(y1 - SERIF), y1 - SERIF, BRK), (R(y1) + br, y1 - SERIF, TIP), (R(y1) + br, y1, TIP)] if br else \
-        [(R(y1), y1)]
-    pts += [(L(y1) - bl, y1, TIP), (L(y1) - bl, y1 - SERIF, TIP), (L(y1 - SERIF), y1 - SERIF, BRK)] if bl else \
-        [(L(y1), y1)]
-    if tl:
-        pts += [(L(y0 + SERIF), y0 + SERIF, BRK), (L(y0) - tl, y0 + SERIF, TIP)]
-    return pts
+    return serif_stroke(xt, xb, wt, wb, y0, CAP if y1 is None else y1, top, bot,
+                        serif=SERIF, send=SERIF, brk=BRK, tip=TIP)
 
 
 def stem(x0, x1, top=None, bot=None, y0=0.0, y1=None):

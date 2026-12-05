@@ -44,7 +44,7 @@ RMW = {"add", "sub", "adc", "sbb", "inc", "dec", "xor", "or", "and", "neg", "not
 
 
 def main_checkout() -> Path:
-    return Path(checkout.inputs()["WOZMOD_GHIDRA"]).parents[1]
+    return checkout.main_checkout()
 
 
 # ---- the catalogue, as text: each site with the comment block above its group

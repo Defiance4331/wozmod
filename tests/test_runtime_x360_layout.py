@@ -102,12 +102,8 @@ def x360() -> bytes:
 
 
 def immediate(program: bytes, va: int) -> int:
-    """Read li/addi, subfic or cmplwi immediates, or a data word."""
-    word = struct.unpack_from(">I", program, va - X360_BASE)[0]
-    opcode, value = word >> 26, word & 0xFFFF
-    if opcode in (7, 8, 11, 14):
-        return value - 0x10000 * (value >= 0x8000)
-    return value if opcode == 10 else word
+    from synthetic import ppc_immediate
+    return ppc_immediate(program, va, base=X360_BASE)
 
 
 def ours(edit: tuple) -> int:
