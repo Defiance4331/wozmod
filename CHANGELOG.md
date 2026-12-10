@@ -10,54 +10,29 @@ All notable changes to wozmod are listed here, newest first. The format follows
 
 ### Fixed
 
-- Above 60 FPS, button presses made on a frame that ran no game tick were lost, so attack strings often stopped
-  short and single presses did nothing (about half of them at 165 FPS on a fast display). Every press now counts,
-  for both players.
-- Above 60 FPS, a Musou attack used up more of the Musou gauge the higher the frame rate, so the gauge emptied far
-  sooner and a higher-level officer's bigger gauge bought no extra Musou. It now costs the same at every frame rate.
-- Above 60 FPS, many things in battle counted frames instead of time, so they ran faster the higher the frame rate,
-  up to four times as fast at 240 FPS. They now run as they do at 60 FPS:
-  - lightning in storms struck more often, and the True Musou close-up's camera swung in and circled too fast;
-  - Musou cut-ins skipped poses at rates such as 144 and 165 FPS;
-  - after a guard was crushed, the stun wore off early, and enemy officers stopped turning toward their target
-    too soon;
-  - officers and soldiers often stopped turning a degree or more short of where they were turning to, and after a
-    slowdown the field filled back up with soldiers four times as fast;
-  - AI squads stuck on a wall gave up too soon, and ridden units, a homing officer, squad formations and the
-    camera climbing over rising ground moved too fast;
-  - some attacks' clones dashed too far and finished too soon;
-  - catapults, their shells, chasing hazards, rotating launchers, timed strikes and a spinning prop in one Story Z
-    stage aimed, fired, flew, closed in and spun several times as fast;
-  - rolling and bouncing shots slowed down and bounced too quickly;
-  - a weapon or body that left a crate for a moment could hit it again;
-  - officers' battle messages left the screen before their full time.
-- Above 60 FPS, effects and HUD animations played too fast or looked thin. They now look as they do at 60 FPS,
-  also on a machine that draws fewer frames a second than its FRAME RATE setting:
-  - some repeating sparks and puffs showed a quarter of their particles, and projectile trails were a quarter of
-    their length;
-  - particle effects gave off their secondary effects more often, and particle animations and the rotating hit
-    overlay played too fast;
-  - effects on officers and projectile effects came too often or faded too soon, and the ray burst, screen
-    flashes and Musou charge ribbons played and faded too fast, with short ribbon trails;
-  - buff effects appeared more than once, and linked characters' size effects and one kind of cloth changed too
-    fast;
-  - the partner marker, the radar's second ring and the item roulette of the special stages animated too fast.
-- Above 60 FPS, event scenes leapt about a second ahead when they began, with their fire and smoke already grown.
-  They now start as they do at 60 FPS.
-- After you changed the voice language in Options, soldiers and base captains kept shouting in the old language
-  until the game restarted ([#27](https://github.com/Defiance4331/wozmod/issues/27)).
-- Text:
-  - some battle notices named the wrong officer or army. At the Battle of Honnoji, Kazumasu Takigawa now puts out
-    the fire, not Toshiie Maeda, who is not in the battle
-    ([#29](https://github.com/Defiance4331/wozmod/issues/29));
-  - Cao Zhang, Pang De and Zhang Jiao were misspelled in places;
-  - some voiced lines in camp talks and still events cut off before the voice ended, such as Nobunaga's last line
-    after the Battle of Honnoji ([#29](https://github.com/Defiance4331/wozmod/issues/29));
-  - English briefings, Story Z narration, camp talks and still events typed out slower than the voice. They now
-    keep up with it.
-- On CHARACTER GROWTH and the weapon customize pages, the translucent strip behind the hint stayed where the
-  Japanese hint sat, so the English hint's first letters landed on its faded end. The strip now fits the English
-  hint.
+- Above 60 FPS, the game now plays as it does at 60 FPS:
+  - Every button press counts, for both players. Presses made on a frame that ran no game tick were lost, so
+    attack strings often stopped short (about half of all presses at 165 FPS).
+  - A Musou attack costs the same share of the gauge at every frame rate. It emptied the gauge far sooner the
+    higher the frame rate.
+  - Battle keeps its normal timing. Storm lightning, the True Musou camera, Musou cut-ins, turning, stuns, soldier
+    refills, AI squads, ridden units, formations, clones, catapults and other stage hazards, bouncing shots, crate
+    hits and battle messages had run faster, ended sooner or happened more often the higher the frame rate, up to
+    four times as fast at 240 FPS.
+  - Effects and HUD animations look and move as they should, also on a machine that draws fewer frames a second
+    than its FRAME RATE setting. Sparks, puffs and trails had shown only a quarter of themselves, buff effects
+    doubled up, and particles, flashes, Musou ribbons, the hit overlay, cloth, the partner marker, the radar and
+    the item roulette played too fast.
+  - Event scenes start at their beginning, instead of about a second ahead with their fire and smoke already grown.
+- Soldiers and base captains switch to the voice language you choose in Options straight away, instead of keeping
+  the old one until the game restarts ([#27](https://github.com/Defiance4331/wozmod/issues/27)).
+- Battle notices name the right officer or army, such as Kazumasu Takigawa putting out the fire at the Battle of
+  Honnoji ([#29](https://github.com/Defiance4331/wozmod/issues/29)).
+- Voiced lines in camp talks and still events no longer cut off before the voice ends
+  ([#29](https://github.com/Defiance4331/wozmod/issues/29)).
+- English briefings, Story Z narration, camp talks and still events type out in step with the voice.
+- Cao Zhang, Pang De and Zhang Jiao are no longer misspelled in places.
+- On CHARACTER GROWTH and the weapon customize pages, the hint's background strip fits the English hint.
 
 ## [0.3.0] - 2026-11-22
 
