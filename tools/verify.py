@@ -996,6 +996,9 @@ def main(argv: list[str]) -> int:
             parser.error(f"ref takes steps of {', '.join(STEPS)}")
         return 0 if all(found["verdict"] == "pass" for found in references(repo, tree, base, steps, [])) else 1
     if mode == "release":
+        # The zips are named from the caller's folder, but the runs read them from others (an export, Wine's Z:).
+        if zips := os.environ.get("WOZMOD_RELEASE"):
+            os.environ["WOZMOD_RELEASE"] = os.pathsep.join(str(Path(z).resolve()) for z in zips.split(os.pathsep))
         extra = argv[argv.index("--") + 1:] if "--" in argv else []
         found = release(repo, tree, base, extra)
         record(repo, tree, verdict_entry("release", found))
