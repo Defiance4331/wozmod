@@ -1451,11 +1451,11 @@ def test_two_runs_hold_the_two_game_slots_and_a_third_waits_across_worktrees(mon
     main, worktree = linked_worktree
     (main / "work").mkdir()
     monkeypatch.setattr(checkout, "REPO", main)
-    first, _ = harness.take_slot(0.01)
+    first, _ = harness.take_slot(poll=0.01)
     monkeypatch.setattr(checkout, "REPO", worktree)
-    second, _ = harness.take_slot(0.01)
+    second, _ = harness.take_slot(poll=0.01)
     third, got = threading.Event(), []
-    thread = threading.Thread(target=lambda: got.append(harness.take_slot(0.01)[0]) or third.set(), daemon=True)
+    thread = threading.Thread(target=lambda: got.append(harness.take_slot(poll=0.01)[0]) or third.set(), daemon=True)
     thread.start()
     assert not third.wait(0.3)
     os.close(first)

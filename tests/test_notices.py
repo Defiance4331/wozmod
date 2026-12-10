@@ -150,3 +150,16 @@ version = "0.2.24"
 {registry}
 """, encoding="utf-8")
     assert notices._std_vendored(tmp_path) == [("hashbrown", "0.17.1"), ("libm", "0.2.1")]
+
+
+def test_a_std_crate_rust_src_vendors_gets_its_licence_without_the_cargo_registry(tmp_path, monkeypatch):
+    """Bug: the licence of a crate the standard library is built from is looked up only in the cargo registry, but
+    rust-src vendors those crates itself from Rust 1.100 (a build never fetches them), so the release build stops."""
+    crate = tmp_path / "sysroot/lib/rustlib/src/rust/library/vendor/gimli-0.34.0"
+    crate.mkdir(parents=True)
+    (crate / "Cargo.toml").write_text('[package]\nname = "gimli"\nlicense = "MIT OR Apache-2.0"\n', encoding="utf-8")
+    (crate / "LICENSE-MIT").write_text("MIT", encoding="utf-8")
+    (crate / "lib.rs").write_text("", encoding="utf-8")
+    monkeypatch.setenv("CARGO_HOME", str(tmp_path / "empty-cargo-home"))
+    part = notices._std_crate(tmp_path / "sysroot", "gimli", "0.34.0")
+    assert (part.version, part.licence, part.files) == ("0.34.0", "MIT OR Apache-2.0", [crate / "LICENSE-MIT"])

@@ -37,8 +37,9 @@ renders, kept by recipe in work/verify/builds/lettering/.
 
 release: everything, strict (a missing input fails): the slow suite (with the release pins against fresh builds,
 tests/test_release_pins.py), the reference builds and their readers (the end-to-end install among them, kept from
-the builds), the first install, timed alone, and the Windows run. It fails when a run skipped a test for a reason
-other than a system mark (linux_only, real_windows), or left out a test a full collection finds: a narrowed test set.
+the builds), the runs that measure, alone (ALONE: the timed first install and the played battle's frame rate), and
+the Windows run. It fails when a run skipped a test for a reason other than a system mark (linux_only, real_windows),
+or left out a test a full collection finds: a narrowed test set.
 
 Verdicts are local git notes (refs/notes/verify) on the tree object, one JSON line per run, so every commit of the
 tree has them (an amend, the squashed commit that lands). A run's line names the tests it failed and its log; each
@@ -47,7 +48,7 @@ run has its own folder of log and junit file in the main checkout's work/verify/
 base with main, so a change cannot edit the check that judges it: when the tree edits either, it is said, and every
 checklist row counts as triggered. Each run holds the machine lock (tools/machine_lock.py) for what it is: the
 reference builds as a build and the test runs as test runs, both shared, beside games and other runs (a test run on
-an export as one in a checkout does, tests/conftest.py); release's timed first install alone, as a measuring run.
+an export as one in a checkout does, tests/conftest.py); release's runs that measure alone, as a measuring run.
 """
 
 from __future__ import annotations
@@ -81,7 +82,10 @@ SWITCHES = ("ART_COMPOSE", "ART_WORDS", "ASR", "AUDIO", "CONTEXTS", "EVENT_TIMIN
             "INSTALL_E2E", "LIPS", "MOVIE_CAPTIONS", "RELEASE_PINS", "RUNTIME_COMPILE", "SHOUT_BANKS", "STOCK_PIECES",
             "TEXT_ROOM")
 ELSEWHERE = ("Linux only", "Windows only")  # how a system mark's skip starts (tests/conftest.py SYSTEM_MARKS)
-E2E = "tests/test_install_e2e.py"
+# What release runs alone, as a measuring run: the timed first install, and the battle the game plays at 60 and 240
+# FPS, whose oracle counts its presents a second. Beside the parallel slow suite (a load average of 49), the 240 FPS
+# phase drew 173 and 215 of the 228 it needs, and passed alone.
+ALONE = ("tests/test_install_e2e.py", "tests/test_frame_tie_play.py")
 PYTEST = ("-q", "-p", "no:cacheprovider", "-rs")
 KEYS = ("import json; from wozmod.install import step_keys; "
         "print(json.dumps({step: each['key'] for step, each in step_keys.keys().items()}))")
@@ -806,7 +810,7 @@ def release(repo: Path, tree: str, base: str, extra: list[str]) -> dict:
     bound = list(dict.fromkeys(test for row in checklist(repo).get("row", []) if split(row)[0] for test in split(row)[1]))
     readers = [node for nodes in checklist(repo).get("readers", {}).values() for node in nodes] + bound
     reads = lambda name: any(within(node, name) for node in readers)
-    e2e = lambda name: within(E2E, name)
+    alone = lambda name: any(within(path, name) for path in ALONE)
 
     def judged(label: str, found: dict, expected: list[str], allowed: tuple[str, ...] = ELSEWHERE) -> bool:
         problems = narrowed(expected, found, allowed)
@@ -818,16 +822,19 @@ def release(repo: Path, tree: str, base: str, extra: list[str]) -> dict:
 
     red = lambda label, found: {"verdict": "fail", "summary": f"{label}: {found['summary']}", "failed": found["failed"]}
     out = run_folder(repo, tree, "release")
-    slow = pytest(repo, out / "linux", [f"--ignore={E2E}", *(f"--deselect={n}" for n in readers), *extra], env, LIVE)
-    if not judged("the slow suite on Linux", slow, [n for n in every if not reads(n) and not e2e(n)]):
+    slow = pytest(repo, out / "linux", [*(f"--ignore={path}" for path in ALONE), *(f"--deselect={n}" for n in readers),
+                                        *extra], env, LIVE)
+    if not judged("the slow suite on Linux", slow, [n for n in every if not reads(n) and not alone(n)]):
         return red("the slow suite on Linux", slow)
     for found in references(repo, tree, base, list(STEPS), bound, extra):
         if found["verdict"] != "pass":
             return red("the readers", found)
-    with machine_lock(repo).holding("measure", f"the timed install of release on {tree[:12]}"):
-        alone = pytest(repo, out / "e2e", ["-n0", E2E, *extra], env, LIVE)
-    if not judged("the timed install, alone", alone, [n for n in every if e2e(n)]):
-        return red("the timed install", alone)
+    lock = machine_lock(repo)
+    with lock.holding("measure", f"the runs of release on {tree[:12]} that measure"):
+        # HELD: the game the played battle launches is part of this run, so it must not wait for it
+        measured = pytest(repo, out / "alone", ["-n0", *ALONE, *extra], {**env, lock.HELD: lock.ALONE}, LIVE)
+    if not judged("the runs that measure, alone", measured, [n for n in every if alone(n)]):
+        return red("the runs that measure", measured)
     # The Windows run is the fast suite: its slow tests skip, saying which switch they need.
     if not judged("Windows", won := windows_run(repo, tree, extra), every, (*ELSEWHERE, "set WOZMOD_")):
         return red("Windows", won)

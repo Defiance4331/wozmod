@@ -165,7 +165,7 @@ def toolchain_parts(system: str) -> list[Part]:
                  for path in (sysroot / "lib/rustlib" / TARGETS[system] / "lib").glob("lib*.rlib")}
     for name, version in _std_vendored(sysroot):
         if name.replace("-", "_") in libraries:
-            parts.append(_registry_crate(name, version, "in the Rust standard library"))
+            parts.append(_std_crate(sysroot, name, version))
     if system == "windows":
         runtime = _run(["x86_64-w64-mingw32-gcc", "-print-file-name=libmingwex.a"], NATIVE).strip()
         parts.append(system_package(Path(runtime).resolve()))
@@ -197,12 +197,18 @@ def _std_vendored(sysroot: Path) -> list[tuple[str, str]]:
                      "(rustup component add rust-src gives its lock file)")
 
 
-def _registry_crate(name: str, version: str, where: str) -> Part:
+def _std_crate(sysroot: Path, name: str, version: str) -> Part:
+    """A crates.io crate the standard library is built from, read where its sources are: rust-src's own vendor folder
+    (which it ships from Rust 1.100, with a cargo source replacement, so a build never puts these crates in the cargo
+    registry), or for an older rust-src, the local cargo registry."""
+    where = "in the Rust standard library"
+    vendored = sysroot / f"lib/rustlib/src/rust/library/vendor/{name}-{version}"
     home = Path(os.environ.get("CARGO_HOME") or Path.home() / ".cargo")
-    folders = sorted((home / "registry/src").glob(f"*/{name}-{version}"))
+    folders = [vendored] if vendored.is_dir() else sorted((home / "registry/src").glob(f"*/{name}-{version}"))
     if not folders:
-        raise SystemExit(f"{name} {version}, {where}, is not in the local cargo registry ({home}), so the release "
-                         f"cannot ship its licence: `cargo fetch` a project that depends on {name} = \"={version}\"")
+        raise SystemExit(f"{name} {version}, {where}, is neither in rust-src's vendor folder nor in the local cargo "
+                         f"registry ({home}), so the release cannot ship its licence: `cargo fetch` a project that "
+                         f"depends on {name} = \"={version}\"")
     manifest = tomllib.loads((folders[0] / "Cargo.toml").read_text(encoding="utf-8"))["package"]
     package = {"manifest_path": str(folders[0] / "Cargo.toml"), "license_file": manifest.get("license-file")}
     return Part(f"{name} ({where})", version, manifest.get("license") or "see its licence file",

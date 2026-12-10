@@ -10,8 +10,8 @@ status. Run a dev install or an art build this way.
 
 What a run does decides how it holds the machine (Kind). Only a run that times something has the machine alone: a
 benchmark's measured run (tools/bench.py, which takes it around each measured run alone, so the runs waiting between
-them go in) and the timed first install of tools/verify.py release. A game or a build beside a measured run would take
-CPU it measures and skew its numbers. Every other run holds the machine shared, beside the others: builds (an install,
+them go in) and the runs of tools/verify.py release that measure (its ALONE). A game or a build beside a measured run
+would take CPU it measures and skew its numbers. Every other run holds the machine shared, beside the others: builds (an install,
 a reference build, a triggered check, a replay), game launches (game_harness.py run) and test runs (a parallel one in
 tests/conftest.py, verify's suite runs). A measuring run waits for every run on the machine and every run that began
 waiting before it; once it waits, every run that arrives after it waits for it. So the line matters only around
