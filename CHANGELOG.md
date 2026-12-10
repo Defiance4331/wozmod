@@ -6,6 +6,8 @@ All notable changes to wozmod are listed here, newest first. The format follows
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-10
+
 ### Fixed
 
 - Above 60 FPS, button presses made on a frame that ran no game tick were lost, so attack strings often stopped
@@ -53,6 +55,9 @@ All notable changes to wozmod are listed here, newest first. The format follows
     after the Battle of Honnoji ([#29](https://github.com/Defiance4331/wozmod/issues/29));
   - English briefings, Story Z narration, camp talks and still events typed out slower than the voice. They now
     keep up with it.
+- On CHARACTER GROWTH and the weapon customize pages, the translucent strip behind the hint stayed where the
+  Japanese hint sat, so the English hint's first letters landed on its faded end. The strip now fits the English
+  hint.
 
 ## [0.3.0] - 2026-11-22
 
@@ -190,7 +195,8 @@ All notable changes to wozmod are listed here, newest first. The format follows
 
 First release of wozmod.
 
-[Unreleased]: https://github.com/Defiance4331/wozmod/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/Defiance4331/wozmod/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/Defiance4331/wozmod/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/Defiance4331/wozmod/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/Defiance4331/wozmod/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/Defiance4331/wozmod/compare/v0.1.0...v0.2.0
