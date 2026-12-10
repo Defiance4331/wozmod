@@ -464,3 +464,13 @@ def test_fast_exports_use_tmp_ramdisk_and_resolve_main_checkout_only_for_that_ex
         for name, folder in (("exported", exported), ("other", other))
     }
     assert found == {"exported": str(repo / "work"), "other": str(other / "work")}
+
+
+def test_every_switch_skip_names_its_switch_the_way_the_windows_release_run_allows():
+    # Bug: a slow test's skip reason starts "WOZMOD_X=1: ..." instead of "set WOZMOD_X", so the release check's Windows
+    # run, which allows only system marks and "set WOZMOD_" skips, goes red at release time on a suite that passed.
+    import re
+    reasons = [(path.name, reason) for path in sorted((REPO / "tests").glob("test_*.py"))
+               for reason in re.findall(r'reason=f?"([^"]*WOZMOD_[^"]*)"', path.read_text(encoding="utf-8"))]
+    assert reasons
+    assert [(name, why) for name, why in reasons if not why.startswith(("set WOZMOD_", *verify.ELSEWHERE))] == []

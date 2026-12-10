@@ -240,9 +240,9 @@ def test_the_oracle_skip_range_includes_both_ends():
         frame_tie_oracle.skip_range("0x518530-0x423897")
 
 
-@pytest.mark.skipif(os.environ.get("WOZMOD_FRAME_TIE") != "1", reason="WOZMOD_FRAME_TIE=1: decodes all of .text")
+@pytest.mark.skipif(os.environ.get("WOZMOD_FRAME_TIE") != "1", reason="set WOZMOD_FRAME_TIE=1: decodes all of .text")
 @pytest.mark.skipif(not (os.environ.get("WOZMOD_GAME") and os.environ.get("WOZMOD_GHIDRA")),
-                    reason="needs WOZMOD_GAME and WOZMOD_GHIDRA (census.txt from tools/ghidra/DumpCensus.java)")
+                    reason="set WOZMOD_GAME and WOZMOD_GHIDRA (census.txt from tools/ghidra/DumpCensus.java)")
 def test_every_open_candidate_in_the_stock_exe_has_a_verdict():
     """Bugs: a catalogue site is removed or narrowed, or the census rules change, and the candidates it covered are
     left with no verdict, so a frame-tied write ships unjudged (issue 20 and the Musou drain were two such); or a

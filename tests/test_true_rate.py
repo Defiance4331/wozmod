@@ -370,7 +370,7 @@ def test_a_label_past_a_branch_out_is_refused():
     assert true_rate.records("test eax, eax; jnz later; push 0x401000; ret; later: nop", {})
 
 
-@pytest.mark.skipif(not os.environ.get("WOZMOD_GAME"), reason="WOZMOD_GAME unset")
+@pytest.mark.skipif(not os.environ.get("WOZMOD_GAME"), reason="set WOZMOD_GAME to the stock game folder")
 def test_each_rewritten_span_is_whole_instructions_that_nothing_jumps_into():
     """A patch or gate replaces whole instructions, and no direct branch anywhere in the code lands inside its span
     (only at its start), or the jump into its thunk would cut an instruction in two. A branch from inside the span

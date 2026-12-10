@@ -258,7 +258,7 @@ def test_every_scenario_names_known_moves_and_a_route():
 
 @pytest.mark.linux_only("plays the game in the Linux harness (Gamescope, /proc memory)")
 @pytest.mark.skipif(os.environ.get("WOZMOD_FRAME_TIE") != "1",
-                    reason="WOZMOD_FRAME_TIE=1: boots the game and plays a battle, about 3 minutes")
+                    reason="set WOZMOD_FRAME_TIE=1: boots the game and plays a battle, about 3 minutes")
 def test_a_played_battle_lands_hits_and_keeps_its_clock_at_both_rates(tmp_path):
     """Bugs: the scripted moves hit nothing (an earlier unit's keys wrote only the held-key table and every arm ended
     on 0 KOs, d7-crash2), so the outcomes compare a player standing still; the battle time samples come from a clock
