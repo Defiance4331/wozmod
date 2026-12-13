@@ -34,8 +34,6 @@ WINDOWS = "WOZMOD_WINDOWS"  # "1": run the Windows suite and make main need its 
 # phase drew 173 and 215 of the 228 it needs, and passed alone.
 ALONE = ("tests/test_install_e2e.py", "tests/test_frame_tie_play.py")
 PYTEST = ("-o", "addopts=", "-q", "-p", "no:cacheprovider", "-rs")
-KEYS = ("import json; from wozmod.install import step_keys; "
-        "print(json.dumps({step: each['key'] for step, each in step_keys.keys().items()}))")
 
 
 def git(repo: Path, *arguments: str, env: dict | None = None, check: bool = True) -> str:
@@ -174,6 +172,7 @@ def venv(repo: Path, tree: str, folder: Path, native: bool) -> list[str]:
     with made.with_suffix(".lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         if (made / "bin/python").exists():
+            os.utime(made)
             return [str(made / "bin/python")]
         partial = made.with_suffix(".partial")
         shutil.rmtree(partial, ignore_errors=True)
@@ -208,18 +207,22 @@ def bundle_recipe(bundle: Path) -> str | None:
         return None
 
 
-def side_lettering(repo: Path, folder: Path, python: list[str], env: dict) -> str | None:
-    """The lettering bundle for the export in folder: None where the machine's (WOZMOD_LETTERING) was rendered for its
-    recipe, else one its own code renders for it, kept in work/verify/builds/lettering/RECIPE_SHA.zip. One bundle
-    serves only one recipe, so a change to data/art/lettering.json would otherwise build this tree or its merge base
-    against the other's bundle, which the art build refuses."""
+def lettering_target(repo: Path, folder: Path, env: dict) -> Path | None:
+    """The recipe-specific bundle path, or None if this checkout needs no override."""
     recipe, machine = folder / LETTERING_RECIPE, env.get("WOZMOD_LETTERING")
     if not recipe.is_file() or not machine:
         return None
     sha = hashlib.sha256(recipe.read_bytes()).hexdigest()
     if bundle_recipe(Path(machine)) == sha:
         return None
-    made = work(repo) / "verify/builds/lettering" / f"{sha}.zip"
+    return work(repo) / "verify/builds/lettering" / f"{sha}.zip"
+
+
+def side_lettering(repo: Path, folder: Path, python: list[str], env: dict) -> str | None:
+    """Render a missing bundle only for a build. Cleanup only looks up the target."""
+    made = lettering_target(repo, folder, env)
+    if made is None:
+        return None
     made.parent.mkdir(parents=True, exist_ok=True)
     with made.with_suffix(".lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)  # another run that needs the same recipe waits and reuses it
@@ -230,15 +233,15 @@ def side_lettering(repo: Path, folder: Path, python: list[str], env: dict) -> st
                                        "--text-donors", env.get("WOZMOD_DONORS", "")],
                                       cwd=folder, env=env, stdout=out, stderr=subprocess.STDOUT).returncode
             if code:
-                raise SystemExit(f"verify: rendering the lettering of recipe {sha[:12]} failed (exit {code}), "
+                raise SystemExit(f"verify: rendering the lettering of recipe {made.stem[:12]} failed (exit {code}), "
                                  f"see {log}")
             partial.rename(made)
     return str(made)
 
 
-def step_keys(python: list[str], folder: Path, env: dict, names=()) -> dict[str, str]:
-    command = ["-m", "reference", "keys", *names] if names else ["-c", KEYS]
-    run = subprocess.run([*python, *command], cwd=folder, env=env, capture_output=True, encoding="utf-8")
+def step_keys(python: list[str], folder: Path, env: dict, names: list[str]) -> dict[str, str]:
+    run = subprocess.run([*python, "-m", "reference", "keys", *names], cwd=folder, env=env,
+                         capture_output=True, encoding="utf-8")
     if run.returncode:
         raise SystemExit(f"verify: the step keys of {folder} failed:\n{run.stderr[-2000:]}")
     return json.loads(run.stdout)
@@ -256,6 +259,7 @@ def build(python: list[str], folder: Path, step: str, key: str, tree: str, env: 
 
 def _build(python: list[str], folder: Path, step: str, key: str, tree: str, env: dict, made: Path) -> tuple[Path, str]:
     if (made / "build.json").is_file():
+        os.utime(made)  # cleanup ages the cache by last use, including hits
         return made, "reused"
     partial, failed = made.with_suffix(".partial"), made.with_suffix(".failed")
     for stale in (partial, failed):

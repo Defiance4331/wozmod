@@ -237,31 +237,28 @@ def run_font_python(font_python, tmp_path):
 
 
 @pytest.fixture(scope="session")
-def built():
-    """built(step, folder): the folder of an installer step's build on the real inputs, holding out/ (what the step
-    wrote, laid out as the game folder), staging/ (what it left in its staging folder) and trace.jsonl (what it read,
-    install/gate.py).
-
-    tools/verify.py ref names its reference build of this tree in WOZMOD_REFERENCE_<STEP>, and that is read, once its
-    step key is this tree's; else the step is built here, in folder, as an install builds it (holding it to its
-    manifest)."""
+def built(tmp_path_factory):
+    """Read-only installer output. Verify supplies a keyed build shared across workers.
+    Direct pytest runs build each requested step once per worker in session storage."""
     import json
 
-    def build(step: str, folder: Path) -> Path:
-        from wozmod import install
-        from wozmod.install import gate, steps
+    import reference
 
+    shared = {}
+
+    def build(step: str, folder: Path) -> Path:
         if named := os.environ.get(f"WOZMOD_REFERENCE_{step.upper()}"):
             made = json.loads((Path(named) / "build.json").read_text(encoding="utf-8"))["key"]
-            from reference import keys
-
-            mine = keys([step])[step]
+            mine = reference.keys([step])[step]
             assert made == mine, f"{named} is the {step} build of another tree: its key is {made}, this tree's {mine}"
             return Path(named)
-        folder.mkdir(parents=True, exist_ok=True)
-        steps.run_here(step, gate.ENFORCE, trace=folder / "trace.jsonl", **steps.Inputs.environment(
-            install.worker_count()).arguments(folder / "staging", folder / "out"))
-        return folder
+        if step not in shared:
+            # Leave failed builds with the test. A passing test loses its tmp_path immediately.
+            staging = folder / step
+            staging.mkdir(parents=True)
+            reference.build(step, staging)
+            shared[step] = staging.rename(tmp_path_factory.mktemp("built") / step)
+        return shared[step]
 
     return build
 

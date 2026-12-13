@@ -94,7 +94,11 @@ def test_two_runs_that_need_the_same_step_key_at_once_build_it_once(tmp_path):
         thread.join(10)
     assert (errors, sorted(how.split(" in ")[0] for _, how in found), log.read_text(encoding="utf-8").split()) == \
         ([], ["built", "reused"], ["built"])
-    assert (tmp_path / "b/text/KEY/out").is_dir()
+    made = tmp_path / "b/text/KEY"
+    assert (made / "out").is_dir()
+    os.utime(made, (1, 1))
+    run()
+    assert made.stat().st_mtime > 1 and log.read_text(encoding="utf-8").split() == ["built"]
 
 
 def test_each_side_builds_against_a_lettering_bundle_rendered_for_its_own_recipe(tmp_path):

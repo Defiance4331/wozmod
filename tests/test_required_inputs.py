@@ -80,3 +80,17 @@ def test_the_test_setup_loads_without_posix_only_modules():
     )
     result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=30, encoding="utf-8")
     assert result.returncode == 0, result.stderr
+
+
+def test_direct_readers_share_a_completed_build_after_the_first_test_folder_goes(built, tmp_path, monkeypatch):
+    import reference
+
+    def build(step, folder):
+        (folder / "output").write_text(step, encoding="utf-8")
+
+    monkeypatch.setattr(reference, "build", build)
+    first = tmp_path / "first"
+    result = built("synthetic", first)
+    shutil.rmtree(first)
+    assert built("synthetic", tmp_path / "second") == result
+    assert (result / "output").read_text(encoding="utf-8") == "synthetic"

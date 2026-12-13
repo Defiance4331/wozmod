@@ -140,28 +140,32 @@ def _linked(repo: Path, name: str) -> Path:
     return path
 
 
-# A step_keys module whose one key is the SHA-256 of the tree's data.txt, as tools/verify.py's KEYS reads it.
-STEP_KEYS = '''import hashlib, pathlib
-def keys():
-    data = (pathlib.Path(__file__).parents[3] / "data.txt").read_bytes()
-    return {"text": {"key": hashlib.sha256(data).hexdigest()}}
-'''
+REFERENCE = """import hashlib, json, os, pathlib
+data = pathlib.Path("data.txt").read_bytes()
+bundle = pathlib.Path(os.environ["WOZMOD_LETTERING"]).read_bytes()
+print(json.dumps({"text": hashlib.sha256(data).hexdigest(), "art": hashlib.sha256(bundle).hexdigest()}))
+"""
 
 
-def test_only_reference_builds_no_live_tree_keys_are_listed(repo):
+def test_only_reference_builds_no_live_tree_keys_are_listed(repo, monkeypatch):
     # Bug: a live linked checkout's reference build is listed for deletion: its key is worked out from its HEAD instead
     # of its files as they are now, or the linked checkouts are left out and only main's keys are kept; or an old build, an
     # environment no tree uses, or what a stopped run left is never listed.
     import hashlib
 
-    for name, text in {"src/wozmod/__init__.py": "", "src/wozmod/install/__init__.py": "",
-                       "src/wozmod/install/step_keys.py": STEP_KEYS, "uv.lock": "lock\n", "data.txt": "main\n"}.items():
+    for name, text in {"tools/reference.py": REFERENCE, "uv.lock": "lock\n", "data.txt": "main\n"}.items():
         (repo / name).parent.mkdir(parents=True, exist_ok=True)
         (repo / name).write_text(text, encoding="utf-8")
     _git("add", ".", cwd=repo)
     _git("commit", "-q", "-m", "keys", cwd=repo)
     edited = _linked(repo, "edited")
     (edited / "data.txt").write_text("edited\n", encoding="utf-8")  # not committed
+    (edited / "data/art").mkdir(parents=True)
+    (edited / "data/art/lettering.json").write_text("alternate", encoding="utf-8")
+    machine = repo / "work/default.zip"
+    machine.write_text("default", encoding="utf-8")
+    (repo / "work/harness.toml").write_text(f'[tests]\nWOZMOD_LETTERING = "{machine}"\n', encoding="utf-8")
+    monkeypatch.delenv("WOZMOD_LETTERING", raising=False)
     environment = verify.venv_folder(repo, _git("rev-parse", "main^{tree}", cwd=repo).strip())
     (environment / "bin").mkdir(parents=True)
     python = environment / "bin/python"  # without site: the project's own wozmod would shadow the tree's
@@ -169,8 +173,16 @@ def test_only_reference_builds_no_live_tree_keys_are_listed(repo):
     python.chmod(0o755)
     builds = repo / "work/verify/builds/text"
     key = lambda text: hashlib.sha256(text.encode("utf-8")).hexdigest()  # noqa: E731
+    bundles = builds.parent / "lettering"
+    bundles.mkdir(parents=True)
+    (bundles / f"{key('alternate')}.zip").write_text("render", encoding="utf-8")
     for name in (key("main\n"), key("edited\n"), key("gone\n"), f"{key('gone')}.partial"):
-        _folder(builds / name, 30)
+        folder = _folder(builds / name, 30)
+        (folder / "build.json").write_text("{}", encoding="utf-8")
+        os.utime(folder, (NOW - 30 * cleanup.DAY,) * 2)
+    art = _folder(builds.parent / "art" / key("render"), 30)
+    (art / "build.json").write_text("{}", encoding="utf-8")
+    os.utime(art, (NOW - 30 * cleanup.DAY,) * 2)
     stale = _folder(repo / "work/verify/venvs/0123456789abcdef", 30)
     found = cleanup.plan(repo, {"verify"}, 7, 10, table=[], now=NOW)
     assert sorted(i.path.relative_to(repo / "work/verify").as_posix() for i in found if not i.kept) == sorted([
@@ -218,19 +230,42 @@ def test_windows_env_keeps_newest_two_and_respects_active_locks(repo):
     assert sorted(p.name for p in root.iterdir() if p.is_dir()) == ["cargo-target", "dl", "env-mid", "env-new"]
 
 
-def test_scratch_lists_old_unowned_work_dirs_and_never_touches_protected_or_managed(repo):
-    # Bug: scratch deletes a protected permanent folder (install, ghidra, build-cache, xenia, or harness.toml path),
-    # deletes a managed folder (verify), deletes a fresh ad-hoc folder (< keep-days), or misses an old unowned folder.
+def test_scratch_requires_a_named_task_and_explicit_selection(repo):
     work = repo / "work"
-    for name, days in (
-        ("exp-old", 30), ("exp-new", 1), ("install", 60), ("ghidra", 60),
-        ("ghidra-psp", 60), ("build-cache", 60), ("xenia", 60), ("asr", 60),
-        ("frame-tie-reading", 60), ("custom-tool", 60), ("verify", 60),
-    ):
-        _folder(work / name, days)
-    (work / "harness.toml").write_text(f'[tests]\nTOOL = "{work}/custom-tool/bin"\n', encoding="utf-8")
-    assert _clean(repo, "--only", "scratch", "--keep-days", "7") == 0
-    assert not (work / "exp-old").exists()
-    for kept in ("exp-new", "install", "ghidra", "ghidra-psp", "build-cache", "xenia", "asr", "frame-tie-reading",
-                 "custom-tool", "verify"):
-        assert (work / kept).is_dir()
+    old = _folder(work / "scratch/old", 30)
+    kept = [_folder(work / name, 30) for name in (
+        "psp-bwe", "install-e2e-research", "scratch/tool", "verify/builds/art/notes")]
+    kept.append(_folder(work / "scratch/new", 1))
+    (work / "harness.toml").write_text(f'[tests]\nTOOL = "{work}/scratch/tool/bin"\n', encoding="utf-8")
+    assert _clean(repo) == 0 and old.exists()
+    assert _clean(repo, "--only", "scratch") == 0
+    assert not old.exists() and all(folder.exists() for folder in kept)
+
+
+def test_cleanup_cannot_follow_a_scratch_alias_into_research(repo):
+    work = repo / "work"
+    research = _folder(work / "personal/project", 30)
+    (work / "scratch").symlink_to(research.parent)
+    assert _clean(repo, "--only", "scratch") == 0 and research.exists()
+
+
+def test_no_native_environment_does_not_make_an_old_build_disposable(repo):
+    build = _folder(repo / "work/verify/builds/voices" / ("a" * 64), 30)
+    (build / "build.json").write_text("{}", encoding="utf-8")
+    os.utime(build, (NOW - 30 * cleanup.DAY,) * 2)
+    assert _clean(repo, "--only", "verify") == 0 and build.exists()
+
+
+def test_new_run_or_changed_export_after_planning_survives_cleanup(repo):
+    import fcntl
+
+    export = _folder(repo / "work/verify/trees/tmp12345678", 30)
+    item, = cleanup.plan(repo, {"verify"}, 7, 10)
+    assert not item.kept
+    with (repo / "work/.machine.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_SH)
+        cleanup.delete(item, repo)
+        assert export.exists()
+    os.utime(export)
+    cleanup.delete(item, repo)
+    assert export.exists()

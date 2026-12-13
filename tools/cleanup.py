@@ -3,7 +3,7 @@
 
     uv run python tools/cleanup.py [--only KIND,...] [--skip KIND,...] [--keep-days N] [--keep-runs K] [--delete]
 
-Rebuildable kinds (--skip scratch) are safe for a screen-locked timer; `scratch` stays manual. Without --delete it
+Scratch requires --only scratch. Other top-level experiments stay private. Without --delete it
 deletes nothing and prints each candidate with its apparent size (reflinks and compression make the space freed
 smaller), its file count, its age and why it is one. --delete removes them one at a time, a few thousand entries at a
 time, and waits while the disk is busy or btrfs is stalled in a commit, so a large delete does not freeze the desktop.
@@ -11,16 +11,13 @@ time, and waits while the disk is busy or btrfs is stalled in a commit, so a lar
 Kinds:
   runs             game test runs in work/runtime-tests/ older than --keep-days, except the newest --keep-runs
   lettering-cache  work/lettering-cache/ renderer folders, except the newest
-  install-e2e      work/install-e2e* copies the install test left behind
+  install-e2e      work/install-e2e/ copies the install test left behind
   packages         work/package/ rounds (NAME, NAME-r2, NAME-r3...), except each name's newest round
-  verify           tools/verify.py's reference builds (work/verify/builds/STEP/KEY) whose step key is not the key of
-                   main or of any checkout (the main one or a linked one, as it is now, or its merge base with main), the
-                   Python environments (work/verify/venvs/) none of those uses, and what a stopped run left; all of it
-                   is kept while any run (a heavy one, a test run, a game) holds work/.machine.lock
+  verify           reference builds and environments unused for --keep-days and unneeded by live checkouts or
+                   their merge bases, plus abandoned exports and interrupted builds. Active runs keep everything.
   windows-env      work/windows-env/ Wine environments beyond the newest 2, unfinished .partial builds, and the
                    rebuildable pycache/; kept while a Windows run or build holds its lock or work/.machine.lock
-  scratch          unowned top-level folders in work/ older than --keep-days that are neither protected nor managed by
-                   another kind
+  scratch          only work/scratch/TASK folders older than --keep-days, by explicit request
 
 It never touches a path work/harness.toml or work/winvm/compose.yml names, work/install, work/donors, work/ghidra,
 work/ghidra-psp, work/build-cache, work/xenia, the VM storage, the run template, work/handbacks, work/archive, or
@@ -48,7 +45,6 @@ import verify
 
 KINDS = ("runs", "lettering-cache", "install-e2e", "packages", "verify", "windows-env", "scratch")
 KEEP_WINDOWS_ENVS = 2
-MANAGED = {"runtime-tests", "lettering-cache", "package", "verify", "windows-env", "winvm"}
 DAY = 86400
 CHUNK = 2000  # entries removed between two looks at the disk
 DISK = "nvme0n1"  # the drive work/ is on; btrfs reports no device per file, so it is named here
@@ -65,6 +61,7 @@ class Item:
     age: float  # seconds since it last changed
     kept: str = ""  # why it is not deleted; empty for a candidate
     quiet: bool = False  # kept only for being new: counted, not listed
+    stamp: int | None = None  # verifier directory modification time when selected, in nanoseconds
 
 
 # Reading the machine
@@ -178,12 +175,14 @@ def protected(repo: Path) -> list[Path]:
 def refusal(path: Path, repo: Path, guarded: list[Path], table: list[tuple[int, list[str]]]) -> str:
     """Why path must not be deleted, or ''."""
     root = repo.resolve()
-    for form in {Path(os.path.abspath(path)), path.resolve()}:
-        if not form.is_relative_to(root / "work") or form == root / "work":
-            return "outside the checkout's work/"
-        for guard in guarded:
-            if form == guard or form.is_relative_to(guard) or guard.is_relative_to(form):
-                return f"protected: {guard}"
+    form = path.resolve()
+    if form != Path(os.path.abspath(path)):
+        return "path crosses a symlink"
+    if not form.is_relative_to(root / "work") or form == root / "work":
+        return "outside the checkout's work/"
+    for guard in guarded:
+        if form == guard or form.is_relative_to(guard) or guard.is_relative_to(form):
+            return f"protected: {guard}"
     if pid := user(path, table):
         return f"in use by process {pid}"
     return ""
@@ -201,7 +200,7 @@ def changed(path: Path) -> float:
 
 def folders(parent: Path) -> list[Path]:
     """parent's subfolders, not symlinks."""
-    if not parent.is_dir():
+    if parent.is_symlink() or not parent.is_dir():
         return []
     return sorted(p for p in parent.iterdir() if p.is_dir() and not p.is_symlink())
 
@@ -239,7 +238,8 @@ def install_e2e(repo: Path, now: float) -> list[Item]:
     work = repo / "work"
     lock = held(work / "install-e2e.lock")
     items = []
-    for copy in (p for p in folders(work) if p.name.startswith("install-e2e")):
+    copy = work / "install-e2e"
+    if copy.is_dir() and not copy.is_symlink():
         item = Item("install-e2e", copy, "a game copy the install test left", now - changed(copy))
         if lock:
             item.kept = "an install test holds work/install-e2e.lock"
@@ -271,7 +271,7 @@ def checkouts(repo: Path) -> list[Path]:
     return [path for path in found if path.is_dir()]
 
 
-def live_keys(repo: Path) -> tuple[set[tuple[str, str]], set[Path], list[str]]:
+def live_keys(repo: Path, steps: set[str]) -> tuple[set[tuple[str, str]], set[Path], list[str]]:
     """((step, key) of each reference build a live tree has, the environments those trees use, what could not be
     worked out). The live trees: main's, and each checkout's as it is now and its merge base with main."""
     trees = {verify.git(repo, "rev-parse", f"{verify.MAIN}^{{tree}}")}
@@ -283,51 +283,71 @@ def live_keys(repo: Path) -> tuple[set[tuple[str, str]], set[Path], list[str]]:
     for tree in sorted(trees):
         environment = verify.venv_folder(repo, tree)
         environments.update((environment, verify.venv_folder(repo, tree, native=False)))
+        if not steps:
+            continue
         if not (environment / "bin/python").exists():
-            continue  # never built from: no build has this tree's packages
+            unknown.append(f"no build environment for {tree[:12]}")
+            continue
         with tempfile.TemporaryDirectory(prefix="cleanup-keys-") as scratch:
             folder = verify.export(repo, tree, Path(scratch) / "tree")
             try:
-                found = verify.step_keys([str(environment / "bin/python")], folder, verify.side_environment(repo, folder))
+                env = verify.side_environment(repo, folder)
+                if "art" in steps and (target := verify.lettering_target(repo, folder, env)):
+                    env["WOZMOD_LETTERING"] = str(target)
+                found = verify.step_keys([str(environment / "bin/python")], folder, env, sorted(steps))
             except SystemExit as error:
                 unknown.append(f"the step keys of tree {tree[:12]}: {str(error).strip().splitlines()[-1]}")
                 continue
+        if not steps.issubset(found):
+            unknown.append(f"incomplete step keys for {tree[:12]}")
         keys |= set(found.items())
     return keys, environments, unknown
 
 
 def verify_state(repo: Path, keep_days: float, now: float) -> list[Item]:
     """work/verify/: the builds no live tree's step key names, the environments no live tree uses, and leftovers."""
-    root = verify.work(repo) / "verify"
-    found = [p for step in folders(root / "builds") for p in folders(step)] + folders(root / "venvs") \
-        + folders(root / "trees")
-    if not found:
+    root = repo / "work/verify"
+    if root.is_symlink() or (root / "builds").is_symlink():
         return []
-    keys, environments, unknown = live_keys(repo)
-    for line in unknown:
-        print(f"cleanup: could not work out {line}; its builds are listed as no tree's", file=sys.stderr)
-    lock = held(verify.work(repo) / ".machine.lock")
+    builds = [p for name in verify.STEPS for p in folders(root / "builds" / name)
+              if re.fullmatch(r"[a-f0-9]{64}(?:\.partial|\.failed)?(?:\.deleting)?", p.name)]
+    envs = [p for p in folders(root / "venvs") if re.fullmatch(r"[a-f0-9]{16}(?:\.partial)?(?:\.deleting)?", p.name)]
+    trees = [p for p in folders(root / "trees")
+             if re.fullmatch(r"(?:[a-f0-9]{16,64}\.\d+|tmp[\w-]{8})(?:\.deleting)?", p.name)]
     items = []
-    for path in found:
-        age = now - changed(path)
-        if path.parent.name == "trees":
-            item = Item("verify", path, "a tree a stopped verify run exported", age)
-        elif path.parent.parent.name == "builds" and "." not in path.name:
-            live = (path.parent.name, path.name) in keys
-            item = Item("verify", path, f"a {path.parent.name} build no live tree's step key names", age,
-                        "the step key of a live tree" if live else "", live)
-        elif path.parent.name == "venvs" and "." not in path.name:
-            live = path in environments
-            item = Item("verify", path, "an environment no live tree uses", age, "a live tree's" if live else "", live)
-        elif path.suffix == ".failed":
-            item = Item("verify", path, f"a failed build older than {keep_days:g} days", age)
-            if age < keep_days * DAY:
-                item.kept, item.quiet = f"failed in the last {keep_days:g} days", True
-        else:
-            item = Item("verify", path, "what a stopped verify run or cleanup left", age)
-        if lock and not item.kept:
-            item.kept = "a run holds work/.machine.lock"
+    locked = held(repo / "work/.machine.lock")
+    cold = []
+    for path in builds + envs + trees:
+        try:
+            stamp = path.stat().st_mtime_ns
+        except FileNotFoundError:  # a concurrent verifier published or removed it
+            continue
+        item = Item("verify", path, "an interrupted run", now - stamp / 1e9, stamp=stamp)
         items.append(item)
+        if locked:
+            item.kept = "a run holds work/.machine.lock"
+        elif path.parent == root / "trees" or path.suffix in (".partial", ".deleting"):
+            continue
+        elif item.age < keep_days * DAY:
+            item.kept, item.quiet = f"used in the last {keep_days:g} days", True
+        elif path.suffix == ".failed":
+            item.why = "an old failed build"
+        elif path.parent != root / "venvs" and not (path / "build.json").is_file():
+            item.kept = "missing build record"
+        else:
+            cold.append(item)
+    if cold:
+        steps = {i.path.parent.name for i in cold if i.path.parent != root / "venvs"}
+        keys, environments, unknown = live_keys(repo, steps)
+        for line in unknown:
+            print(f"cleanup: {line}, keeping reference builds", file=sys.stderr)
+        for item in cold:
+            path = item.path
+            item.why = "unused by live checkouts"
+            if path in environments or (path.parent.name, path.name) in keys:
+                item.kept, item.quiet = "used by a live checkout", True
+            elif unknown and path.parent != root / "venvs":
+                item.kept, item.quiet = "live keys unavailable", True
     return items
 
 
@@ -362,17 +382,11 @@ def windows_env(repo: Path, now: float) -> list[Item]:
     return items
 
 
-def scratch(repo: Path, keep_days: float, guarded: list[Path], now: float) -> list[Item]:
-    """Unowned top-level folders in work/ that are neither protected nor managed by another kind."""
+def scratch(repo: Path, keep_days: float, now: float) -> list[Item]:
     items = []
-    for folder in folders(repo / "work"):
-        if folder.name in MANAGED or folder.name.startswith("install-e2e"):
-            continue
-        forms = {Path(os.path.abspath(folder)), folder.resolve()}
-        if any(f == g or f.is_relative_to(g) or g.is_relative_to(f) for f in forms for g in guarded):
-            continue
+    for folder in folders(repo / "work/scratch"):
         age = now - changed(folder)
-        item = Item("scratch", folder, f"an unowned work/ folder older than {keep_days:g} days", age)
+        item = Item("scratch", folder, f"a scratch task older than {keep_days:g} days", age)
         if age < keep_days * DAY:
             item.kept, item.quiet = f"newer than {keep_days:g} days", True
         items.append(item)
@@ -399,7 +413,7 @@ def plan(repo: Path, kinds: set[str], keep_days: float, keep_runs: int,
     if "windows-env" in kinds:
         items += windows_env(repo, now)
     if "scratch" in kinds:
-        items += scratch(repo, keep_days, guarded, now)
+        items += scratch(repo, keep_days, now)
     for item in items:
         if not item.kept:
             item.kept = refusal(item.path, repo, guarded, table)
@@ -466,9 +480,19 @@ def delete(item: Item, repo: Path) -> str:
     """Delete one candidate after checking it again; returns what was done."""
     if reason := refusal(item.path, repo, protected(repo), processes()):
         return f"kept: {reason}"
-    if item.kind == "verify":  # out of verify's sight first: a build or environment it finds is whole
-        item.path = item.path.rename(item.path.with_name(item.path.name + ".deleting"))
-    remove_tree(item.path)
+    path = item.path
+    if item.kind == "verify":
+        # Detach while readers are excluded. Slow disk pacing must never block a new run.
+        with (repo / "work/.machine.lock").open("a") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return "kept: a run started"
+            if path.is_symlink() or path.stat().st_mtime_ns != item.stamp:
+                return "kept: changed since planning"
+            if path.suffix != ".deleting":
+                path = path.rename(path.with_name(path.name + ".deleting"))
+    remove_tree(path)
     return "deleted"
 
 
@@ -510,10 +534,11 @@ def show(repo: Path, items: list[Item]) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--only", default=",".join(KINDS), metavar="KIND,...", help="only these kinds (default: all)")
+    parser.add_argument("--only", default=",".join(k for k in KINDS if k != "scratch"),
+                        metavar="KIND,...", help="only these kinds (default: all except scratch)")
     parser.add_argument("--skip", default="", metavar="KIND,...", help="leave these kinds out")
     parser.add_argument("--keep-days", type=float, default=7, metavar="N",
-                        help="keep runs and failed verify builds changed in the last N days (default 7)")
+                        help="keep runs, scratch and verifier caches used in the last N days (default 7)")
     parser.add_argument("--keep-runs", type=int, default=10, metavar="K",
                         help="always keep the newest K runs (default 10)")
     parser.add_argument("--repo", type=Path, default=checkout.main_checkout(), help=argparse.SUPPRESS)

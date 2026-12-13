@@ -61,12 +61,15 @@ copies.
   drops the staged game. Failed and interactive runs keep it.
   Do not make another install per task or per round. Each one
   costs about 3 GB of disk.
-- When the disk needs it, `tools/cleanup.py` lists old game test runs, stale
-  caches, older packaging rounds, reference builds (`work/verify/`) that no
-  live checkout uses, excess Windows test environments (`work/windows-env/`),
-  and old unowned `work/` scratch folders; `--delete` removes them slowly.
-  Rebuildable kinds (`--skip scratch`) may run from a screen-locked timer;
-  `scratch` stays manual.
+- Put disposable experiments in `work/scratch/TASK/`. Keep durable inputs,
+  models and handbacks outside scratch. Leave existing research where it is.
+  `tools/cleanup.py` previews rebuildable runs, packages, environments and
+  caches. Add `--delete` to remove candidates slowly. Scratch needs its own
+  explicit `--only scratch`. Unrecognized top-level folders stay untouched.
+- Verification shares builds in the main checkout's `work/verify/builds/`.
+  Cleanup keeps recently used builds and environments (seven days by default)
+  and those needed by main, linked checkouts or their merge bases. Direct
+  pytest readers share one read-only output per step per worker.
 
 ## Testing
 
