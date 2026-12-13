@@ -48,7 +48,10 @@ def _files() -> list[Path]:
     (tools/verify.py runs there) has no .git and sits in the main checkout's ignored work/, where git lists nothing:
     there an empty repository lists the export's files, under the tree's own .gitignore."""
     listing = ["ls-files", "-z", "--cached", "--others", "--exclude-standard"]
-    if (REPO / ".git").exists():
+    if str(REPO) == os.environ.get("WOZMOD_EXPORT_ROOT") and (tree := os.environ.get("WOZMOD_TRACKED_TREE")):
+        listed = subprocess.run(["git", "ls-tree", "-rz", "--name-only", tree], cwd=os.environ["WOZMOD_MAIN_CHECKOUT"],
+                                capture_output=True, check=True).stdout.decode()
+    elif (REPO / ".git").exists():
         listed = subprocess.run(["git", *listing], cwd=REPO, capture_output=True, check=True).stdout.decode()
     else:
         env = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}

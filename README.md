@@ -250,7 +250,10 @@ Python 3.14 or later, which uv installs if it is missing. In the repository fold
   repository does not hold), and `--speech` and `--separator` (the speech
   model folder and the Dream voice model folder that a release carries).
 - `uv run wozmod-setup` opens the window.
-- `uv run pytest -q` runs the tests.
+- `uv run pytest -q tests/test_checkout.py` runs one file in one process.
+- `tools/verify.py --plan` previews checks for the working tree. Before landing,
+  `tools/verify.py --commit HEAD` verifies the committed files against main.
+  Set `WOZMOD_WINDOWS=1` to include the Windows Python suite, also optional at release.
 
 Without `--extra native`, or with `WOZMOD_NATIVE=0`, wozmod uses its slower
 Python code, and builds the same files.
@@ -272,8 +275,8 @@ FontForge, Cairo and NumPy, and the proven ffmpeg lives in `work/release-assets/
    `uv run --group model python packaging/separator_model.py <MelBandRoformer.ckpt> work/release-assets/dream-voice`
    makes the model from the pinned checkpoint, and
    `uv run python packaging/separator_kernels.py` compiles the Vulkan shaders with the pinned compiler.
-3. `WOZMOD_RELEASE=$(ls build/packaging/wozmod-<version>-*.zip | paste -sd:) tools/verify.py release` runs every
-   check, strictly, and scans both zips for game files and game text. `<version>` is `version` in `pyproject.toml`
+3. `WOZMOD_RELEASE=$(ls build/packaging/wozmod-<version>-*.zip | paste -sd:) tools/verify.py release` runs the full
+   Linux suite, including the timed install and battle, and scans both zips for game files and game text. `<version>` is `version` in `pyproject.toml`
    (the folder also keeps earlier releases' zips, which the glob must skip). Run it only now: before step 1 it
    fails on the `d3d9.dll` pin, and before step 2 on the zip scan, which has no zips to read. It takes about 20
    minutes.

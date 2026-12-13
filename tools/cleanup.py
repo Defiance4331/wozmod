@@ -282,7 +282,7 @@ def live_keys(repo: Path) -> tuple[set[tuple[str, str]], set[Path], list[str]]:
     keys, environments, unknown = set(), set(), []
     for tree in sorted(trees):
         environment = verify.venv_folder(repo, tree)
-        environments.add(environment)
+        environments.update((environment, verify.venv_folder(repo, tree, native=False)))
         if not (environment / "bin/python").exists():
             continue  # never built from: no build has this tree's packages
         with tempfile.TemporaryDirectory(prefix="cleanup-keys-") as scratch:

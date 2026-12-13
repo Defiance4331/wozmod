@@ -56,11 +56,11 @@ def _start(target) -> threading.Event:
 
 
 def _machine(monkeypatch, tmp_path):
-    """machine_lock, its work/ in tmp_path, outside any held run."""
+    """machine_lock, its work/ in tmp_path, outside any held run. No work/ yet, as in a fresh clone: the first lock
+    makes it (a clone without one failed every test run at the test run's own lock)."""
     import checkout
     import machine_lock
 
-    (tmp_path / "work").mkdir()
     monkeypatch.setattr(checkout, "REPO", tmp_path)
     monkeypatch.delenv(machine_lock.HELD, raising=False)
     return machine_lock
@@ -128,7 +128,7 @@ def test_a_run_that_died_waiting_does_not_hold_up_the_line(monkeypatch, tmp_path
     """Bug: a run killed while it waited leaves its ticket, and every later run waits behind it forever."""
     lock = _machine(monkeypatch, tmp_path)
     line = tmp_path / "work" / lock.LINE
-    line.mkdir()
+    line.mkdir(parents=True)
     (line / f"{0:020d}-1-measure").write_text("a killed benchmark", encoding="utf-8")  # no process holds it
     got = []
     assert _start(lambda: got.append(lock.hold("build", "an install", 0.01))).wait(2)
@@ -144,7 +144,7 @@ def test_a_waiting_heavy_run_of_a_checkout_on_the_old_lock_is_not_passed_over(mo
 
     lock = _machine(monkeypatch, tmp_path)
     line = tmp_path / "work" / lock.LINE
-    line.mkdir()
+    line.mkdir(parents=True)
     ticket = line / f"{0:020d}-1-heavy"
     ticket.write_text("an install on the old lock", encoding="utf-8")
     with ticket.open("rb") as waiting:  # its run is alive and waiting: it holds its ticket

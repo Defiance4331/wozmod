@@ -1,5 +1,5 @@
 """The commit-msg hook keeps commit messages to the changelog format in AGENTS.md, and the reference-transaction hook
-lets main move only to a commit whose tree has passing Linux, Windows and triggered-row verdicts (tools/verify.py)."""
+lets main move only to a commit whose tree has a current success receipt (tools/verify.py)."""
 
 from __future__ import annotations
 
@@ -64,8 +64,8 @@ def test_commit_msg_hook_accepts_the_changelog_format_and_refuses_the_rest(tmp_p
 
 
 
-def _git(repo: Path, *arguments: str, check: bool = True) -> subprocess.CompletedProcess:
-    env = {name: value for name, value in os.environ.items() if not name.startswith(("GIT_", "WOZMOD_"))}
+def _git(repo: Path, *arguments: str, check: bool = True, switches: dict | None = None) -> subprocess.CompletedProcess:
+    env = {name: value for name, value in os.environ.items() if not name.startswith(("GIT_", "WOZMOD_"))} | (switches or {})
     return subprocess.run(["git", *arguments], cwd=repo, check=check, capture_output=True, encoding="utf-8", env=env)
 
 
@@ -80,7 +80,9 @@ def _commit(repo: Path, name: str) -> subprocess.CompletedProcess:
     return _git(repo, "commit", "-q", "-m", name, check=False)
 
 
-CHECKLIST = """[[row]]
+CHECKLIST = """version = 2
+fast = []
+[[row]]
 name = "runtime builds"
 paths = ["runtime/*"]
 run = ["tests/test_runtime_build.py"]
@@ -94,11 +96,16 @@ def _gated(root: Path) -> Path:
     upstream = root / "upstream"
     _git(root, "init", "-q", "-b", "main", str(upstream))
     _identify(upstream)
-    for name in ("tools/verify.py", GATE):
+    for name in ("tools/verify.py", "tools/machine_lock.py", "tools/checkout.py", GATE):
         (upstream / name).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(REPO / name, upstream / name)
     (upstream / "tools/verify_checks.toml").write_text(CHECKLIST, encoding="utf-8")
     (upstream / ".gitignore").write_text("work/\n", encoding="utf-8")
+    (upstream / "tests").mkdir()
+    (upstream / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
+    (upstream / "tests/test_repository_hygiene.py").write_text(
+        "import os\nfrom pathlib import Path\ndef test_exact():\n"
+        "    assert Path('a.txt').read_text(encoding='utf-8') == 'a.txt' and 'FAIL_RUN' not in os.environ\n", encoding="utf-8")
     _commit(upstream, "base.txt")
     repo = root / "repo"
     _git(root, "clone", "-q", str(upstream), str(repo))
@@ -108,76 +115,11 @@ def _gated(root: Path) -> Path:
     return repo
 
 
-def _verdicts(repo: Path, tree: str, **checks: str) -> None:
-    for check, verdict in checks.items():
-        verify.record(repo, tree, {"check": check, "verdict": verdict, "summary": "1 passed", "at": "then"})
-
-
 def _rev(repo: Path, rev: str) -> str:
     return _git(repo, "rev-parse", rev).stdout.strip()
 
 
 GATED = pytest.mark.linux_only("the gate is a POSIX shell hook that runs tools/verify.py, which locks with fcntl")
-
-
-@GATED
-def test_main_moves_only_to_a_commit_whose_tree_has_a_passing_linux_and_windows_verdict(tmp_path):
-    # Bug: main moves to a commit whose tree has no Windows verdict, or a red one (the gate reads only the Linux
-    # verdict, or any record of a check rather than its latest); a reset slips past a gate that watches only
-    # commits; or the refusal does not name the tree and the verdict, nor the command that records it.
-    repo = _gated(tmp_path)
-    (repo / "a.txt").write_text("a", encoding="utf-8")
-    _git(repo, "add", "-A")
-    tree = _git(repo, "write-tree").stdout.strip()
-    wrong = []
-    for name, checks, accepted, says in [
-            ("no verdicts", {}, False, ["no Linux verdict; no Windows verdict", f"--commit {tree}\n"]),
-            ("Linux only", {"linux": "pass"}, False, [f"{tree} has no Windows verdict.", f"--commit {tree}\n"]),
-            ("a red Windows verdict", {"windows": "fail"}, False, [f"{tree} has a red Windows verdict",
-                                                                  f"--commit {tree} --rerun"]),
-            ("a Windows pass after it", {"windows": "pass"}, True, [])]:
-        _verdicts(repo, tree, **checks)
-        run = _git(repo, "commit", "-q", "-m", "a", check=False)
-        if (run.returncode == 0) != accepted or not all(text in run.stderr for text in says):
-            wrong.append(f"{name}: exit {run.returncode} {run.stderr.strip()}")
-    verified = _rev(repo, "main")
-    _git(repo, "checkout", "-q", "-b", "feature")
-    _commit(repo, "c.txt")
-    _git(repo, "checkout", "-q", "main")
-    reset = _git(repo, "reset", "-q", "--hard", "feature", check=False)
-    if reset.returncode == 0 or _rev(repo, "main") != verified:
-        wrong.append(f"a reset to an unverified commit: exit {reset.returncode}")
-    assert wrong == []
-
-
-@GATED
-def test_main_needs_a_passing_verdict_of_each_checklist_row_the_diff_triggers(tmp_path):
-    # Bugs: main moves to a tree whose diff triggers a checklist row with no verdict for that row (the gate reads only
-    # the fast suite's), or a red one; a change that edits the checklist drops its own row and lands without it (every
-    # row counts then, as tools/verify.py rules); or a row the diff does not trigger is asked for.
-    repo = _gated(tmp_path)
-    wrong = []
-    for name, files, checks, accepted, says in [
-            ("a runtime change, no row verdict", {"runtime/a.c": "1"}, {}, False,
-             ["has no row runtime builds verdict.", "--commit "]),
-            ("a red row verdict", {"runtime/a.c": "2"}, {"row runtime builds": "fail"}, False,
-             ["a red row runtime builds verdict"]),
-            ("a passing row verdict", {"runtime/a.c": "3"}, {"row runtime builds": "pass"}, True, []),
-            ("an edit to the checklist that drops the row", {"tools/verify_checks.toml": "", "b.txt": "b"}, {}, False,
-             ["has no row runtime builds verdict."]),
-            ("a change no row is for", {"docs.txt": "d"}, {}, True, [])]:
-        for path, text in files.items():
-            (repo / path).parent.mkdir(parents=True, exist_ok=True)
-            (repo / path).write_text(text, encoding="utf-8")
-        _git(repo, "add", "-A")
-        tree = _git(repo, "write-tree").stdout.strip()
-        _verdicts(repo, tree, linux="pass", windows="pass", **checks)
-        run = _git(repo, "commit", "-q", "-m", name, check=False)
-        if (run.returncode == 0) != accepted or not all(text in run.stderr for text in says):
-            wrong.append(f"{name}: exit {run.returncode} {run.stderr.strip()}")
-        if run.returncode:
-            _git(repo, "reset", "-q", "--hard", "HEAD")  # main stays; the next case starts from it
-    assert wrong == []
 
 
 @GATED
@@ -203,19 +145,32 @@ def test_upstream_commits_unchanged_trees_and_deleting_main_pass_the_gate(tmp_pa
 
 
 @GATED
-def test_the_gate_lets_every_other_ref_move(tmp_path):
-    # Bug: the gate checks more than main (a branch whose name starts main, any branch, the notes), so it blocks a
-    # commit on a feature branch or a verdict landing in refs/notes/verify, or it fails on a symbolic ref (HEAD).
+def test_the_gate_needs_success_on_the_exact_candidate_and_base(tmp_path):
     repo = _gated(tmp_path)
-    wrong = []
-    for name in ("feature", "main-old"):
-        _git(repo, "checkout", "-q", "-b", name)
-        if (run := _commit(repo, f"{name}.txt")).returncode:
-            wrong.append(f"a commit on {name}: {run.stderr.strip()}")
+    _git(repo, "checkout", "-qb", "topic")
+    assert _commit(repo, "a.txt").returncode == 0
     tree = _rev(repo, "HEAD^{tree}")
-    _verdicts(repo, tree, linux="pass")
-    if verify.recorded(repo, tree, "linux") is None:
-        wrong.append("the verdict never landed in refs/notes/verify")
-    if (run := _git(repo, "checkout", "-q", "main", check=False)).returncode:
-        wrong.append(f"a checkout of main: {run.stderr.strip()}")
-    assert wrong == []
+    python = verify.venv_folder(repo, tree, native=False) / "bin/python"
+    python.parent.mkdir(parents=True)
+    python.write_text(f'#!/bin/sh\nexec "{sys.executable}" "$@"\n', encoding="utf-8")
+    python.chmod(0o755)
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "WOZMOD_", "PYTEST"))}
+
+    def run(*args, **flags):
+        return subprocess.run([sys.executable, "tools/verify.py", "--commit", "HEAD", *args],
+                              cwd=repo, env=env | flags).returncode
+
+    def move(**flags):
+        return _git(repo, "update-ref", "refs/heads/main", "HEAD", check=False, switches=flags).returncode
+
+    (repo / "a.txt").write_text("dirty", encoding="utf-8")
+    assert run("--plan") == 0 and move() != 0
+    assert run() == 0 and move(WOZMOD_WINDOWS="1") != 0
+    assert run(FAIL_RUN="1") == 0
+    assert run("--rerun", FAIL_RUN="1") != 0 and move() != 0
+    assert run() == 0
+    restamp = _git(repo, "commit-tree", _rev(repo, "main^{tree}"), "-m", "same tree").stdout.strip()
+    _git(repo, "update-ref", "refs/heads/main", restamp)
+    assert move() != 0
+    _git(repo, "rebase", "--autostash", "--onto", restamp, "HEAD^")
+    assert move() != 0 and run() == 0 and move() == 0

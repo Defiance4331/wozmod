@@ -150,8 +150,14 @@ def test_tools_and_tests_read_the_main_checkouts_harness_toml_from_a_linked_work
     monkeypatch.setattr(checkout, "REPO", worktree)
     monkeypatch.delenv("WOZMOD_HARNESS_CONFIG", raising=False)
     tools_dir, tests_dir = Path(__file__).resolve().parents[1] / "tools", Path(__file__).resolve().parent
-    stager, setup = runpy.run_path(str(tools_dir / "prepare_run.py")), runpy.run_path(str(tests_dir / "conftest.py"))
-    assert (stager["CONFIG"], setup["CONFIG"], stager["WORK"]) == (main / "work/harness.toml",) * 2 + (main / "work",)
+    stager = runpy.run_path(str(tools_dir / "prepare_run.py"))
+    (main / "work").mkdir(exist_ok=True)
+    (main / "work/harness.toml").write_text('[tests]\nWOZMOD_TEST_PATH = "shared"\n', encoding="utf-8")
+    monkeypatch.setenv("WOZMOD_TEST_PATH", "previous")
+    monkeypatch.delenv("WOZMOD_TEST_PATH")
+    runpy.run_path(str(tests_dir / "conftest.py"))
+    assert os.environ["WOZMOD_TEST_PATH"] == "shared"
+    assert (stager["CONFIG"], stager["WORK"]) == (main / "work/harness.toml", main / "work")
 
 
 # The part of Proton's script that keep_identical patches: try_copy as Proton has it, reduced to its copy.
@@ -360,7 +366,7 @@ class FakeSupervisor:
 def args(tmp_path, spec, only=None):
     import game_harness
     (tmp_path / "d3d9.dll").write_bytes(b"MZ" + game_harness.TEST_MAGIC)  # a --test build
-    return SimpleNamespace(spec=spec, install=tmp_path, dll=None, save="s", setting=[], file=[], art=None, pad=None, only=only,
+    return SimpleNamespace(spec=spec, install=tmp_path, dll=tmp_path / "d3d9.dll", save="s", setting=[], file=[], art=None, pad=None, only=only,
                            name="check")
 
 
@@ -380,7 +386,8 @@ def drive_with(tools, tmp_path, monkeypatch, spec, runs, check=0, only=None, gam
 
     def stage(name, install, dll, save, settings=(), replace=(), art=None):
         staged.append(tmp_path / "work/runtime-tests" / name)
-        staged[-1].mkdir(parents=True)
+        (staged[-1] / "game").mkdir(parents=True)
+        (staged[-1] / "game.sha256").write_text("abc  d3d9.dll\n", encoding="utf-8")
         return staged[-1]
 
     def start(root, pad=False, **_):
@@ -401,6 +408,9 @@ def test_a_run_that_ends_before_the_game_starts_is_retried_twice_in_fresh_run_di
     ends = ["unknown", "stopped"] if second_run_starts else ["unknown"] * (retries + 1)
     code, staged = drive_with(tools, tmp_path, monkeypatch, spec, ends)
     assert (code, len(staged)) == ((0, 2) if second_run_starts else (1, retries + 1))
+    assert (staged[-1] / "game").exists() != second_run_starts
+    assert (staged[0] / "game").exists()
+    assert (staged[-1] / "evidence/run-check.json").exists()
     assert len(set(staged)) == len(staged) and staged[1].name.endswith("-r1")
 
 
@@ -451,13 +461,16 @@ def test_release_dll_given_with_dll_is_refused_before_staging(tools, tmp_path, m
     assert staged == []
 
 
-def test_installs_release_dll_is_replaced_by_a_test_build_of_the_checkout(tools, tmp_path, monkeypatch, spec):
+@pytest.mark.parametrize("stale_test_build", [False, True])
+def test_implicit_dll_always_comes_from_the_checkout(tools, tmp_path, monkeypatch, spec, stale_test_build):
     """Bug: with no --dll, the install's release d3d9.dll is staged (no route or check can answer), or the test build
     is made but the install's DLL is what goes into the run."""
     import game_harness
     monkeypatch.setattr(tools.prepare_run, "WORK", tmp_path / "work")
     options = args(tmp_path, spec)
-    (tmp_path / "d3d9.dll").write_bytes(b"MZ release build")
+    options.dll = None
+    if not stale_test_build:
+        (tmp_path / "d3d9.dll").write_bytes(b"MZ release build")
 
     def build(install, into):
         assert install == tmp_path

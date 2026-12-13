@@ -32,8 +32,10 @@ def main_checkout() -> Path:
 
 def work() -> Path:
     """The developer tools' work/: the main checkout's, from it or any linked worktree, so runs, game slots and caches
-    are shared."""
-    return main_checkout() / "work"
+    are shared. Made if missing, as in a fresh clone, so no caller has to."""
+    folder = main_checkout() / "work"
+    folder.mkdir(exist_ok=True)
+    return folder
 
 
 def config() -> Path:

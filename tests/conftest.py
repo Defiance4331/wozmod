@@ -4,10 +4,8 @@ The paths live in the `[tests]` table of the main checkout's `work/harness.toml`
 checkout reads the main checkout's; `WOZMOD_HARNESS_CONFIG` names another file). A variable already set in the
 environment wins.
 
-With WOZMOD_REQUIRE_INPUTS=1 (tools/verify.py) the run refuses to start without the config or one of its
-inputs, and a skip fails unless its reason names a WOZMOD_ switch that is unset or it is a system mark's (linux_only,
-real_windows): a slow test left off, or a test of another system, is fine; a test that skipped although everything it
-asks for is set is a missing input.
+An ordinary run can omit game inputs. Verification requires the selected integration tests to run.
+Release requires all applicable tests to run.
 """
 
 from __future__ import annotations
@@ -26,10 +24,8 @@ import pytest
 
 RUNTIME = Path(__file__).resolve().parents[1] / "runtime"
 MACHINE = pytest.StashKey[int | None]()  # the run's shared hold on the machine lock
-CONFIG = checkout.config()
 REQUIRE_INPUTS = os.environ.get("WOZMOD_REQUIRE_INPUTS") == "1"
-INPUTS = checkout.inputs()
-os.environ.update(INPUTS)
+os.environ.update(checkout.inputs())
 # Test files go to this checkout's work/, on disk: the slow tests build game copies, voice banks and art of several GB
 # each, six at a time, and /tmp is often a tmpfs that holds them in RAM. pytest and the programs the tests start
 # take their temporary folder from TMPDIR.
@@ -54,14 +50,9 @@ SYSTEM_MARKS = {"linux_only": (sys.platform == "linux", "Linux only"),
 ELSEWHERE = pytest.StashKey[bool]()  # set on a test a system mark skips here: its skip is no missing input
 
 
-DISPLAY = pytest.StashKey["subprocess.Popen | None"]()  # the run's private X server
-
-
 def _private_display() -> subprocess.Popen | None:
     """Point the run at a private virtual display (Xvfb), so a Wine program a test starts opens its windows there and
     never on the desktop, where it takes the focus from whatever the user is doing. Without Xvfb, no display at all."""
-    os.environ.pop("WAYLAND_DISPLAY", None)
-    os.environ.pop("DISPLAY", None)
     if not shutil.which("Xvfb"):
         return None
     read, write = os.pipe()
@@ -76,12 +67,6 @@ def _private_display() -> subprocess.Popen | None:
     return server
 
 
-def pytest_unconfigure(config) -> None:
-    if server := config.stash.get(DISPLAY, None):
-        server.terminate()
-        server.wait()
-
-
 def pytest_configure(config) -> None:
     config.addinivalue_line("markers", "slow_first: a test of 2 s or more, started before the others")
     config.addinivalue_line("markers", "linux_only(reason): skipped on other systems, with the reason, which is required")
@@ -94,24 +79,47 @@ def pytest_configure(config) -> None:
             import machine_lock
 
             config.stash[MACHINE] = machine_lock.hold("test", "this test run")
-        config.stash[DISPLAY] = _private_display()
-    if not REQUIRE_INPUTS:
-        return
-    if not CONFIG.is_file():
-        raise pytest.UsageError(f"WOZMOD_REQUIRE_INPUTS=1, but there is no {CONFIG}")
-    missing = [name for name in INPUTS if not Path(os.environ[name]).exists()]
-    if missing:
-        raise pytest.UsageError(f"WOZMOD_REQUIRE_INPUTS=1, but these inputs do not exist: {', '.join(missing)}")
+
+        # A child that needs a display gets a private one, never the contributor's desktop.
+        os.environ.pop("DISPLAY", None)
+        os.environ.pop("WAYLAND_DISPLAY", None)
+
+
+@pytest.fixture(scope="session")
+def window():
+    """Load Tk only when a test needs the setup window."""
+    pytest.importorskip("tkinter", exc_type=ImportError)
+    from wozmod import window
+
+    return window
+
+
+@pytest.fixture(scope="session")
+def private_display():
+    server = _private_display() if os.name == "posix" else None
+    try:
+        yield
+    finally:
+        if server:
+            server.terminate()
+            server.wait()
+            os.environ.pop("DISPLAY", None)
 
 
 @pytest.hookimpl(tryfirst=True)  # before xdist reads the xdist_group marks
-def pytest_collection_modifyitems(items) -> None:
+def pytest_collection_modifyitems(items, config) -> None:
     """Keep the tests that share a module fixture on one worker, and move the slow_first tests to the front.
 
     xdist hands tests to any worker, and each worker makes its own copy of a module fixture: the step keys' builds
     ran twice at once (31 minutes each), the voice maps' three times. xdist starts tests in the sorted order, so a
     slow test that sorts late keeps one worker busy after the others are done (the fast run took 20 s instead of 15).
     """
+    if os.environ.get("WOZMOD_STRICT_SELECTION") == "1":
+        files = {item.nodeid.split("::")[0] for item in items}
+        for target in config.args:
+            path = target.split("::")[0]
+            if path.endswith(".py") and path not in files:
+                raise pytest.UsageError(f"no tests collected from {path}")
     for item in items:
         if any(defs[-1].scope == "module" for defs in item._fixtureinfo.name2fixturedefs.values()):
             item.add_marker(pytest.mark.xdist_group(item.module.__name__))
@@ -145,14 +153,20 @@ def _temporary_folder_left_as_found():
         f"this test left Python's temporary folder at {tempfile.gettempdir()}: set tempfile.tempdir with monkeypatch")
 
 
+def pytest_collectreport(report):
+    if os.environ.get("WOZMOD_STRICT_SELECTION") == "1" and report.skipped:
+        report.outcome = "failed"
+        report.longrepr = f"required collection skipped: {report.longrepr}"
+
+
 @pytest.hookimpl(hookwrapper=True)
 def pytest_runtest_makereport(item, call):
     report = (yield).get_result()
     if REQUIRE_INPUTS and report.skipped and not hasattr(report, "wasxfail") and not item.stash.get(ELSEWHERE, False):
         reason = report.longrepr[2] if isinstance(report.longrepr, tuple) else str(report.longrepr)
-        if all(os.environ.get(name) for name in re.findall(r"WOZMOD_[A-Z0-9_]+", reason)):
+        if os.environ.get("WOZMOD_STRICT_SELECTION") or all(os.environ.get(name) for name in re.findall(r"WOZMOD_[A-Z0-9_]+", reason)):
             report.outcome = "failed"
-            report.longrepr = f"skipped although WOZMOD_REQUIRE_INPUTS=1 and every switch it names is set: {reason}"
+            report.longrepr = f"required test skipped: {reason}"
 
 
 @pytest.hookimpl(wrapper=True, tryfirst=True)  # around the terminal reporter's, so after its count line
@@ -235,11 +249,13 @@ def built():
 
     def build(step: str, folder: Path) -> Path:
         from wozmod import install
-        from wozmod.install import gate, step_keys, steps
+        from wozmod.install import gate, steps
 
         if named := os.environ.get(f"WOZMOD_REFERENCE_{step.upper()}"):
             made = json.loads((Path(named) / "build.json").read_text(encoding="utf-8"))["key"]
-            mine = step_keys.keys()[step]["key"]
+            from reference import keys
+
+            mine = keys([step])[step]
             assert made == mine, f"{named} is the {step} build of another tree: its key is {made}, this tree's {mine}"
             return Path(named)
         folder.mkdir(parents=True, exist_ok=True)

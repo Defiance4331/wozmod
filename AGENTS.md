@@ -57,7 +57,9 @@ copies.
   reflink copy of the stock game that `wozmod install` wrote into. Reinstall
   into that folder only when the installer's output changes. `tools/run_check.py`
   runs the checkout's runtime by itself, and takes a single-file change with
-  `--file`. Do not make another install per task or per round: each one
+  `--file`. A successful automated check keeps evidence and hashes and
+  drops the staged game. Failed and interactive runs keep it.
+  Do not make another install per task or per round. Each one
   costs about 3 GB of disk.
 - When the disk needs it, `tools/cleanup.py` lists old game test runs, stale
   caches, older packaging rounds, reference builds (`work/verify/`) that no
@@ -82,14 +84,21 @@ the main checkout's `work/harness.toml`. A test that cannot run on one system
 carries `linux_only(reason)` or `real_windows(reason)`, so both systems collect
 the same tests.
 
-Each commit in a worktree starts `tools/verify.py` on its tree in the
-background: the fast suite on Linux and Windows, and the slow rows its diff
-triggers (`tools/verify_checks.toml`, each row citing the incident behind it).
-Main moves only to a tree whose verdicts all pass, which the
-`reference-transaction` hook enforces. Before landing,
-`tools/verify.py --commit HEAD` prints them, waiting for a run still going;
-its `--help` says how the rest works. Before a release, run
-`tools/verify.py release` at the step the README's release steps give.
+Local pytest runs in one process by default. Commits lint and check hygiene.
+Before landing, squash the change, then use `tools/verify.py --plan --commit HEAD`
+to preview and `tools/verify.py --commit HEAD` to run the plan. Main's
+`tools/verify_checks.toml` selects checks by path. Product changes also run
+the parallel Linux suite. Required integration tests fail on missing inputs.
+Use `tools/verify.py ref text`, `ref art` or `ref voices` for a specific build
+and its readers. Replay a historical fix explicitly with `tools/replay.py ID`.
+
+The reference-transaction hook requires a local success receipt matching
+main, the candidate tree and the plan. Use `--rerun` for a fresh result.
+A run without `--commit` tests a snapshot including untracked files and
+cannot authorize a merge. The Windows Python suite is opt-in only. Set
+`WOZMOD_WINDOWS=1` for both verification and landing to require it.
+Targeted Wine probes remain part of the runtime checks. Run
+`tools/verify.py release` only at the README's release step.
 
 Only a run that times something has the machine alone: a benchmark, run
 through `python3 tools/bench.py`, and the runs of `tools/verify.py release`

@@ -4,8 +4,8 @@
     uv run python tools/run_check.py --install work/install [--dll FILE] [--art DIR] [--save NAME]
         [--only SCREEN,...] [SPEC]
 
-Without --dll it runs the install's d3d9.dll when that is a --test build, and otherwise builds this checkout's runtime
-as one (about 4 s), since a release build answers no route or check.
+Without --dll, build the current checkout's test runtime. Successful checks keep their evidence,
+fixtures and staged file hashes. Failed runs also keep the game copy for diagnosis.
 
 With --to SCREEN [--stage N] it routes the game there instead and leaves it running for hand commands
 (`game_harness.py ACTION --root RUN`); `game_harness.py stop --root RUN` ends it, or its 30-minute limit does.
@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -163,11 +164,7 @@ def run_check(args: argparse.Namespace, stage=prepare_run.prepare, start=launch,
             return 1
     prepare_run.WORK.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=prepare_run.WORK, prefix=".test-dll-") as built:  # in work/: staging reflinks
-        dll = args.dll
-        if dll is None and not is_test_build(args.install / "d3d9.dll"):
-            dll = build(args.install.resolve(strict=True), Path(built))
-            print(f"run_check: {args.install / 'd3d9.dll'} is a release build; running this checkout's runtime as a "
-                  "--test build", file=sys.stderr)
+        dll = args.dll or build(args.install.resolve(strict=True), Path(built))
         return staged_run(args, dll, to, spec, only, stage, start)
 
 
@@ -224,7 +221,12 @@ def staged_run(args: argparse.Namespace, dll: Path | None, to: str | None, spec:
         harness.write_json(root / "evidence/run-check.json", {"phases": phases, "reason": reason, "starts": attempt + 1})
     if (root / "evidence/check-report.json").is_file():
         print(f"sheet: {contact_sheet.write(root / 'evidence')}")
-    return 0 if up and result == 0 and reason == "stopped" else 1
+    if not up or result != 0 or reason != "stopped":
+        return 1
+    # The supervisor has exited. Preserve game.sha256 and fixtures.json with the captures.
+    if (root / "game").is_dir() and root.parent == prepare_run.WORK / "runtime-tests":
+        shutil.rmtree(root / "game")
+    return 0
 
 
 # The player's setting under which the runtime serves the stock game's text and art: no loose menu-art entry but the
@@ -259,7 +261,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("spec", type=Path, nargs="?", default=DEFAULT_SPEC, help="check file (default layout.toml)")
     parser.add_argument("--install", type=Path, required=True, help="directory holding d3d9.dll and wozmod/")
     parser.add_argument("--dll", type=Path, help="use this --test build of d3d9.dll instead of "
-                        "the install's (default: the install's when it is one, else this checkout's runtime built as one)")
+                        "building this checkout's test runtime")
     parser.add_argument("--save", default="full-unlock",
                         help="fixture under work/saves (default full-unlock), a save.dat path, or none for a fresh profile")
     parser.add_argument("--file", action="append", default=[], metavar="INSTALLED=PATH",

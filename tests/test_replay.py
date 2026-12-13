@@ -59,17 +59,6 @@ def test_a_fix_is_put_back_exactly_where_its_lines_still_are(tmp_path):
             replay.undo(repo, repo, replay.Fix("b", "#", fixed, ("b.txt",)))
 
 
-def _fake_checks(monkeypatch, tier, rows: list[dict]) -> None:
-    """Replays that run tier in place of the real checks, with rows as the checklist and no environment to build."""
-    monkeypatch.setenv(verify.JUDGED, "tree")
-    monkeypatch.setenv("PYTHONPATH", "")
-    monkeypatch.setattr(verify, "LIVE", verify.LIVE)
-    monkeypatch.setattr(verify, "venv", lambda repo, tree, folder: [sys.executable])
-    monkeypatch.setattr(verify, "step_keys", lambda python, folder, env: dict.fromkeys(verify.STEPS, "key"))
-    monkeypatch.setattr(verify, "checklist", lambda repo: {"row": rows})
-    monkeypatch.setattr(replay.Run, "tier", tier)
-
-
 def test_a_fix_that_no_longer_applies_is_reported_so_and_never_tested_half_undone(tmp_path, monkeypatch):
     # Bug: a revert that applies to one file but not the other is tested half done, and the broken tree it leaves
     # goes red, so the fix is reported as caught; or the scratch worktree is left behind.
@@ -82,41 +71,21 @@ def test_a_fix_that_no_longer_applies_is_reported_so_and_never_tested_half_undon
     tree = _git(repo, "rev-parse", "HEAD^{tree}").strip()
     tested = []
 
-    def tier(self, name, on):  # red whenever the tree it runs on is not the checkout's
-        tested.append((name, on))
-        return on != tree, ["tests.test_x::test_y"] if on != tree else [], "fake"
+    monkeypatch.setattr(verify, "plan", lambda *args: {})
 
-    _fake_checks(monkeypatch, tier, [])
+    def execute(repo, on, selection, replay):
+        tested.append(on)
+        return {"fast": dict(verdict="fail" if on != tree else "pass", failed=["test_y"] if on != tree else [],
+                             summary="fake")}
+
+    monkeypatch.setattr(verify, "execute", execute)
     found = {fix.id: replay.replay(repo, tree, fix) for fix in replay.fixes(repo, tree)}
     assert [(e["verdict"], e.get("tier"), e.get("tests")) for e in found.values()] == [
-        ("does not apply", None, None), ("caught", replay.LINUX, ["tests.test_x::test_y"])]
-    assert [name for name, on in tested] == [replay.LINUX, replay.LINUX]  # the whole fix, then the tree itself
+        ("does not apply", None, None), ("caught", "fast", ["test_y"])]
+    assert len(tested) == 2 and tested[0] != tree and tested[1] == tree  # the whole fix, then the tree itself
     assert (found[half[:7]]["summary"], found[whole[:7]]["how"]) == (
         "y.txt#1: its lines are no longer in the file", ["x.txt#1 reverted"])
     assert _git(repo, "worktree", "list", "--porcelain").count("worktree ") == 1
-
-
-def test_a_check_red_on_the_tree_too_does_not_end_the_replay(tmp_path, monkeypatch):
-    # Bug: the first triggered row is red on today's tree as well (the DLL pin after a compiler update), so the replay
-    # stops there as unjudged and never runs the rows after it, one of which catches the fix.
-    repo = _repository(tmp_path / "repo")
-    _commit(repo, "Start", {"x.txt": _lines(*"abc")})
-    fix = _commit(repo, "Fix x\n\nReported in #9", {"x.txt": _lines("a", "FIX", "b", "c")})
-    tree = _git(repo, "rev-parse", "HEAD^{tree}").strip()
-    rows = [{"name": "pin", "paths": ["*"], "run": ["pin"]}, {"name": "reader", "paths": ["*"], "run": ["reader"]}]
-
-    def tier(self, name, on):  # the pin is red on every tree, the reader only with the fix undone
-        for row in self.rows if name == replay.ROWS else []:
-            if row["name"] == "pin" or on != tree:
-                self.red_row = row
-                return True, [f"tests.test_{row['name']}::test_it"], f"row {row['name']}"
-        return False, [], "green"
-
-    _fake_checks(monkeypatch, tier, rows)
-    entry = replay.replay(repo, tree, replay.Fix(fix[:7], "#9", fix))
-    assert (entry["verdict"], entry["tier"], entry["tests"], entry["unjudged"]) == (
-        "caught", replay.ROWS, ["tests.test_reader::test_it"],
-        ["triggered rows (row pin): tests.test_pin::test_it, red on the tree too"])
 
 
 def test_a_test_already_red_on_the_tree_does_not_count_as_catching_the_fix():
@@ -125,11 +94,3 @@ def test_a_test_already_red_on_the_tree_does_not_count_as_catching_the_fix():
     assert replay.judged(["a"], True, ["a"]) == ("cannot judge", ["a"])
     assert replay.judged([], True, ["c"]) == ("cannot judge", [])  # red with no test named, and red on the tree
     assert replay.judged([], False, []) == ("caught", [])  # red with no test named (a crash), green on the tree
-
-
-def test_a_fix_no_check_is_chosen_for_is_replayed_up_to_release():
-    # Bug: a fix whose paths trigger no row and change no step key stops after the fast suites and is reported as a
-    # gap no slower tier was asked about; or the rows are dropped when the reference builds are chosen too.
-    row = {"name": "row"}
-    assert replay.tiers([], []) == [replay.LINUX, replay.WINDOWS, replay.RELEASE]
-    assert replay.tiers(["text"], [row]) == [replay.LINUX, replay.WINDOWS, replay.REFERENCE, replay.ROWS]

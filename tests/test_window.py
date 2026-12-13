@@ -9,13 +9,12 @@ import subprocess
 import sys
 import threading
 import time
-import tkinter
 from pathlib import Path
 
 import pytest
 
 import wozmod.install as installer
-from wozmod import __main__ as cli, remembered, window
+from wozmod import __main__ as cli, remembered
 from wozmod.version import __version__
 from wozmod.install import InstallError
 from synthetic import separator_model, speech_model
@@ -27,7 +26,7 @@ def config_folder(tmp_path, monkeypatch):
     monkeypatch.setenv("APPDATA", str(tmp_path / "config"))
 
 
-def test_the_window_and_the_command_give_the_same_verdict_on_each_input(tmp_path, monkeypatch):
+def test_the_window_and_the_command_give_the_same_verdict_on_each_input(window, tmp_path, monkeypatch):
     # Bug: the window re-implements a check, so a file it ticks is refused by the install (or the reverse).
     monkeypatch.setattr(installer.resources, "ffmpeg", lambda: "ffmpeg")
     wrong = tmp_path / "wrong"
@@ -93,7 +92,9 @@ def screen():
 
 
 @pytest.fixture
-def shown(monkeypatch, screen):
+def shown(window, monkeypatch, screen):
+    import tkinter
+
     try:
         root = tkinter.Tk(screenName=screen)
     except tkinter.TclError:
@@ -119,7 +120,7 @@ def _row_label(win, name: str) -> str:
     return box.winfo_children()[0].cget("text")
 
 
-def test_every_input_has_a_command_line_option_a_window_row_and_an_install_key(shown, tmp_path, monkeypatch):
+def test_every_input_has_a_command_line_option_a_window_row_and_an_install_key(window, shown, tmp_path, monkeypatch):
     """Bug: an input added to the window but not to the command line (or the reverse), or a front end that never
     hands a path the player gave to the install, so the install refuses an input the player did give."""
     win, root = shown
@@ -217,7 +218,7 @@ def _help(text: str, name: str) -> list[str]:
     return [found[1]] if found else []
 
 
-def test_a_fresh_window_cannot_install_and_says_where_the_files_come_from(shown):
+def test_a_fresh_window_cannot_install_and_says_where_the_files_come_from(window, shown):
     # Bug: Install is clickable with nothing picked, or the own-copies notice is missing.
     win, root = shown
     assert "disabled" in win.install_button.state() and "disabled" in win.uninstall_button.state()
@@ -234,7 +235,7 @@ def test_the_window_shows_the_version(shown):
     labels = [w.cget("text") for w in win.frame.winfo_children() if w.winfo_class() == "TLabel"]
     assert f"wozmod {__version__}" in labels
 
-def test_both_front_ends_show_the_notes_of_an_install(shown, tmp_path, monkeypatch, capsys):
+def test_both_front_ends_show_the_notes_of_an_install(window, shown, tmp_path, monkeypatch, capsys):
     """Bug: a note the install gives (another mod also replaces something wozmod replaces) is dropped, as the
     command line drops the install's log, or only one front end shows it."""
     win, root = shown
@@ -259,7 +260,7 @@ def test_both_front_ends_show_the_notes_of_an_install(shown, tmp_path, monkeypat
     (None, "Done. Start the game as usual. Switch the text and voice languages in the game's Options."),
     (InstallError("Game folder: Not a folder."), "Game folder: Not a folder."),
 ])
-def test_a_finished_run_shows_its_log_and_its_result_in_the_window(shown, monkeypatch, outcome, expected):
+def test_a_finished_run_shows_its_log_and_its_result_in_the_window(window, shown, monkeypatch, outcome, expected):
     # Bug: worker output never reaches the widgets (nothing posted to the Tk loop), or the failure text is lost.
     win, root = shown
     calls = {}
@@ -285,7 +286,7 @@ def test_a_finished_run_shows_its_log_and_its_result_in_the_window(shown, monkey
     ([True, True], True),
     ([True, False], False),
 ])
-def test_uninstall_confirms_first_and_asks_whether_to_keep_the_settings(shown, monkeypatch, answers, expected):
+def test_uninstall_confirms_first_and_asks_whether_to_keep_the_settings(window, shown, monkeypatch, answers, expected):
     # Bug: Uninstall runs without asking, or deletes the settings whatever the player answered.
     win, root = shown
     seen, replies = {}, iter(answers)
@@ -308,7 +309,7 @@ def test_uninstall_confirms_first_and_asks_whether_to_keep_the_settings(shown, m
     ({"version": "9.0.0"}, "Install", True),
 ])
 def test_the_main_button_names_what_will_happen_and_reinstall_or_going_back_asks(
-        shown, monkeypatch, tmp_path, record, label, asks):
+        window, shown, monkeypatch, tmp_path, record, label, asks):
     # Bug: the button says "Install" over an older install (the player cannot tell it is an update), or a
     # reinstall or a step back to an older version starts without asking.
     import json
@@ -330,7 +331,7 @@ def test_the_main_button_names_what_will_happen_and_reinstall_or_going_back_asks
     assert bool(installed) is (not asks)  # an unanswered question (declined) installs nothing
 
 
-def test_the_finished_view_keeps_the_stage_lines_and_shows_the_real_time(shown, monkeypatch):
+def test_the_finished_view_keeps_the_stage_lines_and_shows_the_real_time(window, shown, monkeypatch):
     # Bug: the details end on a stale "Overall 100%, less than a minute left" and a developer log line, or the
     # percent is missing next to the time left while the install runs.
     win, root = shown
@@ -362,7 +363,7 @@ def test_the_finished_view_keeps_the_stage_lines_and_shows_the_real_time(shown, 
     assert details.splitlines()[-2] == "Placed 2 files in the game folder."
 
 
-def test_a_typed_program_path_runs_only_when_finished(shown, monkeypatch):
+def test_a_typed_program_path_runs_only_when_finished(window, shown, monkeypatch):
     # Bug: the window runs whatever executable a half-typed path names, on every keystroke.
     win, root = shown
     ran = []
@@ -379,7 +380,7 @@ def test_a_typed_program_path_runs_only_when_finished(shown, monkeypatch):
 
 
 @pytest.fixture
-def program_pins(monkeypatch):
+def program_pins(window, monkeypatch):
     """Pin synthetic Xbox 360 programs, and let every row except the Xbox 360 program and its files pass."""
     from synthetic import xdvdfs_image
     from test_install_programs import DECRYPTED, ENCRYPTED, pin_synthetic_programs
@@ -393,8 +394,9 @@ def program_pins(monkeypatch):
     return DECRYPTED, ENCRYPTED, lambda root, name, content: xdvdfs_image(root / "wo2-x360.iso", name, content)
 
 
-def test_advanced_is_collapsed_by_default_and_opens_when_a_value_was_saved(shown):
+def test_advanced_is_collapsed_by_default_and_opens_when_a_value_was_saved(window, shown):
     # Bug: the section shows at first start (clutter), or stays shut over a saved file the install would use.
+    import tkinter
     win, root = shown
     assert not win.advanced_open and not win.advanced_widgets[0].winfo_manager()
     win.toggle_advanced()
@@ -491,7 +493,7 @@ def test_the_install_reason_counts_the_rows_still_missing(shown):
     assert win.reason.cget("text") == "" and "disabled" not in win.install_button.state()
 
 
-def test_the_run_controls_are_hidden_until_a_run_starts(shown, monkeypatch):
+def test_the_run_controls_are_hidden_until_a_run_starts(window, shown, monkeypatch):
     # Bug: an empty progress bar, Cancel and "Show details" sit on screen before anything has run.
     win, root = shown
     gate = __import__("threading").Event()
@@ -514,7 +516,7 @@ def test_a_long_path_box_shows_the_end_of_the_path(shown):
     assert win.entries["wo2-psp"].xview()[0] > 0
 
 
-def test_the_help_link_opens_the_list_of_tested_programs(shown, monkeypatch):
+def test_the_help_link_opens_the_list_of_tested_programs(window, shown, monkeypatch):
     # Bug: the link opens a wrong or broken address, or a click does nothing.
     win, root = shown
     opened = []
@@ -533,7 +535,7 @@ def _edges_in_view(root, widget) -> set[str]:
 
 
 @pytest.mark.parametrize("how", ["wheel", "tab"])
-def test_every_control_and_message_can_be_brought_into_view_in_a_short_window(shown, monkeypatch, how):
+def test_every_control_and_message_can_be_brought_into_view_in_a_short_window(window, shown, monkeypatch, how):
     # Bug: content taller than the window is cut off at the bottom (Install, the error, the version) with no way to reach
     # it, as on a 768-pixel screen or after the window was resized and then grew (Advanced open, a long error).
     win, root = shown

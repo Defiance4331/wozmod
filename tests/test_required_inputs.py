@@ -24,8 +24,9 @@ CASES = [
     ("a configured input that is set but skipped", True, ".", {}, "set WOZMOD_INPUT", 1),
     ("a skip that names no switch", True, ".", {}, "a native C compiler is unavailable", 1),
     ("a test of another system", True, ".", {}, None, 0),
-    ("no config", True, None, {}, "set WOZMOD_FLAG=1", 4),
-    ("a configured input that does not exist", True, "absent", {}, "set WOZMOD_FLAG=1", 4),
+    ("no config", True, None, {}, "set WOZMOD_FLAG=1", 0),
+    ("a configured input that does not exist", True, "absent", {}, "set WOZMOD_FLAG=1", 0),
+    ("a required case with no donor", True, None, {"WOZMOD_STRICT_SELECTION": "1"}, "set WOZMOD_DONORS", 1),
     ("an ordinary run", False, None, {"WOZMOD_FLAG": "1"}, "set WOZMOD_FLAG=1", 0),
 ]
 
@@ -43,7 +44,7 @@ def test_required_inputs_turn_unexpected_skips_into_failures(tmp_path: Path) -> 
         folder.mkdir()
         shutil.copy(REPO / "tests/conftest.py", folder / "conftest.py")
         (folder / "test_case.py").write_text(TEST if reason is not None else OTHER_SYSTEM, encoding="utf-8")
-        # A config of its own: else pytest takes this checkout's (tmp_path is inside it), with its six workers, and
+        # A config of its own: else pytest takes this checkout's (tmp_path is inside it), and
         # walks folders outside the case's, such as the temporary folders other tests are making and removing.
         (folder / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
         config = folder / "harness.toml"

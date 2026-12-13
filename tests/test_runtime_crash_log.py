@@ -17,7 +17,7 @@ CLEAN, CRASHED = RUN + b"process exit 0x00000002\r\n", RUN
 
 
 @pytest.fixture(scope="module")
-def wine(tmp_path_factory: pytest.TempPathFactory) -> dict[str, str]:
+def wine(private_display, tmp_path_factory: pytest.TempPathFactory) -> dict[str, str]:
     """The environment for a Wine prefix made once per worker, before any test's time limit starts: a new prefix takes
     most of a minute on a busy machine, which a run's limit (there for a hung crash dialog) must not pay."""
     if not shutil.which("wine"):

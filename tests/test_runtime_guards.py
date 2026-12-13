@@ -290,7 +290,7 @@ def test_guard_list_reads_each_kind_of_guard_from_the_stock_bytes_it_names() -> 
 
 
 @pytest.fixture(scope="module")
-def release(tmp_path_factory) -> tuple[bytes, bytes]:
+def release(private_display, tmp_path_factory) -> tuple[bytes, bytes]:
     """The stock executable and the release DLL built from it."""
     if os.environ.get("WOZMOD_RUNTIME_COMPILE") != "1" or not os.environ.get("WOZMOD_GAME"):
         pytest.skip("set WOZMOD_RUNTIME_COMPILE=1 and WOZMOD_GAME")

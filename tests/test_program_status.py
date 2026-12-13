@@ -19,7 +19,6 @@ import pytest
 import wozmod.donors as donors
 import wozmod.install as installer
 from wozmod import __main__ as cli
-from wozmod import window
 from wozmod.donors import ProgramIdentity
 from synthetic import separator_model, speech_model
 from test_donors_programs import ENCRYPTED, PAYLOAD as DECRYPTED, fake
@@ -155,7 +154,7 @@ def prompt_answer(out: str) -> str:
     return out.split("  checking...\n", 1)[1].splitlines()[0].strip()
 
 
-def test_the_install_the_command_line_and_the_window_follow_one_rule_for_each_program(world, monkeypatch, capsys):
+def test_the_install_the_command_line_and_the_window_follow_one_rule_for_each_program(window, world, monkeypatch, capsys):
     """Bug: one front end re-implements the decision, so the window ticks a program the install refuses, the command
     line asks for a program a decrypted copy makes unnecessary, or a problem is shown on the wrong input."""
     failures = []
@@ -192,7 +191,7 @@ def test_the_install_the_command_line_and_the_window_follow_one_rule_for_each_pr
     assert not failures, "\n".join(failures)
 
 
-def test_a_program_asked_for_while_a_disc_image_is_wrong_is_asked_once(world, monkeypatch, capsys):
+def test_a_program_asked_for_while_a_disc_image_is_wrong_is_asked_once(window, world, monkeypatch, capsys):
     """Bug: the terminal re-checks the program against a disc image the answer cannot change, so it asks forever; or it
     ticks a program it could not run on any disc."""
     given = values(world, "psp-tool", [("wrong", "none")], "none")

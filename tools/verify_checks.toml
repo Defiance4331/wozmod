@@ -1,15 +1,19 @@
-# The slow checks a change needs, for tools/verify.py, which reads this file from the merge base with main (a change
-# cannot edit the list that judges it).
-#
-# Each row: when the diff from the merge base touches a path matching one of `paths` (fnmatch: `*` also matches `/`),
-# tools/verify.py prints the row and runs it for each commit (`--commit`, which every commit in a worktree starts in
-# the background), and main needs its passing verdict; `--triggered` runs it in a checkout. `run` is pytest paths or
-# node ids (strict, every slow switch on), or `ref STEP` (a reference build and its readers, run with the row's tests:
-# name the steps they read). `from` cites the incident or commit behind it; a row with nothing to cite
-# does not belong here. Prune a row whose check has not gone red in a long while.
+# Landing uses main's rules. Each row names the incident, matching paths and required tests.
+# A ref also selects its readers. A star covers nested folders.
+version = 2
+fast = ["src/wozmod/__init__.py", "src/wozmod/__main__.py", "src/wozmod/atomic.py", "src/wozmod/native.py",
+        "src/wozmod/progress.py", "src/wozmod/remembered.py", "src/wozmod/resources.py", "src/wozmod/version.py",
+        "src/wozmod/window.py", "src/wozmod/workers.py", "src/wozmod/formats/__init__.py", "src/wozmod/formats/pe.py",
+        "native/.cargo/*", "native/pyproject.toml", "packaging/*", "data/checks/*", "uv.lock"]
+
+[inputs]
+text = ["GAME", "DONORS"]
+voices = ["GAME", "DONORS", "SPEECH", "SEPARATOR"]
+art = ["GAME", "DONORS", "LETTERING"]
 
 [[row]]
 name = "runtime builds"
+inputs = ["GAME", "V101_EXE"]
 paths = ["runtime/*", "src/wozmod/runtime/*", "data/true_rate/*"]
 run = ["tests/test_runtime_build.py", "tests/test_runtime_guards.py", "tests/test_runtime_crash_log.py",
        "tests/test_install_stock.py", "tests/test_text_contexts.py"]
@@ -20,8 +24,8 @@ compares it with a fresh build (installer decision 55; it changed in 18 commits 
 
 [[row]]
 name = "the install end to end"
-paths = ["src/wozmod/install/*", "src/wozmod/donors/*", "src/wozmod/discs/*", "src/wozmod/platform/*",
-         "src/wozmod/__main__.py", "src/wozmod/window.py", "packaging/*"]
+inputs = ["WO1_X360_ISO", "WO2_X360_ISO", "WO2_PSP_ISO", "X360_TOOL", "PSP_TOOL"]
+paths = ["src/wozmod/install/*", "src/wozmod/donors/*", "src/wozmod/discs/*", "src/wozmod/platform/*"]
 run = ["ref text", "ref voices", "ref art",
        "tests/test_install_e2e.py::test_the_dll_accepts_every_file_the_install_wrote",
        "tests/test_install_e2e.py::test_a_second_install_keeps_every_step_and_leaves_the_files_of_the_first",
@@ -34,18 +38,19 @@ install, timed, is tools/verify.py release's, alone: in the 84 verify runs the m
 its time budget was 7 of the 22 red ones, none a product bug."""
 
 [[row]]
-name = "reference builds and their readers"
-paths = ["src/*", "data/*", "native/*", "uv.lock", "pyproject.toml", "tools/stock_pieces.py"]
-run = ["ref text", "ref voices", "ref art"]
-from = """The hybrid plan, unit 5: one build per step key, its trace, and its byte diff against main's. Unit 2 (D6) needs
-the voices output byte-identical to main's. A build is reused while its step key holds, so an edit outside a step's
-closure costs only the key. The stale stock-pieces call: tools/stock_pieces.py called _voice_banks with 4 of its 5
+name = "stock read catalogue"
+paths = ["tools/stock_pieces.py", "data/stock_pieces.json", "src/wozmod/game_files.py",
+         "src/wozmod/install/*", "src/wozmod/donors/*", "src/wozmod/discs/*", "src/wozmod/platform/*",
+         "tests/test_stock_pieces.py", "src/wozmod/formats/linkdata.py"]
+run = ["ref text", "ref voices", "ref art",
+       "tests/test_stock_pieces.py::test_the_steps_read_exactly_the_committed_pieces"]
+from = """The stale stock-pieces call: tools/stock_pieces.py called _voice_banks with 4 of its 5
 arguments and nothing ran it (work/handbacks/slow-survey.md); the readers hold the record to what the builds read.
 9259ead changed tests/test_stock_pieces.py."""
 
 [[row]]
 name = "menu art and lettering"
-paths = ["src/wozmod/art/*", "src/wozmod/fonts/*", "data/art/*"]
+paths = ["native/src/pixels.rs", "src/wozmod/formats/textures.py", "src/wozmod/art/*", "src/wozmod/fonts/*", "data/art/*"]
 run = ["ref art", "tests/test_art_build.py", "tests/test_fonts_rendering.py"]
 from = """e348400: the release run failed in test_fonts_face_source after the Latin font cells changed. 487f927 and
 2c360a0 changed the menu art build."""
@@ -53,21 +58,29 @@ from = """e348400: the release run failed in test_fonts_face_source after the La
 [[row]]
 name = "no official English in the tracked files"
 paths = ["src/wozmod/art/*", "src/wozmod/fonts/*", "data/art/*"]
-run = ["tests/test_repository_hygiene.py"]
-from = """e348400: the release run failed in the official-English check after an art build's state leaked. It reads the
-checkout's tracked files (git), so it runs in the checkout, not beside the reference builds."""
+run = ["tests/test_repository_hygiene.py::test_tracked_text_stores_no_official_english"]
+from = """e348400: the release run failed in the official-English check after an art build's state leaked. It reads the tracked files of the candidate."""
 
 [[row]]
 name = "voices, effects and Dream movies"
 paths = ["src/wozmod/voices/*", "src/wozmod/formats/audio.py", "src/wozmod/formats/shouts.py",
-         "src/wozmod/formats/voice_ids.py", "src/wozmod/ffmpeg.py", "src/wozmod/formats/pmf.py", "native/*",
-         "packaging/separator*"]
+         "src/wozmod/formats/voice_ids.py", "src/wozmod/ffmpeg.py", "src/wozmod/formats/pmf.py", "native/src/streams.rs",
+         "native/src/lips.rs", "native/src/speech.rs", "native/src/align.rs", "native/src/scenes.rs",
+         "src/wozmod/movies.py", "data/movies.json", "src/wozmod/formats/events.py"]
 run = ["ref voices", "tests/test_voices_lips.py", "tests/test_dream_events.py", "tests/test_dream_movies.py",
-       "tests/test_formats_audio.py", "tests/test_shout_banks.py", "tests/test_runtime_edits.py",
-       "tests/test_separation_fidelity.py", "tests/test_separation_engines.py", "tests/test_native_features.py"]
+       "tests/test_formats_audio.py", "tests/test_shout_banks.py", "tests/test_runtime_edits.py"]
 from = """9259ead (the Dream cutscenes in English) changed test_voices_lips and test_dream_movies. #11 (88e0639) changed
 the effect banks and tests/test_runtime_edits.py (the sound pool test). f19a297 changed test_shout_banks. The slow
-learned-mouths test, 330 s, is in tests/test_voices_lips_learned.py, which the row below runs. The owner heard
+learned-mouths test, 330 s, is in tests/test_voices_lips_learned.py, which the lip-sync generator row runs."""
+
+[[row]]
+name = "voice separation"
+inputs = ["GAME", "DONORS", "SEPARATOR"]
+paths = ["src/wozmod/voices/separation.py", "native/src/separator.rs", "native/src/network.rs",
+         "native/src/cuda.rs", "native/src/vulkan.rs", "native/shaders/*", "native/build.rs",
+         "native/Cargo.*", "native/src/lib.rs", "packaging/separator*"]
+run = ["tests/test_separation_fidelity.py", "tests/test_separation_engines.py", "tests/test_native_features.py"]
+from = """The owner heard
 Japanese in the Dream takes that subtracted the PSP's Japanese track (donors ledger row 12), so they are now separated
 by a model: test_separation_fidelity (about 90 s) is the only test that runs the model as shipped, built by
 packaging/separator_model.py, against a known voice. test_separation_engines (about 50 s) is the only one that runs
@@ -79,6 +92,7 @@ it shares cannot break it unseen."""
 
 [[row]]
 name = "lip-sync generator"
+inputs = ["GAME", "DONORS", "SPEECH"]
 paths = ["src/wozmod/voices/lips.py", "src/wozmod/voices/phones.py", "native/src/lips.rs", "native/src/speech.rs",
          "native/build.rs", "native/csrc/*", "native/patches/*", "native/Cargo.toml", "native/Cargo.lock",
          "tests/test_voices_lips.py", "tests/test_voices_lips_learned.py"]
@@ -91,7 +105,15 @@ own, so a lip test added to test_voices_lips.py joins the voices row with no lis
 still runs it, in its slow suite."""
 
 [[row]]
+name = "movie captions"
+paths = ["src/wozmod/text/*", "data/text/*", "src/wozmod/movies.py", "data/movies.json",
+         "src/wozmod/formats/scripts.py", "src/wozmod/formats/events.py"]
+run = ["ref text"]
+from = "The caption reader compares the generated schedule against the donor movies."
+
+[[row]]
 name = "text room and subtitle contexts"
+inputs = ["GAME", "DONORS"]
 paths = ["src/wozmod/text/*", "data/text/*", "src/wozmod/runtime/text_table.py", "src/wozmod/runtime/camp_plate.py",
          "src/wozmod/voices/*"]
 run = ["tests/test_text_room.py", "tests/test_text_boxes.py", "tests/test_camp_plate.py",
@@ -104,20 +126,18 @@ text row 46), which only the subtitle contexts' Japanese-voice check sees."""
 
 [[row]]
 name = "every frame-tie candidate has a verdict"
+inputs = ["GAME", "GHIDRA"]
 paths = ["data/true_rate/*", "data/frame_tie/*", "tools/frame_tie.py", "tools/ghidra/*"]
 run = ["tests/test_frame_tie.py::test_every_open_candidate_in_the_stock_exe_has_a_verdict"]
 from = """#20 (4bbb7f9, burning-area damage at 0x4433C6) and the Musou gauge drain (0x467AAE, runtime ledger row 46): two
 frame-tied steps the catalogue missed. The census (tools/frame_tie.py) lists every instruction that can change
 lasting state; a catalogue or census change that leaves an open candidate with no verdict goes red here."""
 
-# The slow tests that read a step's reference build (tests/conftest.py, the built fixture) instead of building the
-# step themselves. tools/verify.py ref runs them against the build it made, and so does a row's `ref`, with the row's
-# tests. A reader of several steps is listed under one of them; alone, `ref` of that step builds the others in it.
+# Tests consuming each step's output.
 [readers]
 text = ["tests/test_text_movie_captions.py"]
 voices = ["tests/test_voices_events.py::test_every_english_voiced_event_line_ends_with_its_clip",
           "tests/test_runtime_edits.py::test_sound_pool_holds_every_english_effect_bank_on_top_of_the_stock_ones",
-          "tests/test_dream_movies.py::test_the_built_movie200_keeps_the_stock_lip_sync",
-          "tests/test_stock_pieces.py::test_the_steps_read_exactly_the_committed_pieces"]
+          "tests/test_dream_movies.py::test_the_built_movie200_keeps_the_stock_lip_sync"]
 art = ["tests/test_art_compose.py::test_the_install_art_build_writes_only_the_player_files",
        "tests/test_art_build.py::test_a_partial_build_writes_the_entries_the_install_build_writes"]

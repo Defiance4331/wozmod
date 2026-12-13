@@ -40,8 +40,7 @@ model = ["numpy>=2,<3", "onnx>=1.19,<2"]
 where = ["src"]
 
 [tool.pytest.ini_options]
-addopts = "-ra -n 6 --dist loadgroup"  # 6 workers: 41 s (4: 54 s, 8: 35 s, 16: 30 s); the rest is left for a game run
-# loadgroup: tests/conftest.py groups the tests that share a module fixture
+addopts = "-ra"  # Broad verification opts into xdist. A focused run collects once.
 testpaths = ["tests"]
 tmp_path_retention_policy = "failed"  # a passing test's files go at the end of the run: the slow ones leave GB
 pythonpath = ["tools"]

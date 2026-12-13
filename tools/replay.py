@@ -1,43 +1,16 @@
 #!/usr/bin/env python3
-"""Replay past fixes against today's tree: undo each on a scratch tree and report the first check that goes red.
-
-    tools/replay.py [--list] [--rerun] [FIX...]
-
-The fixes are each commit on main whose message ends "Reported in #N", each revert commit, and the named bugs of
-tools/replay.toml (which also narrows what is reverted of a commit). A fix's code is reverted and its tests are kept:
-the question is whether today's tests catch the old bug. A hunk that no longer applies is ported when the lines the
-fix wrote are still in the file, once (with as much of the hunk's context as still matches); otherwise the fix is
-reported as not applying, and its scratch tree is left out of every run.
-
-Per fix, in a scratch worktree in the main checkout's work/replay/ holding the checkout's tree (git write-tree,
-uncommitted and untracked files included) with the fix undone, the tiers run cheapest first, each holding the machine
-lock (tools/machine_lock.py) for what it is, as tools/verify.py's runs do, and the replay stops at the first red one:
-
-    Linux             the fast suite
-    Windows           the fast suite under Windows Python (tools/windows_suite.py)
-    reference builds  `tools/verify.py ref` of each step whose key the revert changes, and its readers
-    triggered rows    the tools/verify_checks.toml rows the reverted paths trigger
-    release           `tools/verify.py release`, only when no step key and no row is chosen for the fix
-
-The reference builds and the rows are the checks chosen for the fix's area: once they ran green, the fix is a gap.
-A red tier counts only for the tests that are not red on the tree itself (the same tier, run on it); a red tier with
-nothing left is reported as one the replay cannot judge.
-
-Each tier's verdict is a tools/verify.py record on the scratch tree (git notes, runs in work/verify/runs/TREE/), and
-each fix's result a record on the checkout's tree, so a rerun on the same tree prints what it found (--rerun replays
-again). The scratch trees are removed after each fix.
+"""Undo historical fixes in isolation and compare the same landing checks on both trees.
+Use --list to inspect fixes. A replay never grants a landing receipt or starts a release.
 """
-
 from __future__ import annotations
 
 import argparse
 import dataclasses
-import os
 import re
 import shutil
 import subprocess
 import sys
-import time
+import tempfile
 import tomllib
 from pathlib import Path
 
@@ -46,7 +19,6 @@ import verify
 TABLE = "tools/replay.toml"
 REPORTED = re.compile(r"Reported in (#\d+(?:(?:,| and) #\d+)*)")
 REVERTS = re.compile(r"This reverts commit ([0-9a-f]{7,40})")
-LINUX, WINDOWS, REFERENCE, ROWS, RELEASE = "Linux", "Windows", "reference builds", "triggered rows", "release"
 
 
 @dataclasses.dataclass(frozen=True)
@@ -267,25 +239,13 @@ def drop(repo: Path, folder: Path) -> None:
     if (folder / ".git").exists():
         verify.git(repo, "worktree", "remove", "--force", str(folder), check=False)
     shutil.rmtree(folder, ignore_errors=True)
-    verify.git(repo, "worktree", "prune")
 
 
 def scratch(repo: Path, tree: str, base: str, folder: Path) -> None:
-    """A worktree at folder holding tree, at the merge base (so verify diffs and triggers as for the checkout)."""
-    drop(repo, folder)  # one a crashed run left
+    """An isolated checkout for undoing the selected fix."""
     folder.parent.mkdir(parents=True, exist_ok=True)
     verify.git(repo, "worktree", "add", "--detach", "--no-checkout", str(folder), base)
     restore(folder, tree)
-
-
-# The tiers
-
-
-def tiers(steps: list[str], rows: list[dict]) -> list[str]:
-    """The tiers a replay runs, cheapest first: the fast suite on both systems, then the checks chosen for the fix's
-    area (the reference builds whose key it changes, the rows its paths trigger), or release when none is."""
-    chosen_ = ([REFERENCE] if steps else []) + ([ROWS] if rows else [])
-    return [LINUX, WINDOWS, *(chosen_ or [RELEASE])]
 
 
 def judged(red: list[str], red_on_tree: bool, on_tree: list[str]) -> tuple[str, list[str]]:
@@ -297,126 +257,38 @@ def judged(red: list[str], red_on_tree: bool, on_tree: list[str]) -> tuple[str, 
     return "cannot judge", red
 
 
-def without_pythonpath(run):
-    """run (the Windows run) without this process's PYTHONPATH, which names Linux folders: Wine passes it on."""
-    def wrapped(*arguments, **options):
-        saved = os.environ.pop("PYTHONPATH", None)
-        try:
-            return run(*arguments, **options)
-        finally:
-            if saved is not None:
-                os.environ["PYTHONPATH"] = saved
-    return wrapped
-
-
-@dataclasses.dataclass
-class Run:
-    repo: Path  # the scratch worktree
-    base: str
-    steps: list[str]
-    rows: list[dict]
-    red_row: dict | None = None  # the row the last red rows tier stopped at
-
-    def tier(self, name: str, tree: str) -> tuple[bool, list[str], str]:
-        """Run tier name on tree, which the scratch worktree holds: (red, the tests that went red, a summary)."""
-        if name == LINUX:
-            found = verify.linux(self.repo, tree, rerun=False)
-            return found["verdict"] != "pass", found.get("failed", []), found["summary"]
-        if name == WINDOWS:
-            found = verify.recorded(self.repo, tree, "windows") or verify.windows_run(self.repo, tree, [])
-            return found["verdict"] != "pass", found.get("failed", []), found["summary"]
-        if name == REFERENCE:
-            if (found := verify.recorded(self.repo, tree, f"readers {' '.join(self.steps)}")) and \
-                    found["verdict"] == "pass":
-                return False, [], found["summary"]
-            try:
-                results = verify.references(self.repo, tree, self.base, self.steps)
-            except SystemExit as error:  # a step that no longer builds (or keys) is red; any other stop is not ours
-                if not re.match(r"verify: the (\w+ build of tree|step keys of) ", str(error)):
-                    raise
-                return True, [str(error).splitlines()[0]], str(error).splitlines()[0]
-            if not results:
-                return False, [], "built; no readers"
-            return (results[0]["verdict"] != "pass", results[0]["failed"] + results[0]["problems"],
-                    results[0]["summary"])
-        if name == ROWS:
-            order = lambda row: (row.get("alone", False), any(i.startswith("ref ") for i in row["run"]))
-            for row in sorted(self.rows, key=order):
-                if verify.run_rows(self.repo, tree, self.base, [row], rerun=False):
-                    continue
-                self.red_row = row
-                found = verify.recorded(self.repo, tree, f"row {row['name']}")
-                return True, found.get("failed", []) if found else [], f"row {row['name']}"
-            return False, [], f"{len(self.rows)} rows passed"
-        found = verify.release(self.repo, tree, self.base, [])
-        return found["verdict"] != "pass", found["failed"], f"release: {found['verdict']}: {found['summary']}"
-
-
 def replay(repo: Path, tree: str, fix: Fix) -> dict:
-    """Replay fix on tree, in a scratch worktree: its record."""
-    base = verify.merge_base(repo)
-    folder = verify.work(repo) / "replay" / f"{tree[:12]}-{fix.id}"
-    entry = {"check": f"replay {fix.id}", "reason": fix.reason, "kept": kept_tests(repo, fix), "why": fix.why}
-    scratch(repo, tree, base, folder)
-    try:
-        python = verify.venv(repo, tree, folder)
-        keys = verify.step_keys(python, folder, verify.side_environment(repo, folder))
+    entry = {"kept": kept_tests(repo, fix), "why": fix.why}
+    root = verify.work(repo) / "replay"
+    root.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=root) as temp:
+        folder = Path(temp) / "undo"
         try:
+            scratch(repo, tree, "HEAD", folder)
             entry["how"] = undo(folder, repo, fix)
+            undone = verify.tree_id(folder)
         except NotApplied as error:
             return entry | {"verdict": "does not apply", "summary": str(error)}
-        undone = verify.tree_id(folder)
-        if undone == tree:
-            return entry | {"verdict": "does not apply", "summary": "undoing it changes nothing: the tree lacks it"}
-        paths = verify.git(folder, "diff", "--name-only", tree, undone).splitlines()
-        diff = verify.runs(repo, undone) / "replay.diff"
-        diff.parent.mkdir(parents=True, exist_ok=True)
-        diff.write_text(verify.git(folder, "diff", tree, undone) + "\n", encoding="utf-8")
-        python_undone = verify.venv(repo, undone, folder)
-        try:
-            changed = verify.step_keys(python_undone, folder, verify.side_environment(repo, folder))
-        except SystemExit:  # the keys no longer compute: every step is to be built, and the reference tier says why
-            changed = {}
-        steps = [step for step in verify.STEPS if changed.get(step) != keys[step]]
-        rows = verify.triggered(verify.checklist(folder).get("row", []), paths)
-        run = Run(folder, base, steps, rows)
-        entry |= {"undone": undone, "paths": paths, "steps": steps, "rows": [row["name"] for row in rows],
-                  "diff": str(diff)}
-        os.environ["PYTHONPATH"] = os.pathsep.join([str(folder / "src"), str(folder / "tools")])
-        unjudged: list[str] = []  # the red checks that are red on the tree too: noted, and the replay goes on
-        queue = tiers(steps, rows)
-        while queue:
-            tier = queue.pop(0)
-            started = time.monotonic()
-            verify.LIVE = python_undone
-            red, tests, summary = run.tier(tier, undone)
-            print(f"replay {fix.id}: {tier}: {'red' if red else 'green'} in {time.monotonic() - started:.0f} s: "
-                  f"{summary}", flush=True)
-            if not red:
-                continue
-            restore(folder, tree)
-            verify.LIVE = python
-            row = run.red_row if tier == ROWS else None
-            red_on_tree, on_tree, summary_on_tree = (dataclasses.replace(run, rows=[row]) if row else run).tier(tier,
-                                                                                                              tree)
-            verdict, named = judged(tests, red_on_tree, on_tree)
-            if verdict == "caught":
-                return entry | {"verdict": verdict, "tier": tier, "tests": named, "summary": summary,
-                                "unjudged": unjudged}
-            unjudged.append(f"{tier}{' (row ' + row['name'] + ')' if row else ''}: {', '.join(named) or summary}, "
-                            f"red on the tree too")
-            if row:
-                run.rows = [each for each in run.rows if each is not row]
-                queue[:0] = [ROWS] if run.rows else []  # the rows after it still judge
-            undo(folder, repo, fix)
-            if verify.tree_id(folder) != undone:
-                raise SystemExit(f"replay: undoing {fix.id} again gave another tree")
-        return entry | {"verdict": "gap", "tier": tier, "tests": [], "summary": summary, "unjudged": unjudged}
-    finally:
-        drop(repo, folder)
-
-
-# The command
+        finally:
+            drop(repo, folder)
+    if undone == tree:
+        return entry | {"verdict": "does not apply", "summary": "undoing it changes nothing"}
+    selection = verify.plan(repo, tree, undone)
+    results = verify.execute(repo, undone, selection, replay=True)
+    baseline = None
+    unjudged = []
+    for phase, result in results.items():
+        if result["verdict"] == "pass":
+            continue
+        if baseline is None:
+            baseline = verify.execute(repo, tree, selection, replay=True)
+        control = baseline[phase]
+        verdict, tests = judged(result["failed"], control["verdict"] != "pass", control["failed"])
+        if verdict == "caught":
+            return entry | dict(verdict=verdict, tests=tests, tier=phase, summary=result["summary"], unjudged=unjudged)
+        unjudged.append(result["summary"])
+    return entry | dict(verdict="cannot judge" if unjudged else "gap", tests=[], tier=next(reversed(results)),
+                        summary=", ".join(unjudged), unjudged=unjudged)
 
 
 def table(fixes_: list[Fix], found: dict[str, dict]) -> str:
@@ -443,20 +315,9 @@ def table(fixes_: list[Fix], found: dict[str, dict]) -> str:
 
 def main(argv: list[str]) -> int:
     repo = Path(verify.git(Path.cwd(), "rev-parse", "--show-toplevel"))
-    os.environ.setdefault(verify.JUDGED, "tree")  # the replay's tree judges itself: it is what is measured
-    verify.windows_run = without_pythonpath(verify.windows_run)
-    if argv[:1] == ["_one"]:  # one fix
-        tree, name = argv[1], argv[2]
-        fix = next(fix for fix in fixes(repo, tree) if fix.id == name)
-        print(f"replay {fix.id} ({fix.reason}) on tree {tree[:12]}", flush=True)
-        entry = replay(repo, tree, fix)
-        verify.record(repo, tree, entry | {"judge": os.environ[verify.JUDGED],
-                                           "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())})
-        return 0
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("fixes", nargs="*", help="the fixes to replay (their ids); default: all")
     parser.add_argument("--list", action="store_true", help="list the fixes and what each reverts; run nothing")
-    parser.add_argument("--rerun", action="store_true", help="replay again what is recorded")
     options = parser.parse_args(argv)
     tree = verify.tree_id(repo)
     every = fixes(repo, tree)
@@ -470,12 +331,7 @@ def main(argv: list[str]) -> int:
             parts += [each.path for each in chosen(commit_diff(repo, fix.commit), fix.revert)] if fix.commit else []
             print(f"  {fix.id} ({fix.reason}): {', '.join(parts)}{'; ' + fix.why if fix.why else ''}")
         return 0
-    found = {}
-    for fix in wanted:
-        if options.rerun or not verify.recorded(repo, tree, f"replay {fix.id}"):
-            subprocess.run([sys.executable, __file__, "_one", tree, fix.id], cwd=repo, check=True)
-        found[fix.id] = verify.recorded(repo, tree, f"replay {fix.id}")
-    print(table(wanted, found))
+    print(table(wanted, {fix.id: replay(repo, tree, fix) for fix in wanted}))
     return 0
 
 

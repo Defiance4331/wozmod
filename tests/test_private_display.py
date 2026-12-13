@@ -1,4 +1,4 @@
-"""tests/conftest.py gives the whole run a private display."""
+"""tests/conftest.py gives display consumers a private display."""
 
 from __future__ import annotations
 
@@ -25,7 +25,7 @@ def _xvfb_children(parent: int) -> list[int]:
     return found
 
 
-def test_programs_the_tests_start_cannot_reach_the_desktop():
+def test_programs_the_tests_start_cannot_reach_the_desktop(private_display):
     """Bug: a test starts a Wine program with the run's environment, which names the user's display, so its window
     opens on the desktop and takes the focus from the user's game."""
     assert "WAYLAND_DISPLAY" not in os.environ

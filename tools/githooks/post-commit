@@ -1,8 +1,5 @@
 #!/bin/sh
-# Re-stamp the commit just made in UTC, so commits never record the local timezone; then, in a linked worktree, start
-# verifying it in the background (AGENTS.md, section Testing): tools/verify.py _background, detached, which stops
-# this checkout's run of an older tree first. Also installed as post-merge. The re-stamp rebuilds HEAD with the same
-# tree, parents, people and message.
+# Keep commit timestamps in UTC. Verification runs explicitly before landing.
 if [ "$(git log -1 --format='%ad %cd' --date=format:%z)" != "+0000 +0000" ]; then
   old=$(git rev-parse HEAD)
   parents=$(git log -1 --format=%P | sed 's/[^ ][^ ]*/-p &/g')
@@ -13,9 +10,3 @@ if [ "$(git log -1 --format='%ad %cd' --date=format:%z)" != "+0000 +0000" ]; the
     git commit-tree "$(git rev-parse HEAD^{tree})" $parents) &&
   git update-ref -m "re-stamp in UTC" HEAD "$new" "$old" || exit 1
 fi
-# Not in the main checkout, which holds only what landed; nor from a commit inside a verify or test run, so no run
-# starts another.
-[ "$(git rev-parse --path-format=absolute --git-dir)" != "$(git rev-parse --path-format=absolute --git-common-dir)" ] ||
-  exit 0
-[ -z "$WOZMOD_VERIFY_JUDGE$PYTEST_CURRENT_TEST" ] || exit 0
-python3 "$(dirname "$0")/../verify.py" _background </dev/null >/dev/null 2>&1 &
