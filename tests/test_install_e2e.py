@@ -261,10 +261,22 @@ def test_a_second_install_keeps_every_step_and_leaves_the_files_of_the_first(ins
     assert seconds <= float(os.environ.get("WOZMOD_UPDATE_BUDGET", "60"))
 
 
-def test_a_changed_step_key_rebuilds_only_that_step_and_the_same_files(installed, release_files):
+@pytest.fixture
+def mutable_game(installed):
+    """Keep destructive checks independent of collection order and the original inode snapshot."""
+    game = installed[0]
+    copy = game.parent / "mutable"
+    subprocess.run(["cp", "-a", "--reflink=auto", game, copy], check=True)
+    try:
+        yield copy
+    finally:
+        shutil.rmtree(copy)
+
+
+def test_a_changed_step_key_rebuilds_only_that_step_and_the_same_files(installed, release_files, mutable_game):
     # Bug: one changed key rebuilds the other steps too, or the rebuilt step's files differ from a fresh install's
     # (a kept step's output fed back into it).
-    game, _, _, _, fresh = installed
+    game, fresh = mutable_game, installed[4]
     record = json.loads((game / "wozmod/install.json").read_text(encoding="utf-8"))
     record["steps"]["text"]["key"] = "0" * 64
     (game / "wozmod/install.json").write_text(json.dumps(record), encoding="utf-8")
@@ -275,9 +287,9 @@ def test_a_changed_step_key_rebuilds_only_that_step_and_the_same_files(installed
         name: digest for name, (digest, _) in fresh.items()}
 
 
-def test_install_lists_every_file_it_wrote_and_uninstall_restores_the_stock_folder(installed):
+def test_install_lists_every_file_it_wrote_and_uninstall_restores_the_stock_folder(mutable_game):
     # Bug: a built file missing from install.json (left by uninstall), a stale hash, or a stock file touched.
-    game, command, _, _, _ = installed
+    game = mutable_game
     stock = Path(os.environ["WOZMOD_GAME"])
     listed = json.loads((game / "wozmod/install.json").read_text(encoding="utf-8"))["files"]
     on_disk = {p.relative_to(game).as_posix() for p in game.rglob("*")

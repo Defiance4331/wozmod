@@ -185,9 +185,23 @@ def venv(repo: Path, tree: str, folder: Path, native: bool) -> list[str]:
     return [str(made / "bin/python")]
 
 
-def side_environment(repo: Path, folder: Path) -> dict:
-    """The environment the step keys and the builds of the export in folder run in: the caller's, but no WOZMOD_*
-    name other than the machine's inputs."""
+def prepare_reference(repo: Path, folder: Path, names) -> dict:
+    """Give exported voice builds and their readers the release encoder when available.
+    Leave PATH alone for test utilities that need the system FFmpeg's extra filters.
+    The live release checkout gets no files. Cleanup prepares the same export for key lookup.
+    """
+    pins = folder / "packaging/pins.json"
+    if "voices" in names and folder != repo and pins.is_file() and not (folder / "ffmpeg").exists():
+        pin = json.loads(pins.read_bytes())["ffmpeg"]["linux"]
+        program = work(repo) / "release-assets" / Path(pin["file"]).name
+        if program.is_file() and program.stat().st_size == pin["size"]:
+            data = program.read_bytes()
+            if hashlib.sha256(data).hexdigest() == pin["sha256"]:
+                # A private copy keeps the executable stable across a concurrent asset refresh.
+                target = folder / "ffmpeg/bin/ffmpeg"
+                target.parent.mkdir(parents=True)
+                target.write_bytes(data)
+                target.chmod(0o755)
     inputs = harness_inputs(repo) | {"WOZMOD_HARNESS_CONFIG": str(work(repo) / "harness.toml")}
     env = {name: value for name, value in os.environ.items() if not name.startswith("WOZMOD_")} | inputs
     if Path("/tmp").is_dir():
@@ -370,7 +384,7 @@ def environment(repo, strict=False):
 def references(repo, folder, tree, python, names):
     if not names:
         return {}
-    env = side_environment(repo, folder)
+    env = prepare_reference(repo, folder, names)
     if "art" in names and (bundle := side_lettering(repo, folder, python, env)):
         env["WOZMOD_LETTERING"] = bundle
     keys = step_keys(python, folder, env, names)

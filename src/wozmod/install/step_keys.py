@@ -7,7 +7,7 @@ holds the step to) and the toolchain, in parts the install log compares:
 - The mod's part, fixed when the release is built and shipped in it (step_keys.json beside data/: players have no
   source tree); a source checkout works it out live: the manifest's inputs, installer names, settings and programs,
   the bytes of its modules and bundled files, and the toolchain: on a release, the Python, uv.lock, the native codec's
-  source (native/) and the Rust compiler that builds it, the pinned ffmpeg and the platform; on a checkout, the
+  source (native/) and the Rust compiler that builds it, the platform and, for voices, the pinned ffmpeg; on a checkout, the
   Python, its packages, the codec's binary and the ffmpeg found.
 - The player's part, one per input the step function takes: the game folder by the stock pieces the step reads (the
   installer checks them before any step runs), the discs by the pins of the members and decrypted programs it reads,
@@ -52,24 +52,43 @@ def _file_digest(path: Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+# Only these Rust modules are private to a single step. Keep the shared codecs (lib.rs
+# and streams.rs), build settings, unclassified files and opaque checkout binaries in every key.
+PRIVATE_NATIVE = {
+    "src/pixels.rs": "art",
+    **{f"src/{name}.rs": "voices" for name in
+       ("align", "cuda", "lips", "network", "scenes", "separator", "speech", "vulkan")},
+}
+
+
+def _step_toolchain(found: Manifest, toolchain: dict) -> dict:
+    selected = toolchain.copy()
+    if "ffmpeg" not in found.starts:
+        selected.pop("ffmpeg", None)
+    if "native" in selected:
+        selected["native"] = {path: digest for path, digest in selected["native"].items()
+                              if PRIVATE_NATIVE.get(path, found.step) == found.step}
+    return selected
+
+
 def mod_part(found: Manifest, root: Path, toolchain: dict) -> dict:
     """The mod's part of a step's key, as one JSON document (see the module docstring)."""
     modules = {name: manifest.source_file(root, name) for name in found.modules}
     return {"scheme": SCHEME, "step": found.step, "inputs": list(found.inputs), "installer": found.installer,
             "modules": {name: _file_digest(path) if path else None for name, path in modules.items()},
             "bundled": {name: _file_digest(root / name) if (root / name).is_file() else None for name in found.bundled},
-            "environment": list(found.environment), "starts": list(found.starts), "toolchain": toolchain}
+            "environment": list(found.environment), "starts": list(found.starts), "toolchain": _step_toolchain(found, toolchain)}
 
 
 # The toolchain
 
 
-def live_toolchain() -> dict:
+def live_toolchain(*, need_ffmpeg: bool = True) -> dict:
     """A checkout's: the Python, its packages, the native codec's binary and the ffmpeg on this machine."""
     native = importlib.util.find_spec("wozmod_native")  # rebuilt in place from native/, so its version never changes
     binaries = [] if native is None or not native.origin else sorted(
         p for p in Path(native.origin).parent.iterdir() if p.suffix in {".so", ".pyd", ".dll"})
-    ffmpeg = resources.ffmpeg()
+    ffmpeg = resources.ffmpeg() if need_ffmpeg else None
     if ffmpeg:
         run = platform.run_hidden([ffmpeg, "-version"], capture_output=True, text=True, encoding="utf-8", errors="replace")
         ffmpeg = {"binary": _file_digest(Path(shutil.which(ffmpeg) or ffmpeg)), "version": run.stdout}

@@ -152,7 +152,8 @@ def test_each_step_key_changes_with_exactly_the_inputs_its_output_depends_on(tmp
         "a setting no step declares": (set(), lambda: monkeypatch.setenv("WOZMOD_VOICE_KNOB", "1")),
         "the worker count": (set(), lambda: monkeypatch.setenv("WOZMOD_JOBS", "3")),
         "another environment variable": (set(), lambda: monkeypatch.setenv("LANG", "ja_JP.SJIS")),
-        "the toolchain": (STEPS, lambda: toolchain.update(ffmpeg="8.2")),
+        "the Python runtime": (STEPS, lambda: toolchain.update(python="3.14.1")),
+        "the ffmpeg executable": ({"voices"}, lambda: toolchain.update(ffmpeg="8.2")),
         "a module only the rest of the installer loads": (set(), lambda: _edit(root / "src/wozmod/lib.py", "pass", "return")),
         "installer code outside the steps": (set(), lambda: _edit(install, "helper()", "helper(); helper()")),
         "data the release does not bundle": (set(), lambda: (root / "data/checks/route.toml").write_text("x = 1", encoding="utf-8")),
@@ -240,6 +241,22 @@ def test_the_shipped_keys_are_the_ones_the_release_source_gives_and_follow_the_p
     _edit(root / "data/stock_pieces.json", '"aa"', '"ab"')
     changed = step_keys.keys(root)
     assert {step for step in STEPS if changed[step]["key"] != live[step]["key"]} == STEPS
+
+
+def test_shipped_keys_isolate_private_codecs_and_keep_unknown_sources_shared(tmp_path, monkeypatch):
+    root = _repo(tmp_path)
+    monkeypatch.setenv("WOZMOD_RUSTC_VERSION", "rustc test")
+
+    def shipped():
+        return {step: part["mod"] for step, part in step_keys.shipped_document(root, "linux")["steps"].items()}
+
+    before = shipped()
+    for name, expected in (("pixels", {"art"}), ("speech", {"voices"}), ("vulkan", {"voices"}),
+                           ("streams", STEPS), ("lib", STEPS), ("new_codec", STEPS)):
+        (root / f"native/src/{name}.rs").write_bytes(b"changed")
+        after = shipped()
+        assert {step for step in STEPS if before[step] != after[step]} == expected, name
+        before = after
 
 
 def test_a_release_built_with_another_rust_compiler_keeps_no_step(tmp_path, monkeypatch):

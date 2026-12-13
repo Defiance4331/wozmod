@@ -13,8 +13,8 @@ from wozmod.progress import Progress
 
 def keys(names):
     root = resources.root()
-    toolchain = step_keys.live_toolchain()
     found = manifest.manifests(root)
+    toolchain = step_keys.live_toolchain(need_ffmpeg=any("ffmpeg" in found[name].starts for name in names))
     return {name: step_keys.step_key({
         "mod": step_keys.mod_part(found[name], root, toolchain),
         "player": step_keys.player_part(found[name], step_keys.lettering_file(root)),

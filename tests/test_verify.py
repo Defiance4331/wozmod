@@ -68,6 +68,33 @@ def test_the_tools_of_an_export_use_the_main_checkouts_work_folder(tmp_path):
     assert found == {"export": str(tmp_path / "main/work"), "elsewhere": str(tmp_path / "copy/work")}
 
 
+def test_only_exported_voice_checks_get_the_matching_release_encoder(tmp_path):
+    import json
+
+    repo = _repository(tmp_path / "repo", {"tracked": "x"})
+    program = repo / "work/release-assets/encoder"
+    program.parent.mkdir(parents=True)
+    program.write_bytes(b"fast")
+    pin = {"file": program.name, "size": 4, "sha256": hashlib.sha256(program.read_bytes()).hexdigest()}
+    folder = tmp_path / "export"
+    for tree in (repo, folder):
+        (tree / "packaging").mkdir(parents=True)
+        (tree / "packaging/pins.json").write_text(json.dumps({"ffmpeg": {"linux": pin}}), encoding="utf-8")
+    verify.prepare_reference(repo, repo, ["voices"])
+    assert not (repo / "ffmpeg").exists()
+    target = folder / "ffmpeg/bin/ffmpeg"
+    verify.prepare_reference(repo, folder, ["art"])
+    assert not target.exists()
+    program.write_bytes(b"oops")
+    verify.prepare_reference(repo, folder, ["voices"])
+    assert not target.exists()
+    program.write_bytes(b"fast")
+    env = verify.prepare_reference(repo, folder, ["voices"])
+    program.write_bytes(b"next")
+    assert target.read_bytes() == b"fast" and os.access(target, os.X_OK)
+    assert env["PATH"] == os.environ["PATH"]
+
+
 def test_two_runs_that_need_the_same_step_key_at_once_build_it_once(tmp_path):
     # Bug: two reference runs at once (builds share the machine) build one step key into the same KEY.partial, so the
     # second deletes the first's half-made build, or one of them fails to rename it into place.
@@ -162,9 +189,10 @@ def test_reference_keys_match_install_and_text_needs_no_lettering(tmp_path, monk
     bundle = tmp_path / "lettering.zip"
     bundle.write_bytes(b"synthetic lettering")
     monkeypatch.setenv("WOZMOD_LETTERING", str(bundle))
-    monkeypatch.setattr(step_keys, "live_toolchain", lambda: {})
-    expected = {step: record["key"] for step, record in step_keys.keys(toolchain={}).items()}
+    expected = {step: record["key"] for step, record in step_keys.keys(toolchain=step_keys.live_toolchain()).items()}
     assert reference.keys(verify.STEPS) == expected
+    monkeypatch.setattr(reference.resources, "ffmpeg", lambda: pytest.fail("unrelated ffmpeg probe"))
+    assert reference.keys(["art"]) == {"art": expected["art"]}
     bundle.unlink()
     assert reference.keys(["text"]) == {"text": expected["text"]}
 

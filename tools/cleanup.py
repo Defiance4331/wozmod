@@ -291,7 +291,7 @@ def live_keys(repo: Path, steps: set[str]) -> tuple[set[tuple[str, str]], set[Pa
         with tempfile.TemporaryDirectory(prefix="cleanup-keys-") as scratch:
             folder = verify.export(repo, tree, Path(scratch) / "tree")
             try:
-                env = verify.side_environment(repo, folder)
+                env = verify.prepare_reference(repo, folder, steps)
                 if "art" in steps and (target := verify.lettering_target(repo, folder, env)):
                     env["WOZMOD_LETTERING"] = str(target)
                 found = verify.step_keys([str(environment / "bin/python")], folder, env, sorted(steps))
