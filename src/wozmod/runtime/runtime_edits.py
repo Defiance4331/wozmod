@@ -1272,6 +1272,11 @@ PAD_CAMERA = [
 # 0x5E4020, 0x5E40C0, 0x5E4200 test 0x5E5740), so the binding waits for its pad: jne becomes jmp over the clear.
 SAVED_PAD = [(0x5E3C43, bytes.fromhex("750c"), bytes.fromhex("eb0c"))]
 
+# Once an ally has a target, 0x447C10 handles ordinary reactions, then diverts attacks on the enemy
+# commander to a wait or sidestep. Take the existing branch to normal action selection (0x447D7A)
+# for that target too. The commander damage rules at 0x44A550 stay in force.
+ALLY_ATTACKS = [(0x447D14, b"\x75\x64", b"\xeb\x64")]  # jne -> jmp
+
 # A new save and the Controller page's DEFAULT start CAMERA - HORIZONTAL at STANDARD: bit 0x1 of the player's options
 # byte (0x801508 + 0x11 * player) set, so the stick camera (0x4AF600) turns the view the way the stick is pushed. Stock
 # clears it, INVERSE. The first-run defaults (0x475440, from 0x476FF0) clear bits 0-2 for both players before any save

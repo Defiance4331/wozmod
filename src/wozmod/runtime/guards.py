@@ -138,6 +138,7 @@ FEATURES = (
                    0x58E370,  # runtime_edits.DRAW_STATE, from the V101_FIXES caves
                    0x5DD620)),  # the render-state call the 0x582F24 detour moves into its cave
     Feature("sound3d", "3D sound voices", shown="enemy and object sounds", edits=("SOUND_3D",)),
+    Feature("ally_attacks", "allied attacks on enemy commanders", edits=("ALLY_ATTACKS",)),
     Feature("paths", "path cell lists", shown="unit path finding", edits=("PATH_CELLS",)),
     Feature("rings", "ground rings", shown="battle ground drawing",
             hooks=tuple(range(53, 65))),  # ring_upload.h: the six ring Locks, then the six Unlocks

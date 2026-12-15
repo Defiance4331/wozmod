@@ -20,8 +20,8 @@ from wozmod.runtime import text_table
 from wozmod.runtime.latin_font import LATIN_GLYPH
 from wozmod.runtime.prompts import PROMPT_SLOTS, STICK_ITEMS
 from wozmod.runtime.runtime_edits import (
-    CODE_EDITS, FONT_ROUTE, PAD_CAMERA, PATH_CELLS, SAVED_PAD, SE_PRECISION, SOUND_3D, STAGE_DUCK, STANDARD_CAMERA,
-    V101_FIXES, VOICE_EDITS, camp_plate_edits, settings_rows,
+    ALLY_ATTACKS, CODE_EDITS, FONT_ROUTE, PAD_CAMERA, PATH_CELLS, SAVED_PAD, SE_PRECISION, SOUND_3D, STAGE_DUCK,
+    STANDARD_CAMERA, V101_FIXES, VOICE_EDITS, camp_plate_edits, settings_rows,
 )
 from wozmod.runtime import camp_plate
 
@@ -160,6 +160,15 @@ def edit_groups(header: str) -> dict[int, list[tuple[int, bytes, bytes]]]:
     return groups
 
 
+def test_allies_take_the_ordinary_action_branch_against_the_enemy_commander() -> None:
+    # A jump into the middle of the diversion can still make allies sidestep instead of attacking.
+    (site, before, after), = ALLY_ATTACKS
+    assert site == 0x447D14
+    assert before[0] == 0x75  # jne after checking the target's army
+    assert after == b"\xeb" + before[1:]
+    assert site + 2 + struct.unpack("b", after[1:])[0] == 0x447D7A  # normal action selection
+
+
 @MINGW
 @pytest.mark.parametrize("variant", OPTIONS)
 def test_build_puts_each_edit_list_in_its_text_mode_group(stock_builds, variant: str) -> None:
@@ -180,7 +189,7 @@ def test_build_puts_each_edit_list_in_its_text_mode_group(stock_builds, variant:
              "PAD_CAMERA": (PAD_CAMERA, {1, 2}), "SAVED_PAD": (SAVED_PAD, {1, 2}),
              "STANDARD_CAMERA": (STANDARD_CAMERA, {1, 2}), "V101_FIXES": (V101_FIXES, {1, 2}), "SOUND_3D": (SOUND_3D, {1, 2}),
              "PATH_CELLS": (PATH_CELLS, {1, 2}), "SE_PRECISION": (SE_PRECISION, {1, 2}),
-             "STAGE_DUCK": (STAGE_DUCK, {1, 2}),
+             "STAGE_DUCK": (STAGE_DUCK, {1, 2}), "ALLY_ATTACKS": (ALLY_ATTACKS, {1, 2}),
              "VOICE_EDITS": (VOICE_EDITS, {2}),
              "camp plate": (camp_plate_edits(camp_plate.width(camp_plate.stock_plate(Path(os.environ["WOZMOD_GAME"])))),
                             {0})}
