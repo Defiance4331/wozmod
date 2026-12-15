@@ -15,7 +15,7 @@ from wozmod.formats.linkdata import parse_lzp2
 from wozmod.donors import WO1_X360, WO2_X360
 from wozmod.progress import report as report_progress
 from wozmod.workers import ordered_map
-from . import lettering, words
+from . import hires_extra, lettering, words
 from .hires import HIRES_SCALE, HiresRow, hires_bank, hires_blocks
 from wozmod.formats.textures import G1tFile, parse_texture_package
 from wozmod.fonts.menu_plates import X360_PLATES, clean_substrate
@@ -1074,16 +1074,31 @@ def hires_wo1_entries(mapping: dict) -> set[int]:
 
 def hires_bin(entries: Path, vector: tuple, out: BinaryIO, squeeze: bool = False, jobs: int = 1,
               review: Path | None = None) -> None:
-    """Write the large-menu sheets to out. The texture encoding of each sheet runs on `jobs` threads while the next
-    sheet is drawn (the native codecs let go of the GIL); the bytes are the same.
+    """Write the large-menu sheets to out. The texture encoding of each unique sheet runs on `jobs` threads while
+    duplicate alias sheets (e.g. stage/treasure strips shared across entries) reuse the encoded blocks without
+    re-encoding; the bytes are the same.
     vector is (the menu_textures mapping, the donors); review is the developer folder that keeps the per-sheet
     layout details. It reads the built entries and never changes them: the entry build cleans the dark plates."""
-    hires_bank(list(ordered_map(_encoded, _hires_sheets(entries, vector, squeeze, review), jobs)), out)
+    unique_jobs: list[tuple[Image.Image, int, int, int, tuple[int, int, int, int]]] = []
+    seen: dict[tuple[int, int, int, int, tuple[int, int, int, int]], int] = {}
+    row_specs: list[tuple[dict, int]] = []
+    for fields, art, w, band, per_col in _hires_sheets(entries, vector, squeeze, review):
+        crop = fields.get("crop", (0, 0, 0, 0))
+        sig = (id(art), w, band, per_col, crop)
+        idx = seen.get(sig)
+        if idx is None:
+            idx = len(unique_jobs)
+            seen[sig] = idx
+            unique_jobs.append((art, w, band, per_col, crop))
+        row_specs.append((fields, idx))
+    encoded_blocks = list(ordered_map(_encode_blocks, unique_jobs, jobs))
+    rows = [HiresRow(**fields, blocks=encoded_blocks[idx]) for fields, idx in row_specs]
+    hires_bank(rows, out)
 
 
-def _encoded(sheet: tuple[dict, Image.Image, int, int, int]) -> HiresRow:
-    fields, art, w, band, per_col = sheet
-    return HiresRow(**fields, blocks=hires_blocks(art, w, band, per_col))
+def _encode_blocks(job: tuple[Image.Image, int, int, int, tuple[int, int, int, int]]) -> tuple[bytes, ...]:
+    art, w, band, per_col, crop = job
+    return hires_blocks(art, w, band, per_col, crop=crop)
 
 
 def _hires_sheets(entries: Path, vector: tuple, squeeze: bool, review: Path | None):
@@ -1169,3 +1184,11 @@ def _hires_sheets(entries: Path, vector: tuple, squeeze: bool, review: Path | No
     if (4069, 2) in {plate[:2] for plate in plates}:  # entry 0: no stock texture, the runtime draws it
         yield (dict(entry=0, item=0, w=OPTION_W, h=len(OPTION_ROWS) * OPTION_BAND, band=OPTION_BAND, per_col=0),
                option_rows_art(HIRES_SCALE, squeeze), OPTION_W, OPTION_BAND, 0)
+    mapping, donors = vector
+    yield from hires_extra.wave1_hires_sheets(
+        entries, mapping, donors, squeeze,
+        vector_art_fn=vector_art, hires_texts_fn=hires_texts, sound_rows_fn=_sound_menu_rows,
+    )
+    yield from hires_extra.wave2_hires_sheets(entries)
+    yield from hires_extra.wave3_hires_sheets(entries, mapping)
+    yield from hires_extra.wave4_hires_sheets(entries, mapping)

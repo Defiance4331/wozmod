@@ -59,13 +59,14 @@ STARTS = {"text": (), "voices": ("ffmpeg", SELF), "art": ()}
 
 def disc_reads(step: str) -> dict[str, tuple[str, ...]]:
     """The members of each disc the step reads, as extracted under the donors folder."""
+    from wozmod.art.build import PSP_DREAM_PORTRAITS
     from wozmod.text.movie_captions import DUB_SCHEDULE_FILES
     from wozmod.voices.build import PSP_TEXT, PSP_VOICE_FILES, VOICE_DONOR_FILES
 
     ens = ("linkdata_ens.idx", "linkdata_ens.lnk")
     return {"text": {"wo1-x360": ens + DUB_SCHEDULE_FILES, "wo2-x360": ens, "wo2-psp": (PSP_TEXT,)},
             "voices": {"wo1-x360": VOICE_DONOR_FILES, "wo2-x360": VOICE_DONOR_FILES, "wo2-psp": PSP_VOICE_FILES},
-            "art": {"wo1-x360": ens, "wo2-x360": ens}}[step]
+            "art": {"wo1-x360": ens, "wo2-x360": ens, "wo2-psp": (PSP_DREAM_PORTRAITS,)}}[step]
 
 
 class StepKeyError(Exception):

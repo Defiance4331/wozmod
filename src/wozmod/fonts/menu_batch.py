@@ -26,7 +26,7 @@ def render_requests(requests: list[dict], output_dir: Path) -> list[dict]:
     manifest = []
     for index, request in enumerate(requests):
         style = style_for(request["style"], role=request.get("role"))
-        style["scale"] = 1.0
+        style["scale"] = float(request.get("scale", 1.0))
         image = render(request["text"], style)
         filename = f"{index:06d}.png"
         image.save(output_dir / filename)

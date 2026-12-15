@@ -17,14 +17,15 @@ from PIL import Image
 
 from wozmod import platform
 from wozmod.workers import ordered_map
-from . import build, faces, lettering, vector, words
+from . import build, faces, hires_extra, lettering, vector, words
 from .bundle import unique_object, write_bundle
 
 
 RECIPE = build.REPO / "data/art/lettering.json"
 RECIPE_VERSION = 2
 TEXT_SOURCES = (build.REPO / "data/art/menu_textures.json",
-                build.REPO / "data/art/menu_visuals.json")
+                build.REPO / "data/art/menu_visuals.json",
+                build.REPO / "data/art/hires_extra.json")
 # Everything that decides a drawn layer's pixels and metrics besides its request: the code and face sources the font
 # Python runs (its imports never leave these), that Python and its drawing libraries, and the system libraries under
 # them (the package database). A layer cache keyed on less serves layers an older renderer drew.
@@ -48,10 +49,18 @@ def _strings(value):
 
 
 def _text_index() -> dict[str, str]:
-    values = [words.load(path) for path in TEXT_SOURCES]
+    loaded = [(path, words.load(path)) for path in TEXT_SOURCES]
+    values = [data for _, data in loaded]
     # the words the build's own tables letter, wherever the art build keeps them
-    values.extend(value for module in (build, faces, vector) for name, value in vars(module).items()
+    values.extend(value for module in (build, faces, vector, hires_extra) for name, value in vars(module).items()
                   if name.isupper())
+    by_name = {path.name: data for path, data in loaded}
+    if "menu_textures.json" in by_name and "hires_extra.json" in by_name:
+        values.append(list(hires_extra.wo1_card_texts(by_name["menu_textures.json"], by_name["hires_extra.json"]).values()))
+    if "hires_extra.json" in by_name:
+        values.append(hires_extra.ff_joined_texts(by_name["hires_extra.json"]))
+    # single printable ASCII glyphs used by fixed-cell digit/counter strips
+    values.append([chr(code) for code in range(32, 127)])
     return {hashlib.sha256(text.encode("utf-8")).hexdigest(): text
             for value in values for text in _strings(value)}
 
@@ -82,24 +91,36 @@ def _validate(request: dict) -> None:
         "button": {"kind", "text", "scale", "track", "style"},
         "pause": {"kind", "text", "scale", "target", "counterpart"},
         "native": {"kind", "text", "style"},
+        "serif": {"kind", "text", "style", "scale"},
+        "action": {"kind", "text", "style", "scale"},
+        "ff": {"kind", "family"},
         "latin": {"kind"},
         "squish": {"kind", "base", "width", "fill"},
     }
     kind = request.get("kind")
     if not isinstance(kind, str) or kind not in fields:
         raise ValueError("unsupported lettering request kind")
-    expected = fields[kind] | ({"role"} if kind == "native" and "role" in request else set())
+    optional = set()
+    if kind == "native":
+        optional = {"role", "scale"} & set(request)
+    elif kind in {"serif", "action"}:
+        optional = {"max_width"} & set(request)
+    elif kind == "ff":
+        optional = {"asset", "text", "scale", "profile", "size"} & set(request)
+    expected = fields[kind] | optional
     if set(request) != expected:
         raise ValueError(f"invalid {kind} lettering request fields")
     if "text" in request and not isinstance(request["text"], str):
         raise ValueError("lettering request text must be a string")
-    for name in ("scale", "target", "width"):
+    for name in ("scale", "target", "width", "max_width"):
         if name in request:
             _number(request, name, positive=True)
     if "track" in request:
         _number(request, "track")
     if "style" in request and not isinstance(request["style"], str):
         raise ValueError("lettering request style must be a string")
+    if kind == "ff" and not isinstance(request.get("family"), str):
+        raise ValueError("lettering request family must be a string")
     if kind == "header":
         if request["raster"] not in vector.RASTERS:
             raise ValueError("unsupported lettering rasterizer")
@@ -244,10 +265,12 @@ def _render_full(producer, request: dict, folder: Path) -> tuple[Image.Image, di
         return image.convert("L"), {}
 
 
-def _render_native(producer, requests: dict[str, dict]) -> dict[str, tuple]:
+def _render_batch(producer, requests: dict[str, dict], kind: str) -> dict[str, tuple]:
     ordered = [(identity, {name: value for name, value in request.items() if name != "kind"})
-               for identity, request in sorted(requests.items()) if request["kind"] == "native"]
-    drawn = producer.native([request for _, request in ordered])
+               for identity, request in sorted(requests.items()) if request["kind"] == kind]
+    if not ordered:
+        return {}
+    drawn = getattr(producer, kind)([request for _, request in ordered])
     return {identity: layer for (identity, _), layer in zip(ordered, drawn, strict=True)}
 
 
@@ -276,13 +299,17 @@ def render(bundle: str | Path, jobs: int | None = None, font_python: str | None 
             layers = {identity: layer for identity in drawn if (layer := store.get(identity)) is not None}
             drawn = {identity: request for identity, request in drawn.items() if identity not in layers}
 
-        def draw(identity: str | None) -> dict[str, tuple]:  # None: the native requests, in one batch
-            if identity is None:
-                return _render_native(producer, drawn)
-            return {identity: _render_full(producer, drawn[identity], folder)}
+        batch_kinds = ("native", "serif", "action", "ff")
 
-        full = [identity for identity, request in drawn.items() if request["kind"] != "native"]
-        for part in ordered_map(draw, [*full, None], jobs):
+        def draw(item: str) -> dict[str, tuple]:
+            if item.startswith("batch:"):
+                return _render_batch(producer, drawn, item.removeprefix("batch:"))
+            return {item: _render_full(producer, drawn[item], folder)}
+
+        full = [identity for identity, request in drawn.items() if request["kind"] not in batch_kinds]
+        batches = [f"batch:{kind}" for kind in batch_kinds
+                   if any(request["kind"] == kind for request in drawn.values())]
+        for part in ordered_map(draw, [*full, *batches], jobs):
             layers.update(part)
         if store:
             for identity in drawn:

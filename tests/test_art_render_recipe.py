@@ -266,3 +266,46 @@ def test_everything_the_font_python_imports_is_in_the_layer_cache_key(font_pytho
     outside = [f.relative_to(build.REPO).as_posix() for f in ours
                if f.name != "__init__.py" and not any(f == root or f.is_relative_to(root) for root in roots)]
     assert outside == []
+
+
+def test_render_round_trips_serif_action_and_scaled_native_requests(tmp_path, monkeypatch, letters):
+    """Bug: write_recipe or render rejects or drops serif, action, or scale=3 native requests, so an install using a
+    pre-rendered lettering bundle fails on Wave 2/3/4 hi-res sheets."""
+    source = tmp_path / "text.json"
+    source.write_text(json.dumps(["ALPHA", "BETA", "GAMMA"]), encoding="utf-8")
+    monkeypatch.setattr(renderer, "TEXT_SOURCES", (source,))
+    recipe = tmp_path / "recipe.json"
+    monkeypatch.setattr(renderer, "RECIPE", recipe)
+    trace = tmp_path / "trace"
+    trace.mkdir()
+    reqs = [
+        {"kind": "serif", "style": "card", "text": "ALPHA", "scale": 3, "max_width": 600},
+        {"kind": "action", "style": "level_up", "text": "BETA", "scale": 3, "max_width": 480},
+        {"kind": "native", "style": "sound.sound", "text": "GAMMA", "scale": 3},
+    ]
+    for req in reqs:
+        ident = lettering.key(req)
+        (trace / f"{ident}.json").write_text(json.dumps(req), encoding="utf-8")
+        (trace / f"{ident}.pixels").touch()
+    assert renderer.write_recipe([trace]) == 3
+
+    def batch(colour):
+        def _draw(items):
+            return [(Image.new("RGBA", (6, 4), colour), {"ink": [0, 0, 6, 4], "baseline": 3}) for _ in items]
+        return _draw
+
+    letters(
+        lambda r: (_ for _ in ()).throw(AssertionError(f"unexpected single produce: {r}")),
+        native=batch((10, 20, 30, 255)),
+        serif=batch((40, 50, 60, 255)),
+        action=batch((70, 80, 90, 255)),
+        outlines=lambda folder: b"outlines",
+    )
+    bundle = tmp_path / "letters.zip"
+    result = renderer.render(bundle, jobs=2)
+    assert result["layers"] == 3
+    layers, _ = read_bundle(bundle, hashlib.sha256(recipe.read_bytes()).hexdigest())
+    assert set(layers) == {lettering.key(r) for r in reqs}
+    assert layers[lettering.key(reqs[0])][0].getpixel((0, 0)) == (40, 50, 60, 255)
+    assert layers[lettering.key(reqs[1])][0].getpixel((0, 0)) == (70, 80, 90, 255)
+    assert layers[lettering.key(reqs[2])][0].getpixel((0, 0)) == (10, 20, 30, 255)

@@ -363,7 +363,7 @@ def _(s, p):
 def _(s, p):
     pen = rpen(p)
     xs, ys = p["xs"], p["ys"]
-    segs, hy = open_round(p, pen, lambda y1: [(xs, y1), (xs, ys)])
+    segs, hy = open_round(p, pen, lambda y1: [(xs, y1), (xs, ys + 0.5)])
     w = 2 * ext(pen)[0]
     return [chain(s, segs, pen),
             shape(s, hook(p["xe"] - 1, p["xo"], -OVER, 1, p["bt"], p["f"], 2 * hy, p["rc"])),

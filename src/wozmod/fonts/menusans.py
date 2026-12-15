@@ -9,6 +9,7 @@ from pathlib import Path
 import fontforge
 import numpy as np
 
+from . import neogrotesk
 from .skeleton import Skeleton, contours, merge
 from .menu_stroke import pinched_stroke
 
@@ -16,7 +17,8 @@ CAP = 17.2
 BASE = 19.3
 U = 1000
 OVERSHOOT = 0.3
-REDRAWN = "BDPRSsabdefghjmnpqrtuyŌōū()."
+ROUND_X_SCALE = 1.0 / 0.8016568585771149
+REDRAWN = "BDLPRSsabdefghjmnpqrtuy5Ōōū()."
 JOINTS = "RZz"
 
 
@@ -102,11 +104,17 @@ KERNING = {
 }
 
 
-def spacing(ch: str, box: tuple[float, float, float, float]) -> tuple[float, float]:
-
-
+def spacing(
+    ch: str,
+    box: tuple[float, float, float, float],
+    construction: str = "squared",
+) -> tuple[float, float]:
     if ch in "0123456789":
         return box[0] + (2.45 if ch == "1" else 0), 18.0
+    if construction == "round":
+        left, right = neogrotesk.sidebearings(ch)
+        sx = (CAP / neogrotesk.CAP) * ROUND_X_SCALE
+        return left * sx, box[2] - box[0] + (left + right) * sx
     left, right = SIDEBEARINGS.get(ch, (1.0, 1.0))
     return left, box[2] - box[0] + left + right
 
@@ -436,6 +444,13 @@ def _draw_squared(ch, s, v):
                 s.stroke([(7, upper_bottom), (3.7, upper_bottom), (3.7, lower_top),
                           (7, lower_top)], [0, 1.6, 1.6, 0]),
                 s.rring(2.825, lower_top, 14.85, bottom, radius)]
+    if ch == "L":
+        return [s.vline(2.3, v.T, BASE), s.hline(v.BB, 2.3, 15.0)]
+    if ch == "5":
+        top = 3.15 - v.SH * s.axes.pen[1] / 2
+        return [s.hline(3.15, 3.3, 16.0), s.vline(3.3, top, 12.25),
+                s.stroke([(3.3, 9.15), (15.6, 9.15), (15.6, v.CB), (2.75, v.CB), (2.75, 14.75)],
+                         [0, 3.4, 3.7, 3.3, 0])]
     if ch == "j":
         return [s.stroke([(5.75, body_top), (5.75, bottom), (1.2, bottom)],
                          [0, 2.4 * s.axes.descender, 0]),
@@ -828,7 +843,13 @@ def _draw_symbol(ch, s):
 
 @lru_cache(maxsize=64)
 def glyphs(axes=Axes()):
-
+    if axes.construction == "round":
+        return neogrotesk.build_glyphs(
+            neogrotesk.params_for_axes(axes),
+            single_g=(axes.g_form == "single"),
+            cap_target=CAP,
+            x_scale=ROUND_X_SCALE,
+        )
 
     spec = importlib.util.spec_from_file_location(__package__ + "._menu_wo1_drawings", Path(__file__).with_name("wo1vec.py"))
     v = importlib.util.module_from_spec(spec)

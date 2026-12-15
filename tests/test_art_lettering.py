@@ -23,6 +23,7 @@ def test_each_builder_asks_the_bundle_for_the_request_the_recipe_names():
         "button": lambda r: lettering.button(r["text"], r["scale"], r["track"], r["style"]),
         "pause": lambda r: lettering.pause(r["text"], r["scale"], r["target"], r["counterpart"]),
         "native": lambda r: lettering.native([{name: value for name, value in r.items() if name != "kind"}]),
+        "ff": lambda r: lettering.ff([{name: value for name, value in r.items() if name != "kind"}]),
         "latin": lambda r: lettering.latin(Path("unread.png"), False),
         "squish": lambda r: lettering.squeezed(
             Image.new("RGBA", (1, 1)), {"ink": [0, 0, 10**6, 1], "_lettering": r["base"],

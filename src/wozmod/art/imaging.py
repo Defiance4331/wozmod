@@ -1,6 +1,10 @@
 """Pixel helpers the art build composes textures with: RGBA conversion, placing, keying, masks, tints and glows."""
 from __future__ import annotations
 
+import math
+from struct import unpack_from
+from typing import Iterable
+
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps
 
 from wozmod import native
@@ -70,29 +74,6 @@ def plated(source: Image.Image, width: int, column: int, right: int) -> Image.Im
     out.paste(source.crop((column, 0, column + 1, source.height)).resize((width - right - 1, source.height)), (1, 0))
     out.paste(source.crop((x1 - right, 0, x1, source.height)), (width - right, 0))
     return out
-
-def unlettered(images: list[Image.Image], saturation: int, grow: int) -> Image.Image:
-
-    def lettering(image):
-        fill = image.convert("RGB").convert("HSV").getchannel("S").point(lambda v: 255 if v > saturation else 0)
-        fill = ImageChops.multiply(fill, image.getchannel("A").point(lambda v: 255 if v > 16 else 0))
-        return fill.filter(ImageFilter.MaxFilter(2 * grow + 1)).load()
-
-    masks, pixels = [lettering(image) for image in images], [image.load() for image in images]
-    out = Image.new("RGBA", images[0].size)
-    px = out.load()
-    holes = set()
-    for y in range(out.height):
-        for x in range(out.width):
-            known = [p[x, y] for p, m in zip(pixels, masks, strict=True) if not m[x, y]]
-            if known:
-                px[x, y] = min(known, key=lambda c: (c[3] > 16, max(c[:3]) - min(c[:3])))
-            else:
-                holes.add((x, y))
-    hole_mask = Image.new("L", out.size)
-    for point in holes:
-        hole_mask.putpixel(point, 255)
-    return refilled(out, hole_mask)
 
 def refilled(image: Image.Image, mask: Image.Image) -> Image.Image:
 
@@ -198,3 +179,256 @@ def hue_shifted(image: Image.Image, degrees: float) -> Image.Image:
     shifted = Image.merge("HSV", (h.point(lambda x: (x + round(degrees * 256 / 360)) % 256), s, v)).convert("RGB")
     shifted.putalpha(image.getchannel("A"))
     return shifted
+
+
+def recoloured(image: Image.Image, edit: dict, scale: int = 1) -> Image.Image:
+    """Apply an edit's tint, gradient, hue, duotone and glow transforms (scaling glow radius by `scale`)."""
+    if "tint" in edit:
+        image = tinted(image, edit["tint"])
+    if "gradient" in edit:
+        stops = edit["gradient"]
+        box = ink(image)
+        if box is not None:
+            _, top, _, bottom = box
+            ramp = Image.new("RGB", (1, image.height))
+            for y in range(image.height):
+                at = min(max(0, (y - top) / max(1, bottom - 1 - top)), 1) * (len(stops) - 1)
+                k = min(int(at), len(stops) - 2)
+                ramp.putpixel((0, y), tuple(round(a + (b - a) * (at - k))
+                                            for a, b in zip(stops[k], stops[k + 1], strict=True)))
+            shaded = ImageChops.multiply(ramp.resize(image.size), image.convert("L").convert("RGB")).convert("RGBA")
+            shaded.putalpha(image.getchannel("A"))
+            image = shaded
+    if "hue" in edit:
+        image = hue_shifted(image, edit["hue"])
+    if "duotone" in edit:
+        alpha = image.getchannel("A")
+        dark, bright, *points = edit["duotone"]
+        image = ImageOps.colorize(image.convert("L"), tuple(dark), tuple(bright), None, *points).convert("RGBA")
+        image.putalpha(alpha)
+    if "glow" in edit:
+        radius, *rest = edit["glow"]
+        image = glowed(image, radius * scale, *rest)
+    return image
+
+
+def decode_psp_clut(data: bytes, offset: int) -> Image.Image:
+    """Decode one 8-bit CLUT256 texture (`0x1002`) from a WO2 PSP texture pack to straight RGBA."""
+    magic, bpp, _count, pal_bytes, width, height, pixel_bytes = unpack_from("<6HI", data, offset)
+    if (magic, bpp, pal_bytes) != (0x1002, 1, 1024):
+        raise ValueError(f"unsupported PSP CLUT header at {offset}: magic={magic:#x} bpp={bpp} pal={pal_bytes}")
+    start = offset + 16
+    indexed = Image.frombytes("P", (width, height), data[start : start + pixel_bytes], "raw", "P", pixel_bytes // height)
+    indexed.putpalette(data[start + pixel_bytes : start + pixel_bytes + pal_bytes], "RGBA")
+    return indexed.convert("RGBA")
+
+
+def psp_dream_portraits(data: bytes, items: Iterable[int]) -> dict[int, Image.Image]:
+    """Decode requested unlettered 3D character portraits from WO2 PSP `LINKDATA.BNS` member 9."""
+    count = unpack_from("<I", data, 0)[0]
+    out: dict[int, Image.Image] = {}
+    for item in items:
+        if not 0 <= item < count:
+            raise ValueError(f"PSP portrait item {item} out of range ({count})")
+        offset = unpack_from("<I", data, 4 + item * 4)[0]
+        out[item] = decode_psp_clut(data, offset)
+    return out
+
+
+def _clamp_byte(value: float) -> int:
+    return max(0, min(255, round(value)))
+
+
+def _warp_affine(image: Image.Image, size: tuple[int, int], affine: list[float]) -> Image.Image:
+    sx, xy, u, yx, sy, v = affine
+    return image.transform(
+        size,
+        Image.Transform.AFFINE,
+        (sx, xy, u + 0.5 - 0.5 * (sx + xy), yx, sy, v + 0.5 - 0.5 * (sy + yx)),
+        Image.Resampling.BICUBIC,
+    )
+
+
+def _dream_envelope(ref: Image.Image) -> list[int]:
+    """Sample the stock side falloff in clear cloth just beyond the Japanese title shadow."""
+    return [179 if 68 <= x <= 131 else min(179, ref.getpixel((x, 174))[3]) for x in range(196)]
+
+
+def _dream_restore_mask(stock_crop: Image.Image, profile: list[int]) -> Image.Image:
+    al = stock_crop.getchannel("A")
+    core = al.point(lambda v: 255 if v > 215 else 0)
+    footprint = core.filter(ImageFilter.MaxFilter(23))
+    base = Image.new("L", (196, 1))
+    base.putdata(profile)
+    extra = ImageChops.subtract(al, base.resize(stock_crop.size))
+    strong = extra.point(lambda v: 255 if v >= 10 else 0)
+    band = Image.new("L", stock_crop.size)
+    ImageDraw.Draw(band).rectangle((0, 123, 195, 174), 255)
+    mask = ImageChops.multiply(footprint, strong)
+    mask = ImageChops.lighter(core, mask.filter(ImageFilter.MinFilter(3)).filter(ImageFilter.MaxFilter(3)))
+    mask = mask.filter(ImageFilter.MaxFilter(7)).filter(ImageFilter.GaussianBlur(1.4))
+    fringe = al.point(lambda v: 1 if v > 179 else 0)
+    return ImageChops.multiply(ImageChops.lighter(mask, fringe), band)
+
+
+def restore_dream_card(
+    stock: Image.Image,
+    psp: Image.Image,
+    envelope_ref: Image.Image,
+    recipe: dict,
+) -> Image.Image:
+    """Restore garment RGB and alpha under the Japanese title on a stock-only `4095` Dream card (pure Pillow).
+
+    Preserves rows 0..119 and 175..195 byte-for-byte, caps restored alpha at the stock 179 plateau,
+    and splices registered WO2 PSP `LINKDATA.BNS[9]` portrait pixels strictly inside rows 123..174.
+    """
+    crop = stock.crop((0, 0, 196, 196)) if stock.size != (196, 196) else stock.copy()
+    ref_crop = envelope_ref.crop((0, 0, 196, 196)) if envelope_ref.size != (196, 196) else envelope_ref
+    profile = _dream_envelope(ref_crop)
+    mask = _dream_restore_mask(crop, profile)
+    fitted_psp = _warp_affine(psp, crop.size, recipe["map"])
+    out_crop = crop.copy()
+    bbox = mask.getbbox()
+    if bbox is not None:
+        left, top, right, bottom = bbox
+        color_m = recipe["color"]
+        lighting = recipe.get("lighting")
+        for y in range(top, bottom):
+            for x in range(left, right):
+                w = mask.getpixel((x, y))
+                if not w:
+                    continue
+                src = fitted_psp.getpixel((x, y))
+                r, g, b = src[:3]
+                col = tuple(_clamp_byte(r * mx + g * my + b * mz + mc) for mx, my, mz, mc in color_m)
+                if lighting is not None:
+                    u, v = (x - 98) / 55, (y - 149) / 26
+                    terms = (1, u, v, u * v, u * u, v * v)
+                    col = tuple(
+                        _clamp_byte(c * math.exp(sum(t * z for t, z in zip(terms, row, strict=True))))
+                        for c, row in zip(col, lighting, strict=True)
+                    )
+                alpha = _clamp_byte(profile[x] * src[3] / 255)
+                old = crop.getpixel((x, y))
+                rgba_px = tuple((s * (255 - w) + d * w + 127) // 255 for s, d in zip(old, (*col, alpha), strict=True))
+                if old[3] > 179:
+                    rgba_px = (*rgba_px[:3], alpha)
+                out_crop.putpixel((x, y), rgba_px)
+    if stock.size == (196, 196):
+        return out_crop
+    full = stock.copy()
+    full.paste(out_crop, (0, 0))
+    return full
+
+
+def _mix_rgb(a: tuple[float, ...], b: tuple[float, ...], weight: float) -> tuple[float, ...]:
+    w = max(0.0, min(weight, 1.0))
+    return tuple(x + (y - x) * w for x, y in zip(a, b, strict=True))
+
+
+def _sample_rgb(image: Image.Image, x: float, y: float) -> tuple[float, ...]:
+    i, j = int(x), int(y)
+    return _mix_rgb(
+        _mix_rgb(image.getpixel((i, j)), image.getpixel((i + 1, j)), x - i),
+        _mix_rgb(image.getpixel((i, j + 1)), image.getpixel((i + 1, j + 1)), x - i),
+        y - j,
+    )[:3]
+
+
+def restore_officer_banner(
+    stock: Image.Image,
+    item: int,
+    recipe: dict,
+    sky: Image.Image | None = None,
+    portrait: Image.Image | None = None,
+) -> Image.Image:
+    """Restore sky, helmet, shoulder, crown, or staff under the Japanese title on `4063.92-95` (pure Pillow).
+
+    Preserves columns 0..167 byte-for-byte and limits edits strictly to the title polygon mask in rows 57..108.
+    """
+    crop = stock.crop((0, 0, 336, 112)) if stock.size != (336, 112) else stock.copy()
+    sky_crop = sky.crop((0, 0, 336, 112)) if (sky is not None and sky.size != (336, 112)) else sky
+    dest = crop.copy()
+    guide = _warp_affine(portrait, crop.size, recipe["map"]) if portrait is not None else None
+    smooth = crop.filter(ImageFilter.GaussianBlur(1.8))
+
+    for y in range(57, 108):
+        t = (y - 61) / 44
+        for x in range(173, 333):
+            if item in (92, 94):
+                mid = 211 if item == 94 else 220
+                top_c = _sample_rgb(smooth, max(211, x), 59)
+                bot_c = _sample_rgb(smooth, max(mid, x), 105)
+                c = _mix_rgb(top_c, bot_c, t)
+                if sky_crop is not None:
+                    c = _mix_rgb(c, sky_crop.getpixel((x, y))[:3], (x - 254) / 11)
+                if item == 92 and guide is not None:
+                    r, g, b = guide.getpixel((x, y))[:3]
+                    light = max(0.0, min(1.0, (g - 105) / 95))
+                    edge = _mix_rgb((r, g, b), c, light)
+                    c = _mix_rgb(
+                        c,
+                        edge,
+                        min((224 - x) / 4, (203 + 1.74 * (y - 63) - x) / 5 if y < 78 else 1.0),
+                    )
+                elif item == 94:
+                    off = y - 69
+                    edge_x = 205.25 - 0.022 * off**2
+                    yy = 62 - abs(off) * 0.27
+                    xx = x + 205.25 - 0.022 * (yy - 69) ** 2 - edge_x
+                    metal = _sample_rgb(crop, xx, yy) if x < 208 else c
+                    c = _mix_rgb(c, metal, (edge_x + 1.5 - x) / 3)
+            elif item == 93 and guide is not None:
+                r, g, b, alpha = guide.getpixel((x, y))
+                u = (x - 205) / 30
+                z = (y - 82) / 23
+                luma = (r + g + b) / 3
+                feat = [
+                    1.0, u, z, u * u, u * z, z * z,
+                    luma / 128, alpha / 255, (luma - 140) * u / 128, (luma - 140) * z / 128,
+                ]
+                body = tuple(sum(v * w for v, w in zip(row, feat, strict=True)) for row in recipe["shoulder"])
+                skycol = _mix_rgb(_sample_rgb(smooth, max(x, 233), 59), _sample_rgb(smooth, max(x, 233), 105), t)
+                c = _mix_rgb(body, skycol, (x - 217) / 20)
+            else:
+                u = x + 0.47 * (y - 63)
+                c = _mix_rgb(_sample_rgb(smooth, 215, 63), _sample_rgb(smooth, 197, 106), t)
+                if u > 230:
+                    q = x + 0.42 * (y - 63)
+                    c = _mix_rgb(
+                        _sample_rgb(smooth, max(246, min(280, q)), 60),
+                        _sample_rgb(smooth, max(228, q - 18), 105),
+                        t,
+                    )
+                if u < 208:
+                    left_x = 193 - 0.204 * (y - 63)
+                    metal = _mix_rgb(
+                        _sample_rgb(crop, x + 0.204 * (y - 62), 62),
+                        _sample_rgb(crop, max(182, x - 0.204 * (105 - y)), 105),
+                        t,
+                    )
+                    c = _mix_rgb(c, metal, (left_x + 1.3 - x) / 2.4)
+                if 218 < u < 246:
+                    pitch = recipe["pitch"]
+                    yy2 = y - pitch * math.ceil((y - 63) / pitch / 4) * 4
+                    side = _sample_rgb(crop, u, 62.75)
+                    inner = _sample_rgb(crop, u - 0.47 * (yy2 - 63), yy2)
+                    shaft = _mix_rgb(side, inner, min((u - 224) / 2, (241 - u) / 3))
+                    c = _mix_rgb(c, shaft, min((u - 220) / 4, (245 - u) / 4))
+            dest.putpixel((x, y), (*map(_clamp_byte, c), 255))
+
+    mask = Image.new("L", crop.size)
+    draw = ImageDraw.Draw(mask)
+    for polygon in recipe["contours"]:
+        draw.polygon([tuple(pt) for pt in polygon], 255)
+    mask = mask.filter(ImageFilter.MaxFilter(9)).filter(ImageFilter.GaussianBlur(0.78))
+    if "pitch" in recipe:
+        ImageDraw.Draw(mask).rectangle((0, 0, 181, 111), 0)
+    out_crop = Image.composite(dest, crop, mask)
+    if stock.size == (336, 112):
+        return out_crop
+    full = stock.copy()
+    full.paste(out_crop, (0, 0))
+    return full
+
+

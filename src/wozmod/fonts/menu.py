@@ -86,7 +86,7 @@ def _style(style):
     return st
 
 
-def _layout(text, glyphs, track, space, layout=None):
+def _layout(text, glyphs, track, space, layout=None, construction="squared"):
     placed, pen, previous = [], 0.0, None
     if layout is not None:
         pitch = layout["pitch"]
@@ -114,9 +114,9 @@ def _layout(text, glyphs, track, space, layout=None):
         if ch not in glyphs:
             raise ValueError(f"menusans has no glyph for {ch!r}")
         box = glyphs[ch][1]
-        if previous is not None:
+        if previous is not None and construction != "round":
             pen += menusans.KERNING.get(previous + ch, 0.0)
-        bearing, advance = menusans.spacing(ch, box)
+        bearing, advance = menusans.spacing(ch, box, construction)
         placed.append((ch, pen + bearing - box[0]))
         pen += advance
         previous = ch
@@ -183,7 +183,7 @@ def render(text: str, style: str | Mapping) -> Image.Image:
     glyphs = menusans.glyphs(st["axes"])
     track = st.get("tracking_overrides", {}).get(word_key(text), st.get("track", 0.0))
     placed, advance = _layout(text, glyphs, track, st.get("space", 7.0),
-                              st.get("layout"))
+                              st.get("layout"), st["axes"].construction)
     scale = st.get("scale", 1.0)
     sy = scale * st["cap"] / menusans.CAP
     sx = sy * st.get("width", 1.0)

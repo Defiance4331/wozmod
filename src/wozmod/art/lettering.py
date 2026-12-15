@@ -97,6 +97,59 @@ class FontProcess:
                     layers.append((image.convert("RGBA"), record["metrics"]))
             return layers
 
+    def serif(self, requests: list[dict], keep: Path | None = None) -> list[tuple[Image.Image, dict]]:
+        """The serifvec labels (wozmod.fonts.serifvec), in request order."""
+        if not requests:
+            return []
+        with tempfile.TemporaryDirectory(prefix="lettering-serif-") as temporary:
+            path, output = Path(temporary) / "requests.json", keep or Path(temporary) / "labels"
+            path.write_text(json.dumps(requests, ensure_ascii=False), encoding="utf-8")
+            self.run("wozmod.fonts.serifvec", "--batch", str(path), "--out-dir", str(output))
+            metrics = json.loads((output / "metrics.json").read_text(encoding="utf-8"))
+            if len(metrics) != len(requests):
+                raise ValueError("serif batch dropped a requested label")
+            layers = []
+            for record in metrics:
+                with Image.open(output / record["file"]) as image:
+                    layers.append((image.convert("RGBA"), {k: v for k, v in record.items() if k != "file"}))
+            return layers
+
+    def action(self, requests: list[dict], keep: Path | None = None) -> list[tuple[Image.Image, dict]]:
+        """The actionvec labels (wozmod.fonts.actionvec), in request order."""
+        if not requests:
+            return []
+        with tempfile.TemporaryDirectory(prefix="lettering-action-") as temporary:
+            path, output = Path(temporary) / "requests.json", keep or Path(temporary) / "labels"
+            path.write_text(json.dumps(requests, ensure_ascii=False), encoding="utf-8")
+            self.run("wozmod.fonts.actionvec", "--batch", str(path), "--out-dir", str(output))
+            metrics = json.loads((output / "metrics.json").read_text(encoding="utf-8"))
+            if len(metrics) != len(requests):
+                raise ValueError("action batch dropped a requested label")
+            layers = []
+            for record in metrics:
+                with Image.open(output / record["file"]) as image:
+                    layers.append((image.convert("RGBA"), {k: v for k, v in record.items() if k != "file"}))
+            return layers
+
+    def ff(self, requests: list[dict], keep: Path | None = None) -> list[tuple[Image.Image, dict]]:
+        """FontForge-authored UI/HUD/menu/banner sheets (wozmod.fonts.ff_batch), in request order."""
+        if not requests:
+            return []
+        with tempfile.TemporaryDirectory(prefix="lettering-ff-") as temporary:
+            path, output = Path(temporary) / "requests.json", keep or Path(temporary) / "labels"
+            path.write_text(json.dumps(requests, ensure_ascii=False), encoding="utf-8")
+            self.run("wozmod.fonts.ff_batch", str(path), str(output))
+            manifest = json.loads((output / "manifest.json").read_text(encoding="utf-8"))
+            if len(manifest) != len(requests):
+                raise ValueError("ff batch dropped a requested label")
+            layers = []
+            for index, (record, request) in enumerate(zip(manifest, requests, strict=True)):
+                if record["index"] != index or record["request"] != request:
+                    raise ValueError(f"ff batch changed label {index}")
+                with Image.open(output / record["file"]) as image:
+                    layers.append((image.convert("RGBA"), record["metrics"]))
+            return layers
+
     def latin(self, path: Path) -> None:
         """Draw the 24-pixel Latin cells to path."""
         self.run("wozmod.fonts.raster", str(path), "--px", "24")
@@ -195,6 +248,35 @@ def native(requests: list[dict], keep: Path | None = None) -> list[tuple[Image.I
         return [_get(dict(kind="native", **request), None) for request in requests]
     drawn = PRODUCER.native(requests, keep)
     return [_get(dict(kind="native", **request), lambda layer=layer: layer)
+            for request, layer in zip(requests, drawn, strict=True)]
+
+
+def serif(requests: list[dict], keep: Path | None = None) -> list[tuple[Image.Image, dict]]:
+    """The serifvec labels for requests ({style, text, scale}), in order."""
+    if ACTIVE is not None:
+        return [_get(dict(kind="serif", **request), None) for request in requests]
+    drawn = PRODUCER.serif(requests, keep)
+    return [_get(dict(kind="serif", **request), lambda layer=layer: layer)
+            for request, layer in zip(requests, drawn, strict=True)]
+
+
+def action(requests: list[dict], keep: Path | None = None) -> list[tuple[Image.Image, dict]]:
+    """The actionvec labels for requests ({style, text, scale}), in order."""
+    if ACTIVE is not None:
+        return [_get(dict(kind="action", **request), None) for request in requests]
+    drawn = PRODUCER.action(requests, keep)
+    return [_get(dict(kind="action", **request), lambda layer=layer: layer)
+            for request, layer in zip(requests, drawn, strict=True)]
+
+
+def ff(requests: list[dict], keep: Path | None = None) -> list[tuple[Image.Image, dict]]:
+    """FontForge-authored UI/HUD/menu/banner renders for requests ({family, ...}), in order."""
+    if not requests:
+        return []
+    if ACTIVE is not None:
+        return [_get(dict(kind="ff", **request), None) for request in requests]
+    drawn = PRODUCER.ff(requests, keep)
+    return [_get(dict(kind="ff", **request), lambda layer=layer: layer)
             for request, layer in zip(requests, drawn, strict=True)]
 
 

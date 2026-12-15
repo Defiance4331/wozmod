@@ -296,7 +296,7 @@ def hires_sheet(monkeypatch, tmp_path):
     from PIL import Image
 
     from synthetic import g1t as synthetic_g1t
-    from wozmod.art import vector
+    from wozmod.art import vector, words
     from wozmod.art.hires import HIRES_PACKINGS, hires_extent, read_hires_bank
     from wozmod.formats.textures import PIXEL_FORMAT_BGRA8, PIXEL_FORMAT_DXT5, parse_g1t
 
@@ -318,6 +318,7 @@ def hires_sheet(monkeypatch, tmp_path):
         monkeypatch.setattr(vector, "HIRES", [(entry, item, *plate)] if plate else [])
         monkeypatch.setattr(vector, "DARK", {(entry, item): dark} if dark else {})
         monkeypatch.setattr(vector, "HIRES_NATIVE_MENU", {(entry, item)} if native else set())
+        monkeypatch.setattr(words, "DONORS", None)
         member = g1t(PIXEL_FORMAT_BGRA8, *served.size, served.tobytes("raw", "BGRA"))
         entries = tmp_path / "hires-entries"
         entries.mkdir(exist_ok=True)

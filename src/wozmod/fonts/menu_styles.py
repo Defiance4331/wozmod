@@ -210,9 +210,9 @@ STYLES = {'dark.pause': {'cap': 18.98,
                             [14, [222, 158, 148]],
                             [18, [239, 195, 189]]],
                   'space': 9.64577550},
- 'rounded.ability': {'cap': 21.0,
-                     'ring': 1.0,
-                     'sigma': 0.0,
+ 'rounded.ability': {'cap': 21.52,
+                     'ring': 1.06,
+                     'sigma': 0.1,
                      'ring_alpha': 1.0,
                      'ring_fill': [0, 16, 66],
                      'axes': {'pen': (1.35, 0.95),
@@ -222,10 +222,7 @@ STYLES = {'dark.pause': {'cap': 18.98,
                               'construction': 'round',
                               'g_form': 'double'},
                      'width': 0.8016568585771149,
-                     'track': -0.49891532,
-                     'tracking_overrides': {"bf4043a9b3dff077edfe02f1f6addb18d8e03e9a73c4c04bd4579deeef375b77": -1.5,
-                                            "10988fa4836dec393a0376acf36465d51ac6e9b64e826a1e4fb70687e4ef176d": -0.8,
-                                            "ac114d8ee1e1ae979ab37b86ea9fdf53959c94dfd7165d70ef7a71cf5069dc17": -1.0},
+                     'track': 0.3492766,
                      'space': 7.00000000,
                      'gradient': [[0, [251, 253, 255]], [20, [199, 231, 251]]]},
  'stage.stage': {'ring': 1.1,
@@ -515,6 +512,11 @@ ROLE_VARIANTS['dark.records'].update({'time-x360': {'cap': 20.0,
                             [17.5, [0.0, 12.0, 24.0]],
                             [18.5, [0.0, 8.0, 16.0]],
                             [19.5, [0.0, 8.0, 16.0]]]}})
+
+
+from .menu_styles_extra import EXTRA_STYLES
+
+STYLES.update(EXTRA_STYLES)
 
 
 def style_for(style: str, *, role: str | None = None) -> dict:

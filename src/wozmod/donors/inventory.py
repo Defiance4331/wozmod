@@ -130,6 +130,9 @@ WO2_PSP = Donor(
                   '07671edbcdc67a3c5c5eb28ef9dda2197a3e4613418fa56a906cd20341a647e4'),
         DonorFile('PSP_GAME/USRDIR/LINKDATA.BNS', 'PSP_GAME/USRDIR/LINKDATA.BNS', 224425984,
                   '16073121459020245b4cad88b146709aa2455e5fcc87824d3eb7fcc91e26686e'),
+        # Entry 9 of LINKDATA.BNS: unlettered 3D character renders used to restore the 14 stock-only Dream cards.
+        DonorFile('linkdata_bns/9.bin', 'PSP_GAME/USRDIR/LINKDATA.BNS', 4744864,
+                  '21b631478121b9f6b55fecbf56f606283393b9e13118755e8837dc9e8049b32f', 148508672),
         DonorFile('PSP_GAME/USRDIR/LINKDATA.CNS', 'PSP_GAME/USRDIR/LINKDATA.CNS', 60180480,
                   '110b190911b006289629c45012378261f146a114d9263f73dc22fd2d7914c227'),
         DonorFile('PSP_GAME/USRDIR/LINKDATA.DNS', 'PSP_GAME/USRDIR/LINKDATA.DNS', 540672,

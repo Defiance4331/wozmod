@@ -124,7 +124,6 @@ SAME_DRAW = [
     (4079, "base", 0x52CB15, 16, "base", 0x8224FE0C, list(range(83, 97))),
     (4079, "raw", 0x591EC4, 16, "raw", 0x8228AD90, [151]),
     (4079, "base", 0x591D94, 16, "base", 0x8228AC50, list(range(154, 158))),
-    (4079, "base", 0x591DD6, 16, "base", 0x8228ACE4, list(range(159, 163))),
     (4079, "base", 0x591E54, 16, "base", 0x8228AD2C, list(range(164, 168))),
     (4079, "base", 0x59026C, 16, "base", 0x82288E34, list(range(172, 177))),
     (4079, "raw", 0x5669D7, 16, "raw", 0x82271F6C, [181]),
@@ -146,11 +145,22 @@ def moz_constant(exe: bytes, va: int) -> int:
     return operand.imm if operand.type == capstone.x86.X86_OP_IMM else operand.mem.disp
 
 
-def wo1_constant(program: bytes, va: int) -> int:
+def x360_constant(program: bytes, va: int) -> int:
     """The signed immediate of an li or addi at va."""
     word = struct.unpack_from(">I", program, va - X360_BASE)[0]
     assert word >> 26 == 14, f"{va:#x} is not li/addi"
     return (word & 0xFFFF) - 0x10000 * (word & 0x8000 != 0)
+
+
+def test_chapter_strips_use_the_wo2_member_for_the_same_faction() -> None:
+    # A shifted donor base gives all eight original rows another faction's colour.
+    # Both draws use a faction index plus a base, then select a 35-pixel band.
+    # The fifth strip has no extension but belongs to the same sequence.
+    base = moz_constant(stock("OROCHI_Z.exe").read_bytes(), 0x591DD6)
+    member = x360_constant(program("wo2-x360"), 0x822D625C)
+    served = served_pointers("wo2-x360")
+    for faction in range(5):
+        assert served[4079, base + faction] == {(13, member + faction)}
 
 
 def test_each_wo1_menu_texture_comes_from_the_wo1_member_the_same_draw_call_fetches() -> None:
@@ -164,7 +174,7 @@ def test_each_wo1_menu_texture_comes_from_the_wo1_member_the_same_draw_call_fetc
     for entry, how, moz_va, ens, wo1_how, wo1_va, items in SAME_DRAW:
         base = moz_constant(exe, moz_va)
         base = moz_table[entry][base] if how == "handle" else base
-        member = wo1_constant(wo1, wo1_va)
+        member = x360_constant(wo1, wo1_va)
         member = wo1_table[ens][member] if wo1_how == "handle" else member
         for item in items:
             want = {(ens, member + item - base)}

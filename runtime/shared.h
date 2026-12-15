@@ -16,8 +16,8 @@
 #define CAPTION_CUE 0x56A23F
 
 /* hires.bin: the row flags and the limits past which the runtime refuses the whole bank (wozmod.art.hires). */
-#define HIRES_MAX 256
-#define HIRES_SHEETS 32
+#define HIRES_MAX 2048
+#define HIRES_SHEETS 256
 #define HIRES_BANKS 4
 #define HIRES_SCALE_MIN 2      /* a packing's texels per stock texel */
 #define HIRES_SCALE_MAX 7
@@ -27,5 +27,6 @@
 #define HIRES_OVERLAY 0x80000000u
 #define HIRES_RIGHT_GROW 0x40000000u
 #define HIRES_SCALE_MASK 0x3fffffffu
+#define HIRES_KEY_ENTRY 0xffffffffu  /* match row by G1T registry key (r->item) instead of roots[] */
 
 #endif

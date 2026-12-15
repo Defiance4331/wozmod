@@ -43,6 +43,11 @@ STYLES = {
         (158, 146, 183), (151, 131, 181), (146, 120, 181), (138, 108, 181), (132, 102, 182), (117, 116, 184),
         (108, 151, 189), (111, 166, 189), (119, 169, 189), (131, 176, 189), (140, 180, 189), (156, 185, 190),
         (166, 187, 192), (181, 191, 195), (189, 194, 197), (196, 195, 197), (196, 195, 196), (193, 196, 194)]),
+    "victory": dict(edge=(22, 24, 48), halo=(14, 16, 44), streak=None, fill=[
+        (238, 240, 244), (236, 238, 242), (235, 236, 238), (233, 233, 233), (231, 230, 226), (229, 226, 218),
+        (227, 222, 210), (224, 218, 200), (222, 214, 190), (219, 209, 180), (217, 205, 171), (215, 201, 162),
+        (213, 197, 154), (210, 193, 146), (208, 190, 140), (206, 187, 134), (204, 184, 129), (202, 181, 125),
+        (200, 178, 120), (198, 176, 116), (196, 174, 112), (194, 172, 108), (192, 170, 105), (190, 168, 102)]),
 }
 
 
@@ -88,8 +93,9 @@ def render(text, scale=1.0, style="lit", room=None):
     xr = ((np.arange(w) + 0.5 - lpad) / s)[None, :]
     S = streak(xr, d, width, room) if placed else np.zeros((h, w))
     fill = np.stack([np.interp(d[:, 0], FILL_D, [c[i] for c in st["fill"]]) for i in range(3)], 1)[:, None, :]
-    layers = [(F, fill), (O, np.array(st["edge"], float)), (H, np.array(st["halo"], float)),
-              (S, np.array(st["streak"], float))]
+    layers = [(F, fill), (O, np.array(st["edge"], float)), (H, np.array(st["halo"], float))]
+    if st.get("streak") is not None:
+        layers.append((S, np.array(st["streak"], float)))
     alpha, pre, free = np.zeros((h, w)), np.zeros((h, w, 3)), np.ones((h, w))
     for a, c in layers:
         pre += (free * a)[..., None] * c

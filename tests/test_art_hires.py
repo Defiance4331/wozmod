@@ -85,7 +85,7 @@ def test_bank_is_written_a_sheet_at_a_time_not_built_whole_beside_the_blocks():
         held = tracemalloc.get_traced_memory()[1]
     finally:
         tracemalloc.stop()
-    assert sink.size > given  # four sheets, two per packing
+    assert 0 < sink.size < given  # compressed sheets shrink sharply below raw block bytes
     assert held < given / 2, (held, given)  # one 16 MiB sheet level at a time
 
 
@@ -150,3 +150,88 @@ def test_bank_writer_refuses_each_bank_the_runtime_refuses_whole_and_takes_one_a
         if got != ("refused" if refused else "written"):
             failures.append((condition, got))
     assert not failures, failures
+
+
+def test_cropped_row_round_trips_and_refuses_out_of_bounds_or_banded_crop():
+    """Bug: crop origin or dimensions are swapped, dropped, or accepted with banded per_col layout, causing hires_quad
+    to sample outside the sheet or shift lettering off its quad."""
+    from wozmod.art.hires import HIRES_SCALE, hires_blocks, tight_crop
+
+    art = Image.new("RGBA", (64 * HIRES_SCALE, 32 * HIRES_SCALE), (0, 0, 0, 0))
+    art.paste((220, 180, 90, 255), (12 * HIRES_SCALE, 6 * HIRES_SCALE, 40 * HIRES_SCALE, 22 * HIRES_SCALE))
+    crop = tight_crop(art, 64, 32, pad=2)
+    assert crop == (10, 4, 32, 20)
+    row = HiresRow(4060, 18, 64, 32, 32, 0, hires_blocks(art, 64, 32, 0, crop=crop), overlay=True, crop=crop)
+    blob = bank([row])
+    back = read_hires_bank(blob)
+    assert back == [row]
+    assert len(blob) < 64 * 32 * 15  # tight crop + deflate stays far below raw full-texture size
+
+    # 4096-tall stock sheets (e.g. sound-test 4069.25) tile into cropped sub-rects whose 3x extent stays <= 4095
+    tall = HiresRow(4069, 25, 1024, 4096, 42, 0, row.blocks, crop=(10, 4000, 32, 20))
+    assert read_hires_bank(bank([tall])) == [tall]
+
+    with pytest.raises(HiresError, match="leaves stock"):
+        bank([HiresRow(4060, 18, 64, 32, 32, 0, row.blocks, crop=(40, 0, 30, 16))])
+    with pytest.raises(HiresError, match="banded per_col"):
+        bank([HiresRow(4060, 18, 64, 32, 16, 2, row.blocks, crop=crop)])
+
+
+def test_identical_blocks_deduplicate_to_shared_sheet_origin():
+    """Bug: aliased textures (e.g. stage/treasure strips shared across entries) allocate duplicate atlas slots instead of
+    sharing one sheet origin, inflating VRAM and HRS4 size."""
+    import struct
+    from wozmod.art.hires import hires_blocks
+
+    art = Image.new("RGBA", (32 * 3, 16 * 3), (180, 140, 40, 255))
+    blocks = hires_blocks(art, 32, 16, 0)
+    rows = [
+        HiresRow(4074, 13, 32, 16, 16, 0, blocks),
+        HiresRow(4077, 30, 32, 16, 16, 0, blocks),
+        HiresRow(4085, 17, 32, 16, 16, 0, blocks),
+    ]
+    blob = bank(rows)
+    assert read_hires_bank(blob) == rows
+    # Inspect raw HRS4 row table: all three rows must point to the exact same (sheet, x, y).
+    origins = {struct.unpack_from("<9I", blob, 16 + i * 36)[5:7] for i in range(3)}
+    assert len(origins) == 1, f"expected shared origin, got {origins}"
+
+
+def test_hires_key_entry_roundtrips_high_bit_32bit_g1t_keys():
+    """Bug: a signed or 16-bit pack format truncates G1T +4 keys with bit 31 set, breaking runtime matching for
+    dynamic stage cards, battle callouts, and officer banners."""
+    from wozmod.art.hires import HIRES_KEY_ENTRY, hires_blocks
+
+    art = Image.new("RGBA", (32 * 3, 16 * 3), (40, 120, 220, 255))
+    blocks = hires_blocks(art, 32, 16, 0)
+    rows = [
+        HiresRow(HIRES_KEY_ENTRY, 0xDEADBEEF, 32, 16, 16, 0, blocks, overlay=True),
+        HiresRow(HIRES_KEY_ENTRY, 0x80000001, 32, 16, 16, 0, blocks, overlay=False),
+    ]
+    assert read_hires_bank(bank(rows)) == rows
+
+
+def test_served_entry_and_key_reads_embedded_g1t_at_offset(tmp_path):
+    """Bug: lone entries with a G1T embedded at a nonzero g1t_at offset (such as 4665) fail package parsing or read
+    the wrong 32-bit key from byte +4 of the outer file instead of the embedded G1T header."""
+    import struct
+    from wozmod.art.hires_extra import _served_entry_and_key
+    from wozmod.formats.textures import G1T_HEADER, G1T_TEXTURE_HEADER, PIXEL_FORMAT_BGRA8
+
+    # Build a minimal valid 4x4 BGRA8 G1T with a known +4 key, embedded after 64 padding bytes.
+    key = 0xCAFEBABE
+    table_off = G1T_HEADER.size + 4
+    tex_hdr = G1T_TEXTURE_HEADER.pack(1 << 4, PIXEL_FORMAT_BGRA8, 0x22, 0)  # 2^2 x 2^2 = 4x4
+    pixels = bytes([10, 20, 30, 255] * 16)
+    body = struct.pack("<I", 4) + tex_hdr + pixels
+    g1t_size = table_off + len(body)
+    g1t = G1T_HEADER.pack(b"GT1G", struct.pack("<I", key), g1t_size, table_off, 1, 0, 0, 0) + b"\0\0\0\0" + body
+    offset = 64
+    (tmp_path / "4665.bin").write_bytes(b"\x55" * offset + g1t)
+
+    found = _served_entry_and_key({}, tmp_path, 4665, 0, g1t_at=offset)
+    assert found is not None
+    image, found_key = found
+    assert image.size == (4, 4)
+    assert found_key == key
+    assert _served_entry_and_key({}, tmp_path, 4665, 0, g1t_at=offset + g1t_size + 8) is None

@@ -23,6 +23,7 @@
 #include "weapon_slots.h"
 #include "ring_upload.h"
 #include "lip_clock.h"
+#include "inflate.h"
 
 typedef unsigned int u32;
 typedef unsigned short u16;
@@ -2819,35 +2820,40 @@ typedef long(__stdcall *com4)(void *, u32, u32, u32);
 typedef long(__stdcall *com5)(void *, u32, u32, u32, u32);
 #define COM(object, offset, n) ((com##n)(*(void ***)(object))[(offset) / 4])
 
-/* The hi-res bank, hires.bin (wozmod.art.hires): rows, each a stock texture's lettering, drawn once at 3 texels per
- * stock texel and kept in packings (3x with a 1.5x level, and 2x), each packed into shared DXT5 sheets. The engine
- * makes MANAGED textures, which on Windows keep a system-memory copy inside the game's 2 GB; so each sheet is registered
- * through a 4x4 stand-in, and the runtime puts its own DEFAULT-pool texture where the stand-in's was (the engine reads
- * that cell only to bind it, and normalises UVs by the handle's size, not the texture's). Only the sheets of the
- * packing and level the display draws from are made, read from the file one sheet at a time, and again after every
- * device Reset, which may change the display. */
+/* The hi-res bank, hires.bin (HRS4, wozmod.art.hires): rows, each a stock texture's lettering (optionally cropped to
+ * its tight ink sub-rect crop_xy/crop_wh), drawn once at 3 texels per stock texel and kept in packings (3x with a
+ * 1.5x level, and 2x), packed into shared DXT5 sheets stored with raw RFC 1951 deflate per level. Each sheet is
+ * registered through a 4x4 stand-in, and its DEFAULT-pool D3D9 texture is inflated and uploaded lazily on first draw
+ * for the display's active packing and level (and released/re-armed across every device Reset). */
 struct hires {
     u32 entry, item, scale, w, h, band, per_col;  /* scale: the drawing packing's, with the row's flags */
+    u32 crop_xy, crop_wh;                         /* tight ink crop in stock texels; crop_wh == 0 means full (0,0,w,h) */
     u32 sheet, origin;                            /* in the drawing packing; origin x | y << 16, level-0 texels */
 };
-#define HIRES_KEY 0x48570000u        /* "WH" + the sheet: the stand-ins' registry keys (G1T +4), never 0 */
-#define D3DFMT_DXT5 0x35545844u
-static struct hires hires_row[HIRES_MAX];
-static const u32 *hires_root[HIRES_MAX];
-static u32 hires_rows;
-static int hires_native;
-static u32 hires_banks, hires_bank_shape[HIRES_BANKS];  /* each packing's scale | levels << 8 */
-static u32 hires_place[HIRES_BANKS][HIRES_MAX][2];      /* each packing's sheet and origin for each row */
-static struct {
-    u32 shape, offset;               /* log2 w | log2 h << 8 | levels << 16; level 0 in the file, the rest after it */
+struct hires_sheet_rec {
+    u32 shape;                       /* log2 w | log2 h << 8 | levels << 16 */
+    u32 level_off[HIRES_LEVELS];     /* file offset per level */
+    u32 level_sz[HIRES_LEVELS];      /* stored byte count per level (== raw_size if uncompressed, else raw deflate) */
     u32 bank;                        /* the packing it belongs to */
     unsigned long long handle;
     const void *object;              /* the registry record's texture object, while the slot is still the stand-in's */
     void **cell;                     /* where the engine reads the texture to bind */
     void *stand_in, *texture;        /* the engine's 4x4 MANAGED texture, and ours while it is in the cell */
-} hires_sheet[HIRES_SHEETS];
+};
+#define HIRES_KEY 0x48570000u        /* "WH" + the sheet: the stand-ins' registry keys (G1T +4), never 0 */
+#define D3DFMT_DXT5 0x35545844u
+static struct hires *hires_row;
+static const u32 **hires_root;
+static u32 hires_rows, hires_row_cap;
+static int hires_native;
+static u32 hires_banks, hires_bank_shape[HIRES_BANKS];  /* each packing's scale | levels << 8 */
+static u32 *hires_place;                                /* [bank * hires_row_cap + row] * 2 -> {sheet, origin} */
+static struct hires_sheet_rec *hires_sheet;
 static u32 hires_sheets;
+static u32 hires_active_bank, hires_active_level;
 static void *hires_device;  /* the device our hi-res textures are made on: the game's at the time */
+
+#define HIRES_PLACE(b, i) (hires_place + (((b) * hires_row_cap + (i)) * 2))
 
 /* The device the game draws with: its renderer's ([0x140D644]) at +0xC8, as the mode set 0x5CB570 reads it. The game
    makes two at start (behaviour flags 0x80, then 0x84) and keeps the second. */
@@ -2862,10 +2868,15 @@ static u32 option_sheet;
 /* The stock value sheets, 4069.14 dim and 4069.15 lit (1-based, 0 = none): bands 0 and 1 are ON and OFF. */
 static u32 value_sheet[2];
 
-/* A row's image in level-0 texels at a packing's scale: its band columns side by side. */
+/* A row's image in level-0 texels at a packing's scale: its band columns side by side, or its cropped ink rect. */
 static void hires_size(const struct hires *r, u32 scale, u32 *wide, u32 *high)
 {
     u32 band = r->band & 0xFFFF;
+    if (r->crop_wh) {
+        *wide = (r->crop_wh & 0xFFFF) * scale;
+        *high = (r->crop_wh >> 16) * scale;
+        return;
+    }
     *wide = r->w * scale * (r->per_col && band ? (r->h / band + r->per_col - 1) / r->per_col : 1);
     *high = (r->per_col ? r->per_col * band : r->h) * scale;
 }
@@ -2917,25 +2928,39 @@ static void hires_choose(u32 *bank, u32 *level)
             }
 }
 
-/* Our texture for sheet s at a level, filled through a SYSTEMMEM staging texture: the only copy of the sheet in the
-   game's address space is that one staging sheet, and only while it loads. */
+/* Our texture for sheet s at level k, filled through a SYSTEMMEM staging texture: the only copy of the sheet in the
+   game's address space is that staging sheet (plus transient deflate buffers when compressed), and only while it loads. */
 static void *hires_texture(HANDLE file, u32 s, u32 k)
 {
     typedef long(__stdcall *create_fn)(void *, u32, u32, u32, u32, u32, u32, void **, void *);
     struct { int pitch; u8 *bits; } locked;
-    u32 shape = hires_sheet[s].shape, at = hires_sheet[s].offset, i, rows, got;
-    u32 w = 1u << (shape & 0xFF), h = 1u << (shape >> 8 & 0xFF), ok;
+    u32 shape = hires_sheet[s].shape, at = hires_sheet[s].level_off[k], stored = hires_sheet[s].level_sz[k];
+    u32 w = (1u << (shape & 0xFF)) >> k, h = (1u << (shape >> 8 & 0xFF)) >> k, raw_size = w * h;
+    u32 i, rows = h / 4, got, ok;
     void *staging = 0, *texture = 0;
-    for (i = 0; i < k; i++)
-        at += (w >> i) * (h >> i);  /* DXT5: a byte per texel */
-    w >>= k, h >>= k, rows = h / 4;
+    u8 *src = 0, *raw = 0;
+    if (!stored || stored > raw_size)
+        return 0;
     if (((create_fn)(*(void ***)hires_device)[23])(hires_device, w, h, 1, 0, D3DFMT_DXT5, 2, &staging, 0) < 0)
         return 0;
     ok = COM(staging, 0x4C, 5)(staging, 0, (u32)&locked, 0, 0) >= 0;
     if (ok) {
         ok = SetFilePointer(file, (LONG)at, 0, FILE_BEGIN) == at;
-        for (i = 0; ok && i < rows; i++)  /* a row of 4x4 blocks: w / 4 blocks of 16 bytes */
-            ok = ReadFile(file, locked.bits + i * locked.pitch, w * 4, (DWORD *)&got, 0) && got == w * 4;
+        if (ok && stored == raw_size) {
+            for (i = 0; ok && i < rows; i++)  /* uncompressed fast path: a row of 4x4 blocks is w * 4 bytes */
+                ok = ReadFile(file, locked.bits + i * locked.pitch, w * 4, (DWORD *)&got, 0) && got == w * 4;
+        } else if (ok) {
+            src = HeapAlloc(GetProcessHeap(), 0, stored);
+            raw = HeapAlloc(GetProcessHeap(), 0, raw_size);
+            ok = src && raw && ReadFile(file, src, stored, (DWORD *)&got, 0) && got == stored
+                 && inflate_raw(src, stored, raw, raw_size);
+            for (i = 0; ok && i < rows; i++)
+                CopyMemory(locked.bits + i * locked.pitch, raw + i * w * 4, w * 4);
+            if (src)
+                HeapFree(GetProcessHeap(), 0, src);
+            if (raw)
+                HeapFree(GetProcessHeap(), 0, raw);
+        }
         COM(staging, 0x50, 2)(staging, 0);
     }
     if (ok && ((create_fn)(*(void ***)hires_device)[23])(hires_device, w, h, 1, 0, D3DFMT_DXT5, 0, &texture, 0) >= 0
@@ -2961,31 +2986,45 @@ static int hires_slot_kept(u32 s)
     return *(const u32 *)r == HIRES_KEY + s && *(const void *const *)(r + 4) == hires_sheet[s].object;
 }
 
-/* The display's packing into the rows, and its sheets' textures, at the display's level, into the stand-ins' cells
-   where they are still the stand-ins: at load, and after a Reset. */
-static void hires_attach(void)
+/* Lazy upload of sheet s at hires_active_level on first draw. Fast path is one pointer check. */
+static int hires_ensure_sheet(u32 s)
 {
     HANDLE file;
-    u32 s, i, bank, level;
+    if (s >= hires_sheets)
+        return 0;
+    if (hires_sheet[s].texture)
+        return 1;
+    if (!hires_device || hires_sheet[s].bank != hires_active_bank || !hires_slot_kept(s)
+        || *hires_sheet[s].cell != hires_sheet[s].stand_in)
+        return 0;
+    if ((file = hires_open()) == INVALID_HANDLE_VALUE)
+        return 0;
+    hires_sheet[s].texture = hires_texture(file, s, hires_active_level);
+    CloseHandle(file);
+    if (!hires_sheet[s].texture)
+        return 0;
+    *hires_sheet[s].cell = hires_sheet[s].texture;
+    return 1;
+}
+
+/* The display's packing into the rows, armed for lazy per-sheet upload on first draw: at load, and after a Reset. */
+static void hires_attach(void)
+{
+    u32 i, bank, level;
     if (!hires_sheets)
         return;
     hires_choose(&bank, &level);
+    hires_active_bank = bank, hires_active_level = level;
     for (i = 0; i < hires_rows; i++) {  /* first, so a row never points into another packing's sheets */
         struct hires *r = hires_row + i;
+        const u32 *p = HIRES_PLACE(bank, i);
         r->scale = (r->scale & ~HIRES_SCALE_MASK) | (hires_bank_shape[bank] & 0xFF);
-        r->sheet = hires_place[bank][i][0], r->origin = hires_place[bank][i][1];
+        r->sheet = p[0], r->origin = p[1];
     }
     hires_device = game_device();
 #ifdef ENRT_BOOTLOG
-    note("boot: hi-res sheets go on device", (u32)hires_device);
+    note("boot: hi-res sheets armed on device", (u32)hires_device);
 #endif
-    if (!hires_device || (file = hires_open()) == INVALID_HANDLE_VALUE)
-        return;
-    for (s = 0; s < hires_sheets; s++)
-        if (hires_sheet[s].bank == bank && !hires_sheet[s].texture && hires_slot_kept(s) &&
-            *hires_sheet[s].cell == hires_sheet[s].stand_in && (hires_sheet[s].texture = hires_texture(file, s, level)))
-            *hires_sheet[s].cell = hires_sheet[s].texture;
-    CloseHandle(file);
     note("hi-res packing, level:", (hires_bank_shape[bank] & 0xFF) << 16 | level);
 }
 
@@ -3032,54 +3071,88 @@ static int hires_read(HANDLE file, void *to, u32 n)
     return ReadFile(file, to, n, (DWORD *)&got, 0) && got == n;
 }
 
-/* At start, before anything is patched: read hires.bin's rows, packings and sheets, all or nothing (a row that fits
-   no packing refuses the whole file). 0 after its refusal line. With Japanese text nothing is kept. */
+/* At start, before anything is patched: read hires.bin (HRS4)'s rows, packings and sheets, all or nothing (a row that
+   fits no packing refuses the whole file). 0 after its refusal line. With Japanese text nothing is kept. */
 static int hires_bank_read(void)
 {
-    static u32 file_place[HIRES_BANKS][HIRES_MAX][2];
     HANDLE file;
-    u32 head[4] = {0}, size, i, j, b, ok;
+    u32 head[4] = {0}, size, i, j = 0, b, ok, count;
+    u32 *file_place = 0;
     if ((file = hires_open()) == INVALID_HANDLE_VALUE)
         return note("refused: wozmod\\hires.bin is missing", 0), 0;
     size = GetFileSize(file, 0);
-    ok = hires_read(file, head, sizeof head) && head[0] == 0x33535248 /* HRS3 */ && head[1] <= HIRES_MAX
+    ok = hires_read(file, head, sizeof head) && head[0] == 0x34535248 /* HRS4 */ && head[1] <= HIRES_MAX
          && head[2] && head[2] <= HIRES_BANKS && head[3] <= HIRES_SHEETS;
-    for (i = 0; ok && i < head[1]; i++)
-        ok = hires_read(file, hires_row + i, 7 * 4);
+    count = ok ? head[1] : 0;
+    hires_row_cap = count;
+    if (ok && count) {
+        hires_row = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, count * sizeof *hires_row);
+        hires_root = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, count * sizeof *hires_root);
+        hires_place = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, head[2] * count * 2 * sizeof *hires_place);
+        file_place = HeapAlloc(GetProcessHeap(), 0, head[2] * count * 2 * sizeof *file_place);
+        ok = hires_row && hires_root && hires_place && file_place;
+    }
+    if (ok && head[3]) {
+        hires_sheet = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, head[3] * sizeof *hires_sheet);
+        ok = hires_sheet != 0;
+    }
+    for (i = 0; ok && i < count; i++)
+        ok = hires_read(file, hires_row + i, 9 * 4);
     ok = ok && hires_read(file, hires_bank_shape, head[2] * 4);
-    for (b = 0; ok && b < head[2]; b++)  /* each packing's sheet and origin per row */
-        ok = hires_read(file, file_place[b], head[1] * 8);
+    if (ok && count)
+        ok = hires_read(file, file_place, head[2] * count * 8);
     for (i = 0; ok && i < head[3]; i++) {
-        u32 sheet[2], shape, w, h, levels, end, k;
+        u32 sheet[1 + 2 * HIRES_LEVELS], shape, w, h, levels, k;
         if (!(ok = hires_read(file, sheet, sizeof sheet)))
             break;
         shape = sheet[0], w = 1u << (shape & 0xFF), h = 1u << (shape >> 8 & 0xFF), levels = shape >> 16;
-        for (k = 0, end = sheet[1]; k < levels && k < 8; k++)
-            end += (w >> k) * (h >> k);
         ok = (shape & 0xFF) >= HIRES_SIDE_MIN_LOG2 && (shape & 0xFF) <= HIRES_SIDE_MAX_LOG2
              && (shape >> 8 & 0xFF) >= HIRES_SIDE_MIN_LOG2 && (shape >> 8 & 0xFF) <= HIRES_SIDE_MAX_LOG2
-             && levels && levels <= HIRES_LEVELS && end <= size && end >= sheet[1];
-        hires_sheet[i].shape = shape, hires_sheet[i].offset = sheet[1], hires_sheet[i].bank = HIRES_BANKS;
+             && levels && levels <= HIRES_LEVELS;
+        hires_sheet[i].shape = shape, hires_sheet[i].bank = HIRES_BANKS;
+        for (k = 0; ok && k < levels; k++) {
+            u32 off = sheet[1 + 2 * k], sz = sheet[2 + 2 * k], raw = (w >> k) * (h >> k);
+            ok = sz && sz <= raw && off <= size && sz <= size - off;
+            hires_sheet[i].level_off[k] = off, hires_sheet[i].level_sz[k] = sz;
+        }
     }
     for (b = 0; ok && b < head[2]; b++)  /* a packing: its scale and levels in bounds */
         ok = (hires_bank_shape[b] & 0xFF) >= HIRES_SCALE_MIN && (hires_bank_shape[b] & 0xFF) <= HIRES_SCALE_MAX
              && hires_bank_shape[b] >> 8 && hires_bank_shape[b] >> 8 <= HIRES_LEVELS;
     CloseHandle(file);
-    if (!ok)
+    if (!ok) {
+        if (file_place)
+            HeapFree(GetProcessHeap(), 0, file_place);
         return note("refused: wozmod\\hires.bin is damaged, header", head[0]), 0;
+    }
     hires_banks = head[2], hires_sheets = head[3];
-    for (i = 0; i < head[1]; i++) {
+    for (i = 0; i < count; i++) {
         struct hires *r = hires_row + hires_rows;
         u32 band, wide, high, fits = 1;
         *r = hires_row[i];
         band = r->band & 0xFFFF;
-        for (j = 0; r->entry && j < sizeof roots / sizeof *roots; j++)
-            if (roots[j][2] == r->entry && r->item < roots[j][1])
-                break;
-        if ((r->entry && j == sizeof roots / sizeof *roots) || r->w > 4095 || r->h > 4095 || (r->per_col && !band))
+        if (r->entry == HIRES_KEY_ENTRY) {
+            if (!r->item)
+                fits = 0;
+        } else {
+            for (j = 0; r->entry && j < sizeof roots / sizeof *roots; j++)
+                if (roots[j][2] == r->entry && r->item < roots[j][1])
+                    break;
+            if (r->entry && j == sizeof roots / sizeof *roots)
+                fits = 0;
+        }
+        if (r->w > 4096 || r->h > 4096 || (r->per_col && !band))
             fits = 0;
+        if (r->crop_wh) {
+            u32 cx = r->crop_xy & 0xFFFF, cy = r->crop_xy >> 16, cw = r->crop_wh & 0xFFFF, ch = r->crop_wh >> 16;
+            if (r->per_col || !cw || !ch || cx > r->w || cw > r->w - cx || cy > r->h || ch > r->h - cy)
+                fits = 0;
+        } else if (r->crop_xy) {
+            fits = 0;
+        }
         for (b = 0; fits && b < hires_banks; b++) {  /* in every packing: on a sheet of that packing, inside it */
-            u32 s = file_place[b][i][0], x = file_place[b][i][1] & 0xFFFF, y = file_place[b][i][1] >> 16, shape;
+            const u32 *fp = file_place + (b * count + i) * 2;
+            u32 s = fp[0], x = fp[1] & 0xFFFF, y = fp[1] >> 16, shape;
             if (s >= hires_sheets || (hires_sheet[s].bank != HIRES_BANKS && hires_sheet[s].bank != b)) {
                 fits = 0;
                 break;
@@ -3088,17 +3161,22 @@ static int hires_bank_read(void)
             hires_size(r, hires_bank_shape[b] & 0xFF, &wide, &high);
             fits = x + wide <= (1u << (shape & 0xFF)) && y + high <= (1u << (shape >> 8 & 0xFF)) && x + wide <= 4095
                    && y + high <= 4095 && hires_sheet[s].shape >> 16 >= hires_bank_shape[b] >> 8;
-            hires_place[b][hires_rows][0] = s, hires_place[b][hires_rows][1] = file_place[b][i][1];
+            HIRES_PLACE(b, hires_rows)[0] = s, HIRES_PLACE(b, hires_rows)[1] = fp[1];
         }
-        if (!fits)
+        if (!fits) {
+            if (file_place)
+                HeapFree(GetProcessHeap(), 0, file_place);
             return note("refused: wozmod\\hires.bin is damaged, row", i), 0;
-        hires_root[hires_rows] = r->entry ? (const u32 *)roots[j][0] : 0;
+        }
+        hires_root[hires_rows] = (r->entry && r->entry != HIRES_KEY_ENTRY) ? (const u32 *)roots[j][0] : 0;
         if (!r->entry)
             option_sheet = hires_rows + 1;
         if (r->entry == 4069 && (r->item == 14 || r->item == 15))
             value_sheet[r->item - 14] = hires_rows + 1;
         hires_rows++;
     }
+    if (file_place)
+        HeapFree(GetProcessHeap(), 0, file_place);
     if (!english)
         hires_rows = hires_sheets = option_sheet = value_sheet[0] = value_sheet[1] = 0;
     return 1;
@@ -3314,15 +3392,22 @@ static void camp_hint(struct frame *f)
 static void hires_quad(u32 id, struct frame *f)
 {
     u32 i, x = f->arg[7], y = f->arg[8], w = f->arg[9], h = f->arg[10];
+    u32 slot = f->arg[0] & 0xFFFFu;
+    u32 tex_key = slot < 0x800u ? *(const u32 *)(TEXTURE_RECORDS + slot * 0x28) : 0;
     if (hires_native)
         return;
     for (i = 0; i < hires_rows; i++) {
         const struct hires *r = hires_row + i;
         u32 scale = r->scale & HIRES_SCALE_MASK, minimum = r->band >> 16;
         u32 original_w = w, expanded;
-        const u32 *table = hires_root[i] ? *(const u32 *const *)hires_root[i] : 0;
-        if (!table || table[2 * r->item] != f->arg[0])
-            continue;
+        if (r->entry == HIRES_KEY_ENTRY) {
+            if (!tex_key || r->item != tex_key)
+                continue;
+        } else {
+            const u32 *table = hires_root[i] ? *(const u32 *const *)hires_root[i] : 0;
+            if (!table || table[2 * r->item] != f->arg[0])
+                continue;
+        }
         if (!scale || !w || !h || x > r->w || w > r->w - x ||
             y > r->h || h > r->h - y)
             return;
@@ -3357,6 +3442,15 @@ static void hires_quad(u32 id, struct frame *f)
                 f->arg[2] -= expanded - f->arg[5];
             f->arg[5] = expanded;
         }
+        if (r->crop_wh) {
+            u32 cx = r->crop_xy & 0xFFFF, cy = r->crop_xy >> 16;
+            u32 cw = r->crop_wh & 0xFFFF, ch = r->crop_wh >> 16;
+            u32 ix0 = x > cx ? x : cx, iy0 = y > cy ? y : cy;
+            u32 ix1 = x + w < cx + cw ? x + w : cx + cw;
+            u32 iy1 = y + h < cy + ch ? y + h : cy + ch;
+            if (ix0 >= ix1 || iy0 >= iy1)
+                continue;  /* another crop tile of the same entry.item may cover this rect */
+        }
         if (r->scale & HIRES_OVERLAY) {
             u32 *a = f->arg;
             void (*quad)(u32,u32,u32,u32,u32,u32,u32,u32,u32,u32,u32,u32,u32) =
@@ -3367,6 +3461,26 @@ static void hires_quad(u32 id, struct frame *f)
             hires_native = 1;
             quad(a[0],a[1],a[2],a[3],a[4],a[5],a[6],a[7],a[8],a[9],a[10],a[11],a[12]);
             hires_native = 0;
+        }
+        if (!hires_ensure_sheet(r->sheet))
+            return;
+        if (r->crop_wh) {
+            u32 cx = r->crop_xy & 0xFFFF, cy = r->crop_xy >> 16;
+            u32 cw = r->crop_wh & 0xFFFF, ch = r->crop_wh >> 16;
+            u32 ix0 = x > cx ? x : cx, iy0 = y > cy ? y : cy;
+            u32 ix1 = x + w < cx + cw ? x + w : cx + cw;
+            u32 iy1 = y + h < cy + ch ? y + h : cy + ch;
+            if (ix0 != x || ix1 != x + w) {
+                u32 dw = f->arg[5];
+                f->arg[2] += (dw * (ix0 - x) + w / 2) / w;
+                f->arg[5] = (dw * (ix1 - ix0) + w / 2) / w;
+            }
+            if (iy0 != y || iy1 != y + h) {
+                u32 dh = f->arg[6];
+                f->arg[3] += (dh * (iy0 - y) + h / 2) / h;
+                f->arg[6] = (dh * (iy1 - iy0) + h / 2) / h;
+            }
+            x = ix0 - cx, y = iy0 - cy, w = ix1 - ix0, h = iy1 - iy0;
         }
         f->arg[0] = (u32)hires_sheet[r->sheet].handle, f->arg[1] = (u32)(hires_sheet[r->sheet].handle >> 32);
         f->arg[7] = (r->origin & 0xFFFF) + x * scale, f->arg[8] = (r->origin >> 16) + y * scale;
@@ -5101,8 +5215,11 @@ static const u32 untinted = 0x80808080;
 static void sheet_text(u32 sheet, u32 band, u32 w, int x, u32 y, u32 tint)
 {
     const struct hires *r = hires_row + sheet - 1;
-    unsigned long long handle = hires_sheet[r->sheet].handle;
+    unsigned long long handle;
     u32 *quad, scale = r->scale & HIRES_SCALE_MASK;
+    if (!hires_ensure_sheet(r->sheet))
+        return;
+    handle = hires_sheet[r->sheet].handle;
     hires_native = 1;
     quad = ((u32 *(*)(u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32))0x5DDAB0)(
         (u32)handle, (u32)(handle >> 32), x, y, 0, w, OPTION_BAND, r->origin & 0xFFFF,

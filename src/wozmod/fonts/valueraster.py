@@ -37,6 +37,9 @@ LOOKS = {
                        rings=((4.45, (79, 79, 79), 1.0), (2.04, (53, 52, 53), 0.85))),
     "confirm_dim": dict(face="CONFIRM_FACE", fill=(205, 204, 205), grow=0.0, rings=((2.53, (82, 81, 82), 1.0),)),
     "confirm_lit": dict(face="CONFIRM_FACE", fill=(254, 254, 254), grow=0.0, rings=((2.53, (82, 81, 82), 1.0),)),
+    "difficulty_list": dict(face="REGULAR", fill=(230, 230, 232), grow=0.0, baseline_faces=("REGULAR",),
+                            texts={**_CHOICE_TEXTS, _CHAOS_KEY: "CHAOS_DIM"},
+                            rings=((3.71, (76, 76, 78), 1.0), (1.93, (46, 48, 46), 0.97))),
 }
 
 
