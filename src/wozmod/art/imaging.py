@@ -443,7 +443,7 @@ def restore_banner_shadow(donor: Image.Image, stock: Image.Image, label: Image.I
     """
     box = (152, 48, 333, 109)  # Name area inside the 336x112 frame
     alpha = label.getchannel("A").resize((336, 112), Image.Resampling.BOX)
-    footprint = alpha.point(lambda a: 255 if a > 8 else 0).filter(ImageFilter.MaxFilter(5))
+    footprint = alpha.point(lambda a: 255 if a > 8 else 0)
     footprint.paste(0, (280, 0, 336, 51))  # separate type emblem
     # The stock title has 36px cells. The longest titles start further left.
     hidden = Image.new("L", alpha.size)
@@ -458,6 +458,10 @@ def restore_banner_shadow(donor: Image.Image, stock: Image.Image, label: Image.I
     # scanline as a boundary even for a descender reaching the frame.
     blocked.paste(0, (0, 108, 333, 109))
     occluded, pixels = blocked.load(), donor.load()
+    rim = (61, 41, 71, 255)  # Officer rim from render_character_banner
+    # Allow one RGB565 red/blue quantization step per channel before
+    # trusting a colour match more than spatial proximity.
+    noise = len(rim) * 8
     repair = donor.copy()
     dest = repair.load()
     directions = [(dx, dy, dx * dx + dy * dy) for dx in (-1, 0, 1) for dy in (-1, 0, 1) if dx or dy]
@@ -465,6 +469,12 @@ def restore_banner_shadow(donor: Image.Image, stock: Image.Image, label: Image.I
         for x in range(box[0], box[2]):
             if not footprint.getpixel((x, y)):
                 continue
+            # At the intersection of both names, distance alone mixes the
+            # sky and portrait. Prefer samples that would give the observed
+            # donor pixel after compositing the purple rim over them.
+            overlap = hidden.getpixel((x, y))
+            coverage = alpha.getpixel((x, y)) / 255
+            observed = pixels[x, y]
             samples = []
             for dx, dy, step in directions:
                 u, v, n = x + dx, y + dy, 1
@@ -474,16 +484,22 @@ def restore_banner_shadow(donor: Image.Image, stock: Image.Image, label: Image.I
                     sample = pixels[u, v]
                     if v == 108:
                         sample = (*stock.getpixel((u, v))[:3], sample[3])
-                    samples.append((1 / (n * n * step), sample))
+                    weight = 1 / (n * n * step)
+                    if overlap:
+                        error = sum(abs(v - (b + coverage * (f - b)))
+                                    for v, b, f in zip(observed, sample, rim, strict=True))
+                        weight /= (noise + error) ** 2
+                    samples.append((weight, sample))
             total = sum(weight for weight, _ in samples)
             dest[x, y] = tuple(round(sum(w * p[k] for w, p in samples) / total) for k in range(4))
 
     detail = stock.copy()
     detail.putalpha(repair.getchannel("A"))
     patch = Image.composite(repair.crop(box), detail.crop(box), hidden.crop(box))
-    # Feather the mask only. Keep the fallback lettering inside the opaque vector strokes.
+    # The overlay already includes its soft fringe. Expanding that mask
+    # erases intact detail. Retain fallback lettering inside opaque strokes.
     core = alpha.point(lambda a: 255 if a == 255 else 0).filter(ImageFilter.MinFilter(3))
-    edge = ImageChops.subtract(footprint.filter(ImageFilter.GaussianBlur(1.4)), core)
+    edge = ImageChops.subtract(footprint, core)
     result = donor.copy()
     result.paste(patch, box, edge.crop(box))
     return result

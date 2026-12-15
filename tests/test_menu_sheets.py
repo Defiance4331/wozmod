@@ -121,3 +121,29 @@ def test_cleaning_a_shadow_preserves_portrait_detail_and_sky_transparency():
     result = restore_banner_shadow(donor, stock, label, 2)
     assert result.getpixel((292, 82)) == (203, 56, 89, 156)
     assert result.crop((0, 0, 150, 112)).tobytes() == donor.crop((0, 0, 150, 112)).tobytes()
+
+
+def test_shadow_crossing_a_silhouette_keeps_the_edge_and_nearby_detail():
+    from PIL import Image, ImageChops, ImageDraw, ImageStat
+
+    from wozmod.art.imaging import restore_banner_shadow
+
+    # Both versions have lettering across the same diagonal. Keep a clean
+    # copy to measure reconstruction on the two sides of the silhouette.
+    clean = Image.new("RGBA", (336, 112), (255, 245, 201, 200))
+    ImageDraw.Draw(clean).polygon([(0, 0), (150, 0), (262, 112), (0, 112)], fill=(42, 35, 30, 255))
+    label = Image.new("RGBA", clean.size)
+    label.paste((61, 41, 71, 128), (205, 73, 242, 89))
+    donor = Image.alpha_composite(clean, label)
+    stock = clean.copy()
+    stock.paste("white", (180, 64, 258, 100))
+    result = restore_banner_shadow(donor, stock, label, 2)
+
+    assert result.crop((205, 68, 242, 73)).tobytes() == clean.crop((205, 68, 242, 73)).tobytes()
+
+    def error(image):
+        diff = ImageChops.difference(image, clean).crop((205, 73, 242, 89))
+        return sum(ImageStat.Stat(diff).mean)
+
+    # A one-texel displacement of the portrait is already visible.
+    assert error(result) < error(ImageChops.offset(clean, 1, 0))
