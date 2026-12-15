@@ -40,7 +40,7 @@ from wozmod.fonts.glyph_outlines import from_json
 from .imaging import (
     fitted, greyed, hue_shifted, ink, keyed,
     lettering_mask, mirrored, navy_mask, placed, plated, psp_dream_portraits, recoloured, refilled,
-    restore_dream_card, restore_officer_banner, restriped, rgba,
+    restore_dream_card, restore_officer_banner, restore_banner_shadow, restriped, rgba,
     rows_stretched, spliced,
 )
 from . import packing
@@ -51,7 +51,7 @@ from .faces import (
     BANNER_LINES, CARD_CENTRE, CARD_DROP,
     FILLS, faces, ink_rows, lettering_layer, nearest, source_image, stock_image, strokes, text_lines, used_faces,
 )
-from .hires_extra import WAVE1_BUTTON_OVERLAYS, menusans_strip
+from .hires_extra import WAVE1_BUTTON_OVERLAYS, field_reports, menusans_strip, officer_labels
 from .vector import (
     cleaned_plate, expanded, hires_bin, hires_wo1_entries, native_extent, native_menu_payload, native_menu_widths,
     native_reference_entries, prepare_native_labels, row_piece,
@@ -412,6 +412,14 @@ def edited_entry(data: bytes, edits: list[dict], donors: dict, preview: Path | N
             native_source = tuple(edit[WO2_X360.name])
             entry, member, _ = native_source
             g1t = donors[(WO2_X360.name, entry)][member]
+            if "officer_labels" in donors:
+                item = edit["item"]
+                target = g1t.textures[0]
+                before = rgba(target)
+                stock = rgba(package.items[item].g1t.textures[0])
+                after = restore_banner_shadow(before, stock, donors["officer_labels"][item],
+                                              donors["plate_restore"]["officer_cells"][item])
+                g1t = g1t.with_texture_payload(0, _splice_dxt5_blocks(target, before, after))
         elif (dream := native_dream_card(package.items[edit["item"]].g1t, edit, donors)) is not None:
             g1t = dream
         else:
@@ -669,6 +677,8 @@ def build_art(game: Path, wo1_x360: Path | None, wo2: Path | None, text_donors: 
     moz_entries = {e[key][0] for e in flat for key in ("against", "base", "footprint", "cover") if key in e}
     if 4063 in edits:
         moz_entries |= {4099, 4101}
+        if hires or entries_dir:
+            donors["officer_labels"] = officer_labels()
     donors |= {("moz", k): donor_g1ts(read_entry(linkdata1, k)[0]) for k in sorted(moz_entries)}
     if (4063 in edits or 4095 in edits) and CHARACTER_PLATE_RESTORE.is_file():
         donors["plate_restore"] = json.loads(CHARACTER_PLATE_RESTORE.read_text(encoding="utf-8"))
@@ -727,7 +737,7 @@ def build_art(game: Path, wo1_x360: Path | None, wo2: Path | None, text_donors: 
     # an install takes the outlines from the lettering bundle: players have no FontForge
     outlines = lettering.outlines(working)
     atlas = b"".join(parse_lzp2(m).decoded for m in linkdata1.members(FONT_ENTRY))
-    (output_dir / "wozmod/glyphs.bin").write_bytes(glyphs_bin(atlas, from_json(outlines)))
+    (output_dir / "wozmod/glyphs.bin").write_bytes(glyphs_bin(atlas, from_json(outlines, field_reports())))
     if hires:
         write_hires(output_dir, wo1_x360, wo2, squeeze, jobs, review)
     print(f"{output_dir}: {len(order)} entries")

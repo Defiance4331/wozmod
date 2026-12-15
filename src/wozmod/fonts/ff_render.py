@@ -1201,6 +1201,30 @@ def _menusans_typeset_stage(data: dict, text: str, w: int = 512, h: int = 64) ->
     }
 
 
+def _scenario_line(line: dict, width: int, height: int) -> dict:
+    """The scenario heading is assembled from separate sprites in a 35px row.
+    The title sprite starts two pixels above the metadata sprites. Individual
+    donor fits include raster rounding that would move the line on selection.
+    """
+    profile = line["profile"]
+    if profile == "stage.stage":
+        return dict(line, baseline=29, clip=[0, 0, width, height])
+    if not profile.startswith(("w2.tag.", "w2.chap.")):
+        return line
+
+    top = line["line"] * 35
+    layout = dict(line, baseline=top + 27, clip=[0, top, width, top + 35], sy=0.96, shear=0.12)
+    if profile.startswith("w2.chap."):
+        layout.pop("baselines", None)
+        # Shared advances for the prefix and a fixed start for the number.
+        prefix = [2, 18, 30.5, 43.5, 55, 64.5, 77.5]
+        digits = [93.5, 104] if len(line["origins"]) == 9 else [93.5]
+        layout.update(sx=0.85, origins=prefix + digits)
+    elif profile.startswith("w2.tag.x_"):
+        layout.update(sx=0.85, origins=[1.5, 14])
+    return layout
+
+
 def render_menusans_ff(asset: str, text: str, scale: int = 3, *,
                        size: tuple[int, int] | None = None,
                        profile: str | None = None) -> Image.Image:
@@ -1226,6 +1250,7 @@ def render_menusans_ff(asset: str, text: str, scale: int = 3, *,
 
     out = np.zeros((h * scale, w * scale, 4), dtype=np.float32)
     for lspec, ltxt in zip(lines_spec, lines_text, strict=True):
+        lspec = _scenario_line(lspec, w, h)
         st = data["profiles"][lspec["profile"]]
         glyphs = data["cuts"][st["cut"]]
         x0, y0, x1, y1 = lspec["clip"]
@@ -1469,7 +1494,7 @@ def render_character_banner(asset: str, text: str, scale: int = 3) -> Image.Imag
     sl_x0, sl_x1 = ax * scale, aX * scale
     dst_h = min(h * scale, sl_y1) - sl_y0
 
-    if auth:
+    if auth or not d:
         sig_scale = scale / 3.0
         if d:
             m4 = mask_area(4.0 + wt)

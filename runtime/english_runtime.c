@@ -132,7 +132,7 @@ static const u32 *enrt_table;
 
 #define WEAPON_READING_DRAW 0x55BCFC
 #define WEAPON_INFO_READING_DRAW 0x59536D
-#define GAME_QUAD ((void (*)(u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32))0x5DDAB0)
+#define GAME_QUAD ((u32 *(*)(u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32))0x5DDAB0)
 #define GAME_FONT ((void (*)(u32, u32, u32))0x54C350)
 #define FONT_MODE (*(volatile u32 *)0xC2AE00)
 #define FONT_COLOUR (*(volatile u32 *)0xC2ADEC)
@@ -1267,8 +1267,8 @@ static const int glyph_soften[3] = {0, 38, 64};  /* gr_soften's share per neighb
 struct glyph_slot { u32 number, kx, ky; int b, h; u16 u, v, w, rows; short left, top; };
 struct glyph_pen { u32 x, y, w, h, adv, draw; int pen, step, valid; };
 static struct gr_font glyph_font;
-static struct gr_outline glyph_outline[128];
-static u8 glyph_has[128];
+static struct gr_outline glyph_outline[128 + 3 * 16];
+static u8 glyph_has[128 + 3 * 16];
 static unsigned long long glyph_handle;
 static u8 *glyph_pixels;
 static struct glyph_slot glyph_slot[GLYPH_SLOTS];
@@ -2846,6 +2846,9 @@ static struct hires *hires_row;
 static const u32 **hires_root;
 static u32 hires_rows, hires_row_cap;
 static int hires_native;
+/* Mode 1 returns an unsubmitted sprite. The caller tints it, then queues it through hook 68. */
+static u32 *hires_plate;
+static u32 hires_overlay_handle;
 static u32 hires_banks, hires_bank_shape[HIRES_BANKS];  /* each packing's scale | levels << 8 */
 static u32 *hires_place;                                /* [bank * hires_row_cap + row] * 2 -> {sheet, origin} */
 static struct hires_sheet_rec *hires_sheet;
@@ -3350,7 +3353,7 @@ static int glyphs_read(void)
         ZeroMemory(&glyph_font, sizeof glyph_font);  /* it pointed into the data */
         return 1;
     }
-    for (i = 0; i < 128; i++)
+    for (i = 0; i < sizeof glyph_has; i++)
         glyph_has[i] = (u8)gr_outline(&glyph_font, i, &glyph_outline[i]);
     glyph_sheet = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, head + GLYPH_SHEET * GLYPH_SHEET * 4);
     glyph_pixels = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, GLYPH_SHEET * GLYPH_SHEET * 4);
@@ -3451,19 +3454,20 @@ static void hires_quad(u32 id, struct frame *f)
             if (ix0 >= ix1 || iy0 >= iy1)
                 continue;  /* another crop tile of the same entry.item may cover this rect */
         }
-        if (r->scale & HIRES_OVERLAY) {
-            u32 *a = f->arg;
-            void (*quad)(u32,u32,u32,u32,u32,u32,u32,u32,u32,u32,u32,u32,u32) =
-                id == 21 ? GAME_QUAD : (void *)0x5DE620;
-
-
-            a[9] = w;
-            hires_native = 1;
-            quad(a[0],a[1],a[2],a[3],a[4],a[5],a[6],a[7],a[8],a[9],a[10],a[11],a[12]);
-            hires_native = 0;
-        }
         if (!hires_ensure_sheet(r->sheet))
             return;
+        if (r->scale & HIRES_OVERLAY) {
+            u32 *a = f->arg, *plate;
+            u32 *(*quad)(u32,u32,u32,u32,u32,u32,u32,u32,u32,u32,u32,u32,u32) =
+                id == 21 ? GAME_QUAD : (void *)0x5DE620;
+            hires_native = 1;
+            plate = quad(a[0],a[1],a[2],a[3],a[4],a[5],a[6],a[7],a[8],w,a[10],a[11],a[12]);
+            hires_native = 0;
+            if (id == 21 && a[12] == 1) {
+                hires_plate = plate;
+                hires_overlay_handle = (u32)hires_sheet[r->sheet].handle;
+            }
+        }
         if (r->crop_wh) {
             u32 cx = r->crop_xy & 0xFFFF, cy = r->crop_xy >> 16;
             u32 cw = r->crop_wh & 0xFFFF, ch = r->crop_wh >> 16;
@@ -4511,6 +4515,7 @@ static void state_dump(void *device, const char *when)
 /* Display state: see display_size() below. */
 static volatile int hud_side;  /* the edge (-1 left, 1 right) of the HUD element drawing now, else 0 */
 static void hud_flush(u32 *node);
+static void field_report(u32 *node);
 #ifdef ENRT_LOG
 static void survey_packet(const u32 *node);
 static void survey_builder(const struct frame *f);
@@ -5221,7 +5226,7 @@ static void sheet_text(u32 sheet, u32 band, u32 w, int x, u32 y, u32 tint)
         return;
     handle = hires_sheet[r->sheet].handle;
     hires_native = 1;
-    quad = ((u32 *(*)(u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32))0x5DDAB0)(
+    quad = GAME_QUAD(
         (u32)handle, (u32)(handle >> 32), x, y, 0, w, OPTION_BAND, r->origin & 0xFFFF,
         (r->origin >> 16) + band * OPTION_BAND * scale, w * scale, OPTION_BAND * scale, 0x80, 1);
     hires_native = 0;
@@ -5436,6 +5441,13 @@ static int always(u32 id, struct frame *f, u32 *replace)
         }
         return 1;
     case 68:
+        if (hires_plate && ((u32 *)f->arg[0])[6] == hires_overlay_handle) {
+            u32 *plate = hires_plate, *overlay = (u32 *)f->arg[0];
+            hires_plate = 0;  /* submitting the plate re-enters this hook */
+            plate[8] = overlay[8], plate[9] = overlay[9];
+            ((void (*)(u32 *, u32))0x5DCA30)(plate, f->arg[1]);
+        }
+        /* fall through */
     case 69:
         glyph_fit(id, f);
         glyph_draw(id, f);
@@ -6124,6 +6136,8 @@ static int display_hook(u32 id, struct frame *f, u32 *replace)
 #endif
         return 1;
     case 104:  /* the flush at a node (ecx) */
+        if (((u32 *)f->ecx)[2] == 800 / 16)
+            field_report((u32 *)f->ecx);
         hud_flush((u32 *)f->ecx);
         return 1;
     case 101:  /* the real height (stock: from the save's index byte, not the index getter) */
@@ -6257,6 +6271,63 @@ static void hud_install(void)
         put32(rel, (u32)code - (hud_calls[i][0] + 5));
         write_at(hud_calls[i][0] + 1, rel, 4);
     }
+}
+
+/* 0x54FB10 queues an 800-byte banner directly. Its second sprite (offset
+   0x1D0) never passes through the ordinary texture draws. Expand that sprite
+   into native, pixel-fitted glyphs in the frame arena, keeping the moving
+   banner's coordinates, layer, clip state and other sprites intact. */
+static void field_report(u32 *node)
+{
+    u32 ptr = node[1], *packet = (u32 *)(ptr & ~0xFu), *sprite, *q, item, n, i, first, *copy;
+    const struct glyph_slot *slots[16];
+    u32 ps = display_scale();
+    int x, y, w, h;
+    if (!glyph_handle || node[2] != 800 / 16 || !PROMPT_TABLE ||
+        (u32)packet != 0xC2B8C0 + 800 * *(volatile u32 *)0x140A290)
+        return;
+    sprite = packet + 0x1D0 / 4;
+    q = sprite + 8;
+    for (item = 172; item <= 174; item++)
+        if (PROMPT_TABLE[item] == ((unsigned long long)q[7] << 32 | q[6]))
+            break;
+    if (item > 174)
+        return;
+    first = 128 + (item - 172) * 16;
+    x = gr_round(((int)q[12] - 0x8000) * (int)ps / 16.0f);
+    y = gr_round(((int)(q[13] & 0xFFFF) - 0x8000) * (int)ps / 16.0f);
+    w = gr_round((int)(q[16] - q[12]) * (int)ps / 16.0f);
+    h = gr_round((int)((q[17] & 0xFFFF) - (q[13] & 0xFFFF)) * (int)ps / 16.0f);
+    if (w <= 0 || h <= 0)
+        return;
+    for (n = 0; n < 16 && glyph_has[first + n]; n++) {
+        /* The three 124 by 28 draws share a baseline at 24.65. The font uses 1200 units per 32 texels. */
+        slots[n] = glyph_get(first + n, w / (124 * 37.5f), h / (28 * 37.5f), gr_round(h * 24.65f / 28), h);
+        if (!slots[n])
+            return;
+    }
+    if (!n || !(copy = ((u32 *(*)(u32))0x5DC070)(800 + (n - 1) * 0x70)))
+        return;
+    glyph_flush();
+    memcpy(copy, packet, 0x1D0);
+    for (i = 0; i < n; i++) {
+        const struct glyph_slot *s = slots[i];
+        u32 *record = copy + 0x1D0 / 4 + i * (0x70 / 4);
+        memcpy(record, sprite, 0x70);
+        record[4] = record[5] = 0;  /* release the old sprite's UV clamp */
+        q = record + 8;
+        q[6] = (u32)glyph_handle, q[7] = (u32)(glyph_handle >> 32);
+        q[8] = (q[8] & 0xFF000000) | (item == 172 ? 0xFFFFFF : 0x9496FF);
+        q[10] = (u32)s->v << 20 | (u32)s->u << 4;
+        q[14] = (u32)(s->v + s->rows) << 20 | (u32)(s->u + s->w) << 4;
+        q[12] = 0x8000 + (x + s->left) * 16 / (int)ps;
+        q[16] = q[12] + s->w * 16 / ps;
+        q[13] = (q[13] & 0xFFFF0000) | ((0x8000 + (y + s->top) * 16 / (int)ps) & 0xFFFF);
+        q[17] = q[13] + s->rows * 16 / ps;
+    }
+    memcpy(copy + (0x1D0 + n * 0x70) / 4, sprite + 0x70 / 4, 800 - 0x240);
+    node[1] = (u32)copy | (ptr & 1);
+    node[2] += (n - 1) * 7;
 }
 
 /* The flush meets a node (ecx): a tagged packet is copied into this frame's arena (0x5DC070) and the copy moved. */

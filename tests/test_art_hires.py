@@ -235,3 +235,15 @@ def test_served_entry_and_key_reads_embedded_g1t_at_offset(tmp_path):
     assert image.size == (4, 4)
     assert found_key == key
     assert _served_entry_and_key({}, tmp_path, 4665, 0, g1t_at=offset + g1t_size + 8) is None
+
+
+def test_a_later_replacement_cannot_hide_behind_an_earlier_crop():
+    from dataclasses import replace
+
+    row = blank_row(4079)
+    left = replace(row, w=16, crop=(0, 0, 8, 8))
+    right = replace(left, crop=(8, 0, 8, 8))
+    assert read_hires_bank(bank([left, right])) == [left, right]
+    for other in (row, replace(right, crop=(7, 0, 8, 8))):
+        with pytest.raises(HiresError, match="overlapping lettering"):
+            bank([left, other])

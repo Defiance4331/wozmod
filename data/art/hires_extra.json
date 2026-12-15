@@ -363,17 +363,6 @@
       ]
     },
     {
-      "kind": "menusans_cells",
-      "entry": 4060,
-      "item": 28,
-      "style": "w2.digit.ink",
-      "chars": "0123456789",
-      "x0": 0,
-      "cell_w": 18,
-      "y0": 1,
-      "y1": 26
-    },
-    {
       "kind": "menusans_fit",
       "entry": 4079,
       "item": 154,
@@ -1805,17 +1794,6 @@
       ]
     },
     {
-      "kind": "menusans_cells",
-      "entry": 4079,
-      "item": 52,
-      "style": "w2.digit.white",
-      "chars": "0123456789'\" +%()-",
-      "x0": 0,
-      "cell_w": 21,
-      "y0": 1,
-      "y1": 27
-    },
-    {
       "kind": "menusans_fit",
       "entry": 4079,
       "item": 151,
@@ -1835,49 +1813,6 @@
             0,
             138,
             32
-          ],
-          "left": false
-        }
-      ]
-    },
-    {
-      "kind": "menusans_fit",
-      "entry": 4079,
-      "item": 172,
-      "style": "w2.hud.seized",
-      "lines": [
-        {
-          "text": {
-            "ref": [
-              "wo2-psp",
-              "prx",
-              88527
-            ],
-            "sha256": "c1eb5c62e3338eb4497fb11e5a9a46cdbf6f500ae75d185f69a8e0e8b6103cd5"
-          },
-          "into": [
-            2,
-            2,
-            125,
-            28
-          ],
-          "left": false
-        }
-      ]
-    },
-    {
-      "kind": "menusans_fit",
-      "entry": 4079,
-      "item": 180,
-      "style": "w2.stock.pak",
-      "lines": [
-        {
-          "text": "PRESS ANY KEY",
-          "into": [
-            87,
-            11,
-            457,
-            46
           ],
           "left": false
         }
@@ -1969,39 +1904,6 @@
           "left": true
         }
       ]
-    },
-    {
-      "kind": "menusans_cells",
-      "entry": 4080,
-      "item": 50,
-      "style": "w2.digit.amber",
-      "chars": "0123456789/",
-      "x0": 0,
-      "cell_w": 18,
-      "y0": 2,
-      "y1": 26
-    },
-    {
-      "kind": "menusans_cells",
-      "entry": 4080,
-      "item": 51,
-      "style": "w2.digit.blue",
-      "chars": "0123456789/",
-      "x0": 0,
-      "cell_w": 18,
-      "y0": 2,
-      "y1": 26
-    },
-    {
-      "kind": "menusans_cells",
-      "entry": 4080,
-      "item": 52,
-      "style": "w2.digit.olive",
-      "chars": "0123456789/",
-      "x0": 0,
-      "cell_w": 18,
-      "y0": 2,
-      "y1": 26
     },
     {
       "kind": "menusans_fit",
@@ -3049,238 +2951,6 @@
       }
     },
     {
-      "kind": "mainvec_fit",
-      "entry": 4080,
-      "item": 1,
-      "style": "victory",
-      "text": {
-        "ref": [
-          "wo1-x360",
-          "pe",
-          112948
-        ],
-        "case": "upper",
-        "sha256": "29cc6f0a0f6a132e446a0b311a4650d0883d0d6881db7eb47d07b47e325bafd5"
-      },
-      "into": [
-        0,
-        8,
-        140,
-        36
-      ],
-      "also": [
-        [
-          4079,
-          219
-        ]
-      ]
-    },
-    {
-      "kind": "valuevec_fit",
-      "entry": 4085,
-      "item": 154,
-      "look": "difficulty_list",
-      "lines": [
-        {
-          "text": {
-            "ref": [
-              "wo1-x360",
-              "pe",
-              112400
-            ],
-            "case": "upper",
-            "sha256": "27e88b861fa91ee1c64bbc3be6868fda14f45e1ad84b0da7caf7a7d3f7d7bce1"
-          },
-          "into": [
-            8,
-            5,
-            108,
-            39
-          ]
-        },
-        {
-          "text": {
-            "ref": [
-              "wo1-x360",
-              "pe",
-              390048
-            ],
-            "sha256": "db2cb3fe28e2c54fce50bd9c03fd2b131091229c0ceda79289527aaba47226ad"
-          },
-          "into": [
-            0,
-            47,
-            112,
-            81
-          ]
-        },
-        {
-          "text": {
-            "ref": [
-              "wo1-x360",
-              "pe",
-              112384
-            ],
-            "case": "upper",
-            "sha256": "0e24076baf990d55aa1511d1af1d6741b19c9a2e9e9911f9ec7b5d5dbe5a5e9f"
-          },
-          "into": [
-            3,
-            88,
-            108,
-            123
-          ]
-        },
-        {
-          "text": {
-            "ref": [
-              "wo1-x360",
-              "pe",
-              118244
-            ],
-            "case": "upper",
-            "sha256": "dc1a2f9d7bd77176adf5cfec6d2efaddd343e7562000ee31f8f986f037d33ddf"
-          },
-          "into": [
-            0,
-            131,
-            110,
-            165
-          ]
-        }
-      ]
-    },
-    {
-      "kind": "menusans_fit",
-      "entry": 4082,
-      "item": 9,
-      "style": "w2.clear.white",
-      "lines": [
-        {
-          "text": {
-            "ref": [
-              "wo2-x360",
-              "ens",
-              110,
-              "cstr",
-              31355
-            ],
-            "edits": [
-              [
-                0,
-                28,
-                ""
-              ],
-              [
-                34,
-                39,
-                ""
-              ]
-            ],
-            "sha256": "d397a671be38e9dae50d1457399f5e155453d9496f32ab76a735ef75f23b1413",
-            "case": "upper"
-          },
-          "into": [
-            6,
-            0,
-            134,
-            30
-          ],
-          "left": false
-        }
-      ]
-    },
-    {
-      "kind": "menusans_fit",
-      "entry": 4082,
-      "item": 10,
-      "style": "w2.clear.gold",
-      "lines": [
-        {
-          "text": {
-            "ref": [
-              "wo2-x360",
-              "ens",
-              110,
-              "cstr",
-              31355
-            ],
-            "edits": [
-              [
-                0,
-                28,
-                ""
-              ],
-              [
-                34,
-                39,
-                ""
-              ]
-            ],
-            "sha256": "d397a671be38e9dae50d1457399f5e155453d9496f32ab76a735ef75f23b1413",
-            "case": "upper"
-          },
-          "into": [
-            6,
-            0,
-            134,
-            30
-          ],
-          "left": false
-        }
-      ]
-    },
-    {
-      "kind": "menusans_fit",
-      "entry": 4079,
-      "item": 173,
-      "style": "w5.hud.fallen",
-      "lines": [
-        {
-          "text": {
-            "ref": [
-              "wo2-psp",
-              "prx",
-              88528
-            ],
-            "sha256": "f0f32e665920b428cbd3e95c89159ac7882b33c844cac5fa3fa8aec1cc5fc3ad"
-          },
-          "into": [
-            2,
-            2,
-            125,
-            25
-          ],
-          "left": false
-        }
-      ]
-    },
-    {
-      "kind": "menusans_fit",
-      "entry": 4079,
-      "item": 174,
-      "style": "w5.hud.fallen",
-      "lines": [
-        {
-          "text": {
-            "ref": [
-              "wo2-psp",
-              "prx",
-              88529
-            ],
-            "sha256": "28b3465df86e4ac3db5a603014777e6a3146572488b401bfa3519f3d26917fcb"
-          },
-          "into": [
-            2,
-            2,
-            123,
-            28
-          ],
-          "left": false
-        }
-      ]
-    },
-    {
       "kind": "menusans_fit",
       "entry": 4079,
       "item": 181,
@@ -3296,33 +2966,6 @@
           ],
           "left": false
         }
-      ]
-    },
-    {
-      "kind": "mainvec_fit",
-      "entry": 4080,
-      "item": 2,
-      "style": "victory",
-      "text": {
-        "ref": [
-          "wo2-psp",
-          "prx",
-          89939
-        ],
-        "case": "upper",
-        "sha256": "054dda0f8dd7ba69b2b0f44f5e2563f9a117723968e4b7960b2bafa1a7b8e664"
-      },
-      "into": [
-        9,
-        8,
-        132,
-        35
-      ],
-      "also": [
-        [
-          4079,
-          220
-        ]
       ]
     },
     {
@@ -6572,21 +6215,36 @@
         "asset": "4094.11",
         "entry": 4094,
         "item": 11,
-        "also": [],
+        "also": [
+          [
+            4077,
+            24
+          ]
+        ],
         "text": "CLEAR!"
       },
       {
         "asset": "4094.12",
         "entry": 4094,
         "item": 12,
-        "also": [],
+        "also": [
+          [
+            4077,
+            25
+          ]
+        ],
         "text": "CLEAR"
       },
       {
         "asset": "4094.13",
         "entry": 4094,
         "item": 13,
-        "also": [],
+        "also": [
+          [
+            4077,
+            169
+          ]
+        ],
         "text": "NEW!"
       },
       {
@@ -10600,5 +10258,31 @@
         ]
       }
     ]
+  },
+  "field_reports": {
+    "172": {
+      "ref": [
+        "wo2-psp",
+        "prx",
+        88527
+      ],
+      "sha256": "c1eb5c62e3338eb4497fb11e5a9a46cdbf6f500ae75d185f69a8e0e8b6103cd5"
+    },
+    "173": {
+      "ref": [
+        "wo2-psp",
+        "prx",
+        88528
+      ],
+      "sha256": "f0f32e665920b428cbd3e95c89159ac7882b33c844cac5fa3fa8aec1cc5fc3ad"
+    },
+    "174": {
+      "ref": [
+        "wo2-psp",
+        "prx",
+        88529
+      ],
+      "sha256": "28b3465df86e4ac3db5a603014777e6a3146572488b401bfa3519f3d26917fcb"
+    }
   }
 }

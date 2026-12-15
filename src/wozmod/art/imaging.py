@@ -432,3 +432,58 @@ def restore_officer_banner(
     return full
 
 
+
+
+def restore_banner_shadow(donor: Image.Image, stock: Image.Image, label: Image.Image, cells: int) -> Image.Image:
+    """Separate the baked shadow from the donor portrait before drawing the vector name.
+
+    The two releases share portrait coordinates. MOZ has clean RGB outside
+    its own title, but its sky is opaque. Recover opacity from the Xbox plate
+    and borrow colour only where both titles hide the same detail.
+    """
+    box = (152, 48, 333, 109)  # Name area inside the 336x112 frame
+    alpha = label.getchannel("A").resize((336, 112), Image.Resampling.BOX)
+    footprint = alpha.point(lambda a: 255 if a > 8 else 0).filter(ImageFilter.MaxFilter(5))
+    footprint.paste(0, (280, 0, 336, 51))  # separate type emblem
+    # The stock title has 36px cells. The longest titles start further left.
+    hidden = Image.new("L", alpha.size)
+    hidden.paste(255, (158 if cells == 5 else 175, 58, min(333, 190 + 36 * cells), 102))
+    hidden = hidden.filter(ImageFilter.GaussianBlur(2))
+
+    # Sample the first exposed texel along each ray. Exclude the frame and
+    # emblem. Inverse square weights favour the closest edge of a silhouette.
+    blocked = footprint.filter(ImageFilter.MaxFilter(3))
+    blocked.paste(255, (280, 0, 336, 51))
+    # The stock title ends above the bottom edge. Use its exposed last
+    # scanline as a boundary even for a descender reaching the frame.
+    blocked.paste(0, (0, 108, 333, 109))
+    occluded, pixels = blocked.load(), donor.load()
+    repair = donor.copy()
+    dest = repair.load()
+    directions = [(dx, dy, dx * dx + dy * dy) for dx in (-1, 0, 1) for dy in (-1, 0, 1) if dx or dy]
+    for y in range(box[1], box[3]):
+        for x in range(box[0], box[2]):
+            if not footprint.getpixel((x, y)):
+                continue
+            samples = []
+            for dx, dy, step in directions:
+                u, v, n = x + dx, y + dy, 1
+                while 3 <= u < 333 and 3 <= v <= 108 and occluded[u, v]:
+                    u, v, n = u + dx, v + dy, n + 1
+                if 3 <= u < 333 and 3 <= v <= 108:
+                    sample = pixels[u, v]
+                    if v == 108:
+                        sample = (*stock.getpixel((u, v))[:3], sample[3])
+                    samples.append((1 / (n * n * step), sample))
+            total = sum(weight for weight, _ in samples)
+            dest[x, y] = tuple(round(sum(w * p[k] for w, p in samples) / total) for k in range(4))
+
+    detail = stock.copy()
+    detail.putalpha(repair.getchannel("A"))
+    patch = Image.composite(repair.crop(box), detail.crop(box), hidden.crop(box))
+    # Feather the mask only. Keep the fallback lettering inside the opaque vector strokes.
+    core = alpha.point(lambda a: 255 if a == 255 else 0).filter(ImageFilter.MinFilter(3))
+    edge = ImageChops.subtract(footprint.filter(ImageFilter.GaussianBlur(1.4)), core)
+    result = donor.copy()
+    result.paste(patch, box, edge.crop(box))
+    return result

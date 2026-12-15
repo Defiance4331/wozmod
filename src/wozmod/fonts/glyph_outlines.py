@@ -195,14 +195,85 @@ def extract() -> bytes:
     stored = {number: {"offset": round(g["offset"]), "stems": g["stems"], "bars": g["bars"],
                        "contours": [[[round(v) for v in p] for p in c] for c in g["contours"]]}
               for number, g in glyphs.items()}
-    return json.dumps({"zone": zone, "base": round(wo1vec.BASE * CELL / 24), "glyphs": stored},
+    # Keep the face and typesetting separate from the player's donor words.
+    menu = json.loads(Path(__file__).with_name("ff_outlines").joinpath("menusans_ff.json").read_text(encoding="utf-8"))
+    reports = {"glyphs": menu["cuts"]["message"], "units": menu["units_per_design_unit"],
+               "lines": {str(i): menu["assets"][f"4079.{i}"]["lines"][0] for i in range(172, 175)}}
+    return json.dumps({"reports": reports, "zone": zone, "base": round(wo1vec.BASE * CELL / 24), "glyphs": stored},
                       sort_keys=True, separators=(",", ":")).encode("ascii")
 
 
-def from_json(data: bytes) -> bytes:
+def _monoline_stems(glyphs: list[dict]) -> None:
+    """Fit the popup face's traced strokes to one weight before pixel snapping.
+
+    The donor fits each word to a different width. Use the median within
+    that word. Move the contour with each hint, keeping stem centres fixed
+    and interpolating the counter between consecutive stems.
+    """
+    widths = sorted(r - l for g in glyphs for l, r in g["stems"])
+    if not widths:
+        return
+    weight = widths[len(widths) // 2]
+    for g in glyphs:
+        old = g["stems"]
+        if not old:
+            continue
+        lefts = [round((l + r - weight) / 2) for l, r in old]
+        new = [(x, x + weight) for x in lefts]
+        knots = [(a, b) for pair in zip(old, new, strict=True) for a, b in zip(*pair, strict=True)]
+
+        def warp(x, points=knots):
+            a, b = points[0]
+            if x <= a:
+                return b + x - a
+            for c, d in points[1:]:
+                if x <= c:
+                    return b + (x - a) * (d - b) / (c - a)
+                a, b = c, d
+            return b + x - a
+
+        g["contours"] = [[(warp(x), y) for x, y in c] for c in g["contours"]]
+        g["stems"] = new
+
+
+def _report_glyphs(reports: dict, words: dict[int, str]) -> dict:
+    """Sixteen glyph slots per popup beyond the Latin table. Keep fractional
+    origins until the runtime fits each stem to the actual display pixels."""
+    result = {}
+    unit = CELL / 32  # a 128 x 32 strip
+    for item, text in words.items():
+        line = reports["lines"][str(item)]
+        if len(line["origins"]) > 16:
+            raise ValueError(f"4079.{item} exceeds the field report glyph slots")
+        glyphs = []
+        for ch, x in zip(text.replace(" ", ""), line["origins"], strict=True):
+            g = reports["glyphs"][ch]
+
+            def point(pt, glyph=g, layout=line):
+                u, v = pt[0] - glyph["bearing_shift"], pt[1]
+                return ((u * layout["sx"] + v * layout["shear"]) * unit / reports["units"],
+                        v * layout["sy"] * unit / reports["units"])
+
+            contours = []
+            for contour in g["outline"]:
+                edges = contour["edges"]
+                segments = [[point(p) for p in edge[1:] + end[:1]]
+                            for edge, end in zip(edges, edges[1:] + edges[:1], strict=True)]
+                contours.append(flatten([point(edges[0][0]), *segments]))
+            glyphs.append({
+                "offset": round(x * unit), "contours": contours, "stems": stems(contours), "bars": bars(contours)})
+        _monoline_stems(glyphs)
+        result.update({128 + (item - 172) * 16 + i: g for i, g in enumerate(glyphs)})
+    return result
+
+
+def from_json(data: bytes, reports: dict[int, str] | None = None) -> bytes:
     """glyphs.bin outline data from `extract`'s JSON."""
     face = json.loads(data)
-    return encode({int(number): g for number, g in face["glyphs"].items()}, face["zone"], face["base"])
+    glyphs = {int(number): g for number, g in face["glyphs"].items()}
+    if reports:
+        glyphs.update(_report_glyphs(face["reports"], reports))
+    return encode(glyphs, face["zone"], face["base"])
 
 
 if __name__ == "__main__":

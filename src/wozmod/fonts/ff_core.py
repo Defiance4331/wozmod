@@ -224,6 +224,14 @@ def edt_2d(mask: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
 def subpixel_sdf(cov: np.ndarray, scale: float = 3.0) -> np.ndarray:
     """Subpixel signed distance field in 1x pixels (`<0` inside fill, `>0` outside)."""
     edge = (cov > 0.001) & (cov < 0.999)
+    # A contour exactly on a pixel boundary produces no fractional coverage.
+    # Seed both sides of each such crossing. The coverage correction below
+    # then places the boundary half a pixel from either centre.
+    for axis in (0, 1):
+        change = np.abs(np.diff(cov, axis=axis)) == 1
+        sides = edge.swapaxes(0, axis)
+        sides[:-1] |= change.swapaxes(0, axis)
+        sides[1:] |= change.swapaxes(0, axis)
     if not edge.any():
         h, w = cov.shape
         return np.where(cov > 0.5, -float(max(h, w)), float(max(h, w))).astype(np.float32)

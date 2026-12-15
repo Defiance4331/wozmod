@@ -257,9 +257,19 @@ def hires_bank(rows: list[HiresRow], out: BinaryIO) -> None:
     sheet level."""
     _within_limits(len(rows), HIRES_PACKINGS, [])  # first: the image sizes below need levels in bounds
     fields = []
+    # Runtime takes the first intersecting row. Disjoint tiles may share a
+    # target, but overlapping replacements would silently hide one another.
+    regions = {}
     for row in rows:
         _validate_crop(row.w, row.h, row.per_col, row.crop)
         cx, cy, cw, ch = row.crop
+        key = row.entry, row.item
+        box = (cx, cy, cx + (cw or row.w), cy + (ch or row.h))
+        prior = regions.setdefault(key, [])
+        for left, top, right, bottom in prior:
+            _require(cx >= right or cy >= bottom or box[2] <= left or box[3] <= top,
+                     f"overlapping lettering for {row.entry}.{row.item}: {box} and {(left, top, right, bottom)}")
+        prior.append(box)
         scale = HIRES_SCALE | HIRES_OVERLAY * row.overlay | HIRES_RIGHT_GROW * row.right_grow
         fields.append(HIRES_ROW.pack(row.entry, row.item, scale, row.w, row.h, row.band | row.minimum << 16,
                                      row.per_col, cx | cy << 16, cw | ch << 16))

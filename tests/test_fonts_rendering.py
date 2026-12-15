@@ -286,3 +286,18 @@ print(json.dumps({ch: [spacing[ch][0] if ch in spacing else OFFICIAL[i], ADVANCE
                   for i, ch in enumerate(raster.CHARS)}))
 """)
     assert {ch: v for ch, v in result.items() if v[0] != v[1]} == {}
+
+
+def test_pixel_aligned_strokes_keep_both_sides_of_the_outline(run_font_python):
+    result = run_font_python("""
+import json
+import numpy as np
+from wozmod.fonts import ff_core
+
+mask = np.zeros((20, 20), dtype=np.float32)
+mask[4:16, 4:16] = 1
+mask[4, 4] = 0.5  # Only the corner is antialiased.
+d = ff_core.subpixel_sdf(mask, scale=1)
+print(json.dumps([d[10, 14:18].tolist(), d[14:18, 10].tolist()]))
+""")
+    assert result == [[-1.5, -0.5, 0.5, 1.5]] * 2

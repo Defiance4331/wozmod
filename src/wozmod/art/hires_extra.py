@@ -45,20 +45,7 @@ _ROOTS_ENTRIES: frozenset[int] = frozenset({
 # Maximum tile height in stock texels so tile_h * HIRES_SCALE <= 4032 <= UV_CAP (4095)
 _MAX_TILE_H = 1344
 EXTRA_SPECS = resources.root() / "data/art/hires_extra.json"
-_MENUSANS_FF_PATH = resources.root() / "src/wozmod/fonts/ff_outlines/menusans_ff.json"
-_MENUSANS_FF_ASSETS: frozenset[str] | None = None
 _CALLIG_DIGITS_TEXT = "0123456789"
-
-
-def _menusans_ff_assets() -> frozenset[str]:
-    global _MENUSANS_FF_ASSETS
-    if _MENUSANS_FF_ASSETS is None:
-        if _MENUSANS_FF_PATH.exists():
-            data = json.loads(_MENUSANS_FF_PATH.read_text(encoding="utf-8"))
-            _MENUSANS_FF_ASSETS = frozenset(data.get("assets", {}).keys())
-        else:
-            _MENUSANS_FF_ASSETS = frozenset()
-    return _MENUSANS_FF_ASSETS
 
 
 def _raw_extra_specs() -> dict:
@@ -423,6 +410,10 @@ def _menusans_request(spec: dict, size) -> dict:
             "text": _wave2_text(spec), "scale": HIRES_SCALE, "size": list(size)}
 
 
+def field_reports() -> dict[int, str]:
+    return {int(item): _resolve_text(text) for item, text in _raw_extra_specs()["field_reports"].items()}
+
+
 def menusans_strip(edit: dict) -> Image.Image:
     """The 1x extension of a donor strip uses the hires lettering layer, including its line layout."""
     spec = next(row for row in _raw_extra_specs()["wave2"]
@@ -433,128 +424,22 @@ def menusans_strip(edit: dict) -> Image.Image:
 
 
 def wave2_hires_sheets(entries: Path) -> Iterator[tuple]:
-    """Yield Wave 2 hi-res sheets (FontForge MenuSans for all 69 calibrated Wave 2 items, plus mainvec/valuevec)."""
+    """Every remaining second-wave sheet has a calibrated MenuSans master."""
     if words.DONORS is None:
         return
-    raw_specs = _raw_extra_specs().get("wave2", [])
-    if not raw_specs:
-        return
     pkg_cache: dict = {}
-    ff_assets = _menusans_ff_assets()
-    # 4080.1, 4080.2, 4085.154 are upgraded to FontForge Callout/Difficulty Serif in Wave 3
-    moved_to_wave3 = {(4080, 1), (4080, 2), (4085, 154)}
-
-    ff_reqs: list[dict] = []
-    batch_reqs: list[tuple[str, str | None, str]] = []
-    active_specs: list[tuple[dict, Image.Image, dict | None]] = []
-    for raw_spec in raw_specs:
-        e, i = raw_spec["entry"], raw_spec["item"]
-        if (e, i) in moved_to_wave3:
-            continue
-        served = _served_item(pkg_cache, entries, e, i)
+    jobs = []
+    for raw in _raw_extra_specs().get("wave2", []):
+        served = _served_item(pkg_cache, entries, raw["entry"], raw["item"])
         if served is None or served.getbbox() is None:
             continue
-        spec = words.resolved(raw_spec)
-        aid = f"{e}.{i}"
-        if aid in ff_assets and spec["kind"] in ("menusans_fit", "menusans_pill"):
-            req = _menusans_request(spec, served.size)
-            ff_reqs.append(req)
-            active_specs.append((spec, served, req))
-            continue
-        active_specs.append((spec, served, None))
-        kind = spec["kind"]
-        if kind == "menusans_fit":
-            for line in spec["lines"]:
-                batch_reqs.append((spec["style"], None, line["text"]))
-        elif kind == "menusans_cells":
-            for ch in spec["chars"]:
-                if ch != " ":
-                    batch_reqs.append((spec["style"], None, ch))
-        elif kind == "menusans_pill":
-            batch_reqs.append((spec["style"], None, spec["text"]))
-
-    if not active_specs:
-        return
-    ff_layers = _batch_ff_3x(ff_reqs)
-    labels_3x = _batch_native_3x(batch_reqs)
-    pill_bg_cache: dict[tuple[int, int, tuple[int, int, int, int]], Image.Image] = {}
-
-    for spec, served, ff_req in active_specs:
-        entry, item, kind = spec["entry"], spec["item"], spec["kind"]
-        if ff_req is not None:
-            img, _ = ff_layers[lettering.key(ff_req)]
-            art = _pad_to_canvas(img, served.width, served.height)
-        else:
-            art = Image.new("RGBA", (served.width * HIRES_SCALE, served.height * HIRES_SCALE))
-            if kind == "menusans_fit":
-                for line in spec["lines"]:
-                    lbl, _ = labels_3x[(spec["style"], None, line["text"])]
-                    box = ink(lbl)
-                    if box is None:
-                        continue
-                    into = [v * HIRES_SCALE for v in line["into"]]
-                    art.alpha_composite(fitted(lbl.crop(box), art.width, art.height, into,
-                                               line.get("left", False), True))
-            elif kind == "menusans_cells":
-                x0, cw, y0, y1 = spec["x0"], spec["cell_w"], spec["y0"], spec["y1"]
-                ref_lbl, ref_met = labels_3x[(spec["style"], None, "0")]
-                ref_box = ink(ref_lbl)
-                cell_h = (y1 - y0) * HIRES_SCALE
-                scale_y = cell_h / max(1, (ref_box[3] - ref_box[1])) if ref_box else 1.0
-                shared_base_y = y0 * HIRES_SCALE + (ref_met["baseline"] - ref_box[1]) * scale_y if ref_box else y1 * HIRES_SCALE
-                for idx, ch in enumerate(spec["chars"]):
-                    if ch == " ":
-                        continue
-                    lbl, met = labels_3x[(spec["style"], None, ch)]
-                    box = ink(lbl)
-                    if box is None:
-                        continue
-                    glyph = lbl.crop(box)
-                    gw = min(cw * HIRES_SCALE - 2, max(1, round(glyph.width * scale_y)))
-                    gh = max(1, round(glyph.height * scale_y))
-                    scaled_g = glyph.resize((gw, gh), Image.Resampling.LANCZOS)
-                    cx = max(0, min(art.width - gw, round((x0 + (idx + 0.5) * cw) * HIRES_SCALE - gw / 2)))
-                    cy = max(0, min(art.height - gh, round(shared_base_y - (met["baseline"] - box[1]) * scale_y)))
-                    art.alpha_composite(scaled_g, (cx, cy))
-            elif kind == "menusans_pill":
-                bg_e, bg_i = spec["bg"]
-                box_1x = tuple(spec["box"])
-                bg_key = (bg_e, bg_i, box_1x)
-                if bg_key not in pill_bg_cache:
-                    bg_src = _served_item(pkg_cache, entries, bg_e, bg_i)
-                    if bg_src is None:
-                        continue
-                    crop_bg = bg_src.crop(box_1x)
-                    pill_bg_cache[bg_key] = crop_bg.resize(
-                        (crop_bg.width * HIRES_SCALE, crop_bg.height * HIRES_SCALE),
-                        Image.Resampling.BICUBIC,
-                    )
-                art.paste(pill_bg_cache[bg_key], (box_1x[0] * HIRES_SCALE, box_1x[1] * HIRES_SCALE))
-                lbl, _ = labels_3x[(spec["style"], None, spec["text"])]
-                ink_box = ink(lbl)
-                if ink_box is not None:
-                    pad_x, pad_y = 2 * HIRES_SCALE, 3 * HIRES_SCALE
-                    into = [
-                        box_1x[0] * HIRES_SCALE + pad_x, box_1x[1] * HIRES_SCALE + pad_y,
-                        box_1x[2] * HIRES_SCALE - pad_x, box_1x[3] * HIRES_SCALE - pad_y,
-                    ]
-                    art.alpha_composite(fitted(lbl.crop(ink_box), art.width, art.height, into, False, True))
-            elif kind == "mainvec_fit":
-                lbl, _ = lettering.header(spec["text"], HIRES_SCALE, "wozmod.fonts.mainraster", "--style", spec["style"])
-                box = ink(lbl)
-                if box is not None:
-                    into = [v * HIRES_SCALE for v in spec["into"]]
-                    art.alpha_composite(fitted(lbl.crop(box), art.width, art.height, into, False, True))
-            elif kind == "valuevec_fit":
-                for line in spec["lines"]:
-                    lbl, _ = lettering.header(line["text"], HIRES_SCALE, "wozmod.fonts.valueraster", "--look", spec["look"])
-                    box = ink(lbl)
-                    if box is not None:
-                        into = [v * HIRES_SCALE for v in line["into"]]
-                        art.alpha_composite(fitted(lbl.crop(box), art.width, art.height, into, False, True))
-            else:
-                continue
-
+        spec = words.resolved(raw)
+        jobs.append((spec, served, _menusans_request(spec, served.size)))
+    layers = _batch_ff_3x([request for _, _, request in jobs])
+    for spec, served, request in jobs:
+        img, _ = layers[lettering.key(request)]
+        art = _pad_to_canvas(img, served.width, served.height)
+        entry, item = spec["entry"], spec["item"]
         targets = [(entry, item), *(tuple(a) for a in spec.get("also", []))]
         for target_e, target_i in targets:
             if _served_item(pkg_cache, entries, target_e, target_i) is not None:
@@ -762,6 +647,19 @@ def _preserve_pad_icon(art: Image.Image, served: Image.Image, item: int) -> Imag
     return out
 
 
+def officer_labels() -> dict[int, Image.Image]:
+    """Same masks for the native donor shadow removal and the 3x overlay."""
+    banners = words.resolved(_raw_extra_specs()["ff_extra"]["character_banners"])
+    requests = {b["item"]: _banner_request(b) for b in banners if b["entry"] == 4063}
+    layers = _batch_ff_3x(list(requests.values()))
+    return {item: layers[lettering.key(req)][0] for item, req in requests.items()}
+
+
+def _banner_request(banner: dict) -> dict:
+    return {"family": "character_banners", "asset": f"{banner['entry']}.{banner['item']}",
+            "text": "\n".join(banner["lines"]), "scale": HIRES_SCALE}
+
+
 def wave4_hires_sheets(entries: Path, mapping: dict) -> Iterator[tuple]:
     """Yield Wave 4 hi-res sheets (ActionVec, Callig digits/labels, Pickups/VS bars/Bold HUD,
     HUD Gothic digits, Stock badges, Simple badges & PC keycaps, Kingdom emblems, VS titles,
@@ -908,15 +806,13 @@ def wave4_hires_sheets(entries: Path, mapping: dict) -> Iterator[tuple]:
                 key_jobs.append((g1t_key, served.width, served.height, req, False, {}))
 
     # 9. Wave 4B: All 192 Character Officer banners (4063.0-95) and Dream cards (4095.0-95) via FontForge Design D
-    # (174 native WO2 textures stay 100% untouched at 1x; 18 stock-only textures use surgical 1x restoration.)
     for cb in ff_ext.get("character_banners", []):
         e, i = cb["entry"], cb["item"]
-        txt = "\n".join(cb["lines"])
+        req = _banner_request(cb)
         if e == 4095:
             served = _served_item(pkg_cache, entries, 4095, i)
             if served is None:
                 continue
-            req = {"family": "character_banners", "asset": f"4095.{i}", "text": txt, "scale": HIRES_SCALE}
             ff_reqs.append(req)
             root_jobs.append(([(4095, i)], served.width, served.height, req, True, {}))
         elif e == 4063:
@@ -924,7 +820,6 @@ def wave4_hires_sheets(entries: Path, mapping: dict) -> Iterator[tuple]:
             if found is None:
                 continue
             served, g1t_key = found
-            req = {"family": "character_banners", "asset": f"4063.{i}", "text": txt, "scale": HIRES_SCALE}
             ff_reqs.append(req)
             key_jobs.append((g1t_key, served.width, served.height, req, True, {}))
 

@@ -1146,7 +1146,18 @@ def _hires_sheets(entries: Path, vector: tuple, squeeze: bool, review: Path | No
             if (entry, item) in HIRES_NATIVE_MENU:
                 pass
             elif (entry, item) in VALUE:
-                edit = rows_edit(entry, item, mapping, served, look=VALUE[(entry, item)])
+                look = VALUE[entry, item]
+                state = _recipe_step(mapping, entry, item)
+                if "layout_offset" in state:
+                    # Measure only the untinted selected plate. Even the gold tint
+                    # changes the edge detection on the compressed donor rows.
+                    source = item + state["layout_offset"]
+                    served = rgba(package.items[source].g1t.textures[0])
+                    edit = rows_edit(entry, source, mapping, served, look=VALUE[entry, source])
+                    if "tint" in state:
+                        edit["tint"] = state["tint"]
+                else:
+                    edit = rows_edit(entry, item, mapping, served, look=look)
             elif (entry, item) in DARK:
                 edit = rows_edit(entry, item, mapping, served, style=DARK[(entry, item)])
             elif not edit:  

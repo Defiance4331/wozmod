@@ -140,4 +140,5 @@ voices = ["tests/test_voices_events.py::test_every_english_voiced_event_line_end
           "tests/test_runtime_edits.py::test_sound_pool_holds_every_english_effect_bank_on_top_of_the_stock_ones",
           "tests/test_dream_movies.py::test_the_built_movie200_keeps_the_stock_lip_sync"]
 art = ["tests/test_art_compose.py::test_the_install_art_build_writes_only_the_player_files",
+       "tests/test_menu_sheets.py",
        "tests/test_art_build.py::test_a_partial_build_writes_the_entries_the_install_build_writes"]
