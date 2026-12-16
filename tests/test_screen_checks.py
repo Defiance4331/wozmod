@@ -543,3 +543,13 @@ def test_a_centred_page_is_checked_at_the_y_of_its_own_line_count():
     assert sc.text_box(page(483, 3), "narration", ink=False).ok
     assert not sc.text_box(page(483, 4), "narration", ink=False).ok
     assert not sc.text_box(page(447, 5), "narration", ink=False).ok
+
+
+def test_specs_require_an_unambiguous_observation_and_a_real_check(tmp_path):
+    screen = '[[screen]]\nname="a"\nroute="menu"\n'
+    checked = screen + '[[screen.assert]]\nkind="line_count"\nmax=1\n'
+    spec = tmp_path / "check.toml"
+    for source in ("", "[[screens]]\n", screen, checked * 2, checked.replace("max", "maximum")):
+        spec.write_text(source, encoding="utf-8")
+        with pytest.raises(ValueError):
+            sc.load_spec(spec)

@@ -275,6 +275,7 @@ def run(tree: Path, out: Path, arguments: list[str]) -> int:
     win_tmp = Path(tempfile.mkdtemp(prefix="wozmod-win-tmp-", dir="/tmp" if Path("/tmp").is_dir() else None))
     junit = out / "junit.xml"
     junit.unlink(missing_ok=True)
+    (out / "cases.json").unlink(missing_ok=True)
     started = time.monotonic()
     try:
         with _wine(copy, out / "xvfb.log") as wine, (out / "pytest.log").open("w", encoding="utf-8") as log:
@@ -283,6 +284,7 @@ def run(tree: Path, out: Path, arguments: list[str]) -> int:
                         WOZMOD_RUSTC_VERSION=json.loads((env / "env.json").read_text(encoding="utf-8"))["rustc"],
                         **path_lists(wine))
             pytest = subprocess.run(["wine", PYTHON, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-rs",
+                                     "-p", "verify_cases", f"--record-cases={windows(out / 'cases.json')}",
                                      f"--junitxml={windows(junit)}", *arguments], cwd=tree, env=wine, stdout=log,
                                     stderr=subprocess.STDOUT)
     finally:

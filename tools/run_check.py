@@ -8,7 +8,7 @@ Without --dll, build the current checkout's test runtime. Successful checks keep
 fixtures and staged file hashes. Failed runs also keep the game copy for diagnosis.
 
 With --to SCREEN [--stage N] it routes the game there instead and leaves it running for hand commands
-(`game_harness.py ACTION --root RUN`); `game_harness.py stop --root RUN` ends it, or its 30-minute limit does.
+(`game_harness.py ACTION --root RUN`); `game_harness.py stop --root RUN` ends it, or 15 minutes without a command does.
 
 With --ab it runs the spec twice, A on the install as it stands (--ab stock: as the stock game, the runtime's Japanese
 text setting, which serves none of the mod's menu art or lettering) and B with the --dll, --file, --entries-dir or --art
@@ -97,6 +97,12 @@ def wait_up(root: Path, proc: subprocess.Popen, seconds: float = START_WAIT) -> 
         return False
     deadline = time.monotonic() + seconds
     while proc.poll() is None and time.monotonic() < deadline:
+        log = root / "game/wozmod/runtime.log"
+        if log.is_file():
+            with log.open(encoding="utf-8", errors="replace") as stream:
+                startup = stream.read(16384)
+            if "wozmod is off:" in startup:
+                raise ValueError(f"{root.name}: runtime refused startup, see {log}\n{startup.strip()}")
         try:
             if harness.send(root, {"action": "screen"}, 30)["ok"]:
                 return True
@@ -157,10 +163,12 @@ def run_check(args: argparse.Namespace, stage=prepare_run.prepare, start=launch,
         routes.plan("boot", to)  # an unknown screen fails before the minute of staging and boot
     else:
         spec = args.spec.resolve(strict=True)
-        names = {sc["name"] for sc in screen_checks.load_spec(spec)}
         only = args.only.split(",") if args.only else None
-        if only and set(only) - names:  # before the minute of staging and boot
-            print(f"run_check: no screen {', '.join(sorted(set(only) - names))} in {spec.name}", file=sys.stderr)
+        try:
+            for sc in screen_checks.load_spec(spec, only):
+                routes.plan("boot", sc["route"])
+        except ValueError as exc:
+            print(f"run_check: {exc}", file=sys.stderr)
             return 1
     prepare_run.WORK.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=prepare_run.WORK, prefix=".test-dll-") as built:  # in work/: staging reflinks
@@ -179,12 +187,21 @@ def staged_run(args: argparse.Namespace, dll: Path | None, to: str | None, spec:
         root = stage(run_name(args.name, attempt), args.install.resolve(strict=True), dll, args.save,
                      settings=args.setting + ([f"display.size={size}"] if size else []), replace=args.file,
                      art=args.art and args.art.resolve(strict=True))
+        # A supplied DLL can deliberately use an older format. This checkout's runtime and writer agree.
+        bank = root / "game/wozmod/hires.bin"
+        if not args.dll and bank.is_file():
+            from wozmod.art.hires import HIRES_MAGIC
+
+            with bank.open("rb") as stream:
+                if stream.read(len(HIRES_MAGIC)) != HIRES_MAGIC:
+                    raise ValueError(f"{bank}: incompatible art, stage a current build with --art")
         phases["stage"] += time.monotonic() - t
         t, proc = time.monotonic(), start(root, getattr(args, "pad", None), size=size,
                                          video=getattr(args, "video", False), idle=IDLE if to else None,
                                          unplugged=getattr(args, "unplugged", False),
                                          route_keys=getattr(args, "route_keys", False),
                                          spare=getattr(args, "spare", None))
+        up = False
         try:
             up = wait_up(root, proc)
             phases["boot"] += time.monotonic() - t

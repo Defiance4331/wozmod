@@ -160,7 +160,7 @@ def _install(game: Path, release_files: dict[str, Path], force: bool = False):
         command += [f"--{flag}", os.environ[variable]]
     for flag, path in release_files.items():
         command += [f"--{flag}", str(path)]
-    start = time.perf_counter()
+    start = None if KEPT else time.perf_counter()
     # A first install builds the art as on a player's machine: no font tools (build.FONT_PYTHON), whatever this
     # machine has. Bug: the art stage makes the glyph outlines with FontForge through the system Python, which players
     # do not have, so every install from a release zip stops at the art stage (this install then fails, and every
@@ -168,7 +168,7 @@ def _install(game: Path, release_files: dict[str, Path], force: bool = False):
     font_tools = dict(os.environ, **({} if KEPT else {"WOZMOD_FONT_PYTHON": str(game.parent / "no-font-python")}))
     run = subprocess.run([sys.executable, "-m", "wozmod", *command, *(["--force"] if force else [])], capture_output=True,
                          text=True, encoding="utf-8", env=font_tools)
-    seconds = time.perf_counter() - start
+    seconds = None if start is None else time.perf_counter() - start
     assert run.returncode == 0, run.stderr
     return game, command, seconds, run.stdout.splitlines()
 
@@ -252,13 +252,15 @@ def test_a_second_install_keeps_every_step_and_leaves_the_files_of_the_first(ins
     game, _, _, _, fresh = installed
     _, _, seconds, _ = _install(game, release_files, force=True)
     log = _install_log()
-    with capsys.disabled():
-        print(f"\nreinstall with nothing changed: {seconds:.0f} s; " + "; ".join(log[:5]))
+
     assert [line.split(":")[0] + ": " + line.split(": ")[1].split(" ")[0] for line in log[:3]] == [
         "text: kept", "voices: kept", "art: kept"]
     assert log[3].startswith("movies: kept ") and log[3].split()[2] == log[3].split()[4]
     assert _snapshot(game) == fresh
-    assert seconds <= float(os.environ.get("WOZMOD_UPDATE_BUDGET", "60"))
+    if seconds is not None:  # Only the release runs this install alone.
+        with capsys.disabled():
+            print(f"\nreinstall with nothing changed: {seconds:.0f} s")
+        assert seconds <= float(os.environ.get("WOZMOD_UPDATE_BUDGET", "60"))
 
 
 @pytest.fixture

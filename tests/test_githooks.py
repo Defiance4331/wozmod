@@ -96,7 +96,7 @@ def _gated(root: Path) -> Path:
     upstream = root / "upstream"
     _git(root, "init", "-q", "-b", "main", str(upstream))
     _identify(upstream)
-    for name in ("tools/verify.py", "tools/machine_lock.py", "tools/checkout.py", GATE):
+    for name in ("tools/verify.py", "tools/verify_cases.py", "tools/machine_lock.py", "tools/checkout.py", GATE):
         (upstream / name).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(REPO / name, upstream / name)
     (upstream / "tools/verify_checks.toml").write_text(CHECKLIST, encoding="utf-8")

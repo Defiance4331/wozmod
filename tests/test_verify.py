@@ -105,7 +105,8 @@ def test_two_runs_that_need_the_same_step_key_at_once_build_it_once(tmp_path):
     log = tmp_path / "builds.log"
     (folder / "reference.py").write_text(  # a tree's one-step driver: step, out folder, 0
         f"import sys, time\nfrom pathlib import Path\nopen({str(log)!r}, 'a').write('built\\n')\ntime.sleep(0.5)\n"
-        "(Path(sys.argv[2]) / 'out').mkdir()\n", encoding="utf-8")
+        "p = Path(sys.argv[2])\n(p / 'out').mkdir()\n(p / 'out/file').write_bytes(b'good')\n"
+        "(p / 'trace.jsonl').write_bytes(b'{}')\n(p / 'unread.json').write_bytes(b'{\"stock\":[]}')\n", encoding="utf-8")
     found, errors = [], []
 
     def run():
@@ -126,6 +127,10 @@ def test_two_runs_that_need_the_same_step_key_at_once_build_it_once(tmp_path):
     os.utime(made, (1, 1))
     run()
     assert made.stat().st_mtime > 1 and log.read_text(encoding="utf-8").split() == ["built"]
+    (made / "out/file").write_bytes(b"oops")
+    run()
+    assert not errors and (made / "out/file").read_bytes() == b"good"
+    assert log.read_text(encoding="utf-8").split() == ["built", "built"]
 
 
 def test_each_side_builds_against_a_lettering_bundle_rendered_for_its_own_recipe(tmp_path):
@@ -206,11 +211,14 @@ def test_release_isolates_measurements_and_does_not_start_windows_by_default(tmp
     monkeypatch.setenv("WOZMOD_REFERENCE_ART", "stale")
     monkeypatch.delenv(machine_lock.HELD, raising=False)
     monkeypatch.setattr(machine_lock, "work", lambda: repo / "work")
+    monkeypatch.setattr(verify, "venv", lambda *args, **kwargs: [sys.executable])
     monkeypatch.setattr(verify, "references", lambda *args: {"WOZMOD_REFERENCE_ART": "fresh"})
     seen = []
 
     def check(folder, out, args, env, python):
-        assert env["WOZMOD_RELEASE"] == "packages" and env["WOZMOD_STRICT_SELECTION"] == "1"
+        assert folder != repo and (folder / "tests/test_suite.py").exists()
+        assert env["WOZMOD_RELEASE_HEAD"] == _git(repo, "rev-parse", "HEAD").strip()
+        assert env["WOZMOD_RELEASE"] == str(Path("packages").resolve()) and env["WOZMOD_STRICT_SELECTION"] == "1"
         seen.append((env[machine_lock.HELD], env.get("WOZMOD_REFERENCE_ART"), args))
         return {"summary": "ok", "verdict": "pass"}
 
@@ -218,5 +226,57 @@ def test_release_isolates_measurements_and_does_not_start_windows_by_default(tmp
     assert verify.release(repo, verify.tree_id(repo)) == 0
     suite, measured = seen
     assert suite[:2] == ("build", "fresh")
-    assert all(f"--ignore={path}" in suite[2] for path in verify.ALONE)
+    assert all(f"--omit-case={path}" in suite[2] for path in verify.ALONE)
     assert measured == ("measure", None, ["-n0", *verify.ALONE])
+
+
+@pytest.mark.parametrize(("path", "required"), [
+    ("tools/frame_tie_oracle.py", "tests"),
+    ("tests/test_voices_events.py", "ref voices"),
+    ("tests/test_voices_lips_learned.py", "SEPARATOR"),
+    ("runtime/display_fit.h", "tests/test_runtime_edits.py::test_the_icon_nudge_makes_both_upgrade_skills_panels_as_version_101_draws_them"),
+])
+def test_changing_a_consumer_or_tool_keeps_its_checks_active(path, required):
+    policy = tomllib.loads((REPO / verify.POLICY).read_text(encoding="utf-8"))
+    plan = verify.select(policy, [path], {path})
+    assert required in plan["fast"] + plan["slow"] + plan["inputs"] + ["ref " + s for s in plan["steps"]]
+
+
+def test_a_partial_or_duplicated_case_report_cannot_pass(tmp_path):
+    junit = tmp_path / "junit.xml"
+    one = '<testcase classname="test_file" name="test_one"/>'
+    two = '<testcase classname="test_file" name="test_two"/>'
+    (tmp_path / "cases.json").write_text('["test_file::test_one", "test_file::test_two"]', encoding="utf-8")
+    skipped = two.replace("/>", "><skipped/></testcase>")
+    for rows, verdict in [(one + two, "pass"), (one, "blocked"), (one * 2, "blocked"),
+                          (one + two * 2, "blocked"), (one + skipped, "blocked")]:
+        junit.write_text(f"<testsuite>{rows}</testsuite>", encoding="utf-8")
+        assert verify.outcome(junit, 0)["verdict"] == verdict
+
+
+def test_changing_a_required_input_invalidates_the_receipt(tmp_path, monkeypatch):
+    repo = _repository(tmp_path / "repo", {"tracked": "content"})
+    source = tmp_path / "fixture"
+    source.write_bytes(b"one")
+    monkeypatch.setenv("WOZMOD_FIXTURE", str(source))
+    plan = {"inputs": ["FIXTURE"]}
+    first = verify.receipt(repo, "main", "HEAD", plan)
+    other = tmp_path / "replacement"
+    other.write_bytes(b"two")
+    other.replace(source)
+    assert first != verify.receipt(repo, "main", "HEAD", plan)
+
+
+def test_removed_or_repeated_parameters_cannot_be_covered_by_another_case(tmp_path):
+    fast, slow = tmp_path / "fast", tmp_path / "slow"
+    fast.mkdir()
+    slow.mkdir()
+    selection = {"fast": ["tests"], "slow": ["tests/test_a.py::test_value[2]"], "windows": False}
+    (fast / "nodes.json").write_text('["tests/test_a.py::test_value[1]"]', encoding="utf-8")
+    required = {"tests/test_a.py::test_value[1]", "tests/test_a.py::test_value[2]"}
+    for rows in ('[]', '["tests/test_a.py::test_value[1]"]'):
+        (slow / "nodes.json").write_text(rows, encoding="utf-8")
+        with pytest.raises(SystemExit):
+            verify.complete(tmp_path, selection, required)
+    (slow / "nodes.json").write_text('["tests/test_a.py::test_value[2]"]', encoding="utf-8")
+    verify.complete(tmp_path, selection, required)

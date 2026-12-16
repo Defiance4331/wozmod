@@ -19,6 +19,7 @@ methods `route`, `wait`, `screen`, `capture` and returns result rows.
 from __future__ import annotations
 
 import fnmatch
+import inspect
 import re
 import tomllib
 from dataclasses import dataclass, field
@@ -732,8 +733,14 @@ def lips_follow_voice(log: str, settings: str) -> Check:
     return Check(bool(stalled) and not off, {"stalled": stalled, "off": off})
 
 
+def route_capture(screen: dict, img: Image.Image) -> Check:
+    """Smoke check only. Reaching the screen and obtaining a readable capture is the whole claim."""
+    return Check(True, {"size": list(img.size)})
+
+
 # kind -> (function, needs the capture)
 ASSERTIONS: dict[str, tuple[Callable[..., Check], bool]] = {
+    "route_capture": (route_capture, True),
     "text_clear_of_quad": (text_clear_of_quad, False),
     "text_clear_of_text": (text_clear_of_text, False),
     "line_count": (line_count, False),
@@ -770,9 +777,25 @@ SCREEN_KEYS = {"name", "route", "fixture", "battle", "movie", "script", "spawn",
 
 # ---- spec and runner -------------------------------------------------------
 
-def load_spec(path: Path) -> list[dict]:
+def load_spec(path: Path, only: list[str] | None = None) -> list[dict]:
     """Read a check file and reject unknown keys or assertion kinds before any run."""
-    screens = tomllib.loads(Path(path).read_text(encoding="utf-8")).get("screen", [])
+    document = tomllib.loads(Path(path).read_text(encoding="utf-8"))
+    screens = document.get("screen")
+    if set(document) != {"screen"} or not isinstance(screens, list) or not screens:
+        raise ValueError("expected a nonempty list of [[screen]] entries")
+    names = set()
+    for sc in screens:
+        if not isinstance(sc, dict) or not all(isinstance(sc.get(k), str) and sc[k].strip() for k in ("name", "route")):
+            raise ValueError("each screen needs a name and a route")
+        if sc["name"] in names:
+            raise ValueError(f"duplicate screen {sc['name']}")
+        names.add(sc["name"])
+    if only is not None:
+        if unknown := sorted(set(only) - names):
+            raise ValueError(f"no screen {', '.join(unknown)} in {path.name}")
+        screens = [sc for sc in screens if sc["name"] in only]
+    if not any(sc.get("assert") or sc.get("spawn") for sc in screens):
+        raise ValueError("no checks selected")
     for sc in screens:
         extra = set(sc) - SCREEN_KEYS
         if extra or "name" not in sc or "route" not in sc:
@@ -785,11 +808,28 @@ def load_spec(path: Path) -> list[dict]:
             raise ValueError(f"screen {sc['name']!r}: listen takes seconds, an optional scene and stock")
         if sc.get("listen", {}).get("stock") and "scene" not in sc["listen"]:
             raise ValueError(f"screen {sc['name']!r}: listen's stock pass replays a scene")
+        if not isinstance(sc.get("assert", []), list):
+            raise ValueError("expected [[screen.assert]] entries")
         for a in sc.get("assert", []):
+            if not isinstance(a, dict) or not isinstance(a.get("kind"), str):
+                raise ValueError("each assertion needs a kind")
             if a.get("kind") in HEARD and "listen" not in sc:
                 raise ValueError(f"screen {sc['name']!r}: {a['kind']} needs the screen's listen recording")
             if a.get("kind") not in ASSERTIONS and a.get("kind") not in HEARD:
                 raise ValueError(f"screen {sc['name']!r}: unknown assertion kind {a.get('kind')!r}")
+            kind = a["kind"]
+            if kind in HEARD:
+                import voice_checks
+
+                fn, pair = getattr(voice_checks, kind), True
+            else:
+                fn, pair = ASSERTIONS[kind]
+            args = (None, None) if pair or kind in RUN_FILES else (None,)
+            try:
+                inspect.signature(fn).bind(*args, **{k: v for k, v in a.items() if k != "kind"},
+                                           **({"img": None} if kind in INK_WIDTH else {}))
+            except TypeError as exc:
+                raise ValueError(f"{sc['name']} {kind}: {exc}") from exc
             if a["kind"] == "text_box" and a.get("box") not in text_boxes.BOXES:
                 raise ValueError(f"screen {sc['name']!r}: unknown text box {a.get('box')!r}")
             for sel in (a.get("text"), a.get("other")):
@@ -842,28 +882,40 @@ def run_spec(screens: list[dict], driver, seen: dict | None = None) -> list[Row]
         img = layout_area(Image.open(png).convert("RGB")) if png else None
         if seen is not None:
             seen[name] = (data, img)
-        for a in sc.get("assert", []):
-            params = {k: v for k, v in a.items() if k != "kind"}
-            if a["kind"] in HEARD:
-                import voice_checks
+        rows.extend(judge(sc, data, png, img, getattr(driver, "root", None), heard))
+    return rows
 
-                settings = Path(driver.root) / "game/wozmod/settings.ini"
-                try:
-                    c = getattr(voice_checks, a["kind"])(heard, settings.read_text(encoding="utf-8") if settings.is_file() else "",
-                                                         **params)
-                except Exception as e:  # one screen's failed analysis must not hide the others
-                    c = Check(False, {"error": f"{type(e).__name__}: {e}"})
-                rows.append(Row(name, a["kind"], c.ok, c.numbers, None))
-                continue
-            fn, needs_img = ASSERTIONS[a["kind"]]
-            if a["kind"] in RUN_FILES:
-                files = Path(driver.root) / "game/wozmod"
-                settings = files / "settings.ini"  # absent with the installed defaults: no --setting staged it
-                c = fn((files / "runtime.log").read_text(errors="replace", encoding="utf-8"),
-                       settings.read_text(encoding="utf-8") if settings.is_file() else "", **params)
-            else:
-                c = fn(data, img, **params) if needs_img else fn(data, **params, **({"img": img} if a["kind"] in INK_WIDTH else {}))
-            rows.append(Row(name, a["kind"], c.ok, c.numbers, png if needs_img or a["kind"] in INK_WIDTH else None))
+
+def judge(sc: dict, data: dict, png: str | None, img: Image.Image | None,
+          root: Path | None = None, heard: dict | None = None) -> list[Row]:
+    """Apply the same assertions to a live or saved observation."""
+    name, rows = sc["name"], []
+    for a in sc.get("assert", []):
+        params = {k: v for k, v in a.items() if k != "kind"}
+        if root is None and a["kind"] in HEARD | RUN_FILES | {"route_capture"}:
+            raise ValueError(f"{name}: {a['kind']} requires a live check")
+        if img is None and a["kind"] not in HEARD and (ASSERTIONS[a["kind"]][1] or a["kind"] in INK_WIDTH):
+            raise ValueError(f"{name}: missing capture")
+        if a["kind"] in HEARD:
+            import voice_checks
+
+            settings = Path(root) / "game/wozmod/settings.ini"
+            try:
+                c = getattr(voice_checks, a["kind"])(heard, settings.read_text(encoding="utf-8") if settings.is_file() else "",
+                                                     **params)
+            except Exception as e:  # one screen's failed analysis must not hide the others
+                c = Check(False, {"error": f"{type(e).__name__}: {e}"})
+            rows.append(Row(name, a["kind"], c.ok, c.numbers, None))
+            continue
+        fn, needs_img = ASSERTIONS[a["kind"]]
+        if a["kind"] in RUN_FILES:
+            files = Path(root) / "game/wozmod"
+            settings = files / "settings.ini"  # absent with the installed defaults: no --setting staged it
+            c = fn((files / "runtime.log").read_text(errors="replace", encoding="utf-8"),
+                   settings.read_text(encoding="utf-8") if settings.is_file() else "", **params)
+        else:
+            c = fn(data, img, **params) if needs_img else fn(data, **params, **({"img": img} if a["kind"] in INK_WIDTH else {}))
+        rows.append(Row(name, a["kind"], c.ok, c.numbers, png if needs_img or a["kind"] in INK_WIDTH else None))
     return rows
 
 

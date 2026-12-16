@@ -1667,3 +1667,58 @@ def test_shared_shader_cache_uses_template_dir_only_when_present(tmp_path, monke
     assert harness._shared_shader_cache() is None
     (tmp_path / "runtime-tests/_template").mkdir(parents=True)
     assert harness._shared_shader_cache() == tmp_path / "runtime-tests/_template/shader-cache"
+
+
+def test_saved_observation_rejudges_the_same_frame_without_routing_or_overwriting(tmp_path, monkeypatch):
+    _staged(tmp_path / "game")
+    (tmp_path / "evidence").mkdir()
+    spec = tmp_path / "spec.toml"
+    rule = '[[screen]]\nname="label"\nroute="menu"\n[[screen.assert]]\nkind="line_count"\nmax=2\n'
+    spec.write_text(rule, encoding="utf-8")
+    monkeypatch.setattr(harness, "route", lambda *a, **k: 0)
+    monkeypatch.setattr(harness.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(harness, "ask", lambda *a: {"texts": [
+        {"text": "a\nb", "x": 10, "y": 10, "width": 40, "caller": "0x1"}], "textures": [], "windows": []})
+    assert harness.check(tmp_path, spec) == 0
+    original = (tmp_path / "evidence/check-report.json").read_bytes()
+    monkeypatch.setattr(harness, "ask", lambda *a: pytest.fail("replay contacted the game"))
+    spec.write_text(rule.replace("max=2", "max=1"), encoding="utf-8")
+    assert harness.recheck(tmp_path, spec) == 1
+    assert original == (tmp_path / "evidence/check-report.json").read_bytes()
+    spec.write_text(rule.replace('route="menu"', 'route="title"'), encoding="utf-8")
+    with pytest.raises(ValueError):
+        harness.recheck(tmp_path, spec)
+
+
+def test_a_changed_capture_cannot_satisfy_a_saved_assertion(tmp_path, monkeypatch):
+    from PIL import Image
+
+    _staged(tmp_path / "game")
+    (tmp_path / "evidence").mkdir()
+    spec = tmp_path / "spec.toml"
+    spec.write_text('[[screen]]\nname="label"\nroute="menu"\n[[screen.assert]]\nkind="route_capture"\n', encoding="utf-8")
+
+    def answer(root, request):
+        if request["action"] == "capture":
+            Image.new("RGB", (80, 45)).save(root / "evidence" / (request["name"] + ".png"))
+        return {"texts": [], "textures": []}
+
+    monkeypatch.setattr(harness, "route", lambda *a, **k: 0)
+    monkeypatch.setattr(harness, "ask", answer)
+    assert harness.check(tmp_path, spec) == 0
+    with pytest.raises(ValueError, match="live check"):
+        harness.recheck(tmp_path, spec)
+    next((tmp_path / "evidence").glob("*.png")).write_bytes(b"replaced")
+    with pytest.raises(ValueError, match="capture changed"):
+        harness.recheck(tmp_path, spec)
+
+
+def test_a_label_already_visible_cannot_prove_a_reload(tmp_path, monkeypatch):
+    def answer(root, request):
+        assert request["action"] == "screen"
+        return {"texts": [{"text": "synthetic"}]}
+
+    monkeypatch.setattr(harness, "ask", answer)
+    monkeypatch.setattr(routes, "shows", lambda *args: True)
+    with pytest.raises(ValueError, match="absent"):
+        harness.preview(tmp_path, tmp_path / "unused", "free-select", "synthetic")

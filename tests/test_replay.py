@@ -76,7 +76,7 @@ def test_a_fix_that_no_longer_applies_is_reported_so_and_never_tested_half_undon
     def execute(repo, on, selection, replay):
         tested.append(on)
         return {"fast": dict(verdict="fail" if on != tree else "pass", failed=["test_y"] if on != tree else [],
-                             summary="fake")}
+                             passed=["test_y"] if on == tree else [], summary="fake")}
 
     monkeypatch.setattr(verify, "execute", execute)
     found = {fix.id: replay.replay(repo, tree, fix) for fix in replay.fixes(repo, tree)}
@@ -88,9 +88,16 @@ def test_a_fix_that_no_longer_applies_is_reported_so_and_never_tested_half_undon
     assert _git(repo, "worktree", "list", "--porcelain").count("worktree ") == 1
 
 
-def test_a_test_already_red_on_the_tree_does_not_count_as_catching_the_fix():
-    # Bug: a tier that is red on today's tree as well (a flaky or broken test) is credited with catching the fix.
-    assert replay.judged(["a", "b"], True, ["a"]) == ("caught", ["b"])
-    assert replay.judged(["a"], True, ["a"]) == ("cannot judge", ["a"])
-    assert replay.judged([], True, ["c"]) == ("cannot judge", [])  # red with no test named, and red on the tree
-    assert replay.judged([], False, []) == ("caught", [])  # red with no test named (a crash), green on the tree
+def test_a_test_already_red_on_the_tree_does_not_count_as_catching_the_fix(tmp_path, monkeypatch):
+    repo = _repository(tmp_path / "repo")
+    _commit(repo, "Start", {"x.txt": _lines(*"abc")})
+    _commit(repo, "Fix x\n\nReported in #8", {"x.txt": _lines("a", "FIX", "b", "c")})
+    tree = _git(repo, "rev-parse", "HEAD^{tree}").strip()
+    fix = next(iter(replay.fixes(repo, tree)))
+    monkeypatch.setattr(verify, "plan", lambda *args: {})
+
+    def execute(repo, on, selection, replay):
+        return {"fast": dict(verdict="fail", passed=["unrelated"], failed=["same"], summary="fake")}
+
+    monkeypatch.setattr(verify, "execute", execute)
+    assert replay.replay(repo, tree, fix)["verdict"] == "cannot judge"

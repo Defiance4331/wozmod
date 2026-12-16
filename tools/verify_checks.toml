@@ -1,6 +1,7 @@
 # Landing uses main's rules. Each row names the incident, matching paths and required tests.
 # A ref also selects its readers. A star covers nested folders.
 version = 2
+all_steps = ["tests/test_install_e2e.py", "tests/test_stock_pieces.py"]
 fast = ["src/wozmod/__init__.py", "src/wozmod/__main__.py", "src/wozmod/atomic.py", "src/wozmod/native.py",
         "src/wozmod/progress.py", "src/wozmod/remembered.py", "src/wozmod/resources.py", "src/wozmod/version.py",
         "src/wozmod/window.py", "src/wozmod/workers.py", "src/wozmod/formats/__init__.py", "src/wozmod/formats/pe.py",
@@ -16,7 +17,8 @@ name = "runtime builds"
 inputs = ["GAME", "V101_EXE"]
 paths = ["runtime/*", "src/wozmod/runtime/*", "data/true_rate/*"]
 run = ["tests/test_runtime_build.py", "tests/test_runtime_guards.py", "tests/test_runtime_crash_log.py",
-       "tests/test_install_stock.py", "tests/test_text_contexts.py"]
+       "tests/test_install_stock.py", "tests/test_text_contexts.py",
+       "tests/test_runtime_edits.py::test_the_icon_nudge_makes_both_upgrade_skills_panels_as_version_101_draws_them"]
 from = """#11 (88e0639), #12 (e4fed46) and #18 (bf81034) changed runtime/ and src/wozmod/runtime/guards.py; #20 (4bbb7f9)
 changed data/true_rate/, which the DLL build reads (src/wozmod/runtime/true_rate.py). e348400: the crash-log tests
 timed out in the release run. The DLL pin is no longer checked here: the release build writes it and verify release
@@ -92,7 +94,7 @@ it shares cannot break it unseen."""
 
 [[row]]
 name = "lip-sync generator"
-inputs = ["GAME", "DONORS", "SPEECH"]
+inputs = ["GAME", "DONORS", "SPEECH", "SEPARATOR"]
 paths = ["src/wozmod/voices/lips.py", "src/wozmod/voices/phones.py", "native/src/lips.rs", "native/src/speech.rs",
          "native/build.rs", "native/csrc/*", "native/patches/*", "native/Cargo.toml", "native/Cargo.lock",
          "tests/test_voices_lips.py", "tests/test_voices_lips_learned.py"]

@@ -659,7 +659,7 @@ def test_ab_stock_runs_a_as_the_stock_game_whatever_language_the_caller_set(tool
     over the stock texture (runtime/english_runtime.c:2800), or a caller's language.text=english is read first.
     The runtime reads the first [language] text= of settings.ini; japanese turns off its hires rows and entries."""
     spec = tmp_path / "spec.toml"
-    spec.write_text('[[screen]]\nname = "s"\nroute = "menu"\n', encoding="utf-8")
+    spec.write_text('[[screen]]\nname = "s"\nroute = "menu"\n[[screen.assert]]\nkind = "no_cjk"\n', encoding="utf-8")
     texts = {}
 
     def run(args, stage):
@@ -726,3 +726,28 @@ def test_entries_dir_swaps_each_rebuilt_entry_over_the_installed_one(tools, tmp_
     monkeypatch.setattr(tools.run_check, "run_check", lambda args: seen.append(args.file) or 0)
     assert tools.run_check.main(["--install", str(tmp_path), "--entries-dir", str(built)]) == 0
     assert seen == [[f"wozmod/entries/{n}.bin={built / f'{n}.bin'}" for n in (4074, 4104)]]
+
+
+def test_startup_refusal_reports_the_incompatible_file_without_polling(tools, tmp_path, monkeypatch):
+    (tmp_path / "slot.json").touch()
+    folder = tmp_path / "game/wozmod"
+    folder.mkdir(parents=True)
+    (folder / "runtime.log").write_text("refused: hires.bin\nwozmod is off: it patched nothing\n", encoding="utf-8")
+    monkeypatch.setattr(tools.game_harness, "send", lambda *a: pytest.fail("refused startup has no mailbox"))
+    with pytest.raises(ValueError, match="hires.bin"):
+        tools.run_check.wait_up(tmp_path, SimpleNamespace(poll=lambda: None))
+
+
+def test_wrong_art_is_reported_before_taking_a_game_slot(tools, tmp_path, spec, monkeypatch):
+    monkeypatch.setattr(tools.prepare_run, "WORK", tmp_path)
+    options = args(tmp_path, spec)
+    options.dll = None
+
+    def stage(*args, **kwargs):
+        folder = tmp_path / "game/wozmod"
+        folder.mkdir(parents=True)
+        (folder / "hires.bin").write_bytes(b"obsolete")
+        return tmp_path
+
+    with pytest.raises(ValueError, match="hires.bin"):
+        tools.run_check.run_check(options, stage, lambda *a, **k: pytest.fail("started the game"), lambda *a: None)

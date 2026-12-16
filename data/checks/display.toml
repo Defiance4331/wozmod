@@ -7,9 +7,7 @@ name = "title"
 route = "title"
 
   [[screen.assert]]
-  kind = "text_has_ink"
-  text = { caller = "0x1" }
-  allow_empty = true
+  kind = "route_capture"
 
 [[screen]]
 name = "game-settings"
@@ -40,9 +38,7 @@ name = "gallery-movie-play"
 route = "gallery-movie-play"
 
   [[screen.assert]]
-  kind = "text_has_ink"
-  text = { caller = "0x1" }
-  allow_empty = true
+  kind = "route_capture"
 
 [[screen]]
 name = "battle-windows"

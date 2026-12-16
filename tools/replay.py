@@ -248,15 +248,6 @@ def scratch(repo: Path, tree: str, base: str, folder: Path) -> None:
     restore(folder, tree)
 
 
-def judged(red: list[str], red_on_tree: bool, on_tree: list[str]) -> tuple[str, list[str]]:
-    """A red tier's verdict: caught by the tests red only with the fix undone; one red on the tree as well (or a red
-    with no test named, when the tree is red too) cannot judge it."""
-    only = [name for name in red if name not in set(on_tree)]
-    if only or (not red and not red_on_tree):
-        return "caught", only
-    return "cannot judge", red
-
-
 def replay(repo: Path, tree: str, fix: Fix) -> dict:
     entry = {"kept": kept_tests(repo, fix), "why": fix.why}
     root = verify.work(repo) / "replay"
@@ -283,9 +274,9 @@ def replay(repo: Path, tree: str, fix: Fix) -> dict:
         if baseline is None:
             baseline = verify.execute(repo, tree, selection, replay=True)
         control = baseline[phase]
-        verdict, tests = judged(result["failed"], control["verdict"] != "pass", control["failed"])
-        if verdict == "caught":
-            return entry | dict(verdict=verdict, tests=tests, tier=phase, summary=result["summary"], unjudged=unjudged)
+        tests = sorted(set(result["failed"]) & set(control["passed"]))
+        if result["verdict"] == "fail" and tests:
+            return entry | dict(verdict="caught", tests=tests, tier=phase, summary=result["summary"], unjudged=unjudged)
         unjudged.append(result["summary"])
     return entry | dict(verdict="cannot judge" if unjudged else "gap", tests=[], tier=next(reversed(results)),
                         summary=", ".join(unjudged), unjudged=unjudged)

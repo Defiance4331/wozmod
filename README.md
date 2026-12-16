@@ -251,9 +251,25 @@ Python 3.14 or later, which uv installs if it is missing. In the repository fold
   model folder and the Dream voice model folder that a release carries).
 - `uv run wozmod-setup` opens the window.
 - `uv run pytest -q tests/test_checkout.py` runs one file in one process.
+- `tools/verify.py watch tests/test_menu_sheets.py` checks that file on each
+  save. Use `--once` for one current answer, or leave off the file to try
+  the previous failure, an edited test or a unique reference. If there
+  are several matches, pick one. Ctrl+C stops the watcher.
+- `uv run python tools/game_harness.py recheck --root RUN --watch SPEC`
+  checks edits to a static rule against a saved run. To preview a new
+  label, start `uv run python tools/run_check.py --install work/install
+  --to free-select`, then use `uv run python tools/game_harness.py preview
+  --root RUN --screen free-select --expect LABEL TABLE` with a rebuilt
+  table. End the session with `uv run python tools/game_harness.py stop
+  --root RUN`. Restart after eight reloads or a change to the DLL.
 - `tools/verify.py --plan` previews checks for the working tree. Before landing,
   `tools/verify.py --commit HEAD` verifies the committed files against main.
+  Only this complete check can authorize a merge. The plan combines the
+  checks required by main with any added by the candidate and follows
+  installer inputs to the builds and tests that use them.
   Set `WOZMOD_WINDOWS=1` to include the Windows Python suite, also optional at release.
+  Give the Windows paths to the disc tools in `[tests-windows]` in the
+  main checkout's `work/harness.toml`.
 
 Without `--extra native`, or with `WOZMOD_NATIVE=0`, wozmod uses its slower
 Python code, and builds the same files.

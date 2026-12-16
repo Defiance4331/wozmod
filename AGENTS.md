@@ -61,6 +61,12 @@ copies.
   drops the staged game. Failed and interactive runs keep it.
   Do not make another install per task or per round. Each one
   costs about 3 GB of disk.
+- For a changed static rule, use `uv run python tools/game_harness.py recheck
+  --root RUN SPEC` on a saved check. Add `--watch` to repeat on spec saves.
+  For a prepared text table, use `preview --root RUN --screen SCREEN --expect
+  LABEL TABLE` in a session opened with `tools/run_check.py --to SCREEN`.
+  Stop after eight reloads at most. Capture new evidence for new rendering,
+  sound, timing or navigation. Start fresh to check startup or a DLL.
 - Put disposable experiments in `work/scratch/TASK/`. Keep durable inputs,
   models and handbacks outside scratch. Leave existing research where it is.
   `tools/cleanup.py` previews rebuildable runs, packages, environments and
@@ -87,11 +93,16 @@ the main checkout's `work/harness.toml`. A test that cannot run on one system
 carries `linux_only(reason)` or `real_windows(reason)`, so both systems collect
 the same tests.
 
-Local pytest runs in one process by default. Commits lint and check hygiene.
+Local pytest runs in one process by default. For repeated edits use
+`tools/verify.py watch tests/test_menu_sheets.py` or pin a single `FILE::test`.
+Omit the target for a suggestion. A preview reports its scope and skips.
+It gives no permission to land. Commits lint and check hygiene.
 Before landing, squash the change, then use `tools/verify.py --plan --commit HEAD`
 to preview and `tools/verify.py --commit HEAD` to run the plan. Main's
-`tools/verify_checks.toml` selects checks by path. Product changes also run
-the parallel Linux suite. Required integration tests fail on missing inputs.
+`tools/verify_checks.toml` and the installer's dependencies select checks
+from both trees. Product and shared tooling changes run the parallel Linux
+suite. Independent ordinary and integration checks can overlap on private
+copies. Every required case on main must still be accounted for. Required integration tests fail on missing inputs.
 Use `tools/verify.py ref text`, `ref art` or `ref voices` for a specific build
 and its readers. Replay a historical fix explicitly with `tools/replay.py ID`.
 
@@ -100,6 +111,7 @@ main, the candidate tree and the plan. Use `--rerun` for a fresh result.
 A run without `--commit` tests a snapshot including untracked files and
 cannot authorize a merge. The Windows Python suite is opt-in only. Set
 `WOZMOD_WINDOWS=1` for both verification and landing to require it.
+Set Windows program paths under `[tests-windows]` in the same harness config.
 Targeted Wine probes remain part of the runtime checks. Run
 `tools/verify.py release` only at the README's release step.
 

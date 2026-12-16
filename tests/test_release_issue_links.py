@@ -69,4 +69,6 @@ def test_this_release_closes_the_issues_its_changelog_links() -> None:
     hand close), or a commit reports one the changelog never names."""
     version = tomllib.loads((REPO / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
     changelog = (REPO / "CHANGELOG.md").read_text(encoding="utf-8")
-    assert closing.link_problems(version, changelog, cwd=str(REPO)) == []
+    history = os.environ.get("WOZMOD_MAIN_CHECKOUT", str(REPO))
+    head = os.environ.get("WOZMOD_RELEASE_HEAD", "HEAD")
+    assert closing.link_problems(version, changelog, cwd=history, head=head) == []

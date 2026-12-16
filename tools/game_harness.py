@@ -1093,6 +1093,9 @@ def perform(root: Path, request: dict) -> dict:
         with open(f"/proc/{game_pid()}/mem", "rb", buffering=0) as memory:
             block = test_block(memory.fileno())
             before = struct.unpack("<I", os.pread(memory.fileno(), 4, block + TEST_RELOADS))[0]
+            # Each successful reload keeps the previous allocation alive for outstanding text pointers.
+            if before >= 8:
+                raise ValueError("eight table reloads used, restart this disposable session")
             target = root / "game/wozmod/table.bin"
             partial = target.with_name("table.bin.partial")
             shutil.copyfile(source, partial)
@@ -2343,6 +2346,10 @@ class CheckDriver:
 
     def __init__(self, root: Path) -> None:
         self.root, self.count, self.loaded = root, 0, None
+        # More than one check can use the same interactive session.
+        for path in (root / "evidence").glob("*"):
+            if match := re.fullmatch(r"(?:heard|check)-(\d+)", path.stem):
+                self.count = max(self.count, int(match[1]))
         # test shortcuts that put the game where a player gets only by playing (win, unlock, a fired script):
         # the report names them for each screen, as its capture is real but not a typical one
         self.unlocked, self.used, self.name, self.shortcuts = False, [], None, {}
@@ -2508,29 +2515,133 @@ def check(root: Path, spec: Path, only: list[str] | None = None, learn: Path | N
     import layout_rules
     import screen_checks
 
-    screens = screen_checks.load_spec(spec)
-    if only:
-        unknown = sorted(set(only) - {sc["name"] for sc in screens})
-        if unknown:
-            raise ValueError(f"no screen {', '.join(unknown)} in {spec.name}")
-        screens = [sc for sc in screens if sc["name"] in only]
+    screens = screen_checks.load_spec(spec, only)
     screens = routes.order_screens(screens, route_position(root))
     order = [sc["name"] for sc in screens]
     print("order: " + ", ".join(order))
     seen: dict = {}
     driver = CheckDriver(root)
+    table = local_path(root, "game/wozmod/table.bin")
+    version = digest(table) if table.is_file() else None
     rows = screen_checks.run_spec(screens, driver, seen)
+    if (digest(table) if table.is_file() else None) != version:
+        raise ValueError("the table changed during the check, capture again")
     if learn:
         structure = json.loads(learn.read_text(encoding="utf-8")) if learn.is_file() else {}
         structure.update({name: layout_rules.learn(data, img) for name, (data, img) in seen.items()})
         learn.write_text(json.dumps(structure, indent=1, sort_keys=True) + "\n", encoding="utf-8")
         print(f"learned {', '.join(seen)} into {learn}")
+    captures = {r.screen: Path(r.capture) for r in rows if r.capture}
+    observations = {name: {"screen": data, "png": captures[name].name if name in captures else None,
+                           "sha256": digest(captures[name]) if name in captures else None}
+                    for name, (data, _) in seen.items()}
+    evidence = {"run": root.name, "inputs": staged_inputs(root), "rules": screens, "table": version,
+                "observations": observations, "shortcuts": driver.shortcuts}
     write_json(local_path(root, "evidence/check-report.json"),
-               {"spec": str(spec), "order": order, "shortcuts": driver.shortcuts, "rows": [vars(row) for row in rows]})
+               {"spec": str(spec), "order": order, "shortcuts": driver.shortcuts, "rows": [vars(row) for row in rows],
+                "evidence": evidence, "sha256": evidence_hash(evidence)})
     print(screen_checks.format_table(rows))
     for screen_name, used in driver.shortcuts.items():
         print(f"shortcut: {screen_name} was reached with {', '.join(used)}, so its capture is not a typical one")
-    return 0 if all(row.ok for row in rows) else 1
+    return 0 if rows and all(row.ok for row in rows) else 1
+
+
+def digest(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def staged_inputs(root: Path) -> dict:
+    return {name: digest(local_path(root, name)) for name in ("game.sha256", "fixtures.json") if (root / name).is_file()}
+
+
+def evidence_hash(evidence: dict) -> str:
+    return hashlib.sha256(json.dumps(evidence, sort_keys=True).encode()).hexdigest()
+
+
+def recheck(root: Path, spec: Path, only: list[str] | None = None, watch: bool = False) -> int:
+    """Judge a fixed observation again. Never contact the game or overwrite the original result."""
+    from PIL import Image
+    import screen_checks
+
+    report = json.loads(local_path(root, "evidence/check-report.json").read_text(encoding="utf-8"))
+    saved = report.get("evidence")
+    if (not saved or evidence_hash(saved) != report.get("sha256") or saved["run"] != root.name
+            or not saved["inputs"] or saved["inputs"] != staged_inputs(root)):
+        raise ValueError("missing, changed or mismatched evidence, capture the screen again")
+    rules = {sc["name"]: sc for sc in saved["rules"]}
+    images = {}
+    last = None
+    while True:
+        try:
+            version = digest(spec)
+            if version == last:
+                time.sleep(0.15)
+                continue
+            last = version
+            rows = []
+            for sc in screen_checks.load_spec(spec, only):
+                name = sc["name"]
+                frame = saved["observations"].get(name)
+                setup = {k: v for k, v in sc.items() if k not in ("assert", "crop")}
+                original = {k: v for k, v in rules.get(name, {}).items() if k not in ("assert", "crop")}
+                if not frame or setup != original or sc.get("spawn"):
+                    raise ValueError(f"{name}: missing observation or changed scenario, run live")
+                png = None
+                if frame["png"]:
+                    png = local_path(root, "evidence/" + Path(frame["png"]).name)
+                    if digest(png) != frame["sha256"]:
+                        raise ValueError(f"{name}: capture changed")
+                    if name not in images:
+                        with Image.open(png) as image:
+                            images[name] = screen_checks.layout_area(image.convert("RGB"))
+                rows.extend(screen_checks.judge(sc, frame["screen"], str(png) if png else None, images.get(name)))
+            if digest(spec) != version:
+                continue
+            print(f"Saved preview {root.name} rules {version[:12]}", screen_checks.format_table(rows), sep="\n", flush=True)
+            if not watch:
+                return 0 if rows and all(r.ok for r in rows) else 1
+        except (ValueError, OSError) as error:
+            if not watch:
+                raise
+            print(f"Cannot recheck: {error}", file=sys.stderr)
+            time.sleep(0.15)
+
+
+def preview(root: Path, table: Path, screen: str, expect: str) -> int:
+    """Verify a newly visible label in a running interactive session. This never creates a landing result."""
+    from PIL import Image
+    import screen_checks
+
+    def observe():
+        data = ask(root, {"action": "screen"})
+        if not routes.shows(data, routes.SCREENS[screen]):
+            raise ValueError(f"expected the game to be on {screen}")
+        return data, [row for row in data["texts"] if row["text"] == expect]
+
+    if not expect.strip() or observe()[1]:
+        raise ValueError("give a new, nonempty label absent from the current screen")
+    wanted = digest(table)
+    generation = ask(root, {"action": "reload", "table": str(table.resolve(strict=True))})["reloads"]
+    deadline = time.monotonic() + RELOAD_SECONDS
+    while True:
+        data, rows = observe()
+        if rows:
+            break
+        if time.monotonic() >= deadline:
+            raise ValueError("table reloaded but the expected label did not appear")
+        time.sleep(0.05)
+    name = f"preview-{generation}"
+    ask(root, {"action": "capture", "name": name})
+    png = local_path(root, f"evidence/{name}.png")
+    if digest(local_path(root, "game/wozmod/table.bin")) != wanted or observe()[1] != rows:
+        raise ValueError("table or screen changed during capture")
+    with Image.open(png) as image:
+        result = screen_checks.text_has_ink({"texts": rows}, screen_checks.layout_area(image), None)
+    evidence = {"run": root.name, "inputs": staged_inputs(root), "table": wanted, "generation": generation,
+                "route": screen, "screen": data, "png": png.name, "sha256": digest(png), "ink": vars(result)}
+    write_json(png.with_suffix(".json"), evidence)
+    print("PASS" if result.ok else "FAIL", "live label preview", png, result.numbers)
+    return int(not result.ok)
 
 
 def tour(root: Path, stages: range | None = None, dialog: float = 25) -> int:
@@ -2604,7 +2715,7 @@ def main(argv: list[str] | None = None) -> int:
     for action in ("run", "status", "key", "click", "pad", "plug", "reenumerate", "capture", "record", "video", "peek", "poke",
                    "find", "screen", "wait", "say", "notice", "win", "lose", "scripts", "script", "scene", "spawn", "mount", "switch",
                    "teleport", "keep", "unlock", "crash", "slow-voice", "av-probe", "lip-test", "stock-voices",
-                   "reload", "tour", "route", "check", "stop", "_audio", "_serve"):
+                   "reload", "preview", "tour", "route", "check", "recheck", "stop", "_audio", "_serve"):
         command = commands.add_parser(action)
         command.add_argument("--root", required=True, type=Path,
                              help="the run directory, or a bare run name under work/runtime-tests")
@@ -2706,8 +2817,11 @@ def main(argv: list[str] | None = None) -> int:
         if action == "spawn":
             command.add_argument("count", type=int, help=f"enemy troops to put around the player (whole squads; at most {SPAWN_MAX})")
             command.add_argument("--inner", type=int, default=SPAWN_INNER, help="the nearest ring, in world units")
-        if action == "reload":
-            command.add_argument("table", type=Path, help="a table.bin from build_moz_english_runtime.py --table-only")
+        if action == "preview":
+            command.add_argument("--screen", required=True, choices=sorted(routes.SCREENS))
+            command.add_argument("--expect", required=True, help="the exact new label to verify")
+        if action in ("reload", "preview"):
+            command.add_argument("table", type=Path, help="a prepared table.bin from the text build")
         if action == "route":
             command.add_argument("screen", choices=sorted(set(routes.SCREENS) - {"boot"} | {"menu"}),
                                  help="drive there from where the last route left the game")
@@ -2719,10 +2833,13 @@ def main(argv: list[str] | None = None) -> int:
                                  help="free-camp onward: an officer for the Free Mode team, by name as the select shows "
                                       "it or by id (repeat, up to 3; the rest are filled in); battle-camp-2p onward: up to 6, "
                                       "player 1's three, then player 2's")
-        if action == "check":
+        if action in ("check", "recheck"):
             command.add_argument("spec", type=Path, help="a check file such as data/checks/menus.toml")
             command.add_argument("--only", type=lambda value: value.split(","), metavar="SCREEN,...",
                                  help="run only these screens of the spec")
+        if action == "recheck":
+            command.add_argument("--watch", action="store_true", help="keep the same evidence open and rejudge on spec saves")
+        if action == "check":
             command.add_argument("--learn", type=Path, metavar="STRUCTURE",
                                  help="on the stock game: save each screen's layout relations into this file")
         if action == "tour":
@@ -2767,6 +2884,10 @@ def main(argv: list[str] | None = None) -> int:
             return tour(root, args.stages, args.dialog_seconds)
         if args.action == "route":
             return route(root, args.screen, args.stage, args.movie, args.officer)
+        if args.action == "recheck":
+            return recheck(root, args.spec.resolve(strict=True), args.only, args.watch)
+        if args.action == "preview":
+            return preview(root, args.table, args.screen, args.expect)
         if args.action == "check":
             return check(root, args.spec.resolve(strict=True), args.only, args.learn)
         request = {"action": args.action}

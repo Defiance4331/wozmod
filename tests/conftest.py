@@ -121,7 +121,7 @@ def pytest_collection_modifyitems(items, config) -> None:
             if path.endswith(".py") and path not in files:
                 raise pytest.UsageError(f"no tests collected from {path}")
     for item in items:
-        if any(defs[-1].scope == "module" for defs in item._fixtureinfo.name2fixturedefs.values()):
+        if config.pluginmanager.hasplugin("xdist") and any(defs[-1].scope == "module" for defs in item._fixtureinfo.name2fixturedefs.values()):
             item.add_marker(pytest.mark.xdist_group(item.module.__name__))
         _system_marks(item)
     items.sort(key=lambda item: item.get_closest_marker("slow_first") is None)
@@ -141,6 +141,7 @@ def _system_marks(item) -> None:
             if not here:
                 item.add_marker(pytest.mark.skip(reason=f"{label}: {reason}"))
                 item.stash[ELSEWHERE] = True
+                item.user_properties.append(("other_platform", name))
 
 
 @pytest.fixture(autouse=True)

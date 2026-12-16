@@ -5,8 +5,11 @@ import pytest
 
 from wozmod.art.hires import read_hires_bank
 
+installed_art = pytest.mark.skipif(os.environ.get("WOZMOD_ART_COMPOSE") != "1",
+                                   reason="set WOZMOD_ART_COMPOSE=1 to check the installed art build")
 
-@pytest.mark.skipif(os.environ.get("WOZMOD_ART_COMPOSE") != "1", reason="needs the installed art build")
+
+@installed_art
 def test_each_digit_strip_has_one_source(built, tmp_path):
     art = built("art", tmp_path) / "out/wozmod"
     rows = read_hires_bank((art / "hires.bin").read_bytes())
@@ -43,7 +46,7 @@ def test_each_digit_strip_has_one_source(built, tmp_path):
                                        for shift in [(1, 0), (0, 1)]), (scale, digit)
 
 
-@pytest.mark.skipif(os.environ.get("WOZMOD_ART_COMPOSE") != "1", reason="needs the installed art build")
+@installed_art
 def test_menu_copies_share_coverage_and_selection_keeps_the_same_ink(built, tmp_path):
     import hashlib
     import struct
@@ -87,7 +90,7 @@ def test_menu_copies_share_coverage_and_selection_keeps_the_same_ink(built, tmp_
         assert len(masks) == 1, scale
 
 
-@pytest.mark.skipif(os.environ.get("WOZMOD_ART_COMPOSE") != "1", reason="needs the installed art build")
+@installed_art
 def test_field_report_words_reach_the_runtime_font(built, tmp_path):
     import struct
 
