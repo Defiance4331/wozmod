@@ -560,6 +560,7 @@ def edited_lone(data: bytes, edits: list[dict], donors: dict, preview: Path | No
             preview_png(Path(f"{preview}.{at}.{edit['texture']}.png"), stock.textures[edit["texture"]], g1t.textures[edit["texture"]])
     return bytes(out)
 
+@lettering.rendering_entry()
 def rebuilt(work: Rebuild, ordinal: int) -> bytes:
     """Entry ordinal with its edits (b"" when work keeps no bytes)."""
     group = work.edits[ordinal]

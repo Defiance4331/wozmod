@@ -1,6 +1,7 @@
 """Font rendering regressions through public image interfaces."""
 
 import os
+import subprocess
 
 import pytest
 
@@ -301,3 +302,38 @@ d = ff_core.subpixel_sdf(mask, scale=1)
 print(json.dumps([d[10, 14:18].tolist(), d[14:18, 10].tolist()]))
 """)
     assert result == [[-1.5, -0.5, 0.5, 1.5]] * 2
+
+
+def test_concurrent_entries_draw_the_same_pixels_and_metrics_as_standalone_labels(font_python):
+    """A previous style or a neighbour's reply must never change the next texture."""
+    from wozmod.art import lettering
+    from wozmod.workers import ordered_map
+
+    def label(index):
+        if index == 0:
+            image, metrics = lettering.header("ALDER", 1, "wozmod.fonts.menu", "--style", "dark.camp",
+                                              "--role", "purple")
+        else:
+            image, metrics = lettering.button("ALDER", 1, track=0.5)
+        return image.size, image.tobytes(), metrics
+
+    expected = [label(0), label(1)]
+
+    @lettering.rendering_entry()
+    def entry(first):
+        return [label(first), label(1 - first), label(first)]
+
+    for first, drawn in enumerate(ordered_map(entry, [0, 1], 2)):
+        assert drawn == [expected[first], expected[1 - first], expected[first]]
+
+
+def test_a_failed_label_aborts_its_entry_and_the_next_entry_can_render(font_python):
+    from wozmod.art import lettering
+
+    with pytest.raises(subprocess.CalledProcessError):
+        with lettering.rendering_entry():
+            lettering.button("ALDER", 1)
+            lettering.header("ALDER", 1, "wozmod.fonts.menu", "--style", "missing")
+    with lettering.rendering_entry():
+        image, metrics = lettering.button("ALDER", 1)
+    assert image.getbbox() and metrics["ink"][2] > metrics["ink"][0]

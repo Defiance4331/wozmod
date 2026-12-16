@@ -256,15 +256,19 @@ def render(text: str, style: str | Mapping) -> Image.Image:
     return image
 
 
-if __name__ == "__main__":
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("text")
     parser.add_argument("output", type=Path)
     parser.add_argument("--style", choices=STYLES, required=True)
     parser.add_argument("--role", help="semantic row colour role, where the style has variants")
     parser.add_argument("--scale", type=float, default=1.0)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     image = render(args.text, dict(style_for(args.style, role=args.role), scale=args.scale))
     args.output.parent.mkdir(parents=True, exist_ok=True)
     image.save(args.output)
     print(json.dumps(dict(size=image.size, **image.info)))
+
+
+if __name__ == "__main__":
+    main()

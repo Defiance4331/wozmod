@@ -8,11 +8,13 @@ from `PRODUCER`: a `FontProcess` (the font Python with FontForge and Cairo), or 
 `outlines(folder)`.
 
 Under the font Python, `python -m wozmod.art.lettering REQUEST_JSON OUT.png` draws a button or pause request.
+With --entry it runs the same button and menu commands, one JSON line in and one metrics line out.
 This module imports nothing beyond Pillow and wozmod.platform at the top, so both Pythons load it.
 """
 from __future__ import annotations
 
-from contextlib import contextmanager
+from collections.abc import Callable, Iterator
+from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar
 import hashlib
 import io
@@ -20,6 +22,7 @@ import json
 import math
 import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import threading
@@ -49,14 +52,48 @@ def font_environment() -> dict[str, str]:
     return environment
 
 
+_ENTRY: ContextVar[Callable[[str, tuple[str, ...]], str] | None] = ContextVar("entry_renderer", default=None)
+
+
+@contextmanager
+def rendering_entry() -> Iterator[None]:
+    """Keep the font Python and its glyph tables for one entry. Each concurrent entry owns its pipes.
+    A bundle, a trace hit or an entry with no live lettering never starts the process."""
+    with ExitStack() as stack:
+        child: platform.ProcessTree | None = None
+
+        def draw(module: str, args: tuple[str, ...]) -> str:
+            nonlocal child
+            if child is None:
+                command = [PRODUCER.python or FONT_PYTHON, "-u", "-m", "wozmod.art.lettering", "--entry"]
+                child = platform.ProcessTree(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                             encoding="utf-8", env=font_environment())
+                stack.callback(child.close)
+                stack.enter_context(child)
+            print(json.dumps([module, args]), file=child.stdin, flush=True)
+            reply = child.stdout.readline()
+            if not reply:
+                if status := child.wait():
+                    raise subprocess.CalledProcessError(status, child.args)
+                raise ValueError(f"font renderer exited before answering {module}")
+            return reply
+
+        with _ENTRY.set(draw):
+            yield
+    if child is not None and child.returncode:
+        raise subprocess.CalledProcessError(child.returncode, child.args)
+
+
 class FontProcess:
-    """The production producer: each request drawn by the font Python in its own process."""
+    """The production producer: draw with the font Python."""
 
     def __init__(self, python: str | None = None):
         self.python = python  # None: FONT_PYTHON when it runs
 
     def run(self, module: str, *args: str) -> str:
         """`python -m module args` under the font Python; its stdout."""
+        if self is PRODUCER and module in {"wozmod.art.lettering", "wozmod.fonts.menu"} and (draw := _ENTRY.get()):
+            return draw(module, args)
         run = platform.run_hidden([self.python or FONT_PYTHON, "-m", module, *args], capture_output=True,
                           text=True, encoding="utf-8", env=font_environment())
         if run.returncode:
@@ -392,5 +429,20 @@ def _draw(request: dict, out: Path) -> dict:
     return metrics
 
 
+def _command(module: str, args: list[str]) -> None:
+    if module == "wozmod.fonts.menu":
+        from wozmod.fonts import menu
+        menu.main(args)
+    elif module == "wozmod.art.lettering":
+        request, out = args
+        print(json.dumps(_draw(json.loads(request), Path(out))))
+    else:
+        raise ValueError(f"unknown entry renderer: {module}")
+
+
 if __name__ == "__main__":
-    print(json.dumps(_draw(json.loads(sys.argv[1]), Path(sys.argv[2]))))
+    if sys.argv[1:] == ["--entry"]:
+        for line in sys.stdin:
+            _command(*json.loads(line))
+    else:
+        _command("wozmod.art.lettering", sys.argv[1:])
