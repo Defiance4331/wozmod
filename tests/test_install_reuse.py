@@ -191,7 +191,7 @@ def test_a_record_that_cannot_vouch_for_its_steps_rebuilds_everything_and_still_
     for change in (_first_release, _other_platform, _claimed_twice, _not_installed, _no_key):
         (game / "wozmod/install.json").write_text(json.dumps(change(_record(game))), encoding="utf-8")
         runs = _install(game, inputs, seen)
-        if runs != ["art", "text", "voices"] or len([r for r in seen["reads"] if r.startswith("movie")]) != len(MOVIES):
+        if runs != ["art", "text", "voices"] or any(r.startswith("movie") for r in seen["reads"]):
             wrong.append(f"{change.__name__}: ran {runs}, read {seen['reads']}")
     assert wrong == []
     installer.uninstall(game, keep_settings=False, log=lambda _: None)
@@ -250,15 +250,112 @@ def _art_noting_the_build_folder(game, donors, lettering, staging, out, jobs):
     _fake_art(game, donors, lettering, staging, out, jobs)
 
 
-def test_an_update_stops_only_for_changed_pieces_the_steps_it_rebuilds_read(tmp_path, monkeypatch):
+def test_an_update_stops_only_for_changed_pieces_the_steps_it_rebuilds_read(tmp_path):
     """Bug: an update that keeps the menu art still stops for an entry another mod changed that only the art reads
     (row 31), or the note about it is lost; or one that rebuilds the art lets it through."""
     record = stock_game(tmp_path, linkdata1={2: b"another mod's art " * 300})
-    monkeypatch.setattr(installer.stock, "recorded", lambda: record)
-    problem, verdict = installer._game_check(tmp_path, ("text", "voices"))
-    assert problem is None
+    verdict = installer.stock.check_game(tmp_path, record)
+    assert verdict.problem(("text", "voices")) is None
     assert verdict.kept_notes(("text", "voices")) == [
         "Note: LINKDATA1.BIN: another mod changed entry 2, which wozmod reads to build its menu art. wozmod kept the "
         "menu art it built before. Put back the original LINKDATA1.BIN before an update needs to build its menu art "
         "again."]
-    assert installer._game_check(tmp_path, STEPS)[0].startswith("LINKDATA1.BIN: another mod changed entry 2")
+    assert verdict.problem(STEPS).startswith("LINKDATA1.BIN: another mod changed entry 2")
+
+
+def test_a_missing_step_key_source_cannot_drop_the_copied_movies(setup, monkeypatch):
+    game, inputs, seen, _ = setup
+    _install(game, inputs, seen)
+    before = _installed(game)
+
+    def unavailable(**kwargs):
+        raise step_keys.StepKeyError("missing step metadata")
+
+    monkeypatch.setattr(step_keys, "keys", unavailable)
+    assert _install(game, inputs, seen) == ["art", "text", "voices"]
+    assert _installed(game) == before
+
+
+def test_a_recorded_movie_hash_cannot_override_the_donor_pin(setup):
+    game, inputs, seen, _ = setup
+    _install(game, inputs, seen)
+    record = _record(game)
+    name = next(iter(record["steps"]["movies"]))
+    movie = game / name
+    movie.write_bytes(b"changed")
+    record["files"][name] = hashlib.sha256(movie.read_bytes()).hexdigest()
+    (game / installer.MANIFEST).write_text(json.dumps(record), encoding="utf-8")
+    assert _install(game, inputs, seen) == []
+    assert seen["reads"] == ["movie voice/movie001.wmv"]
+    assert movie.read_bytes() == MOVIES["voice/movie001.wmv"]
+
+
+def test_an_older_install_keeps_identical_outputs_across_source_changes(setup):
+    """The first upgrade to an output-aware release must work with a format 2 record already on disk."""
+    game, inputs, seen, keys = setup
+    _install(game, inputs, seen)
+    before = _installed(game)
+    record = _record(game)
+    for step, identity in keys.items():
+        identity.update(key=f"current {step}", parts={"mod": f"new {step}"}, player={})
+        files = {name: record["files"][name] for name in record["steps"][step]["files"]}
+        identity["output"] = step_keys.output_key(identity["player"], files)
+    assert installer.planned_rebuild(game) == ()
+    assert _install(game, inputs, seen) == []
+    assert seen == {"reads": [], "programs": [], "rebuilt": [()]}
+    assert _installed(game) == before
+
+    # Identical bytes under a different name are a different set of files.
+    keys["art"]["output"] = step_keys.output_key({}, {"wozmod/new.bin": record["files"]["wozmod/hires/hires.bin"]})
+    assert installer.planned_rebuild(game) == ("art",)
+    assert _install(game, inputs, seen) == ["art"]
+    # Even a matching build key cannot overrule an exact output mismatch.
+    assert installer.planned_rebuild(game) == ("art",)
+    assert _install(game, inputs, seen) == ["art"]
+
+
+def test_a_damaged_output_or_changed_setting_invalidates_the_proof(setup):
+    game, inputs, seen, keys = setup
+    _install(game, inputs, seen)
+    record = _record(game)
+    voice = keys["voices"]
+    voice["player"] = {}
+    files = {name: record["files"][name] for name in record["steps"]["voices"]["files"]}
+    voice["output"] = step_keys.output_key({}, files)
+    voice["key"] = "new code"
+    (game / "wozmod/voice/Lips.bin").unlink()
+    assert _install(game, inputs, seen) == ["voices"]
+    assert _install(game, inputs, seen) == []
+    voice.update(key="new setting", player={"engine": "other"}, parts={"mod": "new code", "environment": "another engine"})
+    assert _install(game, inputs, seen) == ["voices"]
+    assert _install(game, inputs, seen) == []
+
+
+@pytest.mark.parametrize("fault", ["truncated", "edited", "repeated", "missing", "producer"])
+def test_only_an_intact_local_voice_variant_survives_a_change_of_packaging_machine(setup, fault):
+    game, inputs, seen, keys = setup
+    voice = keys["voices"]
+    voice.update(output="a" * 64, player={})
+    _install(game, inputs, seen)
+    voice["output"] = "b" * 64
+    assert installer.planned_rebuild(game) == ()
+    assert _install(game, inputs, seen) == []
+    record = _record(game)
+    names = record["steps"]["voices"]["files"]
+    if fault == "truncated":
+        names.pop()
+    elif fault == "edited":
+        (game / names[0]).write_bytes(b"stale")
+        record["files"][names[0]] = hashlib.sha256(b"stale").hexdigest()
+    elif fault == "repeated":
+        names.append(names[0])
+    elif fault == "missing":
+        (game / names[0]).unlink()
+    else:
+        voice["key"] = "new encoder"
+    (game / installer.MANIFEST).write_text(json.dumps(record), encoding="utf-8")
+    expected = STEPS if fault == "repeated" else ("voices",)
+    if fault != "missing":
+        assert installer.planned_rebuild(game) == expected
+    assert _install(game, inputs, seen) == sorted(expected)
+    assert _install(game, inputs, seen) == []

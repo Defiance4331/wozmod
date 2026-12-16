@@ -1,21 +1,8 @@
-"""One key per install step (text, voices, art): the installer keeps a step's installed files when its key is the one
-the install record holds.
+"""Checkout keys describe the build inputs. A release also knows the exact result of each step.
 
-A key hashes the step's manifest (install/manifest.py: everything its output may depend on, which the read gate also
-holds the step to) and the toolchain, in parts the install log compares:
-
-- The mod's part, fixed when the release is built and shipped in it (step_keys.json beside data/: players have no
-  source tree); a source checkout works it out live: the manifest's inputs, installer names, settings and programs,
-  the bytes of its modules and bundled files, and the toolchain: on a release, the Python, uv.lock, the native codec's
-  source (native/) and the Rust compiler that builds it, the platform and, for voices, the pinned ffmpeg; on a checkout, the
-  Python, its packages, the codec's binary and the ffmpeg found.
-- The player's part, one per input the step function takes: the game folder by the stock pieces the step reads (the
-  installer checks them before any step runs), the discs by the pins of the members and decrypted programs it reads,
-  lettering.zip by its bytes and the speech model and the Dream voice separator's model by their pins; and the
-  values of the settings it reads.
-
-Copied movies have no step key: each is a donor member copied whole, so its pin (data/movies.json) is its key. The
-Dream movies the voices step builds (voices/dream_movies.py) are that step's files.
+The release hashes the complete set of destination names and hashes, scoped to the inputs and settings
+it built with. Voices can legitimately differ across machines. Only that step may also reuse a local
+result bound to the packaged voice program, its inputs and the recorded inventory. Movies have donor pins.
 """
 
 from __future__ import annotations
@@ -25,6 +12,7 @@ import importlib.metadata
 import importlib.util
 import json
 import os
+import re
 import shutil
 import sys
 from collections.abc import Callable
@@ -36,7 +24,8 @@ from wozmod import platform, resources
 from wozmod.install import manifest
 from wozmod.install.manifest import Manifest, StepKeyError
 
-SCHEME = 3  # how keys are made; a change means no earlier key matches (3: the key hashes the step's manifest)
+SCHEME = 3  # Checkout build keys also identify developer verification results.
+RELEASE_SCHEME = 4  # Output digests and the staged voice program.
 
 
 def digest(data: bytes) -> str:
@@ -101,47 +90,23 @@ def live_toolchain(*, need_ffmpeg: bool = True) -> dict:
             **({"voice_encoder": voice_encoder} if voice_encoder else {})}
 
 
-def rust_compiler(native: Path) -> str:
-    """`rustc -V` of the compiler that builds native/: cargo's (RUSTC, else rustc on PATH, which rustup resolves
-    from native/'s toolchain file when there is one). A cross build packaged where that compiler cannot run (the
-    Windows zip, packaged under Wine) declares its `rustc -V` in WOZMOD_RUSTC_VERSION instead."""
-    if declared := os.environ.get("WOZMOD_RUSTC_VERSION", "").strip():
-        return declared
-    rustc = os.environ.get("RUSTC") or "rustc"
-    try:
-        run = platform.run_hidden([rustc, "-V"], cwd=native, capture_output=True, text=True, encoding="utf-8",
-                          errors="replace")
-    except OSError as error:
-        raise StepKeyError(f"{rustc} cannot be run ({error}); a release builds its codecs (native/) with it") from None
-    if run.returncode or not run.stdout.strip():
-        raise StepKeyError(f"{rustc} -V failed: {run.stderr.strip()}")
-    return run.stdout.strip()
-
-
-def release_toolchain(root: Path, platform_name: str) -> dict:
-    """A release's, by declared identities (a frozen bundle's bytes differ on every build): the Python it freezes,
-    uv.lock, the native codec's source and the Rust compiler that builds it, the pinned ffmpeg, the pinned voice
-    encoder library (when declared) and the platform."""
-    native = root / "native"
-    pinned = json.loads((root / "packaging/pins.json").read_text(encoding="utf-8"))
-    voice_encoder = pinned.get("voice_encoder", {}).get(platform_name, {}).get("sha256")
-    return {"python": [sys.version, platform.NAME, machine()],
-            "uv.lock": _file_digest(root / "uv.lock"),
-            "native": {p.relative_to(native).as_posix(): _file_digest(p) for p in manifest.files(native)
-                       if "target" not in p.relative_to(native).parts},
-            "rustc": rust_compiler(native),
-            "ffmpeg": pinned["ffmpeg"][platform_name]["sha256"],
-            **({"voice_encoder": voice_encoder} if voice_encoder else {}),
-            "platform": platform_name}
-
-
-def shipped_document(root: Path, platform_name: str) -> dict:
-    """What a release ships as step_keys.json: per step, the digest of its mod part and the source parts of its
-    manifest (manifest.source_parts), which a release cannot derive."""
-    toolchain = release_toolchain(root, platform_name)
-    return {"scheme": SCHEME, "platform": platform_name,
-            "steps": {step: {"mod": key(mod_part(found, root, toolchain)), "manifest": manifest.source_parts(found)}
-                      for step, found in manifest.manifests(root).items()}}
+def shipped_document(root: Path, outputs: dict[str, dict[str, str]],
+                     lettering: Path, voice_program: str) -> dict:
+    """Only checksums and the source manifests needed by the frozen read gate go into the package."""
+    found = manifest.manifests(root)
+    if outputs.keys() != found.keys() or not all(outputs.values()):
+        raise StepKeyError("expected a nonempty output for every install step")
+    seen = set(movie_keys()) | {"d3d9.dll"}
+    steps = {}
+    for step, spec in found.items():
+        files = outputs[step]
+        if duplicates := seen.intersection(files):
+            raise StepKeyError(f"multiple steps produce {min(duplicates)}")
+        seen.update(files)
+        player = player_part(spec, lettering)
+        steps[step] = {"manifest": manifest.source_parts(spec), "output": output_key(player, files)}
+    steps["voices"]["program"] = voice_program
+    return {"scheme": RELEASE_SCHEME, "platform": platform.release_name(), "steps": steps}
 
 
 # The player's part
@@ -216,38 +181,60 @@ def _live_toolchain() -> str:
     return json.dumps(live_toolchain())
 
 
-def documents(root: Path | None = None, toolchain: dict | None = None, lettering: Path | None = None) -> dict[str, dict]:
-    """Per step, its key document {"mod": the mod part (a digest when shipped), "player": the player's part}.
-
-    A release reads its mod parts from its shipped step_keys.json; a checkout works them out from its source. lettering:
-    the install's lettering.zip (lettering_file where it names none)."""
-    root = Path(root or resources.root())
-    shipped = root / manifest.SHIPPED
-    mods = None
-    if shipped.is_file():
-        document = json.loads(shipped.read_text(encoding="utf-8"))
-        if document.get("scheme") != SCHEME:
-            raise StepKeyError(f"{manifest.SHIPPED} has key scheme {document.get('scheme')}, not {SCHEME}")
-        mods = {step: each["mod"] for step, each in document["steps"].items()}
-    found = manifest.manifests(root)
-    if mods is None:
-        toolchain = toolchain if toolchain is not None else json.loads(_live_toolchain())
-        mods = {step: mod_part(each, root, toolchain) for step, each in found.items()}
-    lettering = lettering or lettering_file(root)
-    return {step: {"mod": mods[step], "player": player_part(each, lettering)} for step, each in found.items()}
-
-
 def step_key(document: dict) -> dict:
-    """{"key": the key of a step's key document, "parts": the digest of each part, which the install log compares}."""
+    """The build key and the individual input hashes compared in the install log."""
     parts = {"mod": document["mod"] if isinstance(document["mod"], str) else key(document["mod"]),
              **{name: key(value) for name, value in document["player"]["inputs"].items()},
              "environment": key(document["player"]["environment"])}
     return {"key": key(parts), "parts": parts}
 
 
+def output_key(player: dict, files: dict[str, str]) -> str:
+    """The same files are evidence only for the player inputs and settings used to build them."""
+    return key([player, files])
+
+
+def installed_key(identity: dict, files: dict[str, str]) -> str:
+    """A release binds the local result to the program and inputs that produced it."""
+    if "output" not in identity:
+        return identity["key"]
+    return key([identity["key"], files])
+
+
+def matches(step: str, identity: dict, previous: str, files: dict[str, str]) -> bool:
+    if "output" not in identity:
+        return previous == identity["key"]
+    if output_key(identity["player"], files) == identity["output"]:
+        return True
+    return step == "voices" and previous == installed_key(identity, files)
+
+
 def keys(root: Path | None = None, toolchain: dict | None = None, lettering: Path | None = None) -> dict[str, dict]:
-    """Per step, its step_key."""
-    return {step: step_key(document) for step, document in documents(root, toolchain, lettering).items()}
+    """Checkout keys feed developer verification. Release keys never depend on checkout tools."""
+    root = Path(root or resources.root())
+    lettering = lettering or lettering_file(root)
+    found = manifest.manifests(root)
+    shipped = root / manifest.SHIPPED
+    if not shipped.is_file():
+        if toolchain is None:
+            toolchain = json.loads(_live_toolchain())
+        return {step: step_key({"mod": mod_part(spec, root, toolchain), "player": player_part(spec, lettering)})
+                for step, spec in found.items()}
+
+    document = json.loads(shipped.read_bytes())
+    if document.get("scheme") != RELEASE_SCHEME or document.get("platform") != platform.release_name():
+        raise StepKeyError(f"{manifest.SHIPPED} has the wrong scheme or platform")
+    result = {}
+    for step, spec in found.items():
+        entry = document["steps"][step]
+        output = entry.get("output")
+        mod = entry.get("program") if step == "voices" else output
+        if not all(isinstance(value, str) and re.fullmatch("[0-9a-f]{64}", value) for value in (mod, output)):
+            raise StepKeyError(f"{manifest.SHIPPED} has incomplete {step} keys")
+        player = player_part(spec, lettering)
+        identity = step_key({"mod": mod, "player": player})
+        result[step] = {**identity, "output": output, "player": player}
+    return result
 
 
 def movie_keys() -> dict[str, str]:

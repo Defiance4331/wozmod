@@ -1,7 +1,7 @@
 """What each install step's output may depend on: one Manifest per step (text, voices, art).
 
-The step key (step_keys) hashes a step's manifest and nothing else but the toolchain, and the read gate (gate) lets
-the step read only what its manifest names, so the key and the gate cannot disagree. A manifest holds:
+The read gate limits a step to the dependencies named here. Checkouts use them for build keys, and
+packaging uses them to identify the frozen voice program. A manifest holds:
 
 - from the source, derived and not declared:
   - inputs: the step function's parameters that are player inputs (INPUTS; the others are SCRATCH);
@@ -34,7 +34,7 @@ from wozmod.install import steps
 
 INPUTS = ("game", "donors", "lettering", "speech", "separator")  # step_keys.PLAYER_INPUTS says how a key covers each
 SCRATCH = {"out", "staging", "jobs"}  # parameters of a step function that are not inputs: where it writes, its workers
-SHIPPED = "step_keys.json"  # a release's source parts and mod parts, beside data/ (packaging/build.py writes it)
+SHIPPED = "step_keys.json"  # a release's source manifests and output hashes, beside data/ (packaging/build.py writes it)
 SOURCE_PARTS = ("inputs", "installer", "modules", "bundled")  # what a release reads from SHIPPED
 
 # Bundled files a step's code names but the step never opens (the read gate refuses a read of one).
@@ -103,12 +103,18 @@ def manifests(root: Path | None = None) -> dict[str, Manifest]:
     root = Path(root or resources.root())
     shipped = root / SHIPPED
     if shipped.is_file():
-        document = json.loads(shipped.read_text(encoding="utf-8"))
         try:
+            document = json.loads(shipped.read_bytes())
             source = {step: {part: document["steps"][step]["manifest"][part] for part in SOURCE_PARTS}
                       for step in steps.STEPS}
-        except (KeyError, TypeError):
-            raise StepKeyError(f"{SHIPPED} holds no source parts for the steps") from None
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            raise StepKeyError(f"{SHIPPED} holds no readable source parts for the steps") from error
+        for spec in source.values():
+            for part, values in spec.items():
+                if (not isinstance(values, dict if part == "installer" else list)
+                        or not all(isinstance(name, str) for name in values)
+                        or (part == "inputs" and not set(values).issubset(INPUTS))):
+                    raise StepKeyError(f"{SHIPPED} has invalid {part}")
     elif getattr(sys, "frozen", False):
         raise StepKeyError(f"this release has no {SHIPPED}")
     else:
@@ -198,6 +204,11 @@ class _Code:
 
     def __init__(self, root: Path):
         self.root = root
+        # Python imports are case sensitive even on Windows. A from-import of DISCS must not
+        # discover a module named discs.py and require a second copy in the frozen program.
+        src = root / "src"
+        self.sources = {".".join(p.relative_to(src).with_suffix("").parts).removesuffix(".__init__"): p
+                        for p in (src / "wozmod").rglob("*.py") if p.is_file()}
         found = self.module("wozmod.resources")
         listing = _listing(found[1]) if found else None
         if listing is None:
@@ -205,12 +216,12 @@ class _Code:
         self.packaged: tuple[str, ...] = tuple(ast.literal_eval(listing.value))  # the folders the release bundles
 
     def module(self, name: str) -> tuple[Path, ast.Module] | None:
-        path = source_file(self.root, name)
+        path = self.sources.get(name)
         return None if path is None else (path, ast.parse(path.read_bytes(), str(path)))
 
     def facts(self, name: str) -> tuple[frozenset[str], frozenset[str]] | None:
         """(the wozmod modules a module may load, its strings), None when it has no source file."""
-        path = source_file(self.root, name)
+        path = self.sources.get(name)
         if path is None:
             return None
         data = path.read_bytes()

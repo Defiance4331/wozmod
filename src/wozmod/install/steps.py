@@ -24,7 +24,7 @@ import tempfile
 import threading
 import time
 import traceback
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, fields, replace
 from pathlib import Path
 
 from wozmod import platform
@@ -141,18 +141,22 @@ class _Worker:
     """One step building in its own process. Its events and its end go to inbox as (worker, kind, value)."""
 
     def __init__(self, step: str, arguments: dict, inbox: queue.Queue, log: Path | None, manifest, mode: str,
-                 trace: Path | None):
+                 trace: Path | None, executable: Path | None):
         self.step, self.outcome = step, None
         function = _function(step)
         # It works in its own folder: a path given relative to this process's working folder must not move.
         taken = {name: value.absolute() if isinstance(value, Path) else value
                  for name, value in _taken(function, arguments).items()}
         trace = trace and trace.absolute()
+        from wozmod.install.manifest import ENVIRONMENT, SELF
+
+        if executable:
+            # Packaging runs the staged installer. Its voice separator starts that same program.
+            manifest = replace(manifest, starts=tuple(executable.stem if name == SELF else name for name in manifest.starts))
         # Before the start: a step that cannot be sent starts nothing.
         message = pickle.dumps((step, function, taken, log, manifest, mode, trace))
-        command = [sys.executable, WORKER] if getattr(sys, "frozen", False) else [
+        command = [str(executable or sys.executable), WORKER] if executable or getattr(sys, "frozen", False) else [
             sys.executable, "-c", _BOOT, *(os.path.abspath(p) for p in sys.path)]
-        from wozmod.install.manifest import ENVIRONMENT
 
         settings = manifest.environment if manifest else ENVIRONMENT[step]
         self.folder = Path(tempfile.mkdtemp(prefix=f"wozmod-{step}-"))  # its working and temporary folder
@@ -228,7 +232,7 @@ def _stop(workers: list[_Worker]) -> None:
 
 
 def run(work: dict[str, dict], progress: Progress, log: Path | None, mode: str | None = None,
-        trace: Path | None = None) -> None:
+        trace: Path | None = None, *, executable: Path | None = None) -> None:
     """Build each step in work (step -> the arguments, of which it takes those it names) side by side, each in its own
     worker, and return once all have finished; progress gets their events, and each step's finish.
 
@@ -243,7 +247,7 @@ def run(work: dict[str, dict], progress: Progress, log: Path | None, mode: str |
     workers: list[_Worker] = []
     try:
         for step, arguments in work.items():
-            workers.append(_Worker(step, arguments, inbox, log, manifests.get(step), mode, trace))
+            workers.append(_Worker(step, arguments, inbox, log, manifests.get(step), mode, trace, executable))
         pending, cancelled_at = set(workers), None
         while pending:
             try:
@@ -307,6 +311,13 @@ def worker() -> None:
     threading.Thread(target=watch, daemon=True).start()
     reporting.attach(lambda event: send(("event", event)), stop)
     try:
+        if mode == gate.ENFORCE and getattr(sys, "frozen", False) and step == "voices":
+            from wozmod import native, resources
+
+            encoder = resources.voice_encoder()
+            if not encoder or not hasattr(native.module, "transcode_voice_clips"):
+                raise RuntimeError("the packaged voice worker lacks its native encoder")
+            print(f"Packaged voice encoder: {encoder}", flush=True)
         if manifest is None:
             function(**arguments)
         else:

@@ -140,8 +140,10 @@ it, some battles slow down to one frame per second.
 
 Unzip the new release and open its `wozmod-setup`. Your files are already
 filled in, and the button says **Update from** your version **to** the new
-one. Your settings stay. An update rebuilds only what changed in the new
-release, so it is usually much quicker than the first install.
+one. Your settings stay. Setup checks the installed files and keeps matching
+text, art, voices and movies. Different computers can produce slightly different
+voice files. Setup can also keep those when the voice program and its inputs
+are unchanged. Missing or damaged files trigger a repair.
 
 ### Uninstall
 
@@ -281,7 +283,14 @@ FontForge, Cairo and NumPy, and the proven ffmpeg and voice library live in `wor
 1. `uv run python packaging/release_assets.py --build --game <stock folder> --donors <donors folder>` makes
    `d3d9.dll` and `lettering.zip` in `work/release-assets/` and writes their pins in `packaging/pins.json`, which
    the release commit carries.
-2. For Linux use the generic x86-64 python-build-standalone build named in
+2. Set `WOZMOD_GAME` and `WOZMOD_DONORS` in the main checkout's `work/harness.toml` under `[tests]`
+   to the stock folder and the extracted donors with their checked programs. Each packaging command
+   runs its staged installer workers once on these private inputs with default settings. Leave worker
+   overrides such as `WOZMOD_DREAM_ENGINE` unset. Temporary outputs stay under `work/` and are removed
+   after hashing. Only the fingerprints go into the installer metadata. Run each build through
+   `python3 tools/machine_lock.py`.
+
+   For Linux use the generic x86-64 python-build-standalone build named in
    `packaging/python/linux/licences.json`. Set `UV_PROJECT_ENVIRONMENT=work/freeze` and run
    `uv sync --frozen --group build --python <path to that Python>` in a clean shell without
    `LD_LIBRARY_PATH`. Install GCC 16, binutils, bsdtar, curl and Rust with rust-src and rust-docs.

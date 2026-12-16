@@ -12,13 +12,12 @@ from __future__ import annotations
 
 import dataclasses
 import json
-import os
 import textwrap
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
-import fake_program
 from wozmod.install import manifest, step_keys, steps
 
 STEPS = set(steps.STEPS)
@@ -224,74 +223,104 @@ def test_a_step_function_that_takes_an_unkeyed_input_is_refused(tmp_path):
         step_keys.keys(root, {})
 
 
+def _outputs():
+    return {step: {f"wozmod/{step}.bin": "1" * 64} for step in STEPS}
+
+
+def _ship(root, outputs, program):
+    lettering = root / "lettering.zip"
+    lettering.write_bytes(b"bundle")
+    document = step_keys.shipped_document(root, outputs, lettering, program)
+    (root / manifest.SHIPPED).write_text(json.dumps(document), encoding="utf-8")
+    return step_keys.keys(root)
+
+
 def test_the_shipped_keys_are_the_ones_the_release_source_gives_and_follow_the_players_pins(tmp_path, monkeypatch):
-    """Bug: step_keys.json leaves out part of a key or of a manifest (a step's inputs, modules or bundled files), so a
-    release whose piece record or lettering.zip changed keeps the steps built from the old ones, or its read gate holds
-    a step to another manifest than its key hashes."""
     root = _repo(tmp_path)
-    (root / "lettering.zip").write_bytes(b"bundle")  # the release's own, beside its data/
-    live = step_keys.keys(root, step_keys.release_toolchain(root, "linux"))
-    live_manifests = manifest.manifests(root)
-    (root / manifest.SHIPPED).write_text(json.dumps(step_keys.shipped_document(root, "linux")), encoding="utf-8")
-    (root / "src").rename(root / "no-source")  # a release has no source tree
-    assert step_keys.keys(root) == live
-    assert manifest.manifests(root) == live_manifests
+    found = manifest.manifests(root)
+    outputs = _outputs()
+    release = _ship(root, outputs, "f" * 64)
+    (root / "src").rename(root / "no-source")
+    assert manifest.manifests(root) == found
+    for step, identity in step_keys.keys(root).items():
+        assert step_keys.matches(step, identity, "old key", outputs[step])
+        assert not step_keys.matches(step, identity, "old key", {})
     (root / "lettering.zip").write_bytes(b"other bundle")
-    monkeypatch.setenv("WOZMOD_NATIVE", "0")
+    monkeypatch.setenv("WOZMOD_DREAM_ENGINE", "cpu")
     _edit(root / "data/stock_pieces.json", '"aa"', '"ab"')
-    changed = step_keys.keys(root)
-    assert {step for step in STEPS if changed[step]["key"] != live[step]["key"]} == STEPS
+    for step, identity in step_keys.keys(root).items():
+        previous = step_keys.installed_key(release[step], outputs[step])
+        assert not step_keys.matches(step, identity, previous, outputs[step])
 
 
-def test_shipped_keys_isolate_private_codecs_and_keep_unknown_sources_shared(tmp_path, monkeypatch):
+class Frozen:
+    """The archive entries read from the packaged program, without importing PyInstaller in developer tests."""
+    options = ["hash_seed=0"]
+
+    def __init__(self, names):
+        self.toc = {"__main__": b"bootstrap"}
+        self.modules = dict.fromkeys([*names, "wozmod.install", "wozmod.install.steps", "wozmod.art"], b"module")
+
+    def open_embedded_archive(self, name):
+        assert name == "PYZ.pyz"
+        return SimpleNamespace(toc=self.modules, extract=self.modules.__getitem__)
+
+    def extract(self, name):
+        return self.toc[name]
+
+
+@pytest.fixture
+def packaged(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "packaging"))
+    import voice_program
+
     root = _repo(tmp_path)
-    monkeypatch.setenv("WOZMOD_RUSTC_VERSION", "rustc test")
+    voices = manifest.manifest("voices", root)
+    archive = Frozen(voices.modules)
+    internal = root / "stage"
+    internal.mkdir()
 
-    def shipped():
-        return {step: part["mod"] for step, part in step_keys.shipped_document(root, "linux")["steps"].items()}
+    def fingerprint():
+        return voice_program.fingerprint(archive, internal, voices)
 
-    before = shipped()
-    for name, expected in (("pixels", {"art"}), ("speech", {"voices"}), ("vulkan", {"voices"}),
-                           ("streams", STEPS), ("lib", STEPS), ("new_codec", STEPS)):
-        (root / f"native/src/{name}.rs").write_bytes(b"changed")
-        after = shipped()
-        assert {step for step in STEPS if before[step] != after[step]} == expected, name
-        before = after
+    return internal, archive, fingerprint
 
 
-def test_a_release_built_with_another_rust_compiler_keeps_no_step(tmp_path, monkeypatch):
-    """Bug: the release's keys leave out the Rust compiler that built its codecs (native/), so a release built with
-    another compiler keeps the text, voices and art that the earlier codecs wrote, which it cannot vouch for."""
-    root, tools = _repo(tmp_path), tmp_path / "bin"
-    tools.mkdir()
-    compiler = tools / "rustc"
-    monkeypatch.delenv("RUSTC", raising=False)
-    monkeypatch.delenv("WOZMOD_RUSTC_VERSION", raising=False)  # a cross build's declared compiler wins over rustc
-    monkeypatch.setenv("PATH", f"{tools}{os.pathsep}{os.environ['PATH']}")
-
-    def shipped(version: str) -> dict[str, str]:
-        fake_program.program(compiler, f"print('rustc {version}')\n")
-        return {step: part["mod"] for step, part in step_keys.shipped_document(root, "linux")["steps"].items()}
-
-    first, again, other = shipped("1.99.0 (b940084d7 2026-09-28)"), shipped("1.99.0 (b940084d7 2026-09-28)"), \
-        shipped("1.100.0 (0a1b2c3d4 2026-11-09)")
-    assert first == again
-    assert {step for step in STEPS if other[step] != first[step]} == STEPS
+def test_shipped_keys_isolate_private_codecs_and_keep_unknown_sources_shared(packaged):
+    internal, archive, fingerprint = packaged
+    before = fingerprint()
+    (internal / "d3d9.dll").write_bytes(b"new runtime")
+    (internal / "lettering.zip").write_bytes(b"new lettering")
+    assert fingerprint() == before
+    (internal / "unknown.dll").write_bytes(b"shared")
+    assert fingerprint() != before
 
 
+def test_a_release_built_with_another_rust_compiler_keeps_no_step(packaged):
+    """A different compiled codec invalidates every changed result, even when its sources did not change."""
+    internal, _, fingerprint = packaged
+    codec = internal / "wozmod_native.so"
+    codec.write_bytes(b"compiler one")
+    root = internal.parent
+    outputs = _outputs()
+    first = _ship(root, outputs, fingerprint())
+    codec.write_bytes(b"compiler two")
+    changed = {step: {f"wozmod/{step}.bin": "2" * 64} for step in STEPS}
+    second = _ship(root, changed, fingerprint())
+    for step in STEPS:
+        previous = step_keys.installed_key(first[step], outputs[step])
+        assert not step_keys.matches(step, second[step], previous, outputs[step])
 
-def test_a_cross_build_names_the_compiler_it_declares_without_running_one(tmp_path, monkeypatch):
-    """Bug: the Windows zip, packaged under Wine where the compiler that cross-built its codecs cannot run, fails to
-    package, or keys its steps by some other compiler than the one it declares."""
-    root = _repo(tmp_path)
-    monkeypatch.setenv("RUSTC", str(tmp_path / "no-such-rustc"))
 
-    def shipped(version: str) -> dict[str, str]:
-        monkeypatch.setenv("WOZMOD_RUSTC_VERSION", version)
-        return {step: part["mod"] for step, part in step_keys.shipped_document(root, "windows")["steps"].items()}
-
-    first, other = shipped("rustc 1.99.0 (b940084d7 2026-09-28)"), shipped("rustc 1.100.0 (0a1b2c3d4 2026-11-09)")
-    assert {step for step in STEPS if other[step] != first[step]} == STEPS
+def test_a_cross_build_names_the_compiler_it_declares_without_running_one(packaged, monkeypatch):
+    """Windows identifies the compiler's actual output under Wine, where no compiler is available."""
+    internal, _, fingerprint = packaged
+    monkeypatch.setenv("PATH", "")
+    codec = internal / "wozmod_native.pyd"
+    codec.write_bytes(b"first build")
+    first = fingerprint()
+    codec.write_bytes(b"second build")
+    assert fingerprint() != first
 
 
 def test_the_text_and_art_keys_hold_no_voices_module():
@@ -302,19 +331,60 @@ def test_the_text_and_art_keys_hold_no_voices_module():
     assert voices == {"text": [], "art": []}
 
 
-def test_voice_encoder_pin_changes_only_the_voices_step_key(tmp_path, monkeypatch):
-    """Bug: a voice encoder library update leaves the voices key stale (players keep old voices) or leaks into the
-    text or art step keys (players rebuild unaffected steps)."""
+def test_voice_encoder_pin_changes_only_the_voices_step_key(packaged):
+    internal, _, fingerprint = packaged
+    root = internal.parent
+    outputs = _outputs()
+    before = _ship(root, outputs, fingerprint())
+    for runtime in ("ffmpeg", "libwozmod_voice.so", "libonnxruntime.so", "onnxruntime.dll",
+                    "vcruntime140.dll", "separator.spv", "wozmod_voice.dll"):
+        (internal / runtime).write_bytes(b"changed")
+        after = _ship(root, outputs, fingerprint())
+        assert {step for step in STEPS if before[step] != after[step]} == {"voices"}, runtime
+        before = after
+
+
+def test_frozen_voice_code_ignores_line_moves_and_art_but_tracks_executable_changes(packaged):
+    _, archive, fingerprint = packaged
+    name = "wozmod.voices.build"
+    source = "def convert():\n    return 1"
+    archive.modules[name] = compile(source, name, "exec")
+    first = fingerprint()
+    archive.modules[name] = compile("# comment\n" + source, name, "exec")
+    archive.modules["wozmod.art"] = b"new art tooling"
+    assert fingerprint() == first
+    archive.modules[name] = compile(source.replace("1", "2"), name, "exec")
+    assert fingerprint() != first
+    del archive.modules[name]
+    with pytest.raises(ValueError, match="wozmod.voices.build"):
+        fingerprint()
+
+
+def test_packaging_refuses_empty_or_shared_outputs(tmp_path):
     root = _repo(tmp_path)
-    monkeypatch.setenv("WOZMOD_RUSTC_VERSION", "rustc test")
-    pins_path = root / "packaging/pins.json"
-    doc = json.loads(pins_path.read_text(encoding="utf-8"))
-    doc["voice_encoder"] = {"linux": {"sha256": "ve1"}, "windows": {"sha256": "vw1"}}
-    pins_path.write_text(json.dumps(doc), encoding="utf-8")
-    before = {step: part["mod"] for step, part in step_keys.shipped_document(root, "linux")["steps"].items()}
+    for group in ({}, _outputs()["art"], {"d3d9.dll": "2" * 64}):
+        with pytest.raises(step_keys.StepKeyError):
+            _ship(root, _outputs() | {"voices": group}, "e" * 64)
 
-    doc["voice_encoder"]["linux"]["sha256"] = "ve2"
-    pins_path.write_text(json.dumps(doc), encoding="utf-8")
-    after = {step: part["mod"] for step, part in step_keys.shipped_document(root, "linux")["steps"].items()}
-    assert {step for step in STEPS if before[step] != after[step]} == {"voices"}
 
+def test_an_imported_constant_is_not_a_second_module_on_case_insensitive_disks(tmp_path):
+    root = _repo(tmp_path)
+    (root / "src/wozmod/discs.py").write_text("DISCS = ()\n", encoding="utf-8")
+    _edit(root / "src/wozmod/text.py", "import shared", "import DISCS, discs")
+    names = manifest.manifest("text", root).modules
+    assert "wozmod.discs" in names and "wozmod.DISCS" not in names
+
+
+def test_bad_release_metadata_cannot_fall_back_to_a_checkout_key(tmp_path):
+    root = _repo(tmp_path)
+    _ship(root, _outputs(), "a" * 64)
+    path = root / manifest.SHIPPED
+    doc = json.loads(path.read_bytes())
+    path.write_text(json.dumps(doc | {"platform": "another"}), encoding="utf-8")
+    with pytest.raises(step_keys.StepKeyError):
+        step_keys.keys(root)
+    del doc["steps"]["voices"]["program"]
+    for contents in (json.dumps(doc), "{", "[]"):
+        path.write_text(contents, encoding="utf-8")
+        with pytest.raises(step_keys.StepKeyError):
+            step_keys.keys(root)

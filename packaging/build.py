@@ -16,9 +16,11 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import tomllib
 import zipfile
 from pathlib import Path
@@ -142,16 +144,64 @@ def check_assets(assets: Path) -> None:
                              "packaging/release_assets.py makes both files and writes their pins")
 
 
-def write_step_keys(folder: Path) -> Path:
-    """Ship the mod's part of each install step's key and the source parts of its manifest, made from this source
-    tree, where the frozen installer finds them (resources.root()): an update keeps the steps whose key did not change,
-    the read gate holds each step to its manifest, and players have no source to make either from."""
+def build_outputs(stage: Path) -> dict[str, dict[str, str]]:
+    """Run the packaged workers on verified inputs. Only their checksums leave the temporary folder."""
+    from wozmod.donors import DISCS, DonorsFolder, verify_file
+    from wozmod.install import gate, manifest, steps, stock, worker_count
+    from wozmod.progress import Progress
+
+    sys.path.insert(0, str(ROOT / "tools"))
+    from checkout import inputs
+
+    if settings := sorted({name for group in manifest.ENVIRONMENT.values() for name in group if name in os.environ}):
+        raise SystemExit(f"Unset {', '.join(settings)} to build release outputs with the default settings.")
+    paths = os.environ if WINDOWS else inputs() | os.environ
+    if not all(paths.get(name) for name in ("WOZMOD_GAME", "WOZMOD_DONORS")):
+        raise SystemExit("Set WOZMOD_GAME and WOZMOD_DONORS in [tests] in work/harness.toml to build the release.")
+    game, donors = (Path(paths[name]).resolve() for name in ("WOZMOD_GAME", "WOZMOD_DONORS"))
+    internal = stage / "_internal"
+    if problem := stock.check_game(game, dll=internal / "d3d9.dll").problem():
+        raise SystemExit(problem)
+    discs = DonorsFolder(donors)
+    for disc, source in DISCS.items():
+        discs.program(disc)
+        needed = {name for step in steps.STEPS for name in manifest.disc_reads(step).get(disc, ())}
+        for member in source.donor.files:
+            if member.path in needed:
+                verify_file(discs.folder(disc) / member.path, member)
+
+    build = steps.Inputs(game, donors, internal / "speech", internal / "dream-voice",
+                         internal / "lettering.zip", worker_count())
+    (ROOT / "work").mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=ROOT / "work", prefix="release-outputs-") as temp:
+        work = {}
+        for step in steps.STEPS:
+            staging, out = Path(temp) / step / "staging", Path(temp) / step / "out"
+            staging.mkdir(parents=True)
+            out.mkdir()
+            work[step] = build.arguments(staging, out)
+        steps.run(work, Progress(), None, mode=gate.ENFORCE, executable=stage / EXE)
+        outputs = {}
+        for step, arguments in work.items():
+            out = arguments["out"]
+            outputs[step] = {p.relative_to(out).as_posix(): sha256(p) for p in out.rglob("*") if p.is_file()}
+        return outputs
+
+
+def write_step_keys(stage: Path) -> None:
+    from PyInstaller.archive.readers import CArchiveReader
+
+    import voice_program
     from wozmod.install import manifest, step_keys
 
-    path = folder / manifest.SHIPPED
-    path.write_text(json.dumps(step_keys.shipped_document(ROOT, PLATFORM), indent=1, sort_keys=True) + "\n",
-                    encoding="utf-8")
-    return path
+    folder = stage / "_internal"
+    program = voice_program.fingerprint(CArchiveReader(stage / EXE), folder, manifest.manifest("voices"))
+    outputs = build_outputs(stage)
+    document = step_keys.shipped_document(ROOT, outputs, folder / "lettering.zip", program)
+    (folder / manifest.SHIPPED).write_text(json.dumps(document, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+    for step, identity in step_keys.keys(folder).items():
+        if not step_keys.matches(step, identity, "", outputs[step]):
+            raise SystemExit(f"the packaged {step} key does not match the files just built")
 
 
 def main() -> int:
@@ -185,7 +235,6 @@ def main() -> int:
                  / ("wozmod_voice.dll" if WINDOWS else "libwozmod_voice.so"))  # resources.voice_encoder()
     for file in (args.assets / "d3d9.dll", args.assets / "lettering.zip"):
         shutil.copy2(file, stage / "_internal")  # players see only the programs and the licences
-    write_step_keys(stage / "_internal")
     add_speech_model(args.speech, stage)
     add_setup_launcher(stage)
     shutil.copy2(ROOT / "LICENSE", stage)
@@ -216,6 +265,7 @@ def main() -> int:
     if smoke.returncode or "install" not in smoke.stdout:
         raise SystemExit(f"the packaged program does not start:\n{smoke.stdout}{smoke.stderr}")
 
+    write_step_keys(stage)
     zip_path = OUT / f"{name}.zip"
     with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as bundle:
         for path in sorted(stage.rglob("*")):

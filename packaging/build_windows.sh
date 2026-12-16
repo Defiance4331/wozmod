@@ -151,10 +151,13 @@ FFMPEG=$(python3 -I "$ROOT/packaging/pins.py" windows)
 VOICE_ENCODER=$(python3 -I "$ROOT/packaging/pins.py" voice-encoder windows)
 rm -rf "$FFMPEG_DIR" && mkdir -p "$FFMPEG_DIR" && cp "$FFMPEG" "$VOICE_ENCODER" "$FFMPEG_DIR/"
 
-# 6. The zip: the same packaging/build.py as on Linux, now with Windows as sys.platform. Its step keys name the
-# compiler that cross-built the codecs in step 3, which cannot run under Wine, so it is passed in.
+# 6. Resolve private inputs on the host. Wine cannot follow a linked checkout's .git path.
 cd "$ROOT"
-WOZMOD_RUSTC_VERSION=$(cd "$ROOT/native" && rustc -V)
-export WOZMOD_RUSTC_VERSION
+for name in WOZMOD_GAME WOZMOD_DONORS; do
+  folder=$(python3 -c 'import os, sys; sys.path.insert(0, "tools"); import checkout
+print(os.environ.get(sys.argv[1]) or checkout.inputs().get(sys.argv[1], ""))' "$name")
+  [ -d "$folder" ] || { echo "set $name in [tests] in work/harness.toml" >&2; exit 1; }
+  export "$name=$(winpath "$folder")"
+done
 wine "$PY" packaging/build.py --assets "$(winpath "$ASSETS")" --speech "$(winpath "$SPEECH")" \
   --separator "$(winpath "$SEPARATOR")"

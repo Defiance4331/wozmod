@@ -336,16 +336,23 @@ def check_inputs(game: Path, inputs: dict[str, Path | None], log=None, rebuilt=S
 def read_manifest(game: Path) -> dict[str, str]:
     """The install record's files and their SHA-256, refused (InstallError) when unreadable or naming a file the
     installer never writes."""
+    return _read_record(game)["files"]
+
+
+def _read_record(game: Path) -> dict:
     path = game / MANIFEST
     try:
-        files = json.loads(path.read_text(encoding="utf-8"))["files"]
+        record = json.loads(path.read_bytes())
+        files = record["files"]
+        if not isinstance(files, dict):
+            raise ValueError("expected a map of file names to hashes")
     except (OSError, ValueError, KeyError, TypeError) as error:
         raise InstallError(f"{path} is unreadable: {error}") from error
     for name, digest in files.items():
         if (not _MOD_PATH.fullmatch(name) or name == MANIFEST or ".." in name.split("/")
-                or not re.fullmatch("[0-9a-f]{64}", str(digest))):
+                or not isinstance(digest, str) or not re.fullmatch("[0-9a-f]{64}", digest)):
             raise InstallError(f"{path} lists {name!r}, which the installer never writes; nothing was removed")
-    return files
+    return record
 
 
 def _prune(game: Path, names) -> None:
@@ -432,10 +439,13 @@ def install_state(game: Path) -> tuple[str, str | None]:
     "downgrade" (a newer version, or one this wozmod cannot read) is the only state that needs consent.
     """
     game = Path(game)
-    if not (game / MANIFEST).is_file():
+    return _state(_read_record(game) if (game / MANIFEST).is_file() else None)
+
+
+def _state(record: dict | None) -> tuple[str, str | None]:
+    if record is None:
         return "none", None
-    read_manifest(game)  # an unreadable record stops here, with its own message
-    found = installed_version(game)
+    found = record.get("version") if isinstance(record.get("version"), str) else None
     have, now = _version_key(found), _version_key(VERSION)
     if found == VERSION:
         return "reinstall", found
@@ -474,11 +484,22 @@ class Reuse:
     """What an install keeps from the last one: the installed files left in place, and what it builds."""
 
     kept: dict[str, str]  # installed file -> SHA-256, left where it is
-    steps: dict  # the record's "steps" for the steps and movies kept (_write_manifest)
+    previous: dict[str, list[str]]  # files of each kept step
     rebuilt: tuple[str, ...]  # the steps to build, in STEPS order
     movies: tuple[str, ...]  # the movies to copy from the discs, by their place in the game folder
-    keys: dict | None  # this version's step keys (step_keys.keys()) and "movies"; None when they cannot be made
+    keys: dict
+    pins: dict[str, str]
     reasons: dict[str, str]  # step -> why it is kept or built, for the install log
+
+    def record(self, written: dict[str, list[str]], files: dict[str, str]) -> dict:
+        """Every installed step gets the current identity, whether built or kept."""
+        names = self.previous | written
+        record = {"movies": self.pins}
+        for step, identity in self.keys.items():
+            installed = {name: files[name] for name in names[step]}
+            record[step] = {"key": step_keys.installed_key(identity, installed),
+                            "parts": identity["parts"], "files": names[step]}
+        return record
 
 
 def _intact(game: Path, names, files: dict[str, str]) -> list[str]:
@@ -497,19 +518,22 @@ def _recorded_steps(record: dict) -> dict | str:
         return "the last install was made by a wozmod from before step keys"
     if record.get("platform") != platform.NAME:
         return f"the last install was made on {record.get('platform')}"
-    steps, files, owner = record["steps"], record["files"], {}
-    try:
-        claims = [(step, name) for step in STEPS if step in steps for name in steps[step]["files"]]
-        claims += [("movies", name) for name in steps.get("movies", {})]
-        for step in STEPS:
-            if step in steps and not isinstance(steps[step]["key"], str):
-                raise TypeError(f"{step} has no key")
-    except (KeyError, TypeError, AttributeError) as error:
-        return f"the install record's steps are unreadable ({error})"
-    for step, name in claims:
-        if name not in files or owner.setdefault(name, step) != step:
-            return f"the install record's steps claim {name} " + (
-                "twice" if name in files else "but do not list it among the installed files")
+    steps, files = record["steps"], record["files"]
+    owners = set()
+    for step in (*STEPS, "movies"):
+        if step not in steps:
+            continue
+        claim = steps[step]
+        if not isinstance(claim, dict):
+            return f"the install record's {step} is unreadable"
+        names = list(claim) if step == "movies" else claim.get("files")
+        if (not isinstance(names, list) or (step != "movies" and not isinstance(claim.get("key"), str))
+                or not isinstance(claim.get("parts", {}), dict)):
+            return f"the install record's {step} is unreadable"
+        for name in names:
+            if not isinstance(name, str) or name not in files or name in owners:
+                return f"the install record has an unknown or repeated file in {step}"
+            owners.add(name)
     return steps
 
 
@@ -521,59 +545,59 @@ def _changed_parts(old: dict, new: dict) -> str:
     return ", ".join(parts) or "its key"
 
 
-def plan_reuse(game: Path, lettering: Path, log=print) -> Reuse:
-    """Decide which steps and movies this install keeps from the last one: a step whose key is the recorded one and
-    whose recorded files are all still intact, and a movie whose pin is the recorded one and whose file is intact.
-    Everything else is built. An install recorded before step keys, on another platform or with steps the record
-    cannot vouch for builds everything."""
-    game = Path(game)
-    try:
-        keys = {**step_keys.keys(lettering=lettering), "movies": step_keys.movie_keys()}
-    except (step_keys.StepKeyError, OSError, ValueError) as error:
-        log(f"wozmod keeps nothing from the last install: its step keys cannot be made ({error})")
-        return Reuse({}, {}, STEPS, (), None, dict.fromkeys(STEPS, "built: no step keys"))
-    movies = tuple(keys["movies"])
-    try:
-        record = json.loads((game / MANIFEST).read_text(encoding="utf-8"))
-        files = read_manifest(game)
-    except (OSError, ValueError, InstallError):
-        return Reuse({}, {}, STEPS, movies, keys, dict.fromkeys(STEPS, "built: no earlier install"))
-    steps = _recorded_steps(record)
+def _candidates(record: dict | None, keys: dict) -> tuple[dict[str, list[str]], dict[str, str]]:
+    """Files eligible to keep, and the reason for each rebuild. Setup and install use the same decision."""
+    steps = _recorded_steps(record) if record else "no earlier install"
     if isinstance(steps, str):
-        return Reuse({}, {}, STEPS, movies, keys, dict.fromkeys(STEPS, f"built: {steps}"))
-    candidates = {step: steps[step]["files"] for step in STEPS if steps.get(step, {}).get("key") == keys[step]["key"]}
-    movie_candidates = [name for name, pin in keys["movies"].items() if steps.get("movies", {}).get(name) == pin]
-    broken = set(_intact(game, [*(n for names in candidates.values() for n in names), *movie_candidates], files))
-    kept, kept_steps, reasons = {}, {}, {}
+        return {}, dict.fromkeys(STEPS, f"built: {steps}")
+    candidates, reasons = {}, {}
     for step in STEPS:
-        if step not in candidates:
-            reasons[step] = f"built: changed since the last install: {_changed_parts(steps.get(step, {}).get('parts'), keys[step]['parts'])}"
-        elif bad := sorted(broken & set(candidates[step])):
+        old = steps.get(step, {})
+        if step not in keys:
+            reasons[step] = "built: no step keys"
+        elif old and step_keys.matches(step, keys[step], old["key"], {n: record["files"][n] for n in old["files"]}):
+            candidates[step] = old["files"]
+        else:
+            changed = _changed_parts(old.get("parts"), keys[step]["parts"])
+            reasons[step] = f"built: changed since the last install: {changed}"
+    return candidates, reasons
+
+
+def plan_reuse(game: Path, lettering: Path, record: dict | None, log=print) -> Reuse:
+    """Check every eligible file on disk. Copied movies have their own donor pins even without step keys."""
+    pins = step_keys.movie_keys()
+    try:
+        keys = step_keys.keys(lettering=lettering)
+    except (step_keys.StepKeyError, OSError, ValueError) as error:
+        log(f"wozmod cannot make step keys ({error})")
+        keys = {}
+    candidates, reasons = _candidates(record, keys)
+    files = record["files"] if record else {}
+    copies = {name: pin for name, pin in pins.items() if pin == files.get(name)}
+    names = [name for group in candidates.values() for name in group]
+    broken = set(_intact(game, [*names, *copies], files))
+    kept = {name: pin for name, pin in copies.items() if name not in broken}
+    missing = tuple(name for name in pins if name not in kept)
+    reasons["movies"] = f"kept {len(kept)} of {len(pins)}"
+    previous = {}
+    for step, group in candidates.items():
+        if bad := sorted(broken.intersection(group)):
             reasons[step] = f"built: {len(bad)} of its installed files changed or went missing ({bad[0]})"
         else:
-            kept |= {name: files[name] for name in candidates[step]}
-            kept_steps[step] = steps[step]
-            reasons[step] = f"kept: {len(candidates[step])} files"
-    kept_movies = {name: keys["movies"][name] for name in movie_candidates if name not in broken}
-    kept |= {name: files[name] for name in kept_movies}
-    kept_steps["movies"] = kept_movies
-    reasons["movies"] = f"kept {len(kept_movies)} of {len(movies)}"
-    return Reuse(kept, kept_steps, tuple(s for s in STEPS if s not in kept_steps),
-                 tuple(name for name in movies if name not in kept_movies), keys, reasons)
+            kept.update((name, files[name]) for name in group)
+            previous[step] = group
+            reasons[step] = f"kept: {len(group)} files"
+    return Reuse(kept, previous, tuple(s for s in STEPS if s not in previous), missing, keys, pins,
+                 {s: reasons[s] for s in (*STEPS, "movies")})
 
 
 def planned_rebuild(game: Path) -> tuple[str, ...]:
-    """The steps an install into game would build, by the keys alone (the setup window's game check: an install
-    also rebuilds a kept step whose files changed, and checks again)."""
+    """Setup checks the record. Install also checks the actual bytes before keeping any file."""
     try:
-        record = json.loads((Path(game) / MANIFEST).read_text(encoding="utf-8"))
-        steps = _recorded_steps(record)
-        if isinstance(steps, str):
-            return STEPS
-        keys = step_keys.keys()
-    except (OSError, ValueError, step_keys.StepKeyError):
+        eligible, _ = _candidates(_read_record(Path(game)), step_keys.keys())
+    except (OSError, ValueError, InstallError, step_keys.StepKeyError):
         return STEPS
-    return tuple(s for s in STEPS if steps.get(s, {}).get("key") != keys[s]["key"])
+    return tuple(s for s in STEPS if s not in eligible)
 
 
 def _extract(flag: str, image: Path, donor, destination: Path, files, label: str, lo: float, hi: float,
@@ -726,8 +750,7 @@ def install(game: Path, inputs: dict[str, Path], force: bool = False, log=print,
             progress: Progress | None = None, note=None) -> dict[str, str]:
     """Build wozmod into game; return the installed files with their SHA-256.
 
-    An install over an earlier one keeps each step (text, voices, art) and each movie whose key is the recorded one
-    and whose installed files are intact (plan_reuse), and builds the rest; install.log says which and why.
+    An update keeps intact files accepted by plan_reuse. The install log explains each decision.
 
     `note` gets each note for the player once the files are in place (another mod in the game folder that also
     replaces something wozmod replaces); without it they go to `log`.
@@ -737,8 +760,9 @@ def install(game: Path, inputs: dict[str, Path], force: bool = False, log=print,
     """
     game = Path(game)
     progress = progress or Progress()
-    old = read_manifest(game) if (game / MANIFEST).is_file() else {}
-    state, found = install_state(game)
+    record = _read_record(game) if (game / MANIFEST).is_file() else None
+    old = record["files"] if record else {}
+    state, found = _state(record)
     if state == "downgrade" and not force:
         raise InstallError(f"wozmod {found or 'of an unknown version'} is installed in {game}. This is wozmod "
                            f"{VERSION}, so installing would go back to an older version. Pass --force to do that")
@@ -753,7 +777,7 @@ def install(game: Path, inputs: dict[str, Path], force: bool = False, log=print,
     try:
         progress.begin("check")
         started = time.monotonic()
-        reuse = plan_reuse(game, inputs["lettering"], log)
+        reuse = plan_reuse(game, inputs["lettering"], record, log)
         _start_log(reuse, time.monotonic() - started)
         checker = ThreadPoolExecutor(1)  # hashing the inputs overlaps with reading the discs; nothing but the build folder changes meanwhile
         check = checker.submit(check_inputs, game, inputs, log, reuse.rebuilt)
@@ -780,19 +804,16 @@ def install(game: Path, inputs: dict[str, Path], force: bool = False, log=print,
             progress.checkpoint()  # the last place to cancel: below, the files are put in place
             progress.begin("place")
             built = {p.relative_to(out).as_posix(): _sha256(p) for p in sorted(out.rglob("*")) if p.is_file()}
-            files = {**reuse.kept, **built}
+            if duplicates := reuse.kept.keys() & built.keys():
+                raise InstallError(f"two build steps wrote {min(duplicates)}")
+            files = reuse.kept | built
+            steps = reuse.record(wrote, files)
             # A built file whose installed copy has the same bytes stays in place: rewriting it costs its size in new
             # disk blocks. A kept file is never touched.
             same = set(reuse.kept) | {name for name, digest in built.items()
                                       if old.get(name) == digest and (game / name).is_file()
                                       and _sha256(game / name) == digest}
             _remove(game, {name: digest for name, digest in old.items() if name not in same})
-            steps = None
-            if reuse.keys is not None:
-                steps = {**reuse.steps, **{step: {"key": reuse.keys[step]["key"], "parts": reuse.keys[step]["parts"],
-                                                  "files": wrote[step]} for step in reuse.rebuilt},
-                         "movies": {**reuse.steps.get("movies", {}),
-                                    **{name: reuse.keys["movies"][name] for name in reuse.movies}}}
             try:
                 for name in [name for name in built if name not in same]:
                     (game / name).parent.mkdir(parents=True, exist_ok=True)

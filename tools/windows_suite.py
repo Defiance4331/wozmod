@@ -73,7 +73,7 @@ def _run(command: list, **options) -> None:
 
 
 def rustc(tree: Path) -> str:
-    """The compiler that builds the codecs: the step keys name it, and Wine cannot run it (WOZMOD_RUSTC_VERSION)."""
+    """The compiler that builds this environment’s codecs."""
     return subprocess.run(["rustc", "-V"], cwd=tree / "native", env=_rust(), capture_output=True, encoding="utf-8",
                           check=True).stdout.strip()
 
@@ -281,7 +281,6 @@ def run(tree: Path, out: Path, arguments: list[str]) -> int:
         with _wine(copy, out / "xvfb.log") as wine, (out / "pytest.log").open("w", encoding="utf-8") as log:
             wine.update(WINEPATH=TOOLS, PYTHONPATH=f"{windows(tree / 'src')};{windows(tree / 'tools')}",
                         PYTHONDONTWRITEBYTECODE="1", TEMP=windows(win_tmp), TMP=windows(win_tmp),
-                        WOZMOD_RUSTC_VERSION=json.loads((env / "env.json").read_text(encoding="utf-8"))["rustc"],
                         **path_lists(wine))
             pytest = subprocess.run(["wine", PYTHON, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-rs",
                                      "-p", "verify_cases", f"--record-cases={windows(out / 'cases.json')}",

@@ -7,8 +7,8 @@ Between releases nothing checks them: an install from a checkout takes the check
 carries them; `tools/verify.py release` builds both again and compares (tests/test_release_pins.py). ffmpeg changes
 only with its recipe, the FFmpeg version, packaging/ffmpeg/components.json or a bundled library's source, not with a
 compiler update (decision 56): the proven programs stay in the main checkout's work/release-assets/, and packaging
-and the timed install test take them from there, checked against the pin, instead of building one. A release's step
-keys hash its ffmpeg pin (wozmod.install.step_keys.release_toolchain).
+and the timed install test take them from there, checked against the pin, instead of building one. The voice
+fingerprint covers the staged programs and libraries (packaging/voice_program.py).
 """
 
 from __future__ import annotations
