@@ -13,6 +13,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import textwrap
+import zipfile
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -342,6 +343,33 @@ def test_voice_encoder_pin_changes_only_the_voices_step_key(packaged):
         after = _ship(root, outputs, fingerprint())
         assert {step for step in STEPS if before[step] != after[step]} == {"voices"}, runtime
         before = after
+
+
+def test_repacking_the_python_library_keeps_local_voices_until_a_module_changes(packaged):
+    internal, _, fingerprint = packaged
+
+    def release(*modules):
+        with zipfile.ZipFile(internal / "base_library.zip", "w") as library:
+            for name, data in modules:
+                library.writestr(name, data)
+        return _ship(internal.parent, _outputs(), fingerprint())["voices"]
+
+    a, b = ("a.pyc", b"first"), ("pkg/b.pyc", b"second")
+    local = {"wozmod/voices.bin": "2" * 64}  # A GPU produced different bytes from the packaging machine.
+    previous = step_keys.installed_key(release(a, b), local)
+    assert step_keys.matches("voices", release(b, a), previous, local)
+    for modules in ((a,), (a, ("pkg/b.pyc", b"edited")), (a, ("other.pyc", b"second"))):
+        assert not step_keys.matches("voices", release(*modules), previous, local)
+
+
+def test_a_duplicate_python_module_cannot_hide_behind_another_copy(packaged):
+    internal, _, fingerprint = packaged
+    with zipfile.ZipFile(internal / "base_library.zip", "w") as library:
+        library.writestr("a.pyc", b"first")
+        with pytest.warns(UserWarning, match="Duplicate name"):
+            library.writestr("a.pyc", b"second")
+    with pytest.raises(ValueError, match="a.pyc"):
+        fingerprint()
 
 
 def test_frozen_voice_code_ignores_line_moves_and_art_but_tracks_executable_changes(packaged):

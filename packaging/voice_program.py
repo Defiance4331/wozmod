@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import marshal
+import zipfile
 from pathlib import Path
 from types import CodeType
 
@@ -17,6 +18,17 @@ def _without_locations(code):
         return code
     return code.replace(co_firstlineno=1, co_linetable=b"",
                         co_consts=tuple(_without_locations(c) for c in code.co_consts))
+
+
+def _python_library(path: Path) -> str:
+    """PyInstaller can write the same modules in a different order on every build."""
+    modules = {}
+    with zipfile.ZipFile(path) as library:
+        for entry in library.infolist():
+            if entry.filename in modules:
+                raise ValueError(f"duplicate module in {path}: {entry.filename}")
+            modules[entry.filename] = step_keys.digest(library.read(entry))
+    return step_keys.key(modules)
 
 
 def fingerprint(archive, internal: Path, voices: manifest.Manifest) -> str:
@@ -43,6 +55,9 @@ def fingerprint(archive, internal: Path, voices: manifest.Manifest) -> str:
         if name in excluded or (name not in voices.bundled and any(
                 name == root or name.startswith(root + "/") for root in resources.PACKAGED)):
             continue
-        with path.open("rb") as stream:
-            files[name] = hashlib.file_digest(stream, "sha256").hexdigest()
+        if name == "base_library.zip":
+            files[name] = _python_library(path)
+        else:
+            with path.open("rb") as stream:
+                files[name] = hashlib.file_digest(stream, "sha256").hexdigest()
     return step_keys.key([archive.options, scripts, modules, files])
