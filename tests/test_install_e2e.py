@@ -79,6 +79,10 @@ def release_ffmpeg(tmp_path_factory) -> Path:
         pytest.skip(problem)  # a failure where inputs are required (WOZMOD_REQUIRE_INPUTS)
     folder = tmp_path_factory.mktemp("ffmpeg")
     (folder / "ffmpeg").symlink_to(program)
+    library = pins.release_assets() / pins.voice_encoder_pin("linux")["file"]
+    if problem := pins.voice_encoder_problem("linux", library):
+        pytest.skip(problem)
+    (folder / "libwozmod_voice.so").symlink_to(library)
     return folder
 
 

@@ -263,7 +263,7 @@ def executable(name: str) -> str:
     return f"{name}.exe"
 
 
-def shared_library(name: str, version: str) -> str:
+def shared_library(name: str, version: str = "") -> str:
     """The file name of the shared library called name; a DLL's name carries no version."""
     return f"{name}.dll"
 

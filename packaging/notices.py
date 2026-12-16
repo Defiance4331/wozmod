@@ -11,7 +11,7 @@ it was made from this tree (crates_problem()).
 
 PYTHON-RUNTIME-NOTICE.txt: what PyInstaller froze into the wozmod program besides our own code, read from its build
 records (COLLECT, PKG and PYZ tables): each file is the Python runtime's, a Python package's (its wheel's licence
-files), PyInstaller's, or on Linux a system library's (its Fedora package's licence files). The Linux Python is
+files) or PyInstaller's. Host libraries stop the Linux build. The Linux Python is
 python-build-standalone, which links libraries such as OpenSSL into libpython but ships only Python's own licence:
 packaging/python/linux/ holds that build's licence texts, taken from its full archive by refresh-python, and the build
 stops when it runs on another Python build. To refresh them for the build uv installed (its BUILD file names it):
@@ -346,7 +346,7 @@ def runtime_parts(entries: list[tuple[str, str | None, str]], system: str) -> li
 
     ours = [ROOT / "src", *(ROOT / name for name in PACKAGED)]
     base, owners = Path(sys.base_prefix).resolve(), _distribution_files()
-    python, dists, system_files, unknown = set(), {}, {}, []
+    python, dists, unknown = set(), {}, []
     for name, source, kind in entries:
         if kind in ("OPTION", "SYMLINK", "PYZ"):  # settings, links to files listed too, and the PYZ, listed module by module
             continue
@@ -364,8 +364,8 @@ def runtime_parts(entries: list[tuple[str, str | None, str]], system: str) -> li
             python.add(path)
         elif any(_inside(path, folder) for folder in ours):
             continue  # our own code and data
-        elif system == "linux" and path.parts[1:2] in (("usr",), ("lib",), ("lib64",)):
-            system_files.setdefault(path, None)
+        elif system == "linux" and path == ROOT / "work/linux-release/wozmod_native.so":
+            continue  # our SDK build, covered by LICENSE and the Rust crates notice
         else:
             unknown.append(f"{name} ({source})")
     if unknown:
@@ -374,11 +374,7 @@ def runtime_parts(entries: list[tuple[str, str | None, str]], system: str) -> li
     parts = _python_parts({Path(name) for name, _, _ in entries}, system)
     parts += [Part(dist.metadata["Name"], dist.version, _distribution_licence(dist), distribution_licence_files(dist))
               for _, dist in sorted(dists.items(), key=lambda item: item[0].lower())]
-    packages = {}
-    for path in system_files:
-        part = system_package(path)
-        packages.setdefault(part.name, part)
-    return parts + [packages[name] for name in sorted(packages)]
+    return parts
 
 
 def runtime_notice(parts: list[Part], system: str) -> str:

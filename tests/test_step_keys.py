@@ -301,3 +301,20 @@ def test_the_text_and_art_keys_hold_no_voices_module():
     voices = {step: [m for m in found[step].modules if m.split(".")[:2] == ["wozmod", "voices"]] for step in ("text", "art")}
     assert voices == {"text": [], "art": []}
 
+
+def test_voice_encoder_pin_changes_only_the_voices_step_key(tmp_path, monkeypatch):
+    """Bug: a voice encoder library update leaves the voices key stale (players keep old voices) or leaks into the
+    text or art step keys (players rebuild unaffected steps)."""
+    root = _repo(tmp_path)
+    monkeypatch.setenv("WOZMOD_RUSTC_VERSION", "rustc test")
+    pins_path = root / "packaging/pins.json"
+    doc = json.loads(pins_path.read_text(encoding="utf-8"))
+    doc["voice_encoder"] = {"linux": {"sha256": "ve1"}, "windows": {"sha256": "vw1"}}
+    pins_path.write_text(json.dumps(doc), encoding="utf-8")
+    before = {step: part["mod"] for step, part in step_keys.shipped_document(root, "linux")["steps"].items()}
+
+    doc["voice_encoder"]["linux"]["sha256"] = "ve2"
+    pins_path.write_text(json.dumps(doc), encoding="utf-8")
+    after = {step: part["mod"] for step, part in step_keys.shipped_document(root, "linux")["steps"].items()}
+    assert {step for step in STEPS if before[step] != after[step]} == {"voices"}
+

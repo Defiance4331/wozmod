@@ -218,7 +218,8 @@ def prepare_reference(repo: Path, folder: Path, names) -> dict:
     """
     pins = folder / "packaging/pins.json"
     if "voices" in names and folder != repo and pins.is_file() and not (folder / "ffmpeg").exists():
-        pin = json.loads(pins.read_bytes())["ffmpeg"]["linux"]
+        pinned = json.loads(pins.read_bytes())
+        pin = pinned["ffmpeg"]["linux"]
         program = work(repo) / "release-assets" / Path(pin["file"]).name
         if program.is_file() and program.stat().st_size == pin["size"]:
             data = program.read_bytes()
@@ -228,6 +229,15 @@ def prepare_reference(repo: Path, folder: Path, names) -> dict:
                 target.parent.mkdir(parents=True)
                 target.write_bytes(data)
                 target.chmod(0o755)
+        if vpin := pinned.get("voice_encoder", {}).get("linux"):
+            library = work(repo) / "release-assets" / Path(vpin["file"]).name
+            if library.is_file() and library.stat().st_size == vpin["size"]:
+                vdata = library.read_bytes()
+                if hashlib.sha256(vdata).hexdigest() == vpin["sha256"]:
+                    vtarget = folder / "ffmpeg/bin/libwozmod_voice.so"
+                    vtarget.parent.mkdir(parents=True, exist_ok=True)
+                    vtarget.write_bytes(vdata)
+                    vtarget.chmod(0o755)
     inputs = harness_inputs(repo) | {"WOZMOD_HARNESS_CONFIG": str(work(repo) / "harness.toml")}
     env = {name: value for name, value in os.environ.items() if not name.startswith("WOZMOD_")} | inputs
     if Path("/tmp").is_dir():

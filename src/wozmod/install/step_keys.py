@@ -65,6 +65,7 @@ def _step_toolchain(found: Manifest, toolchain: dict) -> dict:
     selected = toolchain.copy()
     if "ffmpeg" not in found.starts:
         selected.pop("ffmpeg", None)
+        selected.pop("voice_encoder", None)
     if "native" in selected:
         selected["native"] = {path: digest for path, digest in selected["native"].items()
                               if PRIVATE_NATIVE.get(path, found.step) == found.step}
@@ -92,9 +93,12 @@ def live_toolchain(*, need_ffmpeg: bool = True) -> dict:
     if ffmpeg:
         run = platform.run_hidden([ffmpeg, "-version"], capture_output=True, text=True, encoding="utf-8", errors="replace")
         ffmpeg = {"binary": _file_digest(Path(shutil.which(ffmpeg) or ffmpeg)), "version": run.stdout}
+    encoder = resources.voice_encoder() if need_ffmpeg else None
+    voice_encoder = _file_digest(Path(encoder)) if encoder else None
     return {"python": [sys.version, platform.NAME, machine()],
             "packages": sorted(f"{d.name}=={d.version}" for d in importlib.metadata.distributions()),
-            "native": {p.name: _file_digest(p) for p in binaries}, "ffmpeg": ffmpeg}
+            "native": {p.name: _file_digest(p) for p in binaries}, "ffmpeg": ffmpeg,
+            **({"voice_encoder": voice_encoder} if voice_encoder else {})}
 
 
 def rust_compiler(native: Path) -> str:
@@ -116,15 +120,18 @@ def rust_compiler(native: Path) -> str:
 
 def release_toolchain(root: Path, platform_name: str) -> dict:
     """A release's, by declared identities (a frozen bundle's bytes differ on every build): the Python it freezes,
-    uv.lock, the native codec's source and the Rust compiler that builds it, the pinned ffmpeg and the platform."""
+    uv.lock, the native codec's source and the Rust compiler that builds it, the pinned ffmpeg, the pinned voice
+    encoder library (when declared) and the platform."""
     native = root / "native"
+    pinned = json.loads((root / "packaging/pins.json").read_text(encoding="utf-8"))
+    voice_encoder = pinned.get("voice_encoder", {}).get(platform_name, {}).get("sha256")
     return {"python": [sys.version, platform.NAME, machine()],
             "uv.lock": _file_digest(root / "uv.lock"),
             "native": {p.relative_to(native).as_posix(): _file_digest(p) for p in manifest.files(native)
                        if "target" not in p.relative_to(native).parts},
             "rustc": rust_compiler(native),
-            "ffmpeg": json.loads((root / "packaging/pins.json").read_text(encoding="utf-8"))
-            ["ffmpeg"][platform_name]["sha256"],
+            "ffmpeg": pinned["ffmpeg"][platform_name]["sha256"],
+            **({"voice_encoder": voice_encoder} if voice_encoder else {}),
             "platform": platform_name}
 
 

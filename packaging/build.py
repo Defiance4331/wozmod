@@ -1,6 +1,6 @@
 """Build wozmod-<version>-<windows|linux>.zip (the wozmod and wozmod-setup programs) for this platform.
 
-    uv sync --extra native --group build
+    uv sync --group build
     uv run python packaging/build.py --assets DIR --speech SPEECH --separator SEPARATOR
 
 DIR holds the release d3d9.dll and lettering.zip: work/release-assets/, where packaging/release_assets.py makes them. SPEECH is the speech model folder
@@ -26,6 +26,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "packaging"))
 sys.path.insert(0, str(ROOT / "src"))
+import linux_sdk  # noqa: E402
 import notices  # noqa: E402  the licence notices for the third-party code in the program
 import pins  # noqa: E402  packaging/pins.py: the release pins and where the proven ffmpeg is
 import separator_runtime  # noqa: E402  the pinned wheels
@@ -54,6 +55,16 @@ def prepare_ffmpeg() -> Path:
     if problem := pins.ffmpeg_problem(PLATFORM, program):
         raise SystemExit(f"{problem}; packaging/build_windows.sh stages it")
     return program
+
+
+def prepare_voice_encoder() -> Path:
+    """Our in-process donor voice encoder library (packaging/ffmpeg/build_voice.sh), pinned in packaging/pins.json."""
+    if not WINDOWS:
+        return pins.release_voice_encoder(PLATFORM)
+    library = OUT / "ffmpeg" / PLATFORM / pins.voice_encoder_pin(PLATFORM)["file"]
+    if problem := pins.voice_encoder_problem(PLATFORM, library):
+        raise SystemExit(f"{problem}; packaging/build_windows.sh stages it")
+    return library
 
 
 def add_setup_launcher(stage: Path) -> None:
@@ -155,9 +166,12 @@ def main() -> int:
     if args.tag and args.tag != f"v{version}":
         raise SystemExit(f"tag {args.tag} does not match version {version} in pyproject.toml")
     check_assets(args.assets)
-    import wozmod_native  # noqa: F401  the release must carry the Rust codecs (uv sync --extra native)
+    sdk = ROOT / "work/linux-release/sdk"
+    if not WINDOWS:
+        module = linux_sdk.build_native(sdk)
 
     ffmpeg = prepare_ffmpeg()
+    voice_encoder = prepare_voice_encoder()
     subprocess.run([sys.executable, "-m", "PyInstaller", "--noconfirm", "--distpath", str(BUILD / "dist"),
                     "--workpath", str(BUILD / "work"), str(ROOT / "packaging/wozmod.spec")], check=True)
 
@@ -167,6 +181,8 @@ def main() -> int:
     shutil.copytree(BUILD / "dist/wozmod", stage, symlinks=True)
     (stage / "_internal/ffmpeg/bin").mkdir(parents=True)
     shutil.copy2(ffmpeg, stage / "_internal/ffmpeg/bin" / ("ffmpeg.exe" if WINDOWS else "ffmpeg"))  # resources.ffmpeg()
+    shutil.copy2(voice_encoder, stage / "_internal/ffmpeg/bin"
+                 / ("wozmod_voice.dll" if WINDOWS else "libwozmod_voice.so"))  # resources.voice_encoder()
     for file in (args.assets / "d3d9.dll", args.assets / "lettering.zip"):
         shutil.copy2(file, stage / "_internal")  # players see only the programs and the licences
     write_step_keys(stage / "_internal")
@@ -185,6 +201,10 @@ def main() -> int:
     if not codecs or not (stage / "_internal/ffmpeg").is_dir():
         raise SystemExit("the packaged program lacks the Rust codecs or ffmpeg")
     internal = stage / "_internal"
+    if not WINDOWS:
+        if codecs != [internal / module.name] or sha256(codecs[0]) != sha256(module):
+            raise SystemExit("PyInstaller did not freeze the Linux release module")
+        linux_sdk.check(stage, sdk)
     for codec in internal.rglob("wozmod_native*.pyd"):  # Windows: what our own library imports, as for ONNX Runtime
         windows_imports.bundle(codec, separator_runtime.wheel(
             args.separator, pins.pins()["separator"]["imports"]["windows"]), also=internal)

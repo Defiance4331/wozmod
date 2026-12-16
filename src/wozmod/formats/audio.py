@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import hashlib
 import mmap
+import os
 import struct
 import zlib
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
@@ -13,9 +14,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, BinaryIO
 
-from wozmod import ffmpeg
+from wozmod import ffmpeg, native, resources
 from wozmod.formats.linkdata import ps2_extents
 from wozmod.formats.voice_ids import MOZ_VOICE_IDS
+from wozmod.progress import report
 
 if TYPE_CHECKING:
     from wozmod.game_files import StockVoices
@@ -463,15 +465,56 @@ def _donor_voice_clips(maps: Mapping[str, dict[int, int]], banks: Mapping[str, B
             "" if span[1] is None else f":end_sample={span[1]}") + ","
         return trim + "asetpts=round(N/SR/TB)" + mono
 
-    with ExitStack() as files:  # each clip is read from its bank only when its ffmpeg batch starts
+    with ExitStack() as files:  # each clip is read from its bank only when its batch starts
         streams = {source: (files.enter_context(bank.open("rb")), records) for source, (records, bank) in banks.items()}
 
-        def job(moz_id: int) -> tuple[list[str], bytes, str]:
+        def read_riff(moz_id: int) -> bytes:
             stream, records = streams[sources[moz_id]]
-            riff = _donor_clip(sources[moz_id], stream, records[chosen[moz_id][1]])
+            return _donor_clip(sources[moz_id], stream, records[chosen[moz_id][1]])
+
+        encoder = resources.voice_encoder()
+        if encoder and hasattr(native.module, "transcode_voice_clips"):
+            return _native_donor_clips(encoder, list(sources), read_riff, jobs), sources
+
+        def job(moz_id: int) -> tuple[list[str], bytes, str]:
+            riff = read_riff(moz_id)
             return ["-threads", "1", "-f", "wav"], riff, filters(riff)
 
         return vorbis_records(OnDemand(list(sources), job), jobs, "converting voice clips", (0.1, 0.8)), sources
+
+
+def _native_donor_clips(encoder: str, moz_ids: list[int], read_riff: Callable[[int], bytes],
+                        jobs: int | None = None, label: str = "converting voice clips",
+                        span: tuple[float, float] = (0.1, 0.8)) -> dict[int, bytes]:
+    """Encode donor RIFF clips in-process via native.module.transcode_voice_clips (libwozmod_voice), in memory-bounded
+    chunks with progress reporting and SLOT_BYTES quality retry."""
+    workers = jobs or os.process_cpu_count() or 1
+    chunk_size = max(workers * 4, 64)
+
+    def encode(ids: list[int], quality: int, part_span: tuple[float, float]) -> dict[int, bytes]:
+        out: dict[int, bytes] = {}
+        total = len(ids)
+        for start in range(0, total, chunk_size):
+            batch_ids = ids[start:start + chunk_size]
+            batch = []
+            for moz_id in batch_ids:
+                riff = read_riff(moz_id)
+                trim = _atrac3plus_samples(riff)
+                trim_start = -1 if trim is None else trim[0]
+                trim_end = -1 if trim is None or trim[1] is None else trim[1]
+                batch.append((riff, trim_start, trim_end))
+            records = native.module.transcode_voice_clips(encoder, batch, quality / 10.0, workers)
+            out.update(zip(batch_ids, records, strict=True))
+            done = start + len(batch_ids)
+            report("voices", label, part_span[0] + (part_span[1] - part_span[0]) * done / total, (done, total))
+        return out
+
+    clips = encode(moz_ids, WO2_VORBIS_QUALITY, span)
+    for quality in range(WO2_VORBIS_QUALITY - 1, -1, -1):
+        if not (long := [i for i, clip in clips.items() if len(clip) > SLOT_BYTES]):
+            break
+        clips |= encode(long, quality, (span[1], span[1]))
+    return clips
 
 
 class OnDemand(Mapping):

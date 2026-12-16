@@ -69,9 +69,9 @@ def executable(name: str) -> str:
     return name
 
 
-def shared_library(name: str, version: str) -> str:
-    """The file name of version version of the shared library called name."""
-    return f"lib{name}.so.{version}"
+def shared_library(name: str, version: str = "") -> str:
+    """The file name of the shared library called name, with version when given."""
+    return f"lib{name}.so.{version}" if version else f"lib{name}.so"
 
 
 def release_name() -> str:

@@ -135,17 +135,19 @@ def test_clips_read_back_from_a_written_bank_are_the_clips_it_was_written_from(t
 
 
 
+def _wav(samples: int, rate: int = 48_000, channels: int = 1, tone: int = 7) -> bytes:
+    """Use float PCM, the WAV format the standalone release FFmpeg decodes."""
+    pcm = b"".join(struct.pack("<f", ((i * tone) % 4000 - 2000) / 32768) for i in range(samples * channels))
+    fmt = struct.pack("<IHHIIHH", 16, 3, channels, rate, rate * channels * 4, channels * 4, 32)
+    return b"RIFF" + struct.pack("<I", 36 + len(pcm)) + b"WAVEfmt " + fmt + b"data" + struct.pack("<I", len(pcm)) + pcm
+
+
 @pytest.mark.skipif(os.environ.get("WOZMOD_AUDIO") != "1" or not shutil.which("ffmpeg"), reason="set WOZMOD_AUDIO=1 with ffmpeg")
 def test_x360_placeholder_falls_back_without_blocking_a_usable_shared_clip(tmp_path: Path) -> None:
     # Bug: a repeated WO2 placeholder is installed or blocks the WO1 clip for its id, a WO1 clip overrides a
     # usable WO2 one, or a WO1 clip that is the stock take (as long as the stock clip) replaces it.
-    def wav(samples: int, tone: int) -> bytes:
-        pcm = b"".join(struct.pack("<h", (i * tone) % 4000 - 2000) for i in range(samples))
-        fmt = struct.pack("<IHHIIHH", 16, 1, 1, 48_000, 96_000, 2, 16)
-        return b"RIFF" + struct.pack("<I", 36 + len(pcm)) + b"WAVEfmt " + fmt + b"data" + struct.pack("<I", len(pcm)) + pcm
-
-    wo2 = x360_disc(tmp_path / "wo2", [wav(4800, 7)] * 3 + [wav(9600, 13)])
-    wo1 = x360_disc(tmp_path / "wo1", [wav(6000, 5), wav(7000, 11), wav(1234, 3)])
+    wo2 = x360_disc(tmp_path / "wo2", [_wav(4800, tone=7)] * 3 + [_wav(9600, tone=13)])
+    wo1 = x360_disc(tmp_path / "wo1", [_wav(6000, tone=5), _wav(7000, tone=11), _wav(1234, tone=3)])
     stock = tmp_path / "stock.bin"
     stock.write_bytes(kovs(96, samples=1234))
     stock_index = bytes(8) + struct.pack(">II", 0, 96) * 14
@@ -163,16 +165,11 @@ def test_psp_voice_fills_only_a_line_neither_xbox_360_disc_has_and_leaves_as_48_
     # clip reaches the bank unconverted (which the build rejects), or a repeated PSP placeholder ships.
     from synthetic import write_ps2_archive
 
-    def wav(samples: int, rate: int) -> bytes:
-        pcm = b"".join(struct.pack("<h", (i * 7) % 4000 - 2000) for i in range(samples))
-        fmt = struct.pack("<IHHIIHH", 16, 1, 1, rate, 2 * rate, 2, 16)
-        return b"RIFF" + struct.pack("<I", 36 + len(pcm)) + b"WAVEfmt " + fmt + b"data" + struct.pack("<I", len(pcm)) + pcm
-
-    wo2 = x360_disc(tmp_path / "wo2", [wav(4800, 48_000)])  # 0.1 s
-    wo1 = x360_disc(tmp_path / "wo1", [wav(9600, 48_000)])  # 0.2 s
-    placeholder = wav(441, 44_100)
+    wo2 = x360_disc(tmp_path / "wo2", [_wav(4800, 48_000)])  # 0.1 s
+    wo1 = x360_disc(tmp_path / "wo1", [_wav(9600, 48_000)])  # 0.2 s
+    placeholder = _wav(441, 44_100)
     psp_bank = write_ps2_archive(tmp_path / "voice_na.bns", {
-        0: wav(13_230, 44_100), 1: wav(17_640, 44_100), 2: wav(22_050, 44_100),  # 0.3, 0.4 and 0.5 s
+        0: _wav(13_230, 44_100), 1: _wav(17_640, 44_100), 2: _wav(22_050, 44_100),  # 0.3, 0.4 and 0.5 s
         3: placeholder, 4: placeholder, 5: placeholder,
     })
     stock = tmp_path / "stock.bin"
@@ -196,13 +193,8 @@ def test_only_the_psp_clips_recorded_in_stereo_are_raised(tmp_path: Path) -> Non
     # Xbox 360 clip takes it (text ledger row 54).
     from synthetic import write_ps2_archive
 
-    def wav(channels: int) -> bytes:
-        pcm = b"".join(struct.pack("<h", (i * 7) % 4000 - 2000) for i in range(4410 * channels))
-        fmt = struct.pack("<IHHIIHH", 16, 1, channels, 44_100, 88_200 * channels, 2 * channels, 16)
-        return b"RIFF" + struct.pack("<I", 36 + len(pcm)) + b"WAVEfmt " + fmt + b"data" + struct.pack("<I", len(pcm)) + pcm
-
-    x360 = x360_disc(tmp_path / "x360", [wav(2)])
-    psp = write_ps2_archive(tmp_path / "voice_na.bns", {0: wav(1), 1: wav(2)})
+    x360 = x360_disc(tmp_path / "x360", [_wav(4410, 44_100, 2)])
+    psp = write_ps2_archive(tmp_path / "voice_na.bns", {0: _wav(4410, 44_100), 1: _wav(4410, 44_100, 2)})
 
     clips, _, stereo = english_voice_clips({"wo2-x360": {10: 0}, "wo2-psp": {11: 0, 12: 1}},
                                            dialogue_banks(wo2=x360, psp=psp), no_stock(tmp_path))
@@ -311,7 +303,7 @@ def test_stereo_clip_with_the_same_signal_in_both_channels_keeps_its_level(tmp_p
         return 10 * math.log10(sum(s * s for s in pcm) / len(pcm))
 
     tone = ["-f", "lavfi", "-i", "sine=frequency=440:duration=1:sample_rate=48000"]
-    riff = subprocess.run(["ffmpeg", "-v", "error", *tone, "-af", "pan=stereo|c0=c0|c1=c0", "-c:a", "pcm_s16le",
+    riff = subprocess.run(["ffmpeg", "-v", "error", *tone, "-af", "pan=stereo|c0=c0|c1=c0", "-c:a", "pcm_f32le",
                            "-f", "wav", "-"], capture_output=True, check=True).stdout
     bank = write_ps2_archive(tmp_path / "voice_na.bns", {0: riff})
     clips, *_ = english_voice_clips({"wo2-psp": {12: 0}}, dialogue_banks(psp=bank), no_stock(tmp_path))
@@ -355,7 +347,7 @@ def test_voice_bank_refuses_a_clip_that_declares_less_than_it_holds(tmp_path: Pa
     import subprocess
 
     wav = subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=0.5:sample_rate=48000",
-                          "-ac", "1", "-f", "wav", "-"], capture_output=True, check=True).stdout
+                          "-ac", "1", "-c:a", "pcm_f32le", "-f", "wav", "-"], capture_output=True, check=True).stdout
     record = bytearray(audio.vorbis_records({1: (["-f", "wav"], wav, "anull")})[1])
     last = record.rindex(b"OggS")  # past the first 256 bytes of the stream, which KOVS transforms
     end = last + 27 + record[last + 26] + sum(record[last + 27:last + 27 + record[last + 26]])
@@ -373,13 +365,8 @@ def test_voice_bank_refuses_a_clip_that_declares_less_than_it_holds(tmp_path: Pa
 def test_batched_x360_clips_keep_their_own_audio_across_batch_boundaries(tmp_path: Path) -> None:
     # Bug: one ffmpeg process converts several clips; a clip gets a neighbour's audio, or the last
     # partial batch is dropped.
-    def wav(samples: int) -> bytes:
-        pcm = b"".join(struct.pack("<h", (i * 7) % 4000 - 2000) for i in range(samples))
-        fmt = struct.pack("<IHHIIHH", 16, 1, 1, 48_000, 96_000, 2, 16)
-        return b"RIFF" + struct.pack("<I", 36 + len(pcm)) + b"WAVEfmt " + fmt + b"data" + struct.pack("<I", len(pcm)) + pcm
-
     lengths = [4800 + 400 * i for i in range(17)]  # more than two batches of ffmpeg's eight, the last one partial
-    disc = x360_disc(tmp_path / "x360", [wav(n) for n in lengths])
+    disc = x360_disc(tmp_path / "x360", [_wav(n) for n in lengths])
 
     converted, *_ = english_voice_clips({"wo2-x360": {100 + i: i for i in range(len(lengths))}}, dialogue_banks(wo2=disc),
                                         no_stock(tmp_path), jobs=2)
@@ -407,3 +394,65 @@ def test_voice_clip_too_long_for_the_game_slot_is_encoded_again_one_step_lower(m
 
     assert [(quality - calls[0][0], clips) for quality, clips in calls] == [(0, riffs), (-1, [riffs[1]])]
     assert {i: len(c) for i, c in clips.items()} == {7: 132, 8: 132}
+
+
+@pytest.mark.linux_only("exercises the pinned Linux encoder with the native module")
+def test_in_process_voice_encoder_preserves_order_trims_psp_and_retries_oversized_clips(tmp_path: Path, monkeypatch) -> None:
+    # Bug: the in-process Rust/libwozmod_voice path shuffles clip order across worker threads, drops ATRAC3plus trim
+    # spans, fails to downmix stereo at 0.5*c0+0.5*c1, or skips SLOT_BYTES quality retry (leaving oversized clips).
+    import importlib.util
+    import math
+    from synthetic import write_ps2_archive
+    from wozmod import native, resources
+
+    spec = importlib.util.spec_from_file_location("pins", Path(__file__).resolve().parents[1] / "packaging/pins.py")
+    pins_mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(pins_mod)
+    lib = pins_mod.release_assets() / pins_mod.voice_encoder_pin("linux")["file"]
+    if not lib.is_file() or not hasattr(native.module, "transcode_voice_clips"):
+        pytest.skip("needs built libwozmod_voice and wozmod_native.transcode_voice_clips")
+
+    def wav(samples: int, rate: int = 48_000, channels: int = 1) -> bytes:
+        frame = [int(12000 * math.sin(2 * math.pi * 440 * i / rate)) for i in range(samples)]
+        pcm = b"".join(struct.pack(f"<{channels}h", *([s] * channels)) for s in frame)
+        fmt = struct.pack("<IHHIIHH", 16, 1, channels, rate, 2 * channels * rate, 2 * channels, 16)
+        return b"RIFF" + struct.pack("<I", 36 + len(pcm)) + b"WAVEfmt " + fmt + b"data" + struct.pack("<I", len(pcm)) + pcm
+
+    lengths = [4800 + 300 * i for i in range(10)]
+    x360 = x360_disc(tmp_path / "x360", [wav(n) for n in lengths])
+    psp_count = 16 * 2048 - 2048 - ATRAC3PLUS_DECODER_DELAY
+    psp = write_ps2_archive(tmp_path / "voice_na.bns", {
+        0: _atrac3plus_riff(16, (psp_count, 2048)),
+        1: wav(4800, 48_000, channels=2),
+    })
+
+    monkeypatch.setattr(resources, "voice_encoder", lambda: str(lib))
+    monkeypatch.setattr(ffmpeg, "each", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("fell back to ffmpeg.each")))
+
+    clips, sources, stereo = english_voice_clips(
+        {"wo2-x360": {100 + i: i for i in range(len(lengths))}, "wo2-psp": {200: 0, 201: 1}},
+        dialogue_banks(wo2=x360, psp=psp), no_stock(tmp_path), jobs=4,
+    )
+    assert stereo == {201}
+    assert {100 + i: parse_kovs_record(clips[100 + i])[2].sample_count for i in range(len(lengths))} == {
+        100 + i: n for i, n in enumerate(lengths)}
+    assert abs(parse_kovs_record(clips[200])[2].sample_count - psp_count * 48_000 / 44_100) <= 1
+    assert parse_kovs_record(clips[201])[2].sample_count == 4800
+    voice_bank(clips)
+
+    # Also verify SLOT_BYTES retry reduces quality only on the oversized clip
+    seen: list[tuple[float, int]] = []
+    real_transcode = native.module.transcode_voice_clips
+
+    def wrapped(enc, batch, quality, workers):
+        seen.append((round(quality, 2), len(batch)))
+        recs = real_transcode(enc, batch, quality, workers)
+        if len(seen) == 1:
+            return [b"x" * (audio.SLOT_BYTES + 16), *recs[1:]]
+        return recs
+
+    monkeypatch.setattr(native.module, "transcode_voice_clips", wrapped)
+    retried, *_ = english_voice_clips({"wo2-x360": {10: 0, 11: 1}}, dialogue_banks(wo2=x360), no_stock(tmp_path), jobs=2)
+    assert seen == [(0.7, 2), (0.6, 1)]
+    assert all(len(c) <= audio.SLOT_BYTES for c in retried.values())
+    voice_bank(retried)

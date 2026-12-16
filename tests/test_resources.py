@@ -41,6 +41,31 @@ def test_ffmpeg_is_the_bundled_one_else_the_one_on_path_else_none(tmp_path, monk
         assert list(ffmpeg.each([([], b"clip", [])], 1)) == [f"{found}\n".encode()]
 
 
+@pytest.mark.parametrize("bundled, beside_path, expected", [
+    pytest.param(True, True, "bundled", id="bundled-over-path"),
+    pytest.param(False, True, "path", id="beside-path-ffmpeg"),
+    pytest.param(False, False, None, id="absent"),
+])
+def test_voice_encoder_prefers_the_bundled_library_then_one_beside_ffmpeg(tmp_path, monkeypatch, bundled, beside_path, expected):
+    # Bug: a bundled release picks up a library from PATH before its own, a checkout with a voice library beside its
+    # ffmpeg fails to find it, or an absent library returns a fake path instead of None (breaking ffmpeg.each fallback).
+    from wozmod import platform
+
+    lib_name = platform.shared_library("wozmod_voice")
+    found = {}
+    if bundled:
+        (tmp_path / "bundle/ffmpeg/bin").mkdir(parents=True)
+        found["bundled"] = tmp_path / "bundle/ffmpeg/bin" / lib_name
+        found["bundled"].write_bytes(b"bundled")
+        monkeypatch.setattr(sys, "_MEIPASS", str(tmp_path / "bundle"), raising=False)
+    fake_ffmpeg(tmp_path / "path/ffmpeg", "path")
+    if beside_path:
+        found["path"] = tmp_path / "path" / lib_name
+        found["path"].write_bytes(b"path")
+    monkeypatch.setenv("PATH", str(tmp_path / "path"))
+    assert resources.voice_encoder() == (expected and str(found[expected]))
+
+
 def test_lzp2_cache_key_needs_no_source_file(monkeypatch):
     # Bug: the key read the codec's .py file, which a packaged program does not have (FileNotFoundError mid-install).
     from wozmod.art import packing

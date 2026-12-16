@@ -79,6 +79,31 @@ def release_ffmpeg(system: str) -> Path:
     return program
 
 
+def voice_encoder_pin(system: str) -> dict:
+    """{"file", "sha256", "size"} of the in-process voice encoder library a release carries for system."""
+    return pins()["voice_encoder"][system]
+
+
+def voice_encoder_problem(system: str, library: Path) -> str | None:
+    """Why library is not the voice encoder library pinned for system, with how to get it back; None when it is."""
+    pin = voice_encoder_pin(system)
+    if library.is_file() and library.stat().st_size == pin["size"] and _sha256(library.read_bytes()) == pin["sha256"]:
+        return None
+    inside = "_internal/ffmpeg/bin/" + ("wozmod_voice.dll" if system == "windows" else "libwozmod_voice.so")
+    return (f"{library} is {'not the library' if library.exists() else 'missing, the library'} {PINS} pins "
+            f"for {system} ({pin['sha256'][:16]}..., {pin['size']} bytes). Put it back from the latest published "
+            f"wozmod-*-{system}.zip that carries it ({inside}, checked against the pin), or else build it "
+            "with packaging/ffmpeg/build_voice.sh")
+
+
+def release_voice_encoder(system: str) -> Path:
+    """The proven voice encoder library for system in work/release-assets/, checked against its pin."""
+    library = release_assets() / voice_encoder_pin(system)["file"]
+    if problem := voice_encoder_problem(system, library):
+        raise SystemExit(problem)
+    return library
+
+
 def separator_folder() -> Path:
     """The Dream voice separator folder in work/release-assets/: the model (packaging/separator_model.py) and each
     system's runtime (packaging/separator_runtime.py)."""
@@ -104,5 +129,8 @@ def separator_problem(system: str, folder: Path) -> str | None:
     return None
 
 
-if __name__ == "__main__":  # packaging/build_windows.sh: the Windows program, checked here where the main checkout is
-    print(release_ffmpeg(sys.argv[1]))
+if __name__ == "__main__":  # packaging/build_windows.sh: the Windows binaries, checked here where the main checkout is
+    if len(sys.argv) == 3 and sys.argv[1] == "voice-encoder":
+        print(release_voice_encoder(sys.argv[2]))
+    else:
+        print(release_ffmpeg(sys.argv[1]))

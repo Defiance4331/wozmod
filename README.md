@@ -275,13 +275,18 @@ Without `--extra native`, or with `WOZMOD_NATIVE=0`, wozmod uses its slower
 Python code, and builds the same files.
 
 Releases are built on the developer machine: the DLL build reads the stock game, the lettering render needs
-FontForge, Cairo and NumPy, and the proven ffmpeg lives in `work/release-assets/`
+FontForge, Cairo and NumPy, and the proven ffmpeg and voice library live in `work/release-assets/`
 (`packaging/ffmpeg/README.md`). Run `uv sync --extra native --group build`, then:
 
 1. `uv run python packaging/release_assets.py --build --game <stock folder> --donors <donors folder>` makes
    `d3d9.dll` and `lettering.zip` in `work/release-assets/` and writes their pins in `packaging/pins.json`, which
    the release commit carries.
-2. `uv run python packaging/build.py --assets work/release-assets --speech <speech model folder> --separator
+2. For Linux use the generic x86-64 python-build-standalone build named in
+   `packaging/python/linux/licences.json`. Set `UV_PROJECT_ENVIRONMENT=work/freeze` and run
+   `uv sync --frozen --group build --python <path to that Python>` in a clean shell without
+   `LD_LIBRARY_PATH`. Install GCC 16, binutils, bsdtar, curl and Rust with rust-src and rust-docs.
+   The [Linux release SDK](packaging/ffmpeg/README.md#linux-release-sdk) is prepared automatically.
+   `work/freeze/bin/python packaging/build.py --assets work/release-assets --speech <speech model folder> --separator
    work/release-assets/dream-voice` builds the Linux zip, and `packaging/build_windows.sh --assets
    work/release-assets --speech <speech model folder> --separator work/release-assets/dream-voice` the Windows one
    (below). Both go to `build/packaging/`, each with the licence notices of the third-party code in it

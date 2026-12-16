@@ -78,6 +78,31 @@ def test_packaging_takes_the_proven_ffmpeg_and_never_builds_one(tmp_path, monkey
     assert build.prepare_ffmpeg() == assets / "ffmpeg-x-linux"
 
 
+def test_voice_encoder_pin_checks_bytes_and_packaging_reuses_it(tmp_path, monkeypatch):
+    """Bug: packaging ships a missing or damaged voice encoder library, or rebuilds it instead of taking the proven one."""
+    monkeypatch.setattr(pins, "ROOT", tmp_path)
+    (tmp_path / "packaging").mkdir()
+    data = b"proven voice encoder"
+    pin = {"file": "libwozmod_voice-x-linux.so", "sha256": hashlib.sha256(data).hexdigest(), "size": len(data)}
+    (tmp_path / "packaging/pins.json").write_text(json.dumps({"voice_encoder": {"linux": pin}}), encoding="utf-8")
+    assets = tmp_path / "release-assets"
+    assets.mkdir()
+    lib = assets / pin["file"]
+    lib.write_bytes(data)
+
+    assert pins.voice_encoder_problem("linux", lib) is None
+    build = _load("build")
+    monkeypatch.setattr(build, "WINDOWS", False)
+    monkeypatch.setattr(build, "PLATFORM", "linux")
+    monkeypatch.setattr(build.pins, "ROOT", tmp_path)
+    monkeypatch.setattr(build.pins, "release_assets", lambda: assets)
+    assert build.prepare_voice_encoder() == lib
+
+    lib.write_bytes(b"proven voice encodex")  # same size, different bytes
+    assert "is not the library packaging/pins.json pins" in pins.voice_encoder_problem("linux", lib)
+    assert "missing" in pins.voice_encoder_problem("linux", assets / "none")
+
+
 def test_the_linux_and_windows_builds_use_one_python_version():
     """Bug: someone bumps the Python of one release build (.python-version, which uv installs for Linux, or the Windows
     installer in windows-build.json, or the licences taken for the Linux build) and not the others, so the two zips

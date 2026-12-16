@@ -22,3 +22,20 @@ def ffmpeg() -> str | None:
     """The bundled ffmpeg when the release ships one, else the ffmpeg on PATH (None when neither)."""
     bundled = root() / "ffmpeg/bin" / platform.executable("ffmpeg")
     return str(bundled) if bundled.is_file() else shutil.which("ffmpeg")
+
+
+def voice_encoder() -> str | None:
+    """The bundled in-process donor voice encoder library beside ffmpeg, else beside the ffmpeg on PATH (None when
+    absent)."""
+    name = platform.shared_library("wozmod_voice")
+    bundled = root() / "ffmpeg/bin" / name
+    if bundled.is_file():
+        return str(bundled)
+    program = ffmpeg()
+    if not program:
+        return None
+    for folder in (Path(program).parent, Path(program).resolve().parent):
+        candidate = folder / name
+        if candidate.is_file():
+            return str(candidate)
+    return None

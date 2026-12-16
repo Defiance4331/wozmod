@@ -621,5 +621,219 @@ fn wozmod_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(pixels::strokes, module)?)?;
     module.add_function(wrap_pyfunction!(pixels::nearest_cuts, module)?)?;
     module.add_function(wrap_pyfunction!(pixels::unglowed, module)?)?;
+    module.add_function(wrap_pyfunction!(voice::transcode_voice_clips, module)?)?;
     Ok(())
+}
+
+mod voice {
+    //! Parallel in-process donor voice transcoding via the pinned libwozmod_voice library.
+    //!
+    //! Each worker thread calls the single-threaded C entry point in libwozmod_voice on its own clip,
+    //! wraps the resulting Ogg Vorbis stream into a KOVS record, and returns its slice without sharing
+    //! mutable output state across threads.
+
+    use libloading::Library;
+    use pyo3::exceptions::{PyOSError, PyValueError};
+    use pyo3::prelude::*;
+    use pyo3::types::PyBytes;
+    use std::collections::HashMap;
+    use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::Mutex;
+
+    const EXPECTED_ABI: i32 = 1;
+    const KOVS_HEADER_BYTES: usize = 32;
+
+    type AbiFn = unsafe extern "C" fn() -> i32;
+    type InitFn = unsafe extern "C" fn();
+    type FreeFn = unsafe extern "C" fn(*mut u8);
+    type TranscodeFn = unsafe extern "C" fn(
+        *const u8,
+        usize,
+        i32,
+        i32,
+        f32,
+        *mut *mut u8,
+        *mut usize,
+    ) -> i32;
+
+    struct VoiceLibrary {
+        transcode: TranscodeFn,
+        free: FreeFn,
+    }
+
+    static LIBRARIES: Mutex<Option<HashMap<PathBuf, &'static VoiceLibrary>>> = Mutex::new(None);
+
+    fn load_library(path: &Path) -> Result<&'static VoiceLibrary, String> {
+        let key = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+        let mut guard = LIBRARIES.lock().unwrap_or_else(|e| e.into_inner());
+        let cache = guard.get_or_insert_with(HashMap::new);
+        if let Some(&loaded) = cache.get(&key) {
+            return Ok(loaded);
+        }
+
+        // SAFETY: Caller supplies the path to our pinned libwozmod_voice shared library.
+        let lib = unsafe { Library::new(path) }.map_err(|e| format!("cannot load {}: {e}", path.display()))?;
+        let (abi, init, transcode, free) = unsafe {
+            let abi: AbiFn = *lib
+                .get::<AbiFn>(b"wozmod_voice_abi\0")
+                .map_err(|e| format!("{} missing wozmod_voice_abi: {e}", path.display()))?;
+            let init: InitFn = *lib
+                .get::<InitFn>(b"wozmod_voice_init\0")
+                .map_err(|e| format!("{} missing wozmod_voice_init: {e}", path.display()))?;
+            let transcode: TranscodeFn = *lib
+                .get::<TranscodeFn>(b"wozmod_voice_transcode\0")
+                .map_err(|e| format!("{} missing wozmod_voice_transcode: {e}", path.display()))?;
+            let free: FreeFn = *lib
+                .get::<FreeFn>(b"wozmod_voice_free\0")
+                .map_err(|e| format!("{} missing wozmod_voice_free: {e}", path.display()))?;
+            (abi, init, transcode, free)
+        };
+
+        let found_abi = unsafe { abi() };
+        if found_abi != EXPECTED_ABI {
+            return Err(format!(
+                "{} reports ABI {found_abi}, expected {EXPECTED_ABI}",
+                path.display()
+            ));
+        }
+
+        unsafe { init() };
+        // Keep the library loaded for the lifetime of the process so cached function pointers stay valid.
+        std::mem::forget(lib);
+        let entry: &'static VoiceLibrary = Box::leak(Box::new(VoiceLibrary { transcode, free }));
+        cache.insert(key, entry);
+        Ok(entry)
+    }
+
+    fn wrap_kovs(ogg: &[u8]) -> Result<Vec<u8>, String> {
+        let stream_len = u32::try_from(ogg.len()).map_err(|_| "encoded Ogg stream exceeds 4 GiB".to_string())?;
+        let mut record = Vec::with_capacity(KOVS_HEADER_BYTES + ogg.len());
+        record.extend_from_slice(b"KOVS");
+        record.extend_from_slice(&stream_len.to_le_bytes());
+        record.extend_from_slice(&0i32.to_le_bytes());
+        record.extend_from_slice(&[0u8; 20]);
+        record.extend_from_slice(ogg);
+        let prefix = ogg.len().min(256);
+        for (pos, byte) in record[KOVS_HEADER_BYTES..KOVS_HEADER_BYTES + prefix].iter_mut().enumerate() {
+            *byte ^= pos as u8;
+        }
+        Ok(record)
+    }
+
+    fn transcode_one(
+        lib: &VoiceLibrary,
+        riff: &[u8],
+        trim_start: i32,
+        trim_end: i32,
+        quality: f32,
+    ) -> Result<Vec<u8>, String> {
+        let mut out_ptr: *mut u8 = std::ptr::null_mut();
+        let mut out_len: usize = 0;
+        let rc = unsafe {
+            (lib.transcode)(
+                riff.as_ptr(),
+                riff.len(),
+                trim_start,
+                trim_end,
+                quality,
+                &mut out_ptr,
+                &mut out_len,
+            )
+        };
+        if rc != 0 || out_ptr.is_null() {
+            if !out_ptr.is_null() {
+                unsafe { (lib.free)(out_ptr) };
+            }
+            return Err(format!("voice transcode failed (code {rc})"));
+        }
+        let result = {
+            let ogg = unsafe { std::slice::from_raw_parts(out_ptr, out_len) };
+            wrap_kovs(ogg)
+        };
+        unsafe { (lib.free)(out_ptr) };
+        result
+    }
+
+    /// Transcode a batch of `(riff_bytes, trim_start, trim_end)` donor voice clips to KOVS records
+    /// of 48 kHz mono Ogg Vorbis across `jobs` threads, returning records in input order.
+    #[pyfunction]
+    pub fn transcode_voice_clips<'py>(
+        py: Python<'py>,
+        library: &str,
+        clips: Vec<(Vec<u8>, i32, i32)>,
+        quality: f32,
+        jobs: usize,
+    ) -> PyResult<Vec<Bound<'py, PyBytes>>> {
+        if jobs == 0 {
+            return Err(PyValueError::new_err("jobs must be 1 or more"));
+        }
+        let lib = load_library(Path::new(library)).map_err(PyOSError::new_err)?;
+        if clips.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let records = py
+            .detach(|| -> Result<Vec<Vec<u8>>, String> {
+                let count = clips.len();
+                let workers = jobs.min(count);
+                let next = AtomicUsize::new(0);
+                let failed = AtomicBool::new(false);
+
+                let parts: Vec<Result<Vec<(usize, Vec<u8>)>, (usize, String)>> = std::thread::scope(|scope| {
+                    let mut handles = Vec::with_capacity(workers);
+                    for _ in 0..workers {
+                        handles.push(scope.spawn(|| {
+                            let mut local = Vec::new();
+                            loop {
+                                if failed.load(Ordering::Relaxed) {
+                                    break;
+                                }
+                                let idx = next.fetch_add(1, Ordering::Relaxed);
+                                if idx >= count {
+                                    break;
+                                }
+                                let (ref riff, trim_start, trim_end) = clips[idx];
+                                match transcode_one(lib, riff, trim_start, trim_end, quality) {
+                                    Ok(record) => local.push((idx, record)),
+                                    Err(err) => {
+                                        failed.store(true, Ordering::Relaxed);
+                                        return Err((idx, err));
+                                    }
+                                }
+                            }
+                            Ok(local)
+                        }));
+                    }
+                    handles
+                        .into_iter()
+                        .map(|h| h.join().unwrap_or_else(|_| Err((usize::MAX, "worker panicked".to_string()))))
+                        .collect()
+                });
+
+                let mut first_error: Option<(usize, String)> = None;
+                let mut ordered: Vec<Option<Vec<u8>>> = vec![None; count];
+                for part in parts {
+                    match part {
+                        Ok(items) => {
+                            for (idx, record) in items {
+                                ordered[idx] = Some(record);
+                            }
+                        }
+                        Err((idx, msg)) => {
+                            if first_error.as_ref().is_none_or(|(best, _)| idx < *best) {
+                                first_error = Some((idx, msg));
+                            }
+                        }
+                    }
+                }
+                if let Some((idx, msg)) = first_error {
+                    return Err(format!("clip {idx}: {msg}"));
+                }
+                Ok(ordered.into_iter().map(|slot| slot.expect("every clip transcoded")).collect())
+            })
+            .map_err(PyValueError::new_err)?;
+
+        Ok(records.into_iter().map(|rec| PyBytes::new(py, &rec)).collect())
+    }
 }

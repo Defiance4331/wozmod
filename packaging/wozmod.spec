@@ -18,6 +18,9 @@ EXCLUDES = ["numpy", "cairo", "fontforge", "PIL._avif", "PIL._webp", "PIL._imagi
             "PIL._imagingtk", "PIL._imagingmath", "PIL._imagingmorph", "ssl", "_ssl"]
 # One program, as the console program wozmod was: wozmod-setup, which packaging/build.py adds beside it (a small
 # launcher on Windows, a script on Linux), starts it with --setup-window (wozmod.__main__.program).
+linux = sys.platform == "linux"
+if linux:
+    EXCLUDES.append("wozmod_native")  # ignore any development wheel
 program = Analysis(
     [str(root / "src/wozmod/__main__.py")],
     pathex=[str(root / "src")],
@@ -25,9 +28,13 @@ program = Analysis(
         *((str(root / name), name if (root / name).is_dir() else str(Path(name).parent)) for name in PACKAGED),
         *tcl_zips,
     ],
-    hiddenimports=["wozmod_native", "wozmod.window"],  # the Rust codecs (native.py imports them in a try block)
+    binaries=[(str(root / "work/linux-release/wozmod_native.so"), ".")] if linux else [],
+    hiddenimports=["wozmod.window"] if linux else ["wozmod_native", "wozmod.window"],
     excludes=EXCLUDES,
 )
+if linux:
+    # The target provides both. Host copies could raise the minimum CPU or glibc version.
+    program.binaries = [entry for entry in program.binaries if entry[0] not in {"libz.so.1", "libgcc_s.so.1"}]
 # The bootloader starts Python isolated, so it ignores PYTHONUTF8 and PYTHONHASHSEED, which install/steps.FIXED sets
 # for each step worker: pin them here. UTF-8 mode: Windows would read files with cp1252. Hash seed 0: a step's set
 # order, and so what it writes, is the same in every worker. PyInstaller 6.22 on Python 3.14 happens to give seed 0

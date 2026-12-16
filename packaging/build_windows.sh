@@ -144,11 +144,12 @@ x86_64-w64-mingw32-windres "$LAUNCHER/launcher.rc" -O coff -o "$LAUNCHER/launche
 x86_64-w64-mingw32-gcc -Os -s -municode -mwindows -Wall -Wextra -Werror -Wl,--no-insert-timestamp \
   -o "$LAUNCHER/wozmod-setup.exe" "$ROOT/packaging/setup_launcher.c" "$LAUNCHER/launcher.res"
 
-# 5. Our Windows ffmpeg: the proven program in the main checkout's work/release-assets/, checked against its pin here
-# and staged where build.py under Wine finds it (packaging/pins.py; built only when its recipe changes)
+# 5. Our Windows ffmpeg and in-process voice encoder library: the proven binaries in the main checkout's
+#    work/release-assets/, checked against their pins here and staged where build.py under Wine finds them
 FFMPEG_DIR=$ROOT/build/packaging/ffmpeg/windows
 FFMPEG=$(python3 -I "$ROOT/packaging/pins.py" windows)
-rm -rf "$FFMPEG_DIR" && mkdir -p "$FFMPEG_DIR" && cp "$FFMPEG" "$FFMPEG_DIR/"
+VOICE_ENCODER=$(python3 -I "$ROOT/packaging/pins.py" voice-encoder windows)
+rm -rf "$FFMPEG_DIR" && mkdir -p "$FFMPEG_DIR" && cp "$FFMPEG" "$VOICE_ENCODER" "$FFMPEG_DIR/"
 
 # 6. The zip: the same packaging/build.py as on Linux, now with Windows as sys.platform. Its step keys name the
 # compiler that cross-built the codecs in step 3, which cannot run under Wine, so it is passed in.

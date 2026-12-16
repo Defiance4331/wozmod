@@ -15,8 +15,8 @@ rustfft = "6.4"
 libm = "0.2"
 # ONNX Runtime, loaded at run time from the library file the release ships (no ONNX Runtime is built or linked here).
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "api-17"] }
-# The NVIDIA driver's own library, loaded at run time when the machine has one (cuda.rs): only with the cuda feature.
-libloading = { version = "0.8", optional = true }
+# Dynamic library loading: libwozmod_voice (voice.rs), and the NVIDIA CUDA driver when the cuda feature is on.
+libloading = "0.8"
 # The system's Vulkan loader, loaded at run time when the machine has one (vulkan.rs).
 ash = { version = "=0.38.0", default-features = false, features = ["loaded", "std"] }
 half = "2"
@@ -25,7 +25,7 @@ num_cpus = "1"
 [features]
 # The CUDA engine of the Dream voice separator (src/cuda.rs, which says how to turn it back on). Off: no release and
 # no development build has it, by the owner's decision of 2026-11-21 (Vulkan runs every card at the same speed).
-cuda = ["dep:libloading"]
+cuda = []
 
 [build-dependencies]
 cc = "1.2"
