@@ -4564,7 +4564,7 @@
     {
       "key": "eadf88bb20c39969846659a26f534bdbf41e36f7e566bff328fa25c6601970bb",
       "source": "authored",
-      "en": "Defeat enemy officer quickly."
+      "en": "Quickly defeat the enemy officers."
     },
     {
       "key": "abd900ddff3155f60627d2038628982e10fc06c039206a273e6f2d24e68036e2",
@@ -4603,12 +4603,8 @@
     },
     {
       "key": "da1e597b68fe4bc3b10114b53109893a0544605a323c1a5a3972c3a587ec84aa",
-      "source": "wo2-x360",
-      "ref": [
-        "wo2-x360",
-        "pe",
-        42948
-      ]
+      "source": "authored",
+      "en": "Quickly defeat all enemy reinforcements and ambush units."
     },
     {
       "key": "29cc215e7a05b8bbb8709d428cedef5545fbf41f0436dd936b1fc5fff2bbcd9c",
@@ -4621,30 +4617,18 @@
     },
     {
       "key": "a1b7bbb5f9a06b902ba371634b6a9705af1c903f117b159124c7bd595d17c01f",
-      "source": "wo2-x360",
-      "ref": [
-        "wo2-x360",
-        "pe",
-        43064
-      ]
+      "source": "authored",
+      "en": "Quickly carry out the plan with the two mighty warriors and defeat the enemy strategist."
     },
     {
       "key": "6ffb891a1e115a2ef08c3875589cdb047156a9c8e6f4d4a9e5e4b0281959aadd",
-      "source": "wo2-x360",
-      "ref": [
-        "wo2-x360",
-        "pe",
-        43000
-      ]
+      "source": "authored",
+      "en": "Quickly defeat a large number of enemies and help the married couple carry out their plan."
     },
     {
       "key": "dfef166750817a5b2a2e9f765701a985f1bb69c041451710c0a79c7c938099fd",
-      "source": "wo2-x360",
-      "ref": [
-        "wo2-x360",
-        "pe",
-        42924
-      ]
+      "source": "authored",
+      "en": "Once you break through the gate, quickly defeat the enemy strategist."
     },
     {
       "key": "93f5de1ede07fdd435e7ea4adb4039d1aad60ed3179a8ff568dfd4a153d0146f",
@@ -4657,30 +4641,18 @@
     },
     {
       "key": "790e863af33e1d1795d79913cd8fdd4ddc1b3261a893414d7bb926dc0af3cd6e",
-      "source": "wo2-x360",
-      "ref": [
-        "wo2-x360",
-        "pe",
-        42816
-      ]
+      "source": "authored",
+      "en": "Win the noble over to your side and personally destroy all enemy siege weapons."
     },
     {
       "key": "b47d4a21b07aa0e5d5f76066665a0277fb835a874e05d34185e223dcceea79c5",
-      "source": "wo2-x360",
-      "ref": [
-        "wo2-x360",
-        "pe",
-        42756
-      ]
+      "source": "authored",
+      "en": "Carry out the plan and quickly defeat the Fledgling Phoenix."
     },
     {
       "key": "4693d45024ec3c385acd701c5807d24c430513b9d3319fb1904c6623315ef69a",
-      "source": "wo2-x360",
-      "ref": [
-        "wo2-x360",
-        "pe",
-        42884
-      ]
+      "source": "authored",
+      "en": "Quickly open the gate."
     },
     {
       "key": "67bd37fa9b2578107d0b4df3bc3e0db9485651e670bd8594556a8dfcfc1fdcec",
@@ -4702,12 +4674,8 @@
     },
     {
       "key": "dc30da1d2d2cc91d00f1078e103b3715741fd2c5e629b5d6eb649b0a333137e4",
-      "source": "wo2-x360",
-      "ref": [
-        "wo2-x360",
-        "pe",
-        42088
-      ]
+      "source": "authored",
+      "en": "Quickly defeat the enemy ambush units and the beautiful warrior."
     },
     {
       "key": "6952824be01d1bd8aaf751185d3c0691ef3fef2e0c864a72ad6fa063c563998b",
