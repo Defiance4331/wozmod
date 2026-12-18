@@ -1,4 +1,4 @@
-"""Button prompt art for entry 4079, drawn from our own geometry: a modern Xbox set and a modern PlayStation set.
+"""Button prompt art for entry 4079, drawn from our own geometry: Xbox, PlayStation and Nintendo.
 
 `prompt_art(family)` returns every swapped icon slot at the size the game's texture has. Every shape and letter
 here is authored in this file (a small stroke alphabet, discs, pills, arrows), drawn SS times larger and averaged
@@ -54,6 +54,7 @@ def _letters() -> dict[str, tuple[float, list[list[tuple[float, float]]]]]:
         "B": (0.66, [[(0, 0), (0, 1)],
                      [(0, 0), (0.36, 0)] + _arc(0.36, 0.24, 0.24, 0.24, -90, 90) + [(0, 0.48)],
                      [(0, 0.48), (0.38, 0.48)] + _arc(0.38, 0.74, 0.26, 0.26, -90, 90) + [(0, 1)]]),
+        "Z": (0.74, [[(0, 0), (0.74, 0), (0, 1), (0.74, 1)]]),
         "X": (0.78, [[(0, 0), (0.78, 1)], [(0.78, 0), (0, 1)]]),
         "Y": (0.8, [[(0, 0), (0.4, 0.52), (0.8, 0)], [(0.4, 0.52), (0.4, 1)]]),
         "L": (0.56, [[(0, 0), (0, 1), (0.56, 1)]]),
@@ -156,10 +157,10 @@ def _button(c: _Canvas):
     c.disc(C, C, DISC_R - 1.2, BODY)
 
 
-def _xbox_face(letter: str) -> Image.Image:
+def _face(letter: str, colour) -> Image.Image:
     c = _Canvas()
     _button(c)
-    c.text(letter, C, C, 13.5, 2.8, XBOX_FACE[letter])
+    c.text(letter, C, C, 13.5, 2.8, colour)
     return c.finish()
 
 
@@ -211,7 +212,7 @@ def _ps_dpad(lit: set[str]) -> Image.Image:
 def _shoulder(label: str, trigger: bool) -> Image.Image:
     """A bumper (wide, low) or a trigger (tall), its outer top corner rounded, with its label."""
     c = _Canvas()
-    left = label[0] == "L"
+    left = "L" in label
     if trigger:
         box, big, small = (5.5, 2.5, 26.5, 29.5), 9.0, 2.5
     else:
@@ -252,7 +253,7 @@ def _stick_direction(label: str, direction: str) -> Image.Image:
 def stick_art(family: str, scale: int = 1) -> list[Image.Image]:
     """The stick-direction icons the Move List draws, 32x32 (times `scale`): the left stick up, down, left, right,
     then the right stick."""
-    labels = {"xbox": ("LS", "RS"), "playstation": ("L", "R")}[family]
+    labels = {"xbox": ("LS", "RS"), "playstation": ("L", "R"), "nintendo": ("L", "R")}[family]
     _Canvas.scale = scale
     try:
         return [_stick_direction(label, d) for label in labels for d in ("up", "down", "left", "right")]
@@ -304,7 +305,7 @@ def _place(icon: Image.Image, width: int) -> Image.Image:
 
 
 def prompt_art(family: str, scale: int = 1) -> dict[int, Image.Image]:
-    """Every swapped 4079 slot for family "xbox" or "playstation", RGBA at `scale` times the slot's texture size."""
+    """Every swapped 4079 slot for a controller family, RGBA at `scale` times the slot's texture size."""
     _Canvas.scale = scale
     try:
         return _icons(family)
@@ -314,7 +315,7 @@ def prompt_art(family: str, scale: int = 1) -> dict[int, Image.Image]:
 
 def _icons(family: str) -> dict[int, Image.Image]:
     if family == "xbox":
-        face = {name: _xbox_face(name) for name in "ABXY"}
+        face = {name: _face(name, XBOX_FACE[name]) for name in "ABXY"}
         dpad = _xbox_dpad
         icons = {
             0: face["B"], 1: face["A"], 2: face["Y"], 3: face["X"],
@@ -323,6 +324,22 @@ def _icons(family: str) -> dict[int, Image.Image]:
             13: _xbox_menu(), 14: _xbox_view(),
             15: _stick("RS", False), 178: _stick("RS", True), 179: _stick("LS", True),
         }
+    elif family == "nintendo":
+        # By position, east, south, north, west. Plus and minus are Start and Back.
+        icons = {slot: _face(letter, INK) for slot, letter in enumerate("ABXY")}
+        dpad = _xbox_dpad
+        icons.update({
+            7: _shoulder("L", False), 8: _shoulder("ZL", True),
+            9: _shoulder("R", False), 10: _shoulder("ZR", True),
+            15: _stick("R", False), 178: _stick("R", True), 179: _stick("L", True),
+        })
+        for slot in (13, 14):
+            c = _Canvas()
+            _button(c)
+            c.stroke([(8, C), (24, C)], 3, INK)
+            if slot == 13:
+                c.stroke([(C, 8), (C, 24)], 3, INK)
+            icons[slot] = c.finish()
     elif family == "playstation":
         face = {name: _ps_face(name) for name in PS_FACE}
         dpad = _ps_dpad

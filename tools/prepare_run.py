@@ -37,7 +37,7 @@ STOCK_HASHED = ["OROCHI_Z.exe", *(f"LINKDATA{n}.{ext}" for n in "123" for ext in
 HASH_CACHE = WORK / "hash-cache.json"
 MANIFEST = installer.MANIFEST  # the installer's record of every file it wrote, with its SHA-256
 # the files an art build writes under wozmod/ (wozmod.art.build.build_art with hires, as the installer runs it)
-ART_FILES = re.compile(r"wozmod/(entries/[0-9]+\.bin|glyphs\.bin|hires\.bin|prompts-(xbox|playstation)(-hires)?\.bin)")
+ART_FILES = re.compile(r"wozmod/(entries/[0-9]+\.bin|glyphs\.bin|hires\.bin|prompts-(xbox|playstation|nintendo)(-hires)?\.bin)")
 # the mod's own settings, as its Settings menu writes them to wozmod/settings.ini: section.key -> allowed values
 SETTINGS = {"language.text": ("english", "japanese"), "language.voice": ("english", "japanese"),
             "camera.fov": None, "camera.moving_fix": ("on", "off"), "display.fps": ("60", "120", "144", "165", "240", "monitor"), "display.vsync": ("on", "off"),

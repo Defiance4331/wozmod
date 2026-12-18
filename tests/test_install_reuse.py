@@ -54,6 +54,7 @@ def setup(tmp_path, monkeypatch):
     stock_game(game)
     (tmp_path / "lettering.zip").write_bytes(b"bundle")
     (tmp_path / "d3d9.dll").write_bytes(b"dll")
+    (tmp_path / "SDL3.dll").write_bytes(b"controller")
     inputs = {**{flag: tmp_path / flag for flag in ("wo1-x360", "wo2-x360", "wo2-psp", "x360-tool", "psp-tool")},
               "lettering": tmp_path / "lettering.zip", "dll": tmp_path / "d3d9.dll",
               "speech": speech_model(tmp_path / "speech", monkeypatch),
@@ -107,6 +108,7 @@ def test_a_reinstall_with_the_same_keys_builds_reads_and_moves_nothing(setup):
     game, inputs, seen, _ = setup
     assert _install(game, inputs, seen) == ["art", "text", "voices"]
     before, record = _installed(game), _record(game)
+    assert before["wozmod/SDL3.dll"][1] == b"controller"
     assert _install(game, inputs, seen) == []
     assert (seen["reads"], seen["programs"], seen["rebuilt"]) == ([], [], [()])
     assert _installed(game) == before

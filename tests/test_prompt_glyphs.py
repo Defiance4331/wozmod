@@ -10,7 +10,7 @@ SHOWN = 30  # the game draws a slot's icon from texels 0-29 (0x549AD0: a 30x30 q
 
 
 @pytest.mark.parametrize("scale", [1, 4])
-@pytest.mark.parametrize("family", ["xbox", "playstation"])
+@pytest.mark.parametrize("family", ["xbox", "playstation", "nintendo"])
 def test_every_swapped_slot_is_drawn_at_its_texture_size_centred_in_the_shown_texels(family, scale):
     # Bugs: a slot missing, or drawn 32 wide where the texture is 64, makes the game mis-draw the icon; an icon centred
     # on the whole 32-texel cell shows a texel low and right of its box, and ink past texel 29 is cut off.

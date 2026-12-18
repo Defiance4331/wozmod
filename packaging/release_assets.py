@@ -26,6 +26,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import controller  # noqa: E402
 import pins  # noqa: E402  packaging/pins.py, beside this file
 from wozmod.atomic import replacing  # noqa: E402
 
@@ -33,6 +34,7 @@ from wozmod.atomic import replacing  # noqa: E402
 def build_dll(game: Path, folder: Path) -> Path:
     """The release d3d9.dll, from the stock executable, in folder."""
     subprocess.run([sys.executable, "-m", "wozmod.runtime", "--game", str(game), "--output-dir", str(folder)], check=True)
+    controller.stage(pins.release_assets(), folder)
     return folder / "d3d9.dll"
 
 
@@ -64,6 +66,7 @@ def main() -> int:
         dll, lettering = build(args.game, args.donors, folder)
     elif args.dll and args.lettering:
         dll, lettering = folder / "d3d9.dll", folder / "lettering.zip"
+        controller.stage(folder, folder)
         for source, target in ((args.dll, dll), (args.lettering, lettering)):
             if source.resolve() != target.resolve():
                 with replacing(target) as temporary:  # a build reading work/release-assets/ sees the old file or the new

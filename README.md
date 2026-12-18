@@ -32,8 +32,8 @@ options.
 - **A wider field of view**, up to 150%.
 - **More screen sizes**, up to the size of your monitor, and a borderless
   window mode.
-- **Xbox and PlayStation controller support** (DualShock 4 and DualSense) with
-  the Warriors Orochi 2 controls and button prompts for your controller. A new
+- **Controller support through SDL3** with Xbox, PlayStation and Nintendo Switch prompts
+  and the Warriors Orochi 2 controls. A new
   controller is set up at once, with the camera on the right stick, even when
   you connect it after the game starts, and a controller that disconnects and
   comes back keeps your button settings.
@@ -206,9 +206,9 @@ Full value, so the save still works without the mod.
 - **The screen stays black at start (Linux).** The game must start in its own
   folder. If you added it to Steam as a non-Steam game, set **Start In** to the
   game folder.
-- **Your PlayStation controller shows Xbox buttons.** Steam Input is on for the
+- **Your PlayStation or Nintendo controller shows Xbox buttons.** Steam Input is on for the
   game, and it shows the game an Xbox controller. Turn Steam Input off for the
-  game to see PlayStation buttons, or leave it on if you prefer its settings.
+  game to see the original button labels, or leave it on if you prefer its settings.
 - **You want to report a bug.** Open an issue on GitHub and attach
   `wozmod/runtime.log`. For a controller problem, it records each controller
   that connects or disconnects, and each switch between keyboard and
@@ -288,7 +288,8 @@ FontForge, Cairo and NumPy, and the proven ffmpeg and voice library live in `wor
 
 1. `uv run python packaging/release_assets.py --build --game <stock folder> --donors <donors folder>` makes
    `d3d9.dll` and `lettering.zip` in `work/release-assets/` and writes their pins in `packaging/pins.json`, which
-   the release commit carries.
+   the release commit carries. This step also caches the pinned x86 SDL3 archive and extracts
+   `SDL3.dll` and its licence. Keep them beside the proxy for packaging.
 2. Set `WOZMOD_GAME` and `WOZMOD_DONORS` in the main checkout's `work/harness.toml` under `[tests]`
    to the stock folder and the extracted donors with their checked programs. Each packaging command
    runs its staged installer workers once on these private inputs with default settings. Leave worker
@@ -326,7 +327,7 @@ announces is never left open and none is closed unannounced.
 
 ### Build the Windows zip on Linux
 
-`packaging/build_windows.sh --assets <folder with d3d9.dll and lettering.zip> --speech <speech model folder>
+`packaging/build_windows.sh --assets <release assets folder> --speech <speech model folder>
 --separator <Dream voice separator folder>` (the same inputs as `packaging/build.py`) builds
 the Windows zip on Linux, under Wine, with no GitHub workflow. It built the
 published v0.1.0 Windows zip. The header of the script lists what it needs
@@ -346,9 +347,9 @@ contains no font files or images from any game, and it is covered by the same
 licence as the rest of wozmod.
 
 The controller button prompts are original artwork too, drawn by wozmod's own
-code; they only show which button to press. PlayStation, DualShock and
+code. They show which button to press. PlayStation, DualShock and
 DualSense are trademarks of Sony Interactive Entertainment, and Xbox is a
 trademark of Microsoft. wozmod is not affiliated with, endorsed by, or
-sponsored by Sony Interactive Entertainment or Microsoft.
+sponsored by Sony Interactive Entertainment, Nintendo or Microsoft.
 
 wozmod is free software under the [GNU General Public License v3.0 or later](LICENSE).

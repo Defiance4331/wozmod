@@ -12,7 +12,7 @@
 #include "stage_duck.h"
 #include "volume_curve.h"
 #include "pad_buttons.h"
-#include "pad_kind.h"
+#include "pad_input.h"
 #include "pad_map.h"
 #include "pad_owner.h"
 #include "prompt_hires.h"
@@ -2778,36 +2778,40 @@ static void camera_default(u32 player)
  * PROMPT_SLOTS are the 4079 slots it swaps into the game's icon table, the rest the stick-direction icons. */
 static const u8 prompt_slot[PROMPT_ITEMS] = {PROMPT_SLOT_LIST};
 _Static_assert(PROMPT_ITEMS == PROMPT_SLOTS + 8, "the Move List's stick icons: each stick's up, down, left, right");
-/* Prompt sets: the stock keyboard art, then the art of each pad family (PAD_XBOX, PAD_PLAYSTATION). */
-enum { PAD_OTHER, PAD_XBOX, PAD_PLAYSTATION };
-static unsigned long long prompt_handle[3][PROMPT_ITEMS];
-static u32 prompt_key[2][PROMPT_ITEMS];  /* each pad set's registry key (its G1T's +4), to tell its record is still ours */
+/* Prompt sets: the stock keyboard art, then the art of each pad family (PAD_XBOX, PAD_PLAYSTATION, PAD_NINTENDO). */
+#define PAD_SETS 3
+static unsigned long long prompt_handle[1 + PAD_SETS][PROMPT_ITEMS];
+static u32 prompt_key[PAD_SETS][PROMPT_ITEMS];  /* each pad set's registry key (its G1T's +4), to tell its record is still ours */
 static int prompts_ready, prompt_set;
 static int pad_last, pad_last_family;
 static void prompts_sharpen(int fresh);
 
+static const WCHAR *const prompt_files[][PAD_SETS] = {
+    {L"prompts-xbox.bin", L"prompts-playstation.bin", L"prompts-nintendo.bin"},
+    {L"prompts-xbox-hires.bin", L"prompts-playstation-hires.bin", L"prompts-nintendo-hires.bin"}
+};
+
 static void prompts_load(void)
 {
-    static const WCHAR *const file[2] = {L"prompts-xbox.bin", L"prompts-playstation.bin"};
     WCHAR name[MAX_PATH];
     u32 size, i, set;
-    u8 *data[2];
-    for (set = 0; set < 2; set++)
-        if (!(data[set] = load(path(name, file[set]), &size))) {
-            if (set)
-                HeapFree(GetProcessHeap(), 0, data[0]);
+    u8 *data[PAD_SETS];
+    for (set = 0; set < PAD_SETS; set++)
+        if (!(data[set] = load(path(name, prompt_files[0][set]), &size))) {
+            while (set)
+                HeapFree(GetProcessHeap(), 0, data[--set]);
             return;
         }
     for (i = 0; i < PROMPT_ITEMS; i++) {
         if (i < PROMPT_SLOTS)
             prompt_handle[0][i] = PROMPT_TABLE[prompt_slot[i]];
-        for (set = 0; set < 2; set++) {
+        for (set = 0; set < PAD_SETS; set++) {
             const u8 *g1t = PACKAGE_ITEM(data[set], prompt_slot[i]);
             prompt_key[set][i] = *(const u32 *)(g1t + 4);
             prompt_handle[set + 1][i] = TEXTURE_HANDLE(g1t, 0x1F00, 0x3EE3);
         }
     }
-    for (set = 0; set < 2; set++)
+    for (set = 0; set < PAD_SETS; set++)
         HeapFree(GetProcessHeap(), 0, data[set]);
     prompts_ready = 1;
     prompts_sharpen(1);
@@ -3233,7 +3237,7 @@ static void hires_load(void)
 static struct {
     void **cell;
     void *stock, *ours;
-} prompt_sharp[2][PROMPT_ITEMS];
+} prompt_sharp[PAD_SETS][PROMPT_ITEMS];
 static u32 prompt_scale = 1;
 static void *prompt_device;
 
@@ -3271,14 +3275,13 @@ static void *prompt_texture(void *device, u32 w, u32 h, const u8 *pixels)
  * copies the display size needs, if it changed. */
 static void prompts_sharpen(int fresh)
 {
-    static const WCHAR *const file[2] = {L"prompts-xbox-hires.bin", L"prompts-playstation-hires.bin"};
     WCHAR name[MAX_PATH];
     u32 want = area_h <= 720 ? 1 : area_h <= 1440 ? 2 : 4, set, i, size = 0, at, w, made = 0;
     void *device = game_device();
     u8 *data;
     if (!prompts_ready || !device)
         return;
-    for (set = 0; set < 2; set++)
+    for (set = 0; set < PAD_SETS; set++)
         for (i = 0; i < PROMPT_ITEMS; i++)
             if (fresh || device != prompt_device)
                 prompt_sharp[set][i].cell = prompt_cell(set, i), prompt_sharp[set][i].ours = 0,
@@ -3291,8 +3294,8 @@ static void prompts_sharpen(int fresh)
         prompt_scale = 1, prompt_device = device;
     if (want == prompt_scale)
         return;
-    for (set = 0; set < 2; set++) {
-        data = want > 1 ? load(path(name, file[set]), &size) : 0;
+    for (set = 0; set < PAD_SETS; set++) {
+        data = want > 1 ? load(path(name, prompt_files[1][set]), &size) : 0;
         if (want > 1 && !prompt_hires_find(data, size, prompt_slot[0], want, &w)) {
             note("refused: prompt copies, scale", want);
             if (data)
@@ -3320,29 +3323,23 @@ static void prompts_sharpen(int fresh)
     note("prompt copies: scale << 16 | made", want << 16 | made);
 }
 
-/* At start, before anything is patched: both pad sets' packages, each with every slot the runtime swaps, and their
+/* At start, before anything is patched: all pad sets' packages, each with every slot the runtime swaps, and their
    sharper copies, whole and at each scale prompts_sharpen can want. 0 after a refusal line each. */
 static int prompts_check(void)
 {
-    static const WCHAR *const file[4] = {L"prompts-xbox.bin", L"prompts-playstation.bin", L"prompts-xbox-hires.bin",
-                                         L"prompts-playstation-hires.bin"};
-    static const char *const shown[4] = {"refused: wozmod\\prompts-xbox.bin is missing or damaged",
-                                         "refused: wozmod\\prompts-playstation.bin is missing or damaged",
-                                         "refused: wozmod\\prompts-xbox-hires.bin is missing or damaged",
-                                         "refused: wozmod\\prompts-playstation-hires.bin is missing or damaged"};
     static const u32 scales[2] = {2, 4};
     WCHAR name[MAX_PATH];
     u32 size = 0, f, w;
     int ok = 1, whole;
     u8 *data;
-    for (f = 0; f < 4; f++) {
-        data = load(path(name, file[f]), &size);
-        whole = f < 2 ? package_items_ok(data, size, prompt_slot, PROMPT_ITEMS) : data != 0;
-        if (f >= 2)  /* the first slot at each scale, as prompts_sharpen asks; the 2P strip (44) has no copy */
+    for (f = 0; f < 2 * PAD_SETS; f++) {
+        data = load(path(name, prompt_files[f / PAD_SETS][f % PAD_SETS]), &size);
+        whole = f < PAD_SETS ? package_items_ok(data, size, prompt_slot, PROMPT_ITEMS) : data != 0;
+        if (f >= PAD_SETS)  /* the first slot at each scale, as prompts_sharpen asks; the 2P strip (44) has no copy */
             whole = prompt_hires_whole(data, size) && prompt_hires_find(data, size, prompt_slot[0], scales[0], &w)
                     && prompt_hires_find(data, size, prompt_slot[0], scales[1], &w);
         if (!whole)
-            ok = 0, note(shown[f], 0);
+            ok = 0, note("refused: missing or damaged prompt file (hires << 8 | family)", (f / PAD_SETS << 8) | (1 + f % PAD_SETS));
         if (data)
             HeapFree(GetProcessHeap(), 0, data);
     }
@@ -3516,7 +3513,7 @@ static void prompts_show(int set)
     /* The pad sets draw every icon in texels 0-29 of its slot, so they make no icon wide: a wide icon would draw its
        slot's empty right half and leave that gap before the text after it. code3_wide 0 lands the je on the next
        instruction; wide_last 0x10 empties 0x11-0x14. */
-    static const u8 code3_wide[3] = {0x14, 0, 0}, wide_last[3] = {0x14, 0x10, 0x10}, texels[3] = {60, 30, 30};
+    const u8 code3_wide = set ? 0 : 0x14, wide_last = set ? 0x10 : 0x14, texels = set ? 30 : 60;
     u32 i;
     if (!prompts_ready || set == prompt_set)
         return;
@@ -3524,12 +3521,12 @@ static void prompts_show(int set)
     PAD_PROMPTS = (u8)(set != 0);
     for (i = 0; i < PROMPT_SLOTS; i++)
         PROMPT_TABLE[prompt_slot[i]] = prompt_handle[set][i];
-    write_at(CODE3_WIDE_DRAW, &code3_wide[set], 1);
-    write_at(CODE3_WIDE_MEASURE, &code3_wide[set], 1);
-    write_at(WIDE_LAST_DRAW, &wide_last[set], 1);
-    write_at(WIDE_LAST_MEASURE, &wide_last[set], 1);
-    write_at(CODE3_TEXELS, &texels[set], 1);
-    write_at(WIDE_TEXELS, &texels[set], 1);
+    write_at(CODE3_WIDE_DRAW, &code3_wide, 1);
+    write_at(CODE3_WIDE_MEASURE, &code3_wide, 1);
+    write_at(WIDE_LAST_DRAW, &wide_last, 1);
+    write_at(WIDE_LAST_MEASURE, &wide_last, 1);
+    write_at(CODE3_TEXELS, &texels, 1);
+    write_at(WIDE_TEXELS, &texels, 1);
 }
 
 
@@ -3541,12 +3538,9 @@ static u32 menu_word(u32 player, int repeat, u32 caller)
 }
 
 
-/* The input log in runtime.log: why the prompts and the confirm button follow the device they do, for a player's
- * controller report. Each change of the last device used is logged with its cause, and each pad's resting state at
- * its first read. Capped, so a key or an axis that flaps cannot fill the log. */
+/* Bound the input log even if a key or axis flaps. */
 #define INPUT_NOTES 400
 static u32 input_notes;
-static u32 pad_busy;  /* why the pad read last counts as in use: 0x100 | button, 0x200 | axis, 0x300 the hat; 0 idle */
 
 static void input_note(const char *s, u32 value)
 {
@@ -3568,19 +3562,21 @@ static void keys_read(void)
         pressed |= now & ~held[i];
         held[i] = now;
     }
-    if (pressed && pad_last) {
+    if (pressed && pad_last)
         input_note("input: keyboard now, by key (DIK code)", 0x100 | first);
-        if (pad_busy)
-            input_note("input: the pad still counts as in use, by", pad_busy);
-    }
     if (pressed)
         pad_last = 0;
 }
 
 
 #define GAME_NEW ((char *(*)(u32))0x69BC72)
-/* The family of each pad (index as in the game's pad list), from pad_identify; DualSense pads name button 8 Create. */
-static u8 pad_family[8], pad_dualsense[8];
+struct controller {
+    void **methods;
+    void *handle;
+    u32 id, family, buttons, active, dualsense;
+    u8 pressed[128], released[128];
+};
+#define PAD_DEVICE(i) ((struct controller *)PADS[0][2 * (i)])
 
 static int pad_present(u32 index)
 {
@@ -3591,25 +3587,28 @@ static int pad_present(u32 index)
  * one not connected, the stock numbering in English (the stock pieces are Japanese). */
 static int pad_label(const u8 *binding, char **out)
 {
-    static const char *const button[2][16] = {
+    static const char *const button[PAD_SETS][16] = {
         {"A", "B", "X", "Y", "LB", "RB", "Back", "Start", "LS Click", "RS Click"},
         {"Square", "Cross", "Circle", "Triangle", "L1", "R1", "L2", "R2", "Share", "Options", "L3", "R3", "PS",
-         "Touchpad", "Mute"}};
+         "Touchpad", "Mute"},
+        {"B", "A", "Y", "X", "L", "R", "-", "+", "LS Click", "RS Click"}};
     static const char *const axis[2][6][2] = {
         {{"LS Right", "LS Left"}, {"LS Down", "LS Up"}, {"LT", "RT"}, {"RS Right", "RS Left"}, {"RS Down", "RS Up"}},
         {{"LS Right", "LS Left"}, {"LS Down", "LS Up"}, {"RS Right", "RS Left"}, {"RS Down", "RS Up"}, {"R2", "R2"},
          {"L2", "L2"}}};
     u32 device = *(const u32 *)binding, code = *(const u32 *)(binding + 12), negative = *(const u32 *)(binding + 8) != 0;
-    u32 family = device < 8 && pad_present(device) ? pad_family[device] : PAD_OTHER;
+    u32 family = device < 8 && pad_present(device) ? PAD_DEVICE(device)->family : PAD_OTHER;
     const char *name = 0;
     char *text;
     if (device >= 8)
         return 0;
-    if (family != PAD_OTHER && binding[4])
-        name = code < 6 ? axis[family - 1][code][negative] : 0;
+    if (family == PAD_NINTENDO && binding[4] && code == 2)
+        name = negative ? "ZR" : "ZL";
+    else if (family != PAD_OTHER && binding[4])
+        name = code < 6 ? axis[family == PAD_PLAYSTATION][code][negative] : 0;
     else if (family != PAD_OTHER)
         name = code < 16 ? button[family - 1][code] : 0;
-    if (family == PAD_PLAYSTATION && !binding[4] && code == 8 && pad_dualsense[device])
+    if (family == PAD_PLAYSTATION && !binding[4] && code == 8 && PAD_DEVICE(device)->dualsense)
         name = "Create";
     text = GAME_NEW(30);
     if (name)
@@ -3639,14 +3638,14 @@ static int move_key(const struct frame *f)
     char *name;
     if (!prompt_set)
         return 0;
-    family = device < 8 && pad_present(device) ? pad_family[device] : PAD_OTHER;
+    family = device < 8 && pad_present(device) ? PAD_DEVICE(device)->family : PAD_OTHER;
     if (family == prompt_set && !b[4])
-        slot = code < (family == PAD_XBOX ? 10u : 12u) ? button_art[family - 1][code] : 0xFF;
-    else if (family == prompt_set && family == PAD_XBOX && code == 2)
+        slot = code < (family == PAD_PLAYSTATION ? 12u : 10u) ? button_art[family == PAD_PLAYSTATION][code] : 0xFF;
+    else if (family == prompt_set && family != PAD_PLAYSTATION && code == 2)
         slot = negative ? 10 : 8;
     else if (family == prompt_set && family == PAD_PLAYSTATION && (code == 4 || code == 5))
         slot = code == 4 ? 10 : 8;
-    else if (family == prompt_set && code < 6 && (axis = stick_axis[family - 1][code]) != 0xFF)
+    else if (family == prompt_set && code < 6 && (axis = stick_axis[family == PAD_PLAYSTATION][code]) != 0xFF)
         /* up, down, left, right: a vertical axis's negative half is up, a horizontal one's left */
         h = prompt_handle[family][PROMPT_SLOTS + axis / 2 * 4 + (axis % 2 ? !negative : 2 + !negative)];
     if (slot != 0xFF)
@@ -3665,75 +3664,130 @@ static int move_key(const struct frame *f)
 }
 
 
-/* The auto-setting gives the Xbox layout only to the Xbox 360 pad's names; an XInput pad of
- * another name (Windows: "Controller (Xbox One For Windows)"; Wine: a third-party pad's own, an 8BitDo's or a
- * Switch Pro's) gets layout 0, where Y confirms, X cancels, and Start reads as held and the title screen runs on by
- * itself. The name is the pad object's first 260 bytes. */
-static void xbox_named(u8 *pad)
+#define PAD_CONSTRUCT ((void(__attribute__((thiscall)) *)(void *))0x5E78C0)
+#define PAD_PUSH ((void(__attribute__((thiscall)) *)(void *, void **))0x5E77C0)
+#define PAD_INIT ((void(__attribute__((thiscall)) *)(void *, const char *, u32, u32, u32, float))0x5E7940)
+#define PAD_NUMBER ((void(__attribute__((thiscall)) *)(void *, u32))0x5E8420)
+
+/* SDL3's public C ABI. Load the private copy only after startup, never in DllMain.
+   The game still owns its keyboard, window and message loop. */
+struct pad_event {
+    u32 type, reserved;
+    unsigned long long timestamp;
+    u32 id;
+    u8 button, down, rest[106];
+};
+_Static_assert(sizeof(struct pad_event) == 128, "SDL_Event");
+#define PAD_API(X) \
+    X(_Bool, InitSubSystem, u32) X(_Bool, PollEvent, struct pad_event *) \
+    X(u32 *, GetJoysticks, int *) X(void, free, void *) X(_Bool, IsGamepad, u32) \
+    X(void *, OpenGamepad, u32) X(void, CloseGamepad, void *) X(int, GetGamepadType, void *) \
+    X(int, GetGamepadButtonLabel, void *, int) \
+    X(short, GetGamepadAxis, void *, int) X(_Bool, GetGamepadButton, void *, int) \
+    X(void *, OpenJoystick, u32) X(void, CloseJoystick, void *) X(int, GetNumJoystickButtons, void *) \
+    X(short, GetJoystickAxis, void *, int) X(_Bool, GetJoystickButton, void *, int) \
+    X(u8, GetJoystickHat, void *, int) X(const char *, GetJoystickNameForID, u32)
+#define PAD_FN(result, name, ...) result (*name)(__VA_ARGS__);
+static struct { PAD_API(PAD_FN) } sdl;
+
+static struct controller controllers[8];
+static int pads_ready;
+
+static int pads_start(void)
 {
-    lstrcpyA((char *)pad, "Controller (XBOX 360 For Windows)");
+    WCHAR name[MAX_PATH];
+    HMODULE lib = LoadLibraryW(path(name, L"SDL3.dll"));
+    if (!lib)
+        return 0;
+#define PAD_BIND(result, name, ...) if (!(sdl.name = (void *)GetProcAddress(lib, "SDL_" #name))) return 0;
+    PAD_API(PAD_BIND)
+    return sdl.InitSubSystem(0x2000); /* SDL_INIT_GAMEPAD */
 }
 
-/* With no saved Key Config, the input map load (0x5E38E0) auto-sets each player's pad by name before
- * the first poll, so name the pads first. A saved Key Config is loaded as it is. Logs each pad once,
- * with its own name and its shape as axes << 8 | buttons. */
-static void pad_note(const u8 *pad)
+/* Only the device methods the game's poll, focus and shutdown paths call.
+   Deliver all buffered edges at hook 47, bypassing the ten-event stock buffer. */
+static long __stdcall pad_ok(void *device) { (void)device; return 0; }
+
+static long __stdcall pad_events(void *device, u32 size, void *events, u32 *count, u32 flags)
 {
-    char line[80];
-    lstrcpyA(line, "pad: ");
-    lstrcpynA(line + 5, (const char *)pad, sizeof line - 5);
-    note(line, *(const u32 *)(pad + 0x160) << 8 | *(const u32 *)(pad + 0x168));
+    (void)device; (void)size; (void)events; (void)flags;
+    *count = 0;
+    return 0;
 }
 
-/* Each pad's family: Xbox by its device path's XInput mark (pad_kind.h), PlayStation by Sony's USB ids in
- * DirectInput's product GUID (Data1: vendor | product << 16): DualShock 4 (two revisions and the wireless adapter),
- * DualSense and DualSense Edge. */
-static void pad_identify(u32 index)
+static long __stdcall pad_state(struct controller *c, u32 size, int *state)
 {
-    static const unsigned short dualshock[3] = {0x05C4, 0x09CC, 0x0BA0}, dualsense[2] = {0x0CE6, 0x0DF2};
-    /* DIPROPGUIDANDPATH: the header (size, header size, object, how: DIPH_DEVICE), the class GUID, the path */
-    struct { u32 size, header, object, how, guid[4]; unsigned short path[MAX_PATH]; } where = {sizeof where, 16};
-    u32 info[0x244 / 4], product, i;
-    void *device = PADS[0][2 * index];
-    pad_family[index] = COM(device, 0x14, 3)(device, 12, (u32)&where) >= 0  /* GetProperty(DIPROP_GUIDANDPATH) */
-                        && pad_path_xinput(where.path, MAX_PATH) ? PAD_XBOX : PAD_OTHER;
-    info[0] = sizeof info;
-    if (pad_family[index] == PAD_OTHER && COM(device, 0x3C, 2)(device, (u32)info) >= 0 && (info[5] & 0xFFFF) == 0x054C) {
-        product = info[5] >> 16;
-        for (i = 0; i < 3; i++)
-            pad_family[index] = product == dualshock[i] ? PAD_PLAYSTATION : pad_family[index];
-        for (i = 0; i < 2; i++)
-            if (product == dualsense[i])
-                pad_family[index] = PAD_PLAYSTATION, pad_dualsense[index] = 1;
-    }
-    note("pad family", index << 8 | pad_family[index]);
-}
-
-static void pads_named(void)
-{
-    static int logged;
-    u8 *pad;
-    u32 i, count = PADS[0] ? (u32)(PADS[1] - PADS[0]) / 2 : 0;
-    if (!logged)
-        note("pads at start", count);
-    for (i = 0; i < count && i < 8; i++) {
-        pad = PADS[0][2 * i + 1];
-        if (!logged) {
-            pad_note(pad);
-            pad_identify(i);
+    int axes[6], button;
+    u32 i, hat = 0;
+    void *h = c->handle;
+    u8 *buttons = (u8 *)(state + 12);
+    ZeroMemory(state, size);
+    state[8] = state[9] = state[10] = state[11] = -1;
+    for (i = 0; i < 6; i++)
+        axes[i] = c->family ? sdl.GetGamepadAxis(h, i) : sdl.GetJoystickAxis(h, i);
+    if (c->family) {
+        static const u8 direction[] = {1, 4, 8, 2};
+        for (i = 0; i < 21; i++) {
+            if (!sdl.GetGamepadButton(h, i))
+                continue;
+            button = pad_button(c->family, i);
+            if (button >= 0)
+                buttons[button] = 0x80;
+            else if (i >= 11 && i <= 14)
+                hat |= direction[i - 11];
         }
-        if (pad_family[i] == PAD_XBOX)
-            xbox_named(pad);
+        if (c->family == PAD_PLAYSTATION)
+            buttons[6] = axes[4] > 16383 ? 128 : 0, buttons[7] = axes[5] > 16383 ? 128 : 0;
+    } else {
+        for (i = 0; i < c->buttons; i++)
+            buttons[i] = sdl.GetJoystickButton(h, i) ? 128 : 0;
+        hat = sdl.GetJoystickHat(h, 0);
     }
-    logged = 1;
+    pad_axes(state, c->family, axes, hat);
+    if (hat) {
+        static const int pov[16] = {-1,0,9000,4500,18000,-1,13500,-1,27000,31500,-1,-1,22500,-1,-1,-1};
+        state[8] = pov[hat & 15];
+    }
+    return 0;
 }
 
-/* Hook 47, after the pad's state read (pad_buttons.h): held follows the state, at JOY_STATE + 0x30. */
-static void buttons_sync(const u8 *pad)
+static void pad_connect(u32 id, u32 index)
 {
-    pad_buttons_sync(*(float *const *)(pad + 0x148), *(float *const *)(pad + 0x14C), *(float *const *)(pad + 0x150),
-                     *(const float *const *)(pad + 0x154), (const volatile u8 *)JOY_STATE + 0x30,
-                     *(const u32 *)(pad + 0x168));
+    static void *methods[26] = {[2] = pad_ok, [7] = pad_ok, [8] = pad_ok, [9] = pad_state,
+                                [10] = pad_events, [25] = pad_ok};
+    struct controller *c = controllers;
+    int mapped = sdl.IsGamepad(id), type, buttons, south, xbox;
+    void *pair[2];
+    const char *name;
+    while (c < controllers + 8 && c->id)
+        c++;
+    if (c == controllers + 8)
+        return;
+    c->handle = mapped ? sdl.OpenGamepad(id) : sdl.OpenJoystick(id);
+    if (!c->handle) {
+        note("pad: SDL open failed", id);
+        return;
+    }
+    type = mapped ? sdl.GetGamepadType(c->handle) : 0;
+    south = mapped ? sdl.GetGamepadButtonLabel(c->handle, 0) : 0;
+    c->family = pad_family(mapped, type, south);
+    xbox = c->family == PAD_XBOX || c->family == PAD_NINTENDO;
+    buttons = mapped ? 19 : sdl.GetNumJoystickButtons(c->handle);
+    c->buttons = buttons < 0 ? 0 : buttons > 128 ? 128 : buttons;
+    c->methods = methods;
+    c->id = id;
+    c->dualsense = type == 6;
+    name = sdl.GetJoystickNameForID(id);
+    note(name ? name : "pad: unnamed", id);
+    note("pad family", index << 8 | c->family);
+    pair[0] = c;
+    pair[1] = GAME_NEW(0x1B8);
+    PAD_CONSTRUCT(pair[1]);
+    PAD_INIT(pair[1], xbox ?
+             "Controller (XBOX 360 For Windows)" : "SDL Joystick",
+             xbox ? 5 : 6, c->buttons, 1, 0.4f);
+    PAD_NUMBER(pair[1], index);
+    PAD_PUSH((void *)0x140D43C, pair);
 }
 
 /* The pad this poll read is the one a player with no live pad takes, unless it is the other player's. The actions a
@@ -3775,65 +3829,43 @@ static void pad_adopt(u32 player, u32 acting, int active)
         note("pad: player bound", player + 1);
 }
 
-/* Hook 47, after a pad's state read. For an Xbox or PlayStation pad, the D-pad (a POV hat the stock poll never reads)
- * becomes the left stick, an Xbox pad's right stick X (lRx) goes to the lRz slot the stock poll reads for 5 axes, and
- * the first input since the keyboard's shows that pad family's prompts. Any pad in use goes to a player who has lost
- * theirs (pad_adopt); a pad of no known family counts as in use by its buttons and hat only, as its axes' rest is
- * not known. */
-static void pad_read(const u8 *pad)
+/* Hook 47. Keep edges that began and ended between two game reads. */
+static void pad_read(u32 index, struct controller *c, const u8 *pad)
 {
-    static int was_active;
-    static const u8 *first_read[8];
-    /* JOY_STATE ints that are sticks (and the Xbox's trigger axis, which rests at 0): a PlayStation pad's triggers,
-     * lRx and lRy, rest at -255 */
-    static const u8 sticks[2][5] = {{0, 1, 2, 3, 4}, {0, 1, 2, 5, 5}};
-    volatile int *s = JOY_STATE;
-    u32 i, active = 0, index, family;
-    u32 pov = (u32)s[8], dir;
-    static const signed char dx[8] = {0, 1, 1, 1, 0, -1, -1, -1}, dy[8] = {-1, -1, 0, 1, 1, 1, 0, -1};
-    for (index = 0; pad_present(index) && PADS[0][2 * index + 1] != pad; index++)
-        ;
-    family = index < 8 && pad_present(index) ? pad_family[index] : PAD_OTHER;
-    /* Each pad's state at its first read, as read: an axis off centre at rest keeps the pad in use, so a key press
-     * hands the prompts to the keyboard for good; a pad of no known family never takes them. */
-    if (index < 8 && first_read[index] != pad) {
-        first_read[index] = pad;
-        input_note("input: first read of pad (index << 8 | family)", 0x10000 | index << 8 | family);
-        for (i = 0; i < 8; i++)
-            input_note("input: axis (axis << 16 | value)", 0x1000000 | i << 16 | ((u32)s[i] & 0xFFFF));
-        input_note("input: hat", 0x1000000 | (pov & 0xFFFF));
+    float *press = *(float **)(pad + 0x14C), *release = *(float **)(pad + 0x150);
+    u32 active = 0, i;
+    pad_buttons_sync(*(float **)(pad + 0x148), press, release, *(const float **)(pad + 0x154),
+                     (const volatile u8 *)JOY_STATE + 0x30, c->buttons);
+    for (i = 0; i < c->buttons; i++) {
+        if (c->pressed[i])
+            press[i] = 1;
+        if (c->released[i])
+            release[i] = 1;
+        if (press[i] || ((volatile u8 *)(JOY_STATE + 12))[i])
+            active = 0x100 | i;
+        c->pressed[i] = c->released[i] = 0;
     }
-    if (index >= 8 || !pad_present(index))
-        return;
-    if (family != PAD_OTHER) {
-        if (family == PAD_XBOX)
-            xbox_named((u8 *)pad);  /* a pad plugged in after the start */
+    if (!active && JOY_STATE[8] != -1)
+        active = 0x300;
+    if (c->family) {
         for (i = 0; i < 2; i++)
             if ((maps_loaded >> i & 1) && PLAYER_JOY[i] < 8 && PLAYER_MAP(i))
                 camera_default(i);
         maps_loaded = 0;
-        if (family == PAD_XBOX)
-            s[5] = s[3];
-        if ((pov & 0xFFFF) != 0xFFFF) {
-            dir = (pov + 2250) / 4500 % 8;
-            s[0] = dx[dir] * 255, s[1] = dy[dir] * 255;
+        if (c->family != PAD_PLAYSTATION)
+            JOY_STATE[5] = JOY_STATE[3];
+        for (i = 0; i < 6 && !active; i++) {
+            if (c->family == PAD_PLAYSTATION && (i == 3 || i == 4))
+                continue;
+            if (JOY_STATE[i] > 128 || JOY_STATE[i] < -128)
+                active = 0x200 | i;
         }
-    }
-    for (i = 0; i < *(const u32 *)(pad + 0x168) && i < 128; i++)
-        if (((const volatile u8 *)(s + 12))[i] & 0x80 && !active)
-            active = 0x100 | i;
-    if (!active && (pov & 0xFFFF) != 0xFFFF)  /* the hat (a known family's moved the left stick above) */
-        active = 0x300;
-    if (family != PAD_OTHER) {
-        for (i = 0; i < 5; i++)
-            if ((s[sticks[family - 1][i]] > 128 || s[sticks[family - 1][i]] < -128) && !active)
-                active = 0x200 | sticks[family - 1][i];
-        if (active && !was_active && !pad_last)
-            input_note("input: pad now (index << 16 | family << 12 | cause)", index << 16 | family << 12 | active);
-        if (active && !was_active)
-            pad_last = 1, pad_last_family = family;
-        was_active = active != 0;
-        pad_busy = active;
+        if (active && !c->active && (!pad_last || pad_last_family != c->family)) {
+            input_note("input: pad now (index << 16 | family << 12 | cause)", index << 16 | c->family << 12 | active);
+            pad_last = 1;
+            pad_last_family = c->family;
+        }
+        c->active = active;
     }
     pad_adopt(0, index, active);
     pad_adopt(1, index, active);
@@ -3854,72 +3886,9 @@ static void playstation_defaults(u8 *map)
 }
 
 
-#define DINPUT (*(void *const volatile *)0x140D3F8)
-#define DINPUT_CREATE ((long(__stdcall *)(HINSTANCE, u32, const void *, void **, void *))0x602710)
-#define IID_DINPUT8A ((const void *)0x75C2A4)
-#define PAD_ADD ((BOOL(__stdcall *)(const u8 *, void *))0x5E6230)
-#define PAD_INIT ((void(__attribute__((thiscall)) *)(void *, const char *, u32, u32, u32, float))0x5E7940)
-#define PAD_NUMBER ((void(__attribute__((thiscall)) *)(void *, u32))0x5E8420)
-#define GAME_WINDOW (*(const volatile u32 *)0x140C718)
-
-static volatile u32 attached;
-
-
-static BOOL __stdcall pad_sign(const u8 *instance, void *ref)
-{
-    const u32 *guid = (const u32 *)(instance + 4);
-    *(u32 *)ref = *(u32 *)ref * 31 + (guid[0] ^ guid[1] ^ guid[2] ^ guid[3]);
-    return 1;
-}
-
-static DWORD __stdcall pad_watch(void *unused)
-{
-    void *input;
-    u32 sign;
-    (void)unused;
-    if (DINPUT_CREATE(GetModuleHandleA(0), 0x800, IID_DINPUT8A, &input, 0) < 0)
-        return 0;
-    for (;; Sleep(2000)) {
-        sign = 1;
-        COM(input, 0x10, 5)(input, 4, (u32)pad_sign, (u32)&sign, 1);
-        attached = sign;
-    }
-}
-
-struct pad_scan {
-    u32 count, guid[8][4];
-};
-
-static int guid_listed(const struct pad_scan *scan, const u32 *guid)
-{
-    u32 i;
-    for (i = 0; i < scan->count; i++)
-        if (scan->guid[i][0] == guid[0] && scan->guid[i][1] == guid[1] && scan->guid[i][2] == guid[2]
-            && scan->guid[i][3] == guid[3])
-            return 1;
-    return 0;
-}
-
-static BOOL __stdcall pad_record(const u8 *instance, void *ref)
-{
-    struct pad_scan *scan = ref;
-    const u32 *guid = (const u32 *)(instance + 4);
-    if (scan->count < 8 && !guid_listed(scan, guid))
-        CopyMemory(scan->guid[scan->count], guid, 16), scan->count++;
-    return 1;
-}
-
-static BOOL __stdcall pad_found(const u8 *instance, void *ref)
-{
-    struct pad_scan *scan = ref;
-    if (guid_listed(scan, (const u32 *)(instance + 4)))
-        return 1;
-    return PAD_ADD(instance, 0);
-}
-
 /* 0x5E5740 treats every in-range slot as a live pad, and the poll (0x5E4C90) calls Poll and GetDeviceState on the
  * device pointer with no null check. A hole, or a slot whose device was released, is still read. Take the slot out
- * of the vector. Release drops the DirectInput device. Bindings that named this index are parked at device 10, with
+ * of the vector. Close the SDL handle. Bindings that named this index are parked at device 10, with
  * the button, axis and direction kept (and the parked actions recorded), and a later index moves down so a player
  * who is still connected follows their pad. That shift is not how a disconnected player finds a new pad: their joy
  * becomes 10, and the next pad they use is chosen in pad_adopt.
@@ -3936,12 +3905,13 @@ static void pad_drop(u32 index)
 {
     void **begin = PADS[0];
     u32 count = (u32)(PADS[1] - begin) / 2;
-    void *device = begin[2 * index];
+    struct controller *c = begin[2 * index];
     u32 i, p;
-    if (device) {
-        COM(device, 0x20, 1)(device);  /* Unacquire */
-        COM(device, 8, 1)(device);     /* Release */
-    }
+    if (c->family)
+        sdl.CloseGamepad(c->handle);
+    else
+        sdl.CloseJoystick(c->handle);
+    ZeroMemory(c, sizeof *c);
     for (p = 0; p < 2; p++) {
         u32 joy = PLAYER_JOY[p];
         u8 *map = PLAYER_MAP(p);
@@ -3958,13 +3928,7 @@ static void pad_drop(u32 index)
     for (i = index; i + 1 < count; i++) {
         begin[2 * i] = begin[2 * i + 2];
         begin[2 * i + 1] = begin[2 * i + 3];
-        if (i < 7) {
-            pad_family[i] = pad_family[i + 1];
-            pad_dualsense[i] = pad_dualsense[i + 1];
-        }
     }
-    if (count - 1 < 8)
-        pad_family[count - 1] = 0, pad_dualsense[count - 1] = 0;
     /* PADS is the vector's begin and end (the object is at 0x140D43C). The begin pointer is const through that
        view; the end, one dword later, is what a removal shortens. */
     *(void **volatile *)0x140D444 = begin + 2 * (count - 1);
@@ -3974,61 +3938,56 @@ static void pad_drop(u32 index)
     note("pad: removed device", index);
 }
 
-static void pads_rescan(void)
+static void pads_scan(void)
 {
-    static HANDLE watcher;
-    static u32 seen;
-    struct pad_scan live = {0}, known = {0};
-    u32 info[0x244 / 4], caps[0x2C / 4], buffer[5] = {0x14, 0x10, 0, 0, 10};
-    u32 i, j, count;
-    void *device, *pad;
-    if (!DINPUT)
+    int n, j;
+    u32 *ids = sdl.GetJoysticks(&n), i, count = PADS[0] ? (PADS[1] - PADS[0]) / 2 : 0;
+    if (!ids) {
+        note("pad: SDL enumeration failed", 0);
         return;
-    if (!watcher)
-        watcher = CreateThread(0, 0, pad_watch, 0, 0, 0);
-    if (attached == seen)
-        return;
-    seen = attached;
-    COM(DINPUT, 0x10, 5)(DINPUT, 4, (u32)pad_record, (u32)&live, 1);
-    count = PADS[0] ? (u32)(PADS[1] - PADS[0]) / 2 : 0;
+    }
     for (i = count; i-- > 0;) {
-        device = PADS[0][2 * i];
-        info[0] = sizeof info;
-        if (!device || COM(device, 0x3C, 2)(device, (u32)info) < 0 || !guid_listed(&live, info + 1))
+        struct controller *c = PADS[0][2 * i];
+        for (j = 0; j < n && ids[j] != c->id; j++)
+            ;
+        if (j == n)
             pad_drop(i);
     }
-    count = PADS[0] ? (u32)(PADS[1] - PADS[0]) / 2 : 0;
-    if (count >= 8)
-        return;
-    for (i = 0; i < count && known.count < 8; i++) {
-        device = PADS[0][2 * i];
-        info[0] = sizeof info;
-        if (device && COM(device, 0x3C, 2)(device, (u32)info) >= 0) {
-            for (j = 0; j < 4; j++)
-                known.guid[known.count][j] = info[1 + j];
-            known.count++;
-        }
+    for (j = 0; j < n; j++) {
+        for (i = 0; i < 8 && controllers[i].id != ids[j]; i++)
+            ;
+        if (i == 8)
+            pad_connect(ids[j], PADS[0] ? (PADS[1] - PADS[0]) / 2 : 0);
     }
-    COM(DINPUT, 0x10, 5)(DINPUT, 4, (u32)pad_found, (u32)&known, 1);
-    for (i = count; PADS[0] && i < (u32)(PADS[1] - PADS[0]) / 2; i++) {
-        device = PADS[0][2 * i], pad = PADS[0][2 * i + 1];
-        COM(device, 0x2C, 2)(device, 0x75C12C);
-        COM(device, 0x34, 3)(device, GAME_WINDOW, 5);
-        COM(device, 0x18, 3)(device, 1, (u32)buffer);
-        caps[0] = sizeof caps;
-        COM(device, 0x0C, 2)(device, (u32)caps);
-        COM(device, 0x10, 4)(device, 0x5E4570, (u32)(PADS[0] + 2 * i), 3);
-        info[0] = sizeof info;
-        COM(device, 0x3C, 2)(device, (u32)info);
-        PAD_INIT(pad, (const char *)info + 0x12C, caps[3], caps[4], caps[5], 0.4f);
-        PAD_NUMBER(pad, i);
-        note("pad: added device", i);
-        pad_note(pad);
-        if (i < 8)
-            pad_identify(i);
-    }
+    sdl.free(ids);
 }
 
+/* SDL sends both raw and mapped events for a gamepad. Consume exactly one
+   stream per instance. A button can go down and up in a single pump. */
+static void pads_pump(void)
+{
+    struct pad_event e;
+    u32 i;
+    if (!pads_ready)
+        return;
+    while (sdl.PollEvent(&e)) {
+        if (e.type == 0x605 || e.type == 0x606) { /* joystick added or removed */
+            pads_scan();
+            continue;
+        }
+        if (e.type != 0x603 && e.type != 0x604 && e.type != 0x651 && e.type != 0x652)
+            continue;
+        for (i = 0; i < 8; i++) {
+            struct controller *c = controllers + i;
+            int button;
+            if (c->id != e.id || !!c->family != (e.type >= 0x650))
+                continue;
+            button = pad_button(c->family, e.button);
+            if (button >= 0)
+                (e.down ? c->pressed : c->released)[button] = 1;
+        }
+    }
+}
 
 #define FPS_LIMITER 0x5CA36D
 #define SCENE (*(volatile u32 *)0x7C8518)
@@ -5587,7 +5546,7 @@ static int always(u32 id, struct frame *f, u32 *replace)
 #endif
         reload();
         keys_read();
-        pads_rescan();
+        pads_pump();
         prompts_show(pad_last && !rebinding ? pad_last_family : 0);
         rebinding = 0;
         box_now ^= 1, box_count[box_now] = 0;
@@ -5648,16 +5607,25 @@ static int always(u32 id, struct frame *f, u32 *replace)
         return 1;
 #endif
     case 47:
-        buttons_sync((const u8 *)f->esi);
-        pad_read((const u8 *)f->esi);
+        pad_read(*(u32 *)(f->ebp + 8), (struct controller *)f->edi, (const u8 *)f->esi);
         return 1;
     case 113:
-        if (f->ebx < 8 && pad_present(f->ebx) && pad_family[f->ebx] == PAD_PLAYSTATION
+        if (f->ebx < 8 && pad_present(f->ebx) && PAD_DEVICE(f->ebx)->family == PAD_PLAYSTATION
             && (f->esi == 0x140C48C || f->esi == 0x140C49C))
             playstation_defaults(*(u8 **)f->esi);
         return 1;
+    case 172: /* Skip stock joystick enumeration. SDL owns every pad, including raw joysticks. */
+        f->eax = 0;
+        *replace = 1;
+        return 1;
     case 70:
-        pads_named();
+        if (!pads_ready) {
+            pads_ready = pads_start();
+            if (pads_ready)
+                pads_scan();
+            else
+                note("pad: SDL3 unavailable", GetLastError());
+        }
         maps_loaded |= 1u << f->arg[0];
         return 1;
     case 121: {  /* a player's map array is built again (the load, a default map, the Controller page's defaults): the

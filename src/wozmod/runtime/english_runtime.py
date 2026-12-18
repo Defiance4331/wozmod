@@ -126,8 +126,9 @@ ALWAYS_HOOKS = [
     (0x5D5E30, "51 55 56 8be9 57", 119, 0),     # sound-effect poll (ecx the manager): version 1.01's, se_cutoff.h
     (0x428E33, "d9ee d99d20020000", 45, None),  # battle camera FOV stored (mid-function)
     (0x428FB4, "8d442438 d9ee", 46, None),      # 40-degree battle camera FOV stored (mid-function)
-    (0x5E4F64, "8b8660010000", 47, None),       # joystick state read (mid-function)
-    (0x5E38E0, "81ec40020000", 70, 0),          # input map load (cdecl): Xbox names before its auto-setting
+    (0x5E6230, "6aff 684bbe6b00", 172, 8),     # DirectInput joystick enumeration callback (stdcall)
+    (0x5E4F64, "8b8660010000", 47, None),       # SDL device in edi, game wrapper in esi (mid-function)
+    (0x5E38E0, "81ec40020000", 70, 0),          # input map load (cdecl): attach SDL pads before auto-setting
     (0x5E3C82, "8b8c244c020000", 120, None),    # input map load, after its fclose: put a cleared map back on the file's joy
     (0x5E3891, "b801000000", 113, None),        # pad auto-setting's success exit: PlayStation buttons (mid-function)
     (0x5E4300, "6aff 686bbd6b00 64a100000000", 121, None),  # a player's input map array is built again: forget the parked actions

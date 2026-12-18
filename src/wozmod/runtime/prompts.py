@@ -16,5 +16,5 @@ PROMPT_SLOTS = (*range(16), 44, 178, 179)
 # PROMPT_SLOTS and these, and swaps only PROMPT_SLOTS into the game's icon table.
 STICK_ITEMS = tuple(range(240, 248))
 
-# In the runtime's prompt set order after the keyboard (PAD_XBOX, PAD_PLAYSTATION)
-PROMPT_FAMILIES = ("xbox", "playstation")
+# In the runtime's prompt set order after the keyboard (PAD_XBOX, PAD_PLAYSTATION, PAD_NINTENDO)
+PROMPT_FAMILIES = ("xbox", "playstation", "nintendo")

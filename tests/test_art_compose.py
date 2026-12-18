@@ -83,5 +83,6 @@ def test_the_install_art_build_writes_only_the_player_files(tmp_path, built):
     listed = {folder: sorted(p.relative_to(art / folder).as_posix() for p in (art / folder).rglob("*")
                              if p.parent.name != "entries") for folder in ("staging", "out")}
     assert listed == {"staging": ["wozmod"], "out": [
-        "wozmod", "wozmod/entries", "wozmod/glyphs.bin", "wozmod/hires.bin", "wozmod/prompts-playstation-hires.bin",
+        "wozmod", "wozmod/entries", "wozmod/glyphs.bin", "wozmod/hires.bin",
+        "wozmod/prompts-nintendo-hires.bin", "wozmod/prompts-nintendo.bin", "wozmod/prompts-playstation-hires.bin",
         "wozmod/prompts-playstation.bin", "wozmod/prompts-xbox-hires.bin", "wozmod/prompts-xbox.bin"]}

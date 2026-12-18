@@ -235,10 +235,12 @@ def main() -> int:
                  / ("wozmod_voice.dll" if WINDOWS else "libwozmod_voice.so"))  # resources.voice_encoder()
     for file in (args.assets / "d3d9.dll", args.assets / "lettering.zip"):
         shutil.copy2(file, stage / "_internal")  # players see only the programs and the licences
+    shutil.copy2(args.assets / "SDL3.dll", stage / "_internal")
     add_speech_model(args.speech, stage)
     add_setup_launcher(stage)
     shutil.copy2(ROOT / "LICENSE", stage)
     (stage / "licenses").mkdir()
+    shutil.copy2(args.assets / "SDL3-LICENSE.txt", stage / "licenses")
     shutil.copy2(ROOT / "packaging/FFMPEG-NOTICE.txt", stage / "licenses")
     for licence in sorted((ROOT / "packaging/ffmpeg/licenses").iterdir()):  # FFmpeg's, libogg's and libvorbis's
         shutil.copy2(licence, stage / "licenses")

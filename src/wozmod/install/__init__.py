@@ -107,7 +107,7 @@ INPUTS = {
     "wo2-psp-file": _decrypted("wo2-psp", "psp-tool", "EBOOT", "EBOOT.BIN",
                            "The decrypted PSP_GAME/SYSDIR/EBOOT.BIN. Use it instead of the program above."),
     "lettering": Input("lettering.zip", None),  # for development: a lettering bundle, such as the release's
-    "dll": Input("d3d9.dll", None),  # for development: a d3d9.dll, such as this checkout's release build
+    "dll": Input("d3d9.dll", None),  # with SDL3.dll beside it, from packaging/release_assets.py
     "speech": Input("Speech model folder", None),  # PocketSphinx's US English model (voices.phones.MODEL)
     "separator": Input("Dream voice model folder", None),  # the separator's model and runtime (voices.separation.MODEL)
 }
@@ -741,8 +741,12 @@ def _build(game: Path, inputs: dict[str, Path], staging: Path, progress: Progres
             raise InstallError(f"a build step wrote the copied movie {target.relative_to(out).as_posix()}")
         target.parent.mkdir(parents=True, exist_ok=True)
         os.replace(copied, target)
-    out.mkdir(parents=True, exist_ok=True)
+    (out / "wozmod").mkdir(parents=True, exist_ok=True)
     shutil.copyfile(inputs["dll"], out / "d3d9.dll")
+    controller = inputs["dll"].with_name("SDL3.dll")
+    if not controller.is_file():
+        raise InstallError("SDL3.dll is missing beside d3d9.dll. Rebuild the release assets or download wozmod again.")
+    shutil.copyfile(controller, out / "wozmod/SDL3.dll")
     return out, written
 
 

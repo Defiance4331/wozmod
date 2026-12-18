@@ -239,7 +239,7 @@ def test_the_dll_accepts_every_file_the_install_wrote(installed, c_library):
     slots = bytes(PROMPT_SLOTS + STICK_ITEMS)
     data = {name: (folder / name).read_bytes() for name in ("table.bin", "voice/Lips.bin", "voice/Gains.bin", "glyphs.bin",
                                                            *(f"prompts-{family}{kind}.bin" for family in
-                                                             ("xbox", "playstation") for kind in ("", "-hires")))}
+                                                             ("xbox", "playstation", "nintendo") for kind in ("", "-hires")))}
     refused = {name for name, d in data.items() if not (
         lib.table(d, len(d)) if name == "table.bin" else lib.lips(d, len(d)) if name == "voice/Lips.bin"
         else lib.gains(d, len(d)) if name == "voice/Gains.bin"
