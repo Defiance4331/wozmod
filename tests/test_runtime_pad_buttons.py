@@ -1,4 +1,4 @@
-"""The runtime's pad buttons: held follows the pad's state, and the buffered events still count (runtime/pad_buttons.h)."""
+"""Reconcile SDL button events with the state sampled at the game read."""
 
 from __future__ import annotations
 
@@ -7,36 +7,42 @@ import ctypes
 import pytest
 
 Floats = ctypes.c_float * 4
+Edges = ctypes.c_ubyte * 4
 
 
 @pytest.fixture(scope="module")
 def sync(c_library):
     lib = c_library("pad_buttons", r'''
 #include "pad_buttons.h"
-void sync(float *held, float *press, float *release, const float *was, const unsigned char *state, unsigned int n)
+unsigned sync(float *held, float *press, float *release, const float *was,
+              const unsigned char *state, unsigned char *edges)
 {
-    pad_buttons_sync(held, press, release, was, state, n);
+    return pad_buttons_sync(held, press, release, was, state, edges, 4);
 }
 ''')
-    lib.sync.argtypes = [ctypes.POINTER(ctypes.c_float)] * 4 + [ctypes.c_char_p, ctypes.c_uint]
-    return lib
+    lib.sync.argtypes = [ctypes.POINTER(ctypes.c_float)] * 4 + [ctypes.c_char_p, Edges]
+    lib.sync.restype = ctypes.c_uint
+    return lib.sync
 
 
 def test_held_follows_the_pad_state_and_keeps_the_events_edges(sync) -> None:
-    """Bugs: a release the event buffer dropped keeps the button held (the guard that never lets go); a dropped press
-    gives no press; or held taken from the state alone loses a tap that went down and up within one frame."""
-    # per button: (held before, held, press, release as the events left them this frame), the state's bit
-    rows = {
-        "release dropped":   ((1, 1, 0, 0), 0x00),
-        "press dropped":     ((0, 0, 0, 0), 0x80),
-        "tap within frame":  ((0, 0, 1, 1), 0x00),
-        "still held":        ((1, 1, 0, 0), 0x80),
-    }
-    expected = {  # held, press, release after the merge
-        "release dropped": (0, 0, 1), "press dropped": (1, 1, 0), "tap within frame": (0, 1, 1), "still held": (1, 0, 0),
-    }
-    was, held, press, release = (Floats(*[float(r[0][k]) for r in rows.values()]) for k in range(4))
-    state = bytes(bit for _, bit in rows.values())
-    sync.sync(held, press, release, was, state, 4)
-    got = {name: (held[i], press[i], release[i]) for i, name in enumerate(rows)}
-    assert got == expected
+    # Lost release, lost press, held across reads, and a complete tap.
+    was = Floats(1, 0, 1, 0)
+    state = bytes([0, 128, 128, 0])
+    edges = Edges(0, 0, 0, 3)
+    held, press, release = Floats(), Floats(), Floats()
+    assert sync(held, press, release, was, state, edges) == 0x103
+    assert held[:] == [0, 1, 1, 0]
+    assert press[:] == [0, 1, 0, 1]
+    assert release[:] == [1, 0, 0, 1]
+
+    # The tap must not take prompt ownership or fire again on the next read.
+    assert sync(held, press, release, Floats(*held), state, edges) == 0x102
+    assert press[:] == release[:] == [0] * 4
+
+
+def test_each_edge_survives_a_matching_previous_and_current_state(sync) -> None:
+    press, release = Floats(), Floats()
+    sync(Floats(), press, release, Floats(1, 0), bytes([128, 0, 0, 0]), Edges(1, 2))
+    assert press[:] == [1, 0, 0, 0]
+    assert release[:] == [0, 1, 0, 0]

@@ -3574,7 +3574,7 @@ struct controller {
     void **methods;
     void *handle;
     u32 id, family, buttons, active, dualsense;
-    u8 pressed[128], released[128];
+    u8 edges[128];
 };
 #define PAD_DEVICE(i) ((struct controller *)PADS[0][2 * (i)])
 
@@ -3679,6 +3679,7 @@ struct pad_event {
 };
 _Static_assert(sizeof(struct pad_event) == 128, "SDL_Event");
 #define PAD_API(X) \
+    X(_Bool, SetHint, const char *, const char *) \
     X(_Bool, InitSubSystem, u32) X(_Bool, PollEvent, struct pad_event *) \
     X(u32 *, GetJoysticks, int *) X(void, free, void *) X(_Bool, IsGamepad, u32) \
     X(void *, OpenGamepad, u32) X(void, CloseGamepad, void *) X(int, GetGamepadType, void *) \
@@ -3701,6 +3702,8 @@ static int pads_start(void)
         return 0;
 #define PAD_BIND(result, name, ...) if (!(sdl.name = (void *)GetProcAddress(lib, "SDL_" #name))) return 0;
     PAD_API(PAD_BIND)
+    /* Snapshot polling can miss both ends of a tap between frames. */
+    sdl.SetHint("SDL_JOYSTICK_RAWINPUT", "1");
     return sdl.InitSubSystem(0x2000); /* SDL_INIT_GAMEPAD */
 }
 
@@ -3751,17 +3754,24 @@ static long __stdcall pad_state(struct controller *c, u32 size, int *state)
     return 0;
 }
 
+/* Instance zero denotes a free slot. Game indices move on unplug. */
+static struct controller *pad_find(u32 id)
+{
+    for (u32 i = 0; i < 8; i++)
+        if (controllers[i].id == id)
+            return controllers + i;
+    return NULL;
+}
+
 static void pad_connect(u32 id, u32 index)
 {
     static void *methods[26] = {[2] = pad_ok, [7] = pad_ok, [8] = pad_ok, [9] = pad_state,
                                 [10] = pad_events, [25] = pad_ok};
-    struct controller *c = controllers;
+    struct controller *c = pad_find(0);
     int mapped = sdl.IsGamepad(id), type, buttons, south, xbox;
     void *pair[2];
     const char *name;
-    while (c < controllers + 8 && c->id)
-        c++;
-    if (c == controllers + 8)
+    if (!c)
         return;
     c->handle = mapped ? sdl.OpenGamepad(id) : sdl.OpenJoystick(id);
     if (!c->handle) {
@@ -3833,18 +3843,9 @@ static void pad_adopt(u32 player, u32 acting, int active)
 static void pad_read(u32 index, struct controller *c, const u8 *pad)
 {
     float *press = *(float **)(pad + 0x14C), *release = *(float **)(pad + 0x150);
-    u32 active = 0, i;
-    pad_buttons_sync(*(float **)(pad + 0x148), press, release, *(const float **)(pad + 0x154),
-                     (const volatile u8 *)JOY_STATE + 0x30, c->buttons);
-    for (i = 0; i < c->buttons; i++) {
-        if (c->pressed[i])
-            press[i] = 1;
-        if (c->released[i])
-            release[i] = 1;
-        if (press[i] || ((volatile u8 *)(JOY_STATE + 12))[i])
-            active = 0x100 | i;
-        c->pressed[i] = c->released[i] = 0;
-    }
+    u32 i;
+    u32 active = pad_buttons_sync(*(float **)(pad + 0x148), press, release, *(const float **)(pad + 0x154),
+                                  (const volatile u8 *)JOY_STATE + 0x30, c->edges, c->buttons);
     if (!active && JOY_STATE[8] != -1)
         active = 0x300;
     if (c->family) {
@@ -3953,12 +3954,9 @@ static void pads_scan(void)
         if (j == n)
             pad_drop(i);
     }
-    for (j = 0; j < n; j++) {
-        for (i = 0; i < 8 && controllers[i].id != ids[j]; i++)
-            ;
-        if (i == 8)
+    for (j = 0; j < n; j++)
+        if (!pad_find(ids[j]))
             pad_connect(ids[j], PADS[0] ? (PADS[1] - PADS[0]) / 2 : 0);
-    }
     sdl.free(ids);
 }
 
@@ -3967,25 +3965,27 @@ static void pads_scan(void)
 static void pads_pump(void)
 {
     struct pad_event e;
-    u32 i;
     if (!pads_ready)
         return;
     while (sdl.PollEvent(&e)) {
-        if (e.type == 0x605 || e.type == 0x606) { /* joystick added or removed */
+        struct controller *c;
+        int button;
+        switch (e.type) {
+        case 0x605: case 0x606: /* joystick added or removed */
             pads_scan();
             continue;
-        }
-        if (e.type != 0x603 && e.type != 0x604 && e.type != 0x651 && e.type != 0x652)
+        case 0x603: case 0x604: /* joystick button */
+        case 0x651: case 0x652: /* gamepad button */
+            break;
+        default:
             continue;
-        for (i = 0; i < 8; i++) {
-            struct controller *c = controllers + i;
-            int button;
-            if (c->id != e.id || !!c->family != (e.type >= 0x650))
-                continue;
-            button = pad_button(c->family, e.button);
-            if (button >= 0)
-                (e.down ? c->pressed : c->released)[button] = 1;
         }
+        c = pad_find(e.id);
+        if (!c || !!c->family != (e.type >= 0x650))
+            continue;
+        button = pad_button(c->family, e.button);
+        if (button >= 0)
+            c->edges[button] |= e.down ? PAD_PRESS : PAD_RELEASE;
     }
 }
 
@@ -5546,7 +5546,6 @@ static int always(u32 id, struct frame *f, u32 *replace)
 #endif
         reload();
         keys_read();
-        pads_pump();
         prompts_show(pad_last && !rebinding ? pad_last_family : 0);
         rebinding = 0;
         box_now ^= 1, box_count[box_now] = 0;
@@ -5606,6 +5605,10 @@ static int always(u32 id, struct frame *f, u32 *replace)
         camera_follow(f);
         return 1;
 #endif
+    case 173:
+        if (!f->esi)  /* First iteration, before the vector is loaded even when empty. */
+            pads_pump();
+        return 1;
     case 47:
         pad_read(*(u32 *)(f->ebp + 8), (struct controller *)f->edi, (const u8 *)f->esi);
         return 1;
