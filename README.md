@@ -172,8 +172,14 @@ In **Options**, then **Graphics**, wozmod changes these rows:
 | RESOLUTION | Sizes from 1280x720 up to the size of the monitor the game is on. |
 | DISPLAY MODE | WINDOWED, BORDERLESS (a window without a frame that covers the monitor) or FULLSCREEN. |
 
-wozmod keeps these settings in `wozmod/settings.ini`. Your save file does not
-change.
+In **Graphics → Advanced**, set **Quality** to **Customize**. On the
+**Characters** row, move right from **Full** to **All**. In single player,
+nearby foot soldiers can keep moving and fighting beyond the original
+display limit. More enemies can hit you at once, and large crowds can
+take more processing power. Split screen keeps the original limit.
+
+wozmod remembers All in `wozmod/settings.ini`. The game saves the ordinary
+Full value, so the save still works without the mod.
 
 ## Troubleshooting
 

@@ -487,7 +487,9 @@ CONDENSED, CONDENSED_MIN = 0.75, 4.0
 # them, tinted, where the stock code draws no row). Labels first, then the values; every text is centred in the
 # 310 px quad the stock labels use.
 OPTION_ROWS = ["TEXT LANGUAGE", "VOICE LANGUAGE", "FIELD OF VIEW", "FRAME RATE", "MOVING CAMERA FIX", "VSYNC",
-               "ENGLISH", "JAPANESE", "FULLSCREEN", "WINDOWED", "BORDERLESS"]
+               "ENGLISH", "JAPANESE", "FULLSCREEN", "WINDOWED", "BORDERLESS",
+               {"ref": ["wo1-x360", "pe", 411168], "case": "upper",
+                "sha256": "b5c7aed7cd2a308523e7d2847b7815909e864b2fd9c4ea88b00d35adb2ecdfd7"}]
 OPTION_LABELS = 6
 OPTION_W, OPTION_BAND, OPTION_ROOM = 310, 42, 300
 OPTION_BASELINES = (34, 31)  # labels, and values 3 px higher as the stock values sit against the stock labels
@@ -910,7 +912,7 @@ def main_art(rows: list[str], served: Image.Image, scale: int, style: str, squee
 def option_rows_art(scale: int, squeeze: bool) -> Image.Image:
     """The sheet of the added Game Settings rows, one OPTION_ROWS text per band, white for the runtime to tint."""
     art = Image.new("RGBA", (OPTION_W * scale, len(OPTION_ROWS) * OPTION_BAND * scale))
-    for k, text in enumerate(OPTION_ROWS):
+    for k, text in enumerate(words.resolved(OPTION_ROWS)):
         room = OPTION_NARROW.get(text, OPTION_ROOM)
         geometry = ((OPTION_W - room) / 2, (OPTION_W + room) / 2, OPTION_BASELINES[k >= OPTION_LABELS])
         label, metrics = lettering.button(text, scale, TRACK_AUTHORED)

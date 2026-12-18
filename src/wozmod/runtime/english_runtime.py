@@ -97,6 +97,11 @@ STAGE_DUCK_HOOKS = [
 FRAME_WORDS = re.search(r"struct frame \{\s*u32 ([^;]*);", SOURCE)[1].replace(" ", "").split(",")  # C, in order
 # Installed in both text modes.
 ALWAYS_HOOKS = [
+    (0x5062DE, "8bc6 8d78ff", 167, None),      # ranked actors before model release
+    (0x4B6A90, "53 56 57 be50148c00", 168, None),  # stage model pools
+    (0x4B8C90, "a0a81a8000", 169, 0),          # general model allocation
+    (0x46F170, "b8080a7f00", 170, 0),          # weapon attachment allocation
+    (0x56C685, "05841e0000", 171, 0),          # Characters input, stack still at its entry
     (0x5C9FD0, "83ec1c 53 55", 24, None),       # message pump: table reload, test mailbox
     (0x5ABE26, "83c40c 6828000200", 27, None),  # save.dat loaded into the game state (mid-function)
     (0x56B586, "6bf62a 83c420", 28, None),      # Game Settings row, its plate drawn (mid-function)

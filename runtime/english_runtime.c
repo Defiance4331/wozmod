@@ -21,6 +21,7 @@
 #include "event_line.h"
 #include "voice_slots.h"
 #include "weapon_slots.h"
+#include "crowd.h"
 #include "ring_upload.h"
 #include "lip_clock.h"
 #include "inflate.h"
@@ -2867,7 +2868,9 @@ static void *game_device(void)
 }
 static u32 area_h;  /* the 16:9 area's height in output px, set with the display size below */
 /* The row after the last stock one, entry 0: the sheet of the Game Settings rows wozmod adds (1-based, 0 = none). */
-static u32 option_sheet;
+#define OPTION_BAND 42
+#define BAND_ALL 11
+static u32 option_sheet, character_sheet;
 /* The stock value sheets, 4069.14 dim and 4069.15 lit (1-based, 0 = none): bands 0 and 1 are ON and OFF. */
 static u32 value_sheet[2];
 
@@ -3075,7 +3078,7 @@ static int hires_read(HANDLE file, void *to, u32 n)
 }
 
 /* At start, before anything is patched: read hires.bin (HRS4)'s rows, packings and sheets, all or nothing (a row that
-   fits no packing refuses the whole file). 0 after its refusal line. With Japanese text nothing is kept. */
+   fits no packing refuses the whole file). 0 after its refusal line. Japanese mode needs only the added Characters value. */
 static int hires_bank_read(void)
 {
     HANDLE file;
@@ -3171,17 +3174,23 @@ static int hires_bank_read(void)
                 HeapFree(GetProcessHeap(), 0, file_place);
             return note("refused: wozmod\\hires.bin is damaged, row", i), 0;
         }
+        if (!english && r->entry)
+            continue;
         hires_root[hires_rows] = (r->entry && r->entry != HIRES_KEY_ENTRY) ? (const u32 *)roots[j][0] : 0;
-        if (!r->entry)
-            option_sheet = hires_rows + 1;
+        if (!r->entry) {
+            if (english)
+                option_sheet = hires_rows + 1;
+            if (r->h >= (BAND_ALL + 1) * OPTION_BAND)
+                character_sheet = hires_rows + 1;
+        }
         if (r->entry == 4069 && (r->item == 14 || r->item == 15))
             value_sheet[r->item - 14] = hires_rows + 1;
         hires_rows++;
     }
     if (file_place)
         HeapFree(GetProcessHeap(), 0, file_place);
-    if (!english)
-        hires_rows = hires_sheets = option_sheet = value_sheet[0] = value_sheet[1] = 0;
+    if (!hires_rows)
+        hires_sheets = 0;
     return 1;
 }
 
@@ -3195,6 +3204,11 @@ static void hires_load(void)
     u32 i;
     for (i = 0; i < hires_sheets; i++) {
         u32 shape = hires_sheet[i].shape;
+        if (!english) {  /* just the sheet holding the added value in each packing */
+            u32 bank = hires_sheet[i].bank;
+            if (!character_sheet || bank >= hires_banks || HIRES_PLACE(bank, character_sheet - 1)[0] != i)
+                continue;
+        }
         stand_in[4] = (u8)i, stand_in[5] = (u8)(i >> 8);
         hires_sheet[i].handle = TEXTURE_HANDLE(stand_in, 0x1F00, 0);
         hires_sheet[i].handle = (hires_sheet[i].handle & 0xFFFFFFFFull) |
@@ -5199,7 +5213,6 @@ static u32 english_hook(u32 id, struct frame *f)
    borderless). ON and OFF come from the stock value sheets instead, and the field of view and frame rate values are
    plain text. */
 #define OPTION_W 310
-#define OPTION_BAND 42
 #define LABEL_LEFT (-54)
 #define BAND_VSYNC 5
 #define BAND_ENGLISH 6
@@ -5350,6 +5363,100 @@ static long __stdcall ring_unlock(void *buffer)
 #define BATTLE_RESULT (*(volatile u32 *)0x801AB8)  /* 1 or 2 once a commander falls (0x435DC7) */
 static struct stage_duck stage_duck;
 
+#define CHARACTER_LEVEL (*(u8 *)0x801526)
+#define GRAPHICS_QUALITY (*(u8 *)0x801528)
+static int all_characters;
+
+static int character_step(int increase)
+{
+    enum crowd_step step = crowd_step(GRAPHICS_QUALITY, CHARACTER_LEVEL, all_characters, increase, !english);
+    int all = step == CROWD_ALL || step == CROWD_WRAP_IN;
+    int same_byte = step == CROWD_FULL || step == CROWD_ALL;
+    if (!character_sheet || step == CROWD_STOCK)
+        return 0;
+    if (all_characters != all) {
+        WCHAR name[MAX_PATH];
+        all_characters = all;
+        WritePrivateProfileStringW(L"display", L"all_characters", all_characters ? L"1" : NULL, path(name, L"settings.ini"));
+        if (same_byte)
+            ((void (*)(int, int, int, int, int))0x512EB0)(1, 0, 0x2CDC, 0x2CDC, 0x1000);
+    }
+    return same_byte;
+}
+
+/* The first plate is Full, rightmost in English and leftmost in Japanese. */
+static void character_plate(u32 *a)
+{
+    int selected = crowd_selected(GRAPHICS_QUALITY, CHARACTER_LEVEL, all_characters, 0);
+    int centre = (int)a[2] + (int)a[5] / 2 + 140 * (english ? 1 : 3);
+    if (selected) {
+        const u32 *dim = *(const u32 **)0xC2FC94 + 2 * 14;
+        a[0] = dim[0], a[1] = dim[1];
+    }
+    u32 tint = selected ? value_lit : value_dim;
+    sheet_text(character_sheet, BAND_ALL, OPTION_W, centre - OPTION_W / 2, a[3], (tint & 0xFFFFFF) | (a[11] << 24));
+}
+
+/* Match the general-purpose slots initialized at stage start. The game owns
+   the model until its usual release clears actor +0xEA4. One backing store
+   per actor means a full crowd never needs a slot reserved for an officer. */
+struct soldier_model {
+    u8 slot[0x1B0], bones[130 * 16], pose[130 * 112], matrices[2][130 * 64 + 64], extra[104 * 36];
+    u8 parts[4 * 6][0xB0];  /* four weapons, six attachment pointers each */
+};
+static struct soldier_model *soldiers, *binding;
+static u32 next_part;
+
+static void bind_soldier(u8 *c, struct soldier_model *model)
+{
+    u8 *b = model->slot;
+    memset(model, 0, sizeof *model);
+    *(u8 **)(b + 0x160) = model->bones;
+    *(u8 **)(b + 0x158) = model->pose;
+    b[0x16C] = 130, b[0x16D] = 99, b[0x188] = 103;
+    for (int k = 0; k < 2; k++) {
+        *(u8 **)(b + 0x148 + 4 * k) = model->matrices[k];
+        *(u8 **)(b + 0x140 + 4 * k) = model->matrices[k] + 16;
+    }
+    *(u8 **)(b + 0x184) = model->extra;
+    for (int j = 0; j < 103; j++)
+        *(float *)(model->extra + j * 36 + 28) = 1;
+    ((void (*)(void *))0x4BD150)(b);
+    ((void (*)(void *, u32, u32, u32))0x4BC100)(b, 0x706270, 0x7062A0, 0x7062D0);
+
+    /* Only the model constructor's synchronous allocations use this storage.
+       The normal pose, movement, hit tests and draw all see the same actor. */
+    next_part = 0;
+    binding = model;
+    ((u32 (*)(u8 *, u32))0x46A9D0)(c, 1);
+    binding = NULL;
+    if (*(u8 **)(c + 0xEA4) == b && !(c[0x17EC] & 4))
+        c[0xEED] = 128;  /* already visible, unless the game requested a fade */
+}
+
+static void crowd_rank(const struct crowd_row *rows, u32 count, u32 *last_rank)
+{
+    if (!character_sheet || !crowd_selected(GRAPHICS_QUALITY, CHARACTER_LEVEL, all_characters, *(u32 *)0x801AA8) ||
+        !count || count > CROWD_ACTORS)
+        return;
+    if (!soldiers) {
+        soldiers = VirtualAlloc(NULL, CROWD_ACTORS * sizeof *soldiers, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+        if (!soldiers)
+            return;
+    }
+    /* Rank is zero based. Keep the original sort and visibility filters. Bind
+       missing infantry before the paced acquisition loop can defer them. */
+    *last_rank = count - 1;
+    for (u32 j = 0; j < count; j++) {
+        u32 i = rows[j].actor;
+        if (i < 2 || i >= CROWD_ACTORS)
+            continue;
+        u8 *c = (u8 *)0x9DE420 + i * 0x2200;
+        if (!*(u32 *)(c + 0xEA4) && crowd_infantry(c) && *(u32 *)(c + 0x18CC) && *(u32 *)(c + 0xE9C))
+            bind_soldier(c, soldiers + i);
+    }
+}
+
 static int always(u32 id, struct frame *f, u32 *replace)
 {
     struct loose *e;
@@ -5360,6 +5467,28 @@ static int always(u32 id, struct frame *f, u32 *replace)
     if (id >= 75 && id <= 104)
         return display_hook(id, f, replace);
     switch (id) {
+    case 167:  /* the ranked list, before excess models are released */
+        crowd_rank((const struct crowd_row *)(f->esp + 0x30), f->esi, (u32 *)(f->esp + 0x14));
+        return 1;
+    case 168:  /* stage model pool initialization */
+        if (soldiers) {
+            VirtualFree(soldiers, 0, MEM_RELEASE);
+            soldiers = NULL;
+        }
+        return 1;
+    case 169:
+        if (binding && f->ret == 0x46AA8C)
+            f->eax = (u32)binding->slot, *replace = 1;
+        return 1;
+    case 170:
+        if (binding && next_part < sizeof binding->parts / sizeof *binding->parts &&
+            (f->ret == 0x472515 || f->ret == 0x4725D5 || f->ret == 0x4726E9))
+            f->eax = (u32)binding->parts[next_part++], *replace = 1;
+        return 1;
+    case 171:  /* before the Characters step, after the options lookup */
+        if (f->ret == 0x56E15E || f->ret == 0x56E173)
+            *replace = character_step(f->arg[0]);
+        return 1;
     case 53:
     case 54:
     case 55:
@@ -5778,6 +5907,8 @@ static int always(u32 id, struct frame *f, u32 *replace)
 #ifdef ENRT_TEST
         test_quad(id, f, 2);
 #endif
+        if (id == 21 && f->ret == 0x56C240 && character_sheet && (u16)f->arg[8] == *(u16 *)0x7173F4 * OPTION_BAND)
+            character_plate(f->arg);
         if (id == 21 && (f->ret == 0x56CC09 || f->ret == 0x56CC65) && option_sheet) {
             /* Graphics: the stock ON and OFF plates give way to the three display modes, the current one lit */
             int x = (int)f->arg[2] + DISPLAY_MODE_FIRST - OPTION_W / 2, i;
@@ -6676,6 +6807,7 @@ static void install(HINSTANCE self)
     text_saved = !lstrcmpiW(value, L"japanese");
     GetPrivateProfileStringW(L"language", L"voice", L"english", value, 16, name);
     voice_saved = !lstrcmpiW(value, L"japanese");
+    all_characters = GetPrivateProfileIntW(L"display", L"all_characters", 0, name) == 1;
     fov = GetPrivateProfileIntW(L"camera", L"fov", FOV_MIN, name);
     fov = fov < FOV_MIN ? FOV_MIN : fov > FOV_MAX ? FOV_MAX : fov / FOV_STEP * FOV_STEP;
     english = !text_saved;

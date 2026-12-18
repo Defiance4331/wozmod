@@ -4,15 +4,25 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
+import pytest
 from PIL import Image
 
 from wozmod.runtime.layout import DEFINES
 
 # The texts the runtime draws from the option sheet, in its band order: the labels, then the values.
 ROWS = ["TEXT LANGUAGE", "VOICE LANGUAGE", "FIELD OF VIEW", "FRAME RATE", "MOVING CAMERA FIX", "VSYNC",
-        "ENGLISH", "JAPANESE", "FULLSCREEN", "WINDOWED", "BORDERLESS"]
+        "ENGLISH", "JAPANESE", "FULLSCREEN", "WINDOWED", "BORDERLESS", "XYZ"]
 LABELS = 6
 WHITE = (255, 255, 255, 255)
+
+
+@pytest.fixture(autouse=True)
+def synthetic_character_label(monkeypatch):
+    """The last band uses a donor word. Give its pointer a synthetic label for the sheet tests."""
+    from wozmod.art import vector
+
+    assert vector.OPTION_ROWS[DEFINES["BAND_ALL"]]["ref"] == ["wo1-x360", "pe", 411168]
+    monkeypatch.setattr(vector, "OPTION_ROWS", [*vector.OPTION_ROWS[:-1], "XYZ"])
 
 
 def lettered(width: int):
@@ -51,7 +61,8 @@ def test_hires_bank_carries_the_option_sheet_with_each_text_in_the_band_the_runt
     assert texts == ROWS
     assert texts.index("VSYNC") == DEFINES["BAND_VSYNC"]
     assert texts[DEFINES["BAND_ENGLISH"]:DEFINES["BAND_ENGLISH"] + 2] == ["ENGLISH", "JAPANESE"]
-    assert texts[DEFINES["BAND_DISPLAY"]:] == ["FULLSCREEN", "WINDOWED", "BORDERLESS"]
+    assert texts[DEFINES["BAND_DISPLAY"]:DEFINES["BAND_ALL"]] == ["FULLSCREEN", "WINDOWED", "BORDERLESS"]
+    assert texts[DEFINES["BAND_ALL"]] == "XYZ"
 
 
 def test_every_option_text_is_in_the_label_face(letters, hires_sheet) -> None:
