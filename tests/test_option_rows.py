@@ -4,25 +4,15 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
-import pytest
 from PIL import Image
 
 from wozmod.runtime.layout import DEFINES
 
 # The texts the runtime draws from the option sheet, in its band order: the labels, then the values.
 ROWS = ["TEXT LANGUAGE", "VOICE LANGUAGE", "FIELD OF VIEW", "FRAME RATE", "MOVING CAMERA FIX", "VSYNC",
-        "ENGLISH", "JAPANESE", "FULLSCREEN", "WINDOWED", "BORDERLESS", "XYZ"]
+        "ENGLISH", "JAPANESE", "FULLSCREEN", "WINDOWED", "BORDERLESS", "FULL+"]
 LABELS = 6
 WHITE = (255, 255, 255, 255)
-
-
-@pytest.fixture(autouse=True)
-def synthetic_character_label(monkeypatch):
-    """The last band uses a donor word. Give its pointer a synthetic label for the sheet tests."""
-    from wozmod.art import vector
-
-    assert vector.OPTION_ROWS[DEFINES["BAND_ALL"]]["ref"] == ["wo1-x360", "pe", 411168]
-    monkeypatch.setattr(vector, "OPTION_ROWS", [*vector.OPTION_ROWS[:-1], "XYZ"])
 
 
 def lettered(width: int):
@@ -61,8 +51,8 @@ def test_hires_bank_carries_the_option_sheet_with_each_text_in_the_band_the_runt
     assert texts == ROWS
     assert texts.index("VSYNC") == DEFINES["BAND_VSYNC"]
     assert texts[DEFINES["BAND_ENGLISH"]:DEFINES["BAND_ENGLISH"] + 2] == ["ENGLISH", "JAPANESE"]
-    assert texts[DEFINES["BAND_DISPLAY"]:DEFINES["BAND_ALL"]] == ["FULLSCREEN", "WINDOWED", "BORDERLESS"]
-    assert texts[DEFINES["BAND_ALL"]] == "XYZ"
+    assert texts[DEFINES["BAND_DISPLAY"]:DEFINES["BAND_FULL_PLUS"]] == ["FULLSCREEN", "WINDOWED", "BORDERLESS"]
+    assert texts[DEFINES["BAND_FULL_PLUS"]] == "FULL+"
 
 
 def test_every_option_text_is_in_the_label_face(letters, hires_sheet) -> None:
@@ -102,7 +92,7 @@ def test_option_sheet_centres_each_text_inside_its_room_on_its_baseline(letters,
     wrong = []
     for k, text in enumerate(ROWS):
         left, _, right, bottom = art.crop((0, k * row.band * 3, art.width, (k + 1) * row.band * 3)).getbbox()
-        room = slot if k >= DEFINES["BAND_DISPLAY"] else 300
+        room = 120 if text == "FULL+" else slot if k >= DEFINES["BAND_DISPLAY"] else 300
         if (abs((left + right) / 2 - row.w * 3 / 2) > 1 or abs(right - left - min(widths[text], room) * 3) > 1
                 or bottom != (34 if k < LABELS else 31) * 3):
             wrong.append((text, left / 3, right / 3, bottom / 3))

@@ -173,12 +173,12 @@ In **Options**, then **Graphics**, wozmod changes these rows:
 | DISPLAY MODE | WINDOWED, BORDERLESS (a window without a frame that covers the monitor) or FULLSCREEN. |
 
 In **Graphics → Advanced**, set **Quality** to **Customize**. On the
-**Characters** row, move right from **Full** to **All**. In single player,
+**Characters** row, select **Full+**. In single player,
 nearby foot soldiers can keep moving and fighting beyond the original
 display limit. More enemies can hit you at once, and large crowds can
 take more processing power. Split screen keeps the original limit.
 
-wozmod remembers All in `wozmod/settings.ini`. The game saves the ordinary
+wozmod remembers Full+ in `wozmod/settings.ini`. The game saves the ordinary
 Full value, so the save still works without the mod.
 
 ## Troubleshooting

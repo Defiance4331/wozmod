@@ -2869,7 +2869,7 @@ static void *game_device(void)
 static u32 area_h;  /* the 16:9 area's height in output px, set with the display size below */
 /* The row after the last stock one, entry 0: the sheet of the Game Settings rows wozmod adds (1-based, 0 = none). */
 #define OPTION_BAND 42
-#define BAND_ALL 11
+#define BAND_FULL_PLUS 11
 static u32 option_sheet, character_sheet;
 /* The stock value sheets, 4069.14 dim and 4069.15 lit (1-based, 0 = none): bands 0 and 1 are ON and OFF. */
 static u32 value_sheet[2];
@@ -3180,7 +3180,7 @@ static int hires_bank_read(void)
         if (!r->entry) {
             if (english)
                 option_sheet = hires_rows + 1;
-            if (r->h >= (BAND_ALL + 1) * OPTION_BAND)
+            if (r->h >= (BAND_FULL_PLUS + 1) * OPTION_BAND)
                 character_sheet = hires_rows + 1;
         }
         if (r->entry == 4069 && (r->item == 14 || r->item == 15))
@@ -5394,7 +5394,7 @@ static void character_plate(u32 *a)
         a[0] = dim[0], a[1] = dim[1];
     }
     u32 tint = selected ? value_lit : value_dim;
-    sheet_text(character_sheet, BAND_ALL, OPTION_W, centre - OPTION_W / 2, a[3], (tint & 0xFFFFFF) | (a[11] << 24));
+    sheet_text(character_sheet, BAND_FULL_PLUS, OPTION_W, centre - OPTION_W / 2, a[3], (tint & 0xFFFFFF) | (a[11] << 24));
 }
 
 /* Match the general-purpose slots initialized at stage start. The game owns
