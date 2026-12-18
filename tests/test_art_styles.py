@@ -72,22 +72,22 @@ def test_ability_colour_roles_cannot_reuse_direct_donor_payload(monkeypatch, let
 
 
 def test_stage_placement_does_not_clip_left_or_top_halo(monkeypatch, letters):
-    monkeypatch.setattr(vector, "reference", lambda texture, row: None)  # no catalog rows: only the strip letters
+    """Two names must share a baseline with room for both the tallest and deepest halo."""
+    monkeypatch.setattr(vector, "reference", lambda texture, row: None)
     target = Texture(Image.new("RGBA", (32, 35)))
-    failures = []
-    for name, height, baseline, top in (("Tall", 35, 30, 0), ("Small", 10, 7, 22)):
-        label = Image.new("RGBA", (10, height), (49, 32, 8, 32))
-        label.paste((220, 180, 40, 255), (3, 2, 7, baseline))
-        metrics = {"baseline": baseline, "ink": [3, 2, 7, baseline]}
-        letters(None, native=lambda requests, keep, drawn=(label, metrics): [drawn for _ in requests])
-        strip = {"strips": [{"entry": 4077, "item": 30, "count": 1}], "names": [name]}
-        donors = vector.prepare_native_labels({"stage_names": strip}, entries={4077})
+    labels = {}
+    for name, ascent, descent in (("Tall", 27, 3), ("Deep", 20, 8)):
+        label = Image.new("RGBA", (10, ascent + descent), (49, 32, 8, 32))
+        label.paste((220, 180, 40, 255), (3, 2, 7, ascent))
+        labels[name] = label, {"baseline": ascent, "ink": [3, 2, 7, ascent]}
+    letters(None, native=lambda requests, keep: [labels[r["text"]] for r in requests])
+    strip = {"strips": [{"entry": 4077, "item": 30, "count": 2}], "names": list(labels)}
+    donors = vector.prepare_native_labels({"stage_names": strip}, entries={4077})
+    for name, (label, metrics) in labels.items():
         expected = Image.new("RGBA", target.image.size)
-        expected.alpha_composite(label, (0, top))
+        expected.alpha_composite(label, (0, 27 - metrics["baseline"]))
         image = build.payload(target, {"stage_name": name}, donors, None)
-        if image.size != expected.size or image.tobytes() != expected.tobytes():
-            failures.append((name, image.getbbox()))
-    assert not failures, failures
+        assert image.tobytes() == expected.tobytes()
 
 
 def native_sheet(monkeypatch, letters, hires_sheet, item: int, fill_box: tuple, label, metrics):

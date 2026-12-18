@@ -89,14 +89,20 @@ class _Slot(NamedTuple):
     window: list
     place: Callable[[dict], tuple[float, int]]
 
+STAGE_ROW_HEIGHT = 35
+# At native resolution 95% fits the full line (28 px above the baseline including
+# macrons and glow, 7 below). The larger treasure and list sheets keep full size.
+STAGE_STRIP_SCALE = 0.95
+
 def _slots(mapping: dict) -> Iterator[_Slot]:
     """Every native menu label the art letters, in drawing order."""
     stages = mapping.get("stage_names", {})
     for strips in stages.get("strips", []):
-        width, height = (432, 42) if strips["entry"] == 4108 else (440, 35)
+        width, height = (432, 42) if strips["entry"] == 4108 else (440, STAGE_ROW_HEIGHT)
         for k, text in enumerate(stages["names"][:strips["count"]]):
             yield _Slot(strips["entry"], strips["item"] + k, 0, "stage.stage", text, None, [0, 0, width, height],
-                        lambda donors, text=text: _stage_pen(*_native_menu_label(donors, "stage.stage", text)))
+                        lambda donors, text=text: _stage_pen(*_native_menu_label(donors, "stage.stage", text),
+                                                            donors["stage_baseline"]))
     for item in (23, 24, 25):
         for row in _sound_menu_rows(mapping, item):
             top = row["row"] * 42
@@ -143,9 +149,22 @@ def prepare_native_labels(mapping: dict, keep: Path | None = None, entries: set[
     requests = {}
     for slot in _slots(mapping):
         if entries is None or slot.entry in entries:
-            requests.setdefault(_menu_label_key(slot.style, slot.text, slot.role),
-                                {"style": slot.style, "text": slot.text, **({"role": slot.role} if slot.role else {})})
-    return {"menu_labels": dict(zip(requests, lettering.native(list(requests.values()), keep), strict=True)),
+            request = {"style": slot.style, "text": slot.text}
+            if slot.role:
+                request["role"] = slot.role
+            if slot.style == "stage.stage":
+                request["scale"] = STAGE_STRIP_SCALE
+            requests.setdefault(_menu_label_key(slot.style, slot.text, slot.role), request)
+    labels = dict(zip(requests, lettering.native(list(requests.values()), keep), strict=True))
+    # Centre one line box across all stage names so scrolling never moves the baseline.
+    # Include the glow on both sides of the line, even when different names set the limits.
+    ascent = descent = 0
+    for (style, _, _), (label, metrics) in labels.items():
+        if style == "stage.stage":
+            _, top, _, bottom = label.getbbox()
+            ascent = max(ascent, metrics["baseline"] - top)
+            descent = max(descent, bottom - metrics["baseline"])
+    return {"menu_labels": labels, "stage_baseline": math.ceil((STAGE_ROW_HEIGHT + ascent - descent) / 2),
             "menu_sound_rows": {item: _sound_menu_rows(mapping, item) for item in (23, 24, 25)}}
 
 def native_menu_widths(mapping: dict, donors: dict) -> dict:
@@ -283,11 +302,10 @@ def _draw_native_menu_label(image: Image.Image, label: Image.Image, metrics: dic
                          f"inside {image.width}x{image.height}")
     image.alpha_composite(label, (x, y))
 
-def _stage_pen(label: Image.Image, metrics: dict) -> tuple[int, int]:
-    """A stage name's pen position: 2 px in on the strip's baseline, moved right and down until no halo clips."""
+def _stage_pen(label: Image.Image, metrics: dict, baseline: int) -> tuple[int, int]:
+    """A stage name's pen position: 2 px in on the shared baseline, allowing room for the left halo."""
     left = round(2 - metrics["ink"][0]) + label.getbbox()[0]
-    top = BASELINE - metrics["baseline"] + label.getbbox()[1]
-    return 2 + max(0, -left), BASELINE + max(0, -top)
+    return 2 + max(0, -left), baseline
 
 def _centred_left(label: Image.Image, metrics: dict, centre: int) -> int:
     """The pen's left for a name line whose alpha box centres on centre."""
@@ -336,12 +354,13 @@ def native_menu_payload(target, edit: dict, donors: dict) -> bytes | None:
     None for any other recipe."""
     key = edit.get("entry"), edit.get("item")
     if "stage_name" in edit:
-        width, height = (432, 42) if key[0] == 4108 else (440, 35)
+        width, height = (432, 42) if key[0] == 4108 else (440, STAGE_ROW_HEIGHT)
         # MOZ strips: a stage name condenses only where it overflows its own strip.
         label, metrics = _squished_native_label(donors, "stage.stage", edit["stage_name"],
                                                 entry=key[0], item=key[1], room=width - 2, wo2_x360=False)
         image = Image.new("RGBA", (target.width, target.height))
-        _draw_native_menu_label(image, label, metrics, *_stage_pen(label, metrics), (0, 0, width, height))
+        _draw_native_menu_label(image, label, metrics, *_stage_pen(label, metrics, donors["stage_baseline"]),
+                                (0, 0, width, height))
         return target.encode_rgba(image.tobytes())
     if key[0] == 4069 and key[1] in (23, 24, 25):
         image = rgba(target)

@@ -35,7 +35,7 @@ LOCKED_TRACK_LABEL = "???"
 
 # Wave 1: Stage-name & treasure strips (4060.47-76 + aliases, 4094.1, and 4074/4077/4085/4108 137-stage strips)
 WAVE1_TREASURE_RANGE = range(47, 77)
-WAVE1_FREE_STAGES: tuple[int, int] = (4094, 1)
+WAVE1_DREAM_STAGES: tuple[int, int] = (4094, 1)
 WAVE1_STAGE_STRIP_ENTRIES: frozenset[int] = frozenset({4074, 4077, 4085, 4108})
 _ROOTS_ENTRIES: frozenset[int] = frozenset({
     4060, 4061, 4064, 4068, 4069, 4074, 4077, 4079,
@@ -219,7 +219,7 @@ def _button_draw_overlay(edit: dict, served: Image.Image) -> Image.Image:
 
 def wave1_hires_sheets(entries: Path, mapping: dict, donors: dict, squeeze: bool,
                        *, vector_art_fn, hires_texts_fn, sound_rows_fn) -> Iterator[tuple]:
-    """Yield Wave 1 hi-res sheets (buttonvec, sound.sound, treasures, free stages, and FontForge stage strips)."""
+    """Yield Wave 1 hi-res sheets (buttonvec, sound.sound, treasures, Dream stages, and FontForge stage strips)."""
     pkg_cache: dict = {}
     edit_by_key = {(e["entry"], e.get("item")): e for e in mapping.get("textures", [])}
 
@@ -243,7 +243,7 @@ def wave1_hires_sheets(entries: Path, mapping: dict, donors: dict, squeeze: bool
         art = _button_draw_overlay(edit, served)
         yield from _emit_cropped(entry, item, art, served.width, served.height, overlay=True)
 
-    # Collect Wave 1 native requests (sound.sound, treasure strips, free stages)
+    # Collect Wave 1 native requests (sound.sound, treasure strips, Dream stages)
     batch_reqs: list[tuple[str, str | None, str]] = []
 
     sound_rows_by_item = {}
@@ -274,10 +274,10 @@ def wave1_hires_sheets(entries: Path, mapping: dict, donors: dict, squeeze: bool
                 if spec.get("face") == "stage":
                     batch_reqs.append(("stage.stage", None, _resolve_text(spec["text"])))
 
-    free_edit = edit_by_key.get(WAVE1_FREE_STAGES)
-    free_served = _served_item(pkg_cache, entries, *WAVE1_FREE_STAGES) if free_edit else None
-    if free_served is not None:
-        for spec in free_edit.get("draw", []):
+    dream_edit = edit_by_key.get(WAVE1_DREAM_STAGES)
+    dream_served = _served_item(pkg_cache, entries, *WAVE1_DREAM_STAGES) if dream_edit else None
+    if dream_served is not None:
+        for spec in dream_edit.get("draw", []):
             if spec.get("face") == "stage":
                 batch_reqs.append(("stage.stage", None, _resolve_text(spec["text"])))
 
@@ -330,17 +330,17 @@ def wave1_hires_sheets(entries: Path, mapping: dict, donors: dict, squeeze: bool
             if _served_item(pkg_cache, entries, target_e, target_i) is not None:
                 yield from _emit_cropped(target_e, target_i, art, served.width, served.height)
 
-    # 5. Wave 1E: Free Mode 40-stage list (4094.1, 512x4096 -> 2 crop tiles)
-    if free_served is not None:
-        art = Image.new("RGBA", (free_served.width * HIRES_SCALE, free_served.height * HIRES_SCALE))
-        for spec in free_edit.get("draw", []):
+    # 5. Wave 1E: Dream Mode 40-stage list (4094.1, 512x4096 -> 2 crop tiles)
+    if dream_served is not None:
+        art = Image.new("RGBA", (dream_served.width * HIRES_SCALE, dream_served.height * HIRES_SCALE))
+        for spec in dream_edit.get("draw", []):
             if spec.get("face") == "stage":
                 lbl, met = labels_3x[("stage.stage", None, _resolve_text(spec["text"]))]
-                room = (free_served.width - spec["at"][0] - 4) * HIRES_SCALE
+                room = (dream_served.width - spec["at"][0] - 4) * HIRES_SCALE
                 lbl, met = _condense_to_room(lbl, met, room)
                 _place_native_3x(art, lbl, met, spec["at"][0], spec["at"][1])
-        art = recoloured(art, free_edit, scale=HIRES_SCALE)
-        yield from _emit_tiled(4094, 1, art, free_served.width, free_served.height, band_h=56)
+        art = recoloured(art, dream_edit, scale=HIRES_SCALE)
+        yield from _emit_tiled(4094, 1, art, dream_served.width, dream_served.height, band_h=56)
 
     # 6. Wave 1F: 137 x 4 = 548 Stage Name strips (4074, 4077, 4085, and 4108 via HIRES_KEY_ENTRY)
     # Rendered with our FontForge MenuSans master (`menusans_ff`, 1.23% DXT5 mean)!

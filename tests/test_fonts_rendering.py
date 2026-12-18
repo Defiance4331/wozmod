@@ -84,6 +84,7 @@ else:
 
 @GEOMETRY
 def test_stage_short_descender_does_not_leak_into_banner_or_wo1(run_font_python):
+    """The old short cut must leave all three production faces at full depth."""
     result = run_font_python("""
 import json, sys
 import numpy as np
@@ -94,29 +95,35 @@ def signature():
               for ch in 'gmW']
     font.close()
     return points
-def letter(style):
+def letter(style, ch):
     recipe = dict(menu.STYLES[style], cap=20, width=1, scale=8,
                   ring=0, glow=0, fill=(0,0,0))
     recipe.pop('gradient', None)
     for field in ('shadow_offset', 'shadow_sigma', 'shadow_fill', 'shadow_alpha'):
         recipe.pop(field, None)
-    image = menu.render('g', recipe)
+    image = menu.render(ch, recipe)
     alpha = np.asarray(image)[...,3]/255.
     rows = alpha.max(1)
-    last = np.flatnonzero(rows>.1)[-1]
-    descent = (last+rows[last]-image.info['baseline'])/8
-    return np.asarray(image), descent
+    first, last = np.flatnonzero(rows>.1)[[0, -1]]
+    baseline = image.info["baseline"]
+    return np.asarray(image), [float(baseline-first-1+rows[first])/8, float(last+rows[last]-baseline)/8]
 original = signature()
-banner_before, full = letter('banner.large')
-_, short = letter('stage.stage')
-banner_after, again = letter('banner.large')
+banner_before, _ = letter('banner.large', 'g')
+short = menu.style_for('stage.stage')
+short['axes']['descender'] = 0.5
+menu.render('g', short)
+full = [letter('banner.large', c)[1] for c in 'gjpqy']
+stage = [letter('stage.stage', c)[1] for c in 'gjpqy']
+banner_after, _ = letter('banner.large', 'g')
 print(json.dumps(dict(wo1_unchanged=original==signature(),
                      banner_unchanged=bool(np.array_equal(banner_before,banner_after)),
-                     full=full, short=short, again=again)))
+                     full=full, stage=stage)))
 """)
     assert result["wo1_unchanged"] and result["banner_unchanged"]
-    assert abs(result["short"] / result["full"] - 0.5) < 0.04
-    assert result["full"] == result["again"]
+    # Match the crown of the g and all five tails within one raster pixel at 8x.
+    assert result["stage"][0][0] == pytest.approx(result["full"][0][0], abs=1 / 8)
+    for stage, full in zip(result["stage"], result["full"], strict=True):
+        assert stage[1] == pytest.approx(full[1], abs=1 / 8)
 
 
 def test_long_menu_label_widens_its_box_without_condensing_each_letter(run_font_python):
