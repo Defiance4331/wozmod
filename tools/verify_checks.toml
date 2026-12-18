@@ -15,7 +15,7 @@ art = ["GAME", "DONORS", "LETTERING"]
 [[row]]
 name = "runtime builds"
 inputs = ["GAME", "V101_EXE"]
-paths = ["runtime/*", "src/wozmod/runtime/*", "data/true_rate/*"]
+paths = ["runtime/*", "src/wozmod/runtime/*", "data/art/musou/index.json", "data/true_rate/*"]
 run = ["tests/test_runtime_build.py", "tests/test_runtime_guards.py", "tests/test_runtime_crash_log.py",
        "tests/test_install_stock.py", "tests/test_text_contexts.py",
        "tests/test_runtime_edits.py::test_the_icon_nudge_makes_both_upgrade_skills_panels_as_version_101_draws_them"]
@@ -141,6 +141,7 @@ text = ["tests/test_text_movie_captions.py"]
 voices = ["tests/test_voices_events.py::test_every_english_voiced_event_line_ends_with_its_clip",
           "tests/test_runtime_edits.py::test_sound_pool_holds_every_english_effect_bank_on_top_of_the_stock_ones",
           "tests/test_dream_movies.py::test_the_built_movie200_keeps_the_stock_lip_sync"]
-art = ["tests/test_art_compose.py::test_the_install_art_build_writes_only_the_player_files",
+art = ["tests/test_musou.py::test_installed_grips_extend_only_the_animation_directory",
+       "tests/test_art_compose.py::test_the_install_art_build_writes_only_the_player_files",
        "tests/test_menu_sheets.py",
        "tests/test_art_build.py::test_a_partial_build_writes_the_entries_the_install_build_writes"]

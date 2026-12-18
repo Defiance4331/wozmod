@@ -18,6 +18,7 @@ from wozmod.runtime import build, guards, layout, text_boxes, text_lanes, true_r
 from wozmod.runtime import english_runtime as runtime
 from wozmod.runtime import text_table
 from wozmod.runtime.latin_font import LATIN_GLYPH
+from wozmod.runtime.musou import grip_index
 from wozmod.runtime.prompts import PROMPT_SLOTS, STICK_ITEMS
 from wozmod.runtime.runtime_edits import (
     ALLY_ATTACKS, CODE_EDITS, FONT_ROUTE, PAD_CAMERA, PATH_CELLS, SAVED_PAD, SE_PRECISION, SOUND_3D, STAGE_DUCK,
@@ -214,6 +215,7 @@ SYNTHETIC_HEADER = "\n".join([
     "#define HEADROOM_FIRST 140", "static const u8 headroom_word[] = {7};",
     "#define VOLUME_FIRST 150", "static const u32 volume_option[] = {0x80151b};",
     "#define PROMPT_SLOTS 1", "#define PROMPT_ITEMS 9", "#define PROMPT_SLOT_LIST 0, 1, 2, 3, 4, 5, 6, 7, 8",
+    grip_index(),
     *text_boxes.c_header(), *text_lanes.c_header(), "",
 ]) + true_rate.header(None, [])
 

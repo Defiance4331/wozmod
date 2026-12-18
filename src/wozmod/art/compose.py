@@ -6,7 +6,7 @@ import hashlib
 import json
 from pathlib import Path
 
-from . import build, lettering
+from . import build, lettering, musou
 from .bundle import read_bundle
 from .render import RECIPE, RECIPE_VERSION
 
@@ -28,6 +28,7 @@ def compose(stock, donors, bundle, output_dir, squish=True, jobs=None) -> Path:
     with lettering.using(layers, outlines):
         build.build_art(Path(stock), Path(donors["wo1-x360"]), Path(donors["wo2-x360"]), Path(donors["text"]),
                         Path(output_dir), hires=True, squeeze=squish, jobs=jobs)
+    musou.build(Path(stock), Path(output_dir) / "wozmod" / "entries")
     return Path(output_dir) / "wozmod"
 
 

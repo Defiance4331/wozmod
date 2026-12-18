@@ -2042,6 +2042,7 @@ static void reload(void)
  * (the movie caption schedules), or wozmod/captions/voice, served only while the voices are English, in place of the
  * other folders' entry or the stock one: the English-voice movies' own caption times, the retimed event files and
  * the stage scripts whose stand-in scenes the English voice closes (wozmod.voices.build.guarded_stages). */
+#include "musou.h"
 static struct loose { u32 key, size, dir; } *loose;
 static u32 loose_count;
 static const WCHAR *const loose_dirs[3] = {L"entries\\", L"captions\\", L"captions\\voice\\"};
@@ -2066,7 +2067,8 @@ static int index_entries(void)
             u32 key = 0;
             for (; *c >= '0' && *c <= '9'; c++)
                 key = key * 10 + *c - '0';
-            if (c != found.cFileName && !lstrcmpiW(c, L".bin") && (english || (!dir && key == FONT_ENTRY))) {
+            if (c != found.cFileName && !lstrcmpiW(c, L".bin")
+                && (english || (!dir && (key == FONT_ENTRY || grip_entry(key))))) {
                 /* The table grows with the scan: every file found is served, however many the installer wrote. */
                 if (loose_count == room) {
                     void *grown = loose ? HeapReAlloc(GetProcessHeap(), 0, loose, 2 * room * sizeof *loose)
@@ -4407,6 +4409,36 @@ static struct hooks hooks;
 #define SLOT_RESET 16
 #define SLOT_PRESENT 17
 
+/* Pose lookups have the actual actor even during a blend. Select a
+   private clip only from an extended bank loaded by the stock reader
+   (0x4BFB0A, 0x4BF740). Other users of the original clip keep it. */
+#define GRIP_PLAYER(n) ((const u8 *)(0x9DE420 + 0x2200 * (n)))
+static u32 grip_actions[2];
+static u32 musou_pose(const u8 *actor, u32 action)
+{
+    u32 who = *(const u32 *)(actor + 0xea0);
+    if (who >= 96)
+        return 0;
+    const struct grip_officer *officer = grip_roster + who;
+    u32 clip = grip_clip(officer, action, actor + 0x1990);
+    if (!clip || !served(officer->key))
+        return 0;
+    const u8 *motion = *(const u8 **)(actor + 0xe98);
+    if (!motion)
+        return 0;
+    u32 offset = motion[28] * 0x14d8;
+    const u32 *table = (const u32 *)(0x8f30d8 + offset);
+    if (*(const u32 *)(0x8f301c + offset) != officer->count || !table[clip])
+        return 0;
+    if (who == 93 && (actor == GRIP_PLAYER(0) || actor == GRIP_PLAYER(1)))
+        grip_actions[actor == GRIP_PLAYER(1)] = *(const u32 *)(motion + 8) + 36 * action;
+#ifdef ENRT_TEST
+    note("True Musou officer and clip", (who << 16) | clip);
+#endif
+    return table[clip];
+}
+#include "musou_draw.h"
+
 static int vtable_write(void **at, void *value)
 {
     DWORD old;
@@ -4595,6 +4627,7 @@ static long __stdcall present(void *device, const void *from, const void *to, vo
         state_dump(device, "after reset: states");
 #endif
     long result;
+    grip_frame(device, 0);
     hfr_stats.presents++;
     view = rect_refused ? present_window(DISPLAY_WINDOW) : 0;
     if (display_mode == BORDERLESS && !to && !window)  /* the output scaled onto the desktop, its shape kept */
@@ -4676,6 +4709,7 @@ static long __stdcall reset(void *device, void *params)
 #ifdef ENRT_LOG
     state_dump(device, "reset: states before");
 #endif
+    grip_frame(device, 1);
     if (device == hires_device)  /* no DEFAULT-pool texture of ours may outlive the Reset */
         hires_detach();
     present_params(params);
@@ -4748,6 +4782,8 @@ static long __stdcall create_device(void *d3d, u32 adapter, u32 type, void *wind
         hook_slot(*device, 23, (void *)create_texture), hook_slot(*device, 28, (void *)create_target),
             hook_slot(*device, 29, (void *)create_depth);
 #endif
+    if (result >= 0 && served(grip_roster[93].key))
+        hook_slot(*device, 82, (void *)grip_draw);
     if (result >= 0)  /* every device: each may bring its own vtable */
         hook_slot(*device, SLOT_RESET, (void *)reset), hook_slot(*device, SLOT_PRESENT, (void *)present);
 #ifdef ENRT_BOOTLOG
@@ -5426,6 +5462,10 @@ static int always(u32 id, struct frame *f, u32 *replace)
     if (id >= 75 && id <= 104)
         return display_hook(id, f, replace);
     switch (id) {
+    case 174:  /* clip for the requested action of this actor */
+        if ((f->eax == 173 || f->eax == 199) && (slot = musou_pose((const u8 *)f->ecx, f->eax)))
+            f->eax = slot, *replace = 1;
+        return 1;
     case 167:  /* the ranked list, before excess models are released */
         crowd_rank((const struct crowd_row *)(f->esp + 0x30), f->esi, (u32 *)(f->esp + 0x14));
         return 1;

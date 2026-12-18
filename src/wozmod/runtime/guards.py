@@ -88,6 +88,7 @@ FEATURES = (
     Feature("core", "core", hooks=(24, 48)),  # the message pump (each frame) and the 4079 handles (once): shared
     Feature("served", "served entries", shown="English menu art and captions", hooks=(30, 31),
             calls=_c("ARCHIVE_WHOLE", "GAME_HEAP", "HEAP_ALLOC", "GAME_FREE")),
+    Feature("musou", "True Musou grips", requires=("served",), hooks=(174,)),
     Feature("text", "English text", requires=("core", "served"),
             hooks=(1, 2, 3, 4, 44, 5, 6, 7, 9, 8, 10, 11, 12, 13, 14, 15, 16, 17, 18, 32, 19, 20, 26, 33, 34, 35, 42,
                    43, 108, 111, 66, 67, 68, 69),
