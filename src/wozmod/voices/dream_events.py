@@ -19,9 +19,10 @@ following the stock clip above 3 kHz, so its sibilants stayed (donors ledger row
    clips -12.8 LUFS, the X360 English event clips the install plays -12.4). The game starts a line's clip with its
    subtitle, but the PSP put each stock clip 0.186 s after its subtitle: cut from the subtitle, the English would
    trail its subtitle and the line's mouths by that much (heard in game, run 2026-11-15 dream-C), while cut from
-   the clip it keeps the timing the dub has against the Japanese take. English heard before its clip keeps its
-   start (_take_start). Each take ends where the next line's take starts, so English that runs past the next
-   subtitle is heard once, in the next line's take, which the game starts there.
+   the clip it keeps the timing the dub has against the Japanese take. English heard before its clip, or within
+   LEAD after it, keeps LEAD of silence before its first sound (_take_start), so no take opens on its attack. Each
+   take ends where the next line's take starts, so English that runs past the next subtitle is heard once, in the
+   next line's take, which the game starts there.
 
 A clip the PSP edited (a pause shortened, a stretch sped up, to end before the next line) does not match whole: it
 is placed pause by pause. A clip it sped up does not match pause by pause either: the PSP sped it up by splicing,
@@ -74,7 +75,7 @@ MATCH = 0.25
 # PAUSE samples or more; quiet runs fewer than PAUSE samples apart are one pause.
 PAUSE = RATE // 10
 TAIL = RATE // 5  # kept after a line's last audible sound (events.audible_length): its decay and breath
-LEAD = RATE // 20  # kept before a line's first sound when its English starts ahead of its stock clip
+LEAD = RATE // 20  # kept before a line's first sound when its English starts ahead of, or with, its stock clip
 # English speaks ahead of its clip when sound comes within ONSET_DB of the line's peak before the clip (event 408:
 # -4 dB, a line starting early or the one before running on). Quieter sound there is not a line starting: a breath,
 # or a trace of the music the separator let through.
@@ -230,10 +231,13 @@ def _by_pauses(search: array, line: Line, clip: array, pauses: list[tuple[int, i
 
 def _take_start(voice: array, line: Line, clip: int) -> int:
     """Where a line's take starts in the movie: at its stock clip, where the game's own voice starts with the
-    subtitle, unless English is heard before the clip (the dub can start ahead of the Japanese take, or carry on from
-    the line before): then LEAD before that first sound, and never before the subtitle."""
-    heard = _stretch(voice, line.start, max(clip - line.start, 0))  # strictly before the clip
-    peaks = _peaks(heard)
+    subtitle, unless English is heard before the clip or within LEAD after it (the dub can start ahead of the Japanese
+    take, carry on from the line before, or start with the clip): then LEAD before that first sound, and never before
+    the subtitle. Every sample up to LEAD past the clip is heard, the last frame padded with silence: a take cut where
+    its English is already loud opens the line's mouth before its voice plays (issue 32, event 406 line 325: whole
+    frames stopped 5.9 ms short of the clip, where the English peaked at -2 dBFS)."""
+    span = max(clip + LEAD - line.start, 0)
+    peaks = _peaks(_stretch(voice, line.start, span), HOP, -(-span // HOP))
     floor = _peak(_stretch(voice, line.start, line.room)) * 10 ** (ONSET_DB / 20)
     first = next((i * HOP for i, peak in enumerate(peaks) if peak > floor), None)
     return clip if first is None else max(line.start, min(clip, line.start + first - LEAD))

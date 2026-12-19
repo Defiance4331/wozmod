@@ -139,6 +139,26 @@ def test_english_heard_before_its_clip_keeps_its_start():
     assert np.abs(take - _laid_out(said, LEAD, len(take))).max() < 0.02  # from LEAD before its first sound
 
 
+def test_english_starting_in_the_part_frame_just_before_its_clip_keeps_its_start():
+    # Bug: the onset scan hears only whole frames from the subtitle, so English that starts in the last part-frame
+    # before the clip is not heard; the take is cut at the clip, already loud, and the line's mouth opens before its
+    # voice plays (issue 32, event 406 line 325: the 5.9 ms before the clip peaked at -2 dBFS).
+    scene = _Scene(3.0, 406)
+    line = Line(325, 0xAF3 + 325, RATE // 2, 2 * RATE)
+    clip = _burst(scene.rng, 0.6, 0.5)
+    said = scene.rng.standard_normal(int(0.9 * RATE))
+    said *= 0.5 / np.abs(said).max()  # no fade-in: its first sound is its first sample
+    at = line.start + CLIP_DELAY + HOP * 2 // 5  # the clip ends its subtitle's frames 0.4 of a frame in
+    scene.say(line.start + CLIP_DELAY, said)  # where that part-frame starts
+    scene.clip(at, clip)
+
+    found, built = scene.built([line], {line.voice: clip})
+
+    assert found.placements[0].at == at
+    take = np.asarray(built.takes[line.voice])
+    assert np.abs(take - _laid_out(said, LEAD, len(take))).max() < 0.02  # from LEAD before its first sound
+
+
 def test_english_cut_into_the_next_lines_take_is_not_in_this_ones():
     # Bug: a take runs for its whole room from its clip, 0.19 s past the next subtitle, so when the next line's
     # English starts before its own clip (its take starts there) the first 0.16 s of it ends this take too, and the
@@ -172,13 +192,14 @@ def test_what_the_separator_leaves_of_the_music_before_a_clip_does_not_start_its
     said = scene.rng.standard_normal(int(0.9 * RATE))
     said *= 0.5 / np.abs(said).max()
     scene.voice += 0.5 * 10 ** (-28 / 20) * scene.rng.standard_normal(len(scene.voice)) / 4  # peaking about 28 dB under
-    scene.say(line.start + CLIP_DELAY, said)  # the English starts with its clip, as most lines do
+    scene.say(line.start + CLIP_DELAY, said)  # the English starts with its clip, as many lines do
     scene.clip(line.start + CLIP_DELAY, clip)
 
     _, built = scene.built([line], {line.voice: clip})
 
     take = np.asarray(built.takes[line.voice])
-    assert np.abs(take[:RATE // 2] - said[:RATE // 2]).max() < 0.1  # the take starts with the English
+    # LEAD before the English, as for any English heard by the clip: not from the subtitle, 0.19 s early.
+    assert np.abs(take[:RATE // 2] - _laid_out(said, LEAD, RATE // 2)).max() < 0.1
 
 
 def test_a_clip_the_psp_shortened_a_pause_in_is_still_found_where_it_starts():
