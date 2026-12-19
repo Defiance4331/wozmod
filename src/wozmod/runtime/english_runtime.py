@@ -18,6 +18,7 @@ from .latin_font import LATIN_GLYPH
 from .layout import C_SOURCE, SOURCE
 from .musou import grip_index
 from .prompts import PROMPT_SLOTS, STICK_ITEMS
+from .soldier_shader import shader_header
 from .text_boxes import c_header as text_box_header
 from .text_lanes import c_header as text_lane_header
 from .text_room import ROOMS, WIDE
@@ -98,6 +99,27 @@ STAGE_DUCK_HOOKS = [
 FRAME_WORDS = re.search(r"struct frame \{\s*u32 ([^;]*);", SOURCE)[1].replace(" ", "").split(",")  # C, in order
 # Installed in both text modes.
 ALWAYS_HOOKS = [
+    # Distant soldiers. The stage selection controls the whole lifecycle, including spawn changes.
+    (0x577B62, "0fb682ed0e0000", 181, 0),  # overhead bar opacity
+    (0x469948, "8a87ed0e0000", 182, 0),  # character opacity
+    (0x46AD69, "8a83ed0e0000", 183, 0),  # attachment opacity
+    (0x577C6D, "6a006890000000", 184, None),  # bar shell
+    (0x5B6430, "5356578bf1", 185, None),  # native submission
+    (0x4406DF, "8d54242c52", 186, None),  # formation applied
+    (0x440658, "f686bc00000060", 187, 0),  # choose spawn anchor before height lookup
+    (0x440626, "83c420f686bc0000000c", 188, None),  # idle initialized
+    (0x440C44, "e84742ffff", 189, 0),  # publish the reserved squad
+    (0x43AE8C, "8b44240c8b4c2410", 190, None),  # squad warp
+    (0x4415F0, "81ecc8000000", 191, None),  # battle restore
+    (0x43EA70, "83ec085356", 192, None),  # release squad
+    (0x440964, "33c03bd08944243c", 193, None),  # reservation succeeded
+    (0x4421F9, "e9e2faffff", 194, None),  # after army movement
+    (0x44071B, "8b86bc000000", 195, None),  # path and locomotion
+    (0x4444A0, "568b742408", 196, None),  # unit recycled
+    (0x5B2F1B, "8b7614 8b542430", 177, 0),  # ground command loop
+    (0x5225D0, "83ec74 53 55", 178, 0),  # ground layer builder
+    (0x522A11, "8b84248c000000", 179, None),  # layer complete
+    (0x4AEDD9, "a170129d00", 180, 0),  # single-player ground pass after camera setup
     (0x56C745, "05841e0000", 176, 0),          # Fog Distance input, after the options lookup
     (0x517E60, "a1a01a8000", 175, None),  # terrain windows at stage load
     (0x41C0B0, "8b89980e0000", 174, 0),        # pose clip lookup (ecx character, eax action)
@@ -342,6 +364,7 @@ def compile_dll(output: Path, header: str, defines: tuple[str, ...] = ()) -> Non
         shutil.copyfile(C_SOURCE, Path(tmp, "english_runtime.c"))
         for header_file in C_SOURCE.parent.glob("*.h"):
             shutil.copyfile(header_file, Path(tmp, header_file.name))
+        Path(tmp, "soldier_shader.h").write_text(shader_header(), encoding="ascii")
         Path(tmp, "enrt_data.h").write_text(header, encoding="utf-8")
         subprocess.run([COMPILER, *flags, "-fopt-info-ipa-optimized=ipa.txt"], cwd=tmp, check=True)
         # gcc turns a call it proves goes to a non-function (a game address passed as a function pointer argument, then

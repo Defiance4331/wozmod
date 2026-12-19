@@ -1,0 +1,74 @@
+static u16 figure_pose[CAP];
+
+static int queue_pose(unsigned model, unsigned set, unsigned motion, float frame)
+{
+    set = pe_set_of(set);
+    const u8 *entry = pe_entry_of(set, motion);
+    if (!entry || model >= 146 || !(frame >= 0))
+        return 0;
+    unsigned clip = pe_clip_of(set, entry);
+    if (!clip) {
+        const u8 *idle = pe_entry_of(set, 0);
+        if (idle)
+            clip = pe_clip_of(set, idle);
+    }
+    if (!clip || !RP(clip, 12) || !pe_model_entries(model) || !RP(RP(0x8b6b3c, 188 * model), 64))
+        return 0;
+    unsigned lines = (pe_models[model].n + PE_LINE - 1) / PE_LINE;
+    requests[pose_count++] = (struct pose_request){model, set, clip, lines, entry, frame};
+    return 1;
+}
+
+static void pe_clear(void)
+{
+    drop_gpu(&pe_tex);
+    empty_atlas();
+    memset(pe_models, 0, sizeof pe_models);
+}
+
+static int upload_poses(void *dev)
+{
+    typedef long(__stdcall * com9)(void *, u32, u32, u32, u32, u32, u32, u32, u32);
+    if (!pe_tex && RC(dev, 23, 9)(dev, PE_W, PE_H, 1, 0, 116, 1, (u32)&pe_tex, 0) < 0)
+        return 0;
+    unsigned first = plan_rows();
+    if (!missing_count)
+        return 1;
+    struct {
+        int pitch;
+        u8 *bits;
+    } lock;
+    RECT rect = {0, first, PE_W, atlas_rows};
+    int ok = RC(pe_tex, 19, 5)(pe_tex, 0, (u32)&lock, (u32)&rect, 0) >= 0;
+    if (ok) {
+        for (unsigned i = 0; i < missing_count; i++) {
+            struct pose_slot *slot = missing[i];
+            struct pose_request p = slot->pose;
+            if (!pe_eval(p.model, p.set, p.entry, p.clip, p.frame)) {
+                ok = 0;
+                break;
+            }
+            const u8 *inv = RP(RP(0x8b6b3c, 188 * p.model), 64);
+            pe_skin_row(pe_models + p.model, inv, (float *)(lock.bits + (slot->row - first) * lock.pitch),
+                        lock.pitch / 4);
+        }
+        if (RC(pe_tex, 20, 2)(pe_tex, 0) < 0)
+            ok = 0;
+    }
+    if (!ok)
+        empty_atlas();
+    return ok;
+}
+/* Vertex sampler 0 (257) uses point sampling at texel centres. */
+static int pe_bind(void *dev)
+{
+    static const float c5[4] = {1.f / PE_W, 0, 0, 0};
+    if (!pe_tex)
+        return 0;
+    if (RC(dev, 65, 3)(dev, 257, (u32)pe_tex) < 0)
+        return 1;
+    for (u32 t = 5; t <= 7; t++)
+        RC(dev, 69, 4)(dev, 257, t, t == 7 ? 0 : 1);
+    RC(dev, 69, 4)(dev, 257, 1, 3), RC(dev, 69, 4)(dev, 257, 2, 3);
+    return RC(dev, 94, 4)(dev, 5, (u32)c5, 1) < 0;
+}

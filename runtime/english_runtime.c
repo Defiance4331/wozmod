@@ -349,6 +349,15 @@ static u32 texture(u32 handle)
 }
 #endif
 
+/* The battle roster is shared by distant formations and the test spawner. */
+#define SQUADS 388
+#define SQUAD(i) ((u8 *)0x7CDED0 + 0x88 * (i))
+#define SQUAD_FLAGS(s) (*(volatile u32 *)((s) + 0x80))
+#define SQUAD_ON_FIELD 0x20000
+#define SQUAD_NOT_READY (0xC40002 | SQUAD_ON_FIELD | 0x4000 | 0x80000 | 0x100000)  /* dead, mount-only, reserve, waiting */
+#define UNIT(i) ((u8 *)0x7DDC30 + 0xD0 * (i))
+#define UNIT_USED(u) (*(const volatile u32 *)((u) + 0xBC) & 1)
+
 #ifdef ENRT_TEST
 
 
@@ -392,15 +401,8 @@ static u32 texture(u32 handle)
 /* The crowd spawner (op 9; work/crowdperf/re-spawn.md). The game spawns whole squads, a leader and up to 12 soldiers,
    with 0x440850, which takes a unit for every member from the general pool (units 2-221) or spawns none. */
 #include "troop_ring.h"
-#define SQUADS 388
-#define SQUAD(i) ((u8 *)0x7CDED0 + 0x88 * (i))
-#define SQUAD_FLAGS(s) (*(volatile u32 *)((s) + 0x80))
 #define SQUAD_ARMY(s) ((s)[0x77])  /* 0 the player's side, 1 the enemy, 2 an ally (the player's side) */
-#define SQUAD_ON_FIELD 0x20000
-#define SQUAD_NOT_READY (0xC40002 | SQUAD_ON_FIELD | 0x4000 | 0x80000 | 0x100000)  /* dead, mount-only, reserve, waiting */
 #define SQUAD_GENERIC(s) ((*(const u8 *const *)((s) + 8))[6] >= 0x67)  /* a generic leader: no named officer's events */
-#define UNIT(i) ((u8 *)0x7DDC30 + 0xD0 * (i))
-#define UNIT_USED(u) (*(const volatile u32 *)((u) + 0xBC) & 1)
 #define UNIT_AT(u) ((const float *)(*(const u8 *const *)((u) + 0x14) + 0x40))  /* its actor's x, y (up), z */
 #define POOL_FIRST 2
 #define POOL_END 222
@@ -4657,6 +4659,7 @@ static HWND present_window(HWND game)
     return picture_window;
 }
 
+static int distant_drawn;
 static long __stdcall present(void *device, const void *from, const void *to, void *window, const void *dirty)
 {
     HWND view;
@@ -4666,6 +4669,7 @@ static long __stdcall present(void *device, const void *from, const void *to, vo
 #endif
     long result;
     grip_frame(device, 0);
+    distant_drawn = 0;
     hfr_stats.presents++;
     view = rect_refused ? present_window(DISPLAY_WINDOW) : 0;
     if (display_mode == BORDERLESS && !to && !window)  /* the output scaled onto the desktop, its shape kept */
@@ -4741,8 +4745,13 @@ static void boot_beat(void)
 }
 #endif
 
+#include "ground.h"
+#include "distant_soldiers.h"
+
 static long __stdcall reset(void *device, void *params)
 {
+    clear_outfits();
+    ground_release();
     long result;
 #ifdef ENRT_LOG
     state_dump(device, "reset: states before");
@@ -4821,7 +4830,7 @@ static long __stdcall create_device(void *d3d, u32 adapter, u32 type, void *wind
             hook_slot(*device, 29, (void *)create_depth);
 #endif
     if (result >= 0 && served(grip_roster[93].key))
-        hook_slot(*device, 82, (void *)grip_draw);
+        hook_slot(*device, 82, (void *)watch_draw);
     if (result >= 0)  /* every device: each may bring its own vtable */
         hook_slot(*device, SLOT_RESET, (void *)reset), hook_slot(*device, SLOT_PRESENT, (void *)present);
 #ifdef ENRT_BOOTLOG
@@ -5415,10 +5424,16 @@ static void distance_limits(int extended)
     };
     static const struct limits levels[] = {
         {9000, 1000000, 400000000, 5, 2.5, 15000, 28, 31},
-        {18000, 4000000, 1600000000, 10, 5, 30000, 56, 62},
+        {27000, 9000000, 3600000000.0f, 15, 7.5, 45000, 84, 93},
     };
     _Static_assert(__builtin_offsetof(struct limits, wide) == 32, "terrain window offset");
-    *(struct limits *)0x1413600 = levels[extended];
+    clear_outfits();
+    forget_kept();
+    push_ai_eee = 0xff;
+    distant_enabled = extended && full_plus_sheet &&
+                      crowd_selected(GRAPHICS_QUALITY, CHARACTER_LEVEL, all_characters, *(u32 *)0x801AA8);
+    ground_stage(extended);
+    *(struct limits *)0x1413E00 = levels[extended];
 }
 
 static int full_plus_step(int increase, u8 level, int *enabled, const WCHAR *key)
@@ -5524,6 +5539,27 @@ static int always(u32 id, struct frame *f, u32 *replace)
     case 174:  /* clip for the requested action of this actor */
         if ((f->eax == 173 || f->eax == 199) && (slot = musou_pose((const u8 *)f->ecx, f->eax)))
             f->eax = slot, *replace = 1;
+        return 1;
+    case 181: case 182: case 183: case 184: case 185: case 186: case 187: case 188:
+    case 189: case 190: case 191: case 192: case 193: case 194: case 195: case 196:
+        if (distant_enabled)
+            *replace = distant_hook(id, f);
+        return 1;
+    case 177:
+        *replace = ground_extended && ground_draw(f);
+        if (*replace && distant_enabled)
+            formations(ground_device);
+        return 1;
+    case 178:
+        if (ground_extended && ground_reuse(f))
+            f->eax = f->arg[1], *replace = 1;
+        return 1;
+    case 179:
+        if (recording && *(u32 *)(f->esp + 0x88) == 2)
+            ground_store();
+        return 1;
+    case 180:  /* Skip only the single-player ground submission on ticks with no draw. */
+        *replace = ground_extended && *(volatile u8 *)0x7AB0C8 && !*(volatile u8 *)0x7AB0C9;
         return 1;
     case 175:
         distance_limits(crowd_selected(GRAPHICS_QUALITY, FOG_LEVEL, long_distance, *(u32 *)0x801AA8));
@@ -6737,10 +6773,23 @@ static u8 *hook_stub(u8 *p, const struct site *s)
         *p++ = 0x85, *p++ = 0xc0, *p++ = 0x61, *p++ = 0x75, *p++ = s->len + 5;
     else
         *p++ = 0x61;
-    for (i = 0; i < s->len; i++)
-        *p++ = s->prologue[i];
+    /* The publish call and the army update's tail jump are relative to their original sites. */
+    if (s->id == 189 || s->id == 194) {
+        u32 target = s->va + 5 + *(const u32 *)(s->prologue + 1);
+        *p++ = s->prologue[0], put32(p, target - (u32)(p + 4)), p += 4;
+    } else {
+        for (i = 0; i < s->len; i++)
+            *p++ = s->prologue[i];
+    }
     *p++ = 0xe9, put32(p, s->va + s->len - (u32)(p + 4)), p += 4;
-    if (s->flags & 2 && s->pops)
+    /* The batch replaces a loop inside the draw function. */
+    if ((s->id >= 181 && s->id <= 183) || s->id == 187 || s->id == 189) {
+        u32 resume = s->id == 187 ? 0x440673 : s->va + s->len;
+        *p++ = 0xe9, put32(p, resume - (u32)(p + 4)), p += 4;
+    } else if (s->id == 177) {
+        u32 resume = 0x5B2F93;
+        *p++ = 0xe9, put32(p, resume - (u32)(p + 4)), p += 4;
+    } else if (s->flags & 2 && s->pops)
         *p++ = 0xc2, *p++ = (u8)s->pops, *p++ = (u8)(s->pops >> 8);
     else if (s->flags & 2)
         *p++ = 0xc3;

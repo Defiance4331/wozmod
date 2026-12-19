@@ -169,7 +169,7 @@ def test_every_ground_pass_can_submit_a_full_visibility_grid() -> None:
     for commands, vertices in ((0x5B7231, 0x5B7236), (0x5B7250, 0x5B7255), (0x5B726B, 0x5B7270)):
         count = int.from_bytes(edits[commands], "little")
         size = int.from_bytes(edits[vertices], "little")
-        assert count >= 64 * 64
+        assert count >= 96 * 96
         assert size > count * 4 * 36  # 0x5B8D72 rejects an exact fit too
         assert count * 4 <= 65536  # first vertex is stored in a 16-bit field
 

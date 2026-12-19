@@ -1,0 +1,586 @@
+/* The extra pass owns a body until the game submits it. Activation
+   borrows the same position and motion regardless of camera visibility. */
+static int distant_enabled;
+#include "soldier_shader.h"
+#define RWORD(x, n) (*(u32 *)((u8 *)(x) + (n)))
+#define RP(x, n) (*(u8 **)((u8 *)(x) + (n)))
+#define RC(x, i, n) COM(x, (i) * 4, n)
+typedef long(__stdcall *res7)(void *, u32, u32, u32, u32, u32, u32);
+#define R7(x, i) ((res7)(*(void ***)(x))[i])
+
+#define KINDS (146 + 580 * 9) /* A weapon mesh can attach to any of nine bones. */
+#define CAP (SQUADS * 13 * 5) /* A body plus at most four weapon parts. */
+static u32 last_visible[SQUADS];
+static unsigned figures;
+static u16 pair_ids[9][580], weapon_ids[KINDS], rig_ids[KINDS];
+static unsigned next_pair;
+static unsigned pe_idle_length(unsigned squad, unsigned slot);
+/* Idle phase follows battle time even while the camera looks away. */
+static float idle_at_length(unsigned now, unsigned squad, unsigned slot, unsigned length)
+{
+    unsigned duration = length * tr.rate;
+    /* Stagger slots by 37 and squads by 103 quarter frames, rounded to game ticks. */
+    unsigned offset = (37 * slot + 103 * squad) * tr.rate / 240 * 60;
+    return (float)(((now % duration) * 60 + offset) % duration) / tr.rate;
+}
+static float idle_frame(unsigned now, unsigned squad, unsigned slot)
+{
+    return idle_at_length(now, squad, slot, pe_idle_length(squad, slot));
+}
+static unsigned motion_index(const u8 *a)
+{
+    return (RWORD(a, 0x18cc) - RWORD(RP(a, 0xe98), 8)) / 36;
+}
+
+static void *rv, *rp, *rd, *stream;
+struct res_item {
+    float x, y, z, s, c, alpha, padding;
+    float row; /* the pose texture row's v (soldier_pose.h) */
+};
+struct resident {
+    void *vb, *ib, *texture;
+    u32 vertices, indices, parts;
+    struct surface {
+        u32 start, index, length;
+        const float *color;
+    } range[32];
+};
+static struct resident bank[KINDS];
+static struct res_item items[CAP];
+static u32 keys[CAP], totals[KINDS], offsets[KINDS];
+/* A slot belongs to the extra pass only until the native actor is drawn at
+   full opacity. Do not re-create a casualty just because it leaves the list. */
+struct owner {
+    unsigned leader, troop, active;
+    u8 kind[13];
+    u8 *actor[13];
+};
+static struct owner owners[SQUADS];
+static void drop_gpu(void **p);
+
+#include "soldier_pose.h"
+#include "soldier_atlas.h"
+#include "soldier_movement.h"
+#include "soldier_contact.h"
+#include "soldier_transfer.h"
+static void remember_squad(int i, const u8 *s)
+{
+    struct owner *o = owners + i;
+    o->active = 0;
+    o->leader = RWORD(s, 8);
+    o->troop = RWORD(s, 12);
+}
+static void scan_live(unsigned now)
+{
+
+    for (int i = 2; i < SQUADS; i++)
+        if (owners[i].active) {
+            struct owner *o = owners + i;
+            u8 *s = SQUAD(i);
+            if (o->leader != RWORD(s, 8) || o->troop != RWORD(s, 12) || !(SQUAD_FLAGS(s) & 1) ||
+                (SQUAD_FLAGS(s) & (SQUAD_NOT_READY & ~SQUAD_ON_FIELD)) || now - last_visible[i] > tr.rate / 8)
+                o->active = 0;
+            memset(o->actor, 0, sizeof o->actor);
+        }
+    for (int k = 2; k < 222; k++) {
+        u8 *unit = UNIT(k);
+        if (!UNIT_USED(unit))
+            continue;
+        unsigned diff = RWORD(unit, 16) - (unsigned)SQUAD(0), j;
+        if (diff >= 136 * SQUADS || diff % 136)
+            continue;
+        j = (unsigned)unit_index(unit, diff / 136); /* use the original member number through slot swaps */
+        if (j >= 13)
+            continue;
+        struct owner *o = owners + diff / 136;
+        unsigned d = RWORD(unit, 20) - 0x9de420;
+        if ((o->active & (1u << j)) && d < 255 * 8704 && d % 8704 == 0)
+            o->actor[j] = RP(unit, 20);
+    }
+}
+/* Slot ownership changes on the first native submission. Only fade the HUD.
+   Never replace a live render packet or redirect a weapon attachment. */
+struct handoff {
+    u32 unit, squad, slot, kind, start, entering, identity;
+};
+static struct handoff handoffs[255];
+static unsigned sampled_tick, pending[255];
+
+static void clear_owners(void)
+{
+    memset(owners, 0, sizeof owners);
+    memset(handoffs, 0, sizeof handoffs);
+    memset(pending, 0, sizeof pending);
+    memset(last_visible, 0, sizeof last_visible);
+    sampled_tick = 0;
+}
+
+static int same_actor(const struct handoff *h, const u8 *actor)
+{
+    if (!h->start || h->identity != bindings[h->unit].identity)
+        return 0;
+    u8 *u = UNIT(h->unit);
+    return UNIT_USED(u) && unit_index(u, h->squad) == h->slot && RP(u, 20) == actor && RP(u, 16) == SQUAD(h->squad) &&
+           RWORD(actor, 0xea0) == h->kind && (SQUAD_FLAGS(SQUAD(h->squad)) & SQUAD_ON_FIELD);
+}
+
+static void find_pending(unsigned now)
+{
+    sampled_tick = now;
+    memset(pending, 0, sizeof pending);
+    for (unsigned k = 0; k < 255; k++)
+        if (!same_actor(handoffs + k, (u8 *)(0x9de420 + 8704 * k)))
+            handoffs[k].start = 0;
+    for (unsigned k = 2; k < 222; k++) {
+        u8 *u = UNIT(k);
+        if (!UNIT_USED(u))
+            continue;
+        unsigned d = RWORD(u, 20) - 0x9de420, diff = RWORD(u, 16) - (u32)SQUAD(0), j = unit_index(u, diff / 136);
+        if (d >= 255 * 8704 || d % 8704 || diff >= 136 * SQUADS || diff % 136 || j >= 13)
+            continue;
+        unsigned i = diff / 136;
+        struct owner *o = owners + i;
+        if ((o->active & (1u << j)) && now - last_visible[i] <= tr.rate / 8 && o->leader == RWORD(SQUAD(i), 8) &&
+            o->troop == RWORD(SQUAD(i), 12) && (SQUAD_FLAGS(SQUAD(i)) & SQUAD_ON_FIELD))
+            pending[d / 8704] = k;
+    }
+}
+static unsigned body_alpha(const u8 *a)
+{
+    unsigned d = (unsigned)a - 0x9de420;
+    if (!distant_enabled || d >= 255 * 8704 || d % 8704)
+        return a[0xeed];
+    unsigned k = d / 8704, now = *(u32 *)0x9d12d4;
+    if (sampled_tick != now)
+        find_pending(now);
+    struct handoff *h = handoffs + k;
+    if (pending[k] && h->start != now) {
+        u8 *u = UNIT(pending[k]);
+        unsigned i = (RWORD(u, 16) - (u32)SQUAD(0)) / 136, j = unit_index(u, i);
+        if (i >= SQUADS || j >= 13 || owners[i].kind[j] != RWORD(a, 0xea0))
+            return a[0xeed];
+        *h = (struct handoff){pending[k], i, j, RWORD(a, 0xea0), now, 1, bindings[pending[k]].identity};
+    }
+    if (!same_actor(h, a))
+        return a[0xeed];
+    /* Stop suppressing the spawn fade as soon as the body reaches normal
+       opacity. Death and scripted fades still belong to the game. */
+    if (a[0xeed] == 128)
+        h->entering = 0;
+    return h->entering ? 128 : a[0xeed];
+}
+static void submit_actor(u32 *sp)
+{
+
+    if (sp[0] != 0x46b659)
+        return;
+    u32 d = sp[1] - 0x9de420 - 352;
+    if (d >= 255 * 8704 || d % 8704)
+        return;
+    u8 *a = (u8 *)(sp[1] - 352);
+    struct handoff *h = handoffs + d / 8704;
+    int known = same_actor(h, a);
+    if (known)
+        owners[h->squad].active &= ~(1u << h->slot);
+}
+/* Only the overhead HUD reads this value. Leave native visibility untouched. */
+static unsigned hud_alpha(const u8 *a)
+{
+    unsigned d = (unsigned)a - 0x9de420;
+    unsigned opacity = a[0xeed];
+    if (!distant_enabled || d >= 255 * 8704 || d % 8704 || !same_actor(handoffs + d / 8704, a))
+        return opacity;
+    unsigned elapsed = *(u32 *)0x9d12d4 - handoffs[d / 8704].start;
+    /* Overhead markers fade in over 0.9 seconds at every frame rate. */
+    float t = elapsed / (.9f * tr.rate);
+    if (t >= 1)
+        return opacity;
+    return (unsigned)(opacity * t * t * (3 - 2 * t) + .5f);
+}
+/* Use the stage's real character PS. Only accept a resident main body mesh
+   and the character material constant layout. Keep one COM reference. */
+static void *material;
+static float lighting[11][4], eye[4];
+static int lit_this_frame;
+static long __stdcall watch_draw(void *d, u32 type, u32 base, u32 first, u32 count, u32 start, u32 prim)
+{
+    if (distant_enabled && distant_drawn && !lit_this_frame && type == 5 && !first && !start && count >= 100) {
+        float p[11][4];
+        if (RC(d, 110, 4)(d, 0, (u32)p, 11) >= 0 && p[9][3] > 0 && p[10][0] < -1 && p[10][3] > 2 && p[7][3] == 1) {
+            void *v = 0, *ps = 0;
+            unsigned off = 0, stride = 0;
+            RC(d, 101, 5)(d, 0, (u32)&v, (u32)&off, (u32)&stride);
+            if (v && stride >= 44 && stride <= 52)
+                for (int i = 0; i < 146; i++) {
+                    u8 *m = RP(0x8b6b3c, 188 * i);
+                    if (!m || !RP(m, 56) || !RWORD(RP(m, 56), 0))
+                        continue;
+                    u8 *vb = RP(RP(m, 56), 8);
+                    if (!vb || v != RP(vb, 12))
+                        continue;
+                    RC(d, 108, 2)(d, (u32)&ps);
+                    if (ps) {
+                        if (material)
+                            RC(material, 2, 1)(material);
+                        material = ps;
+                        memcpy(lighting, p, sizeof lighting);
+                        RC(d, 95, 4)(d, 148, (u32)eye, 1);
+                        lit_this_frame = 1;
+                    }
+                    break;
+                }
+            if (v)
+                RC(v, 2, 1)(v);
+        }
+    }
+    return grip_draw(d, type, base, first, count, start, prim);
+}
+static void drop_gpu(void **p)
+{
+    if (*p)
+        RC(*p, 2, 1)(*p);
+    *p = 0;
+}
+static void clear_outfits(void)
+{
+    for (int i = 0; i < KINDS; i++) {
+        drop_gpu(&bank[i].vb);
+        drop_gpu(&bank[i].ib);
+    }
+    drop_gpu(&material);
+    lit_this_frame = 0;
+    drop_gpu(&rv);
+    drop_gpu(&rp);
+    drop_gpu(&rd);
+    drop_gpu(&stream);
+    memset(bank, 0, sizeof bank);
+
+    memset(pair_ids, 0, sizeof pair_ids);
+    next_pair = 146;
+    clear_owners();
+    pe_clear();
+}
+static int res_init(void *dev)
+{
+    /* pe_vertex and the instance's row: position, uv, colour, instance, normal, entry u, weights, entry line. */
+    static const struct {
+        u16 stream, off;
+        u8 type, method, usage, id;
+    } elements[] = {{0, 0, 2, 0, 0, 0},  {0, 12, 1, 0, 5, 0},  {0, 20, 4, 0, 10, 0}, {1, 0, 3, 0, 5, 1},
+                    {1, 16, 3, 0, 5, 2}, {0, 36, 3, 0, 5, 3},  {0, 24, 2, 0, 3, 0},  {0, 52, 3, 0, 5, 4},
+                    {0, 68, 3, 0, 5, 5}, {255, 0, 17, 0, 0, 0}};
+    if (!rv && RC(dev, 91, 3)(dev, (u32)rvs, (u32)&rv) < 0)
+        return 1;
+    if (!rp && RC(dev, 106, 3)(dev, (u32)rps, (u32)&rp) < 0)
+        return 2;
+    if (!rd && RC(dev, 86, 3)(dev, (u32)elements, (u32)&rd) < 0)
+        return 3;
+    if (!stream && R7(dev, 26)(dev, sizeof items, 0x208, 0, 0, (u32)&stream, 0) < 0)
+        return 4;
+    return 0;
+}
+static int render_units(void *dev, float *m)
+{
+    int why = res_init(dev);
+    if (why)
+        return why;
+    struct res_item *buf = 0;
+    if (RC(stream, 11, 5)(stream, 0, figures * sizeof(*buf), (u32)&buf, 0x2000) < 0)
+        return 20;
+    u32 at = 0;
+    for (int i = 0; i < next_pair; i++) {
+        offsets[i] = at;
+        at += totals[i];
+    }
+    for (u32 i = 0; i < figures; i++) {
+        items[i].row = pose_v[figure_pose[i]];
+        buf[offsets[keys[i]]++] = items[i];
+    }
+    RC(stream, 12, 1)(stream);
+#define SET(n, x)                                                                                                      \
+    if (RC(dev, 57, 3)(dev, n, x) < 0)                                                                                 \
+    return 21
+    SET(7, 1);
+    SET(14, 1);
+    SET(23, 4);
+    /* Match the character triangle strips. Their reverse faces have
+       different normals, so drawing both changes the visible lighting. */
+    SET(22, 2);
+    SET(28, 0);
+    SET(15, 0);
+    SET(27, 1);
+    SET(19, 5);
+    SET(20, 6);
+    SET(206, 0);
+#undef SET
+    if (RC(dev, 87, 2)(dev, (u32)rd) < 0 || RC(dev, 92, 2)(dev, (u32)rv) < 0 || RC(dev, 107, 2)(dev, (u32)rp) < 0 ||
+        RC(dev, 94, 4)(dev, 0, (u32)m, 4) < 0 || RC(dev, 102, 3)(dev, 1, 0x80000001) < 0)
+        return 22;
+    if (pe_bind(dev))
+        return 28;
+    if (material) {
+        if (RC(dev, 107, 2)(dev, (u32)material) < 0 || RC(dev, 109, 4)(dev, 0, (u32)lighting, 11) < 0 ||
+            RC(dev, 94, 4)(dev, 4, (u32)eye, 1) < 0)
+            return 26;
+    }
+    for (int key = 0; key < next_pair; key++) {
+        u32 count = totals[key];
+        if (!count)
+            continue;
+        int k = key;
+        struct resident *b = bank + k;
+        if (!b->vb && pe_mesh(dev, k, b))
+            continue;
+        if (RC(dev, 65, 3)(dev, 0, (u32)b->texture) < 0 || RC(dev, 104, 2)(dev, (u32)b->ib) < 0 ||
+            RC(dev, 100, 5)(dev, 0, (u32)b->vb, 0, sizeof(struct pe_vertex)) < 0)
+            return 23;
+        if (RC(dev, 102, 3)(dev, 0, 0x40000000 | count) < 0 ||
+            RC(dev, 100, 5)(dev, 1, (u32)stream, (offsets[key] - count) * sizeof(*buf), sizeof(*buf)) < 0)
+            return 24;
+        /* Keep the individual highlights of each metal or fabric part. */
+        for (u32 part = 0; part < b->parts; part++) {
+            const struct surface *surface = b->range + part;
+            if (!surface->length)
+                continue;
+            float colors[12];
+            memcpy(colors, surface->color, sizeof colors);
+            if (k < 146)
+                for (int h = 0; h < 3; h++) {
+                    colors[h] *= lighting[7][h];
+                    colors[h + 4] *= lighting[8][h];
+                }
+            if (material && RC(dev, 109, 4)(dev, 7, (u32)colors, 3) < 0)
+                return 27;
+            if (R7(dev, 82)(dev, 4, 0, 0, b->vertices, surface->index, surface->length / 3) < 0)
+                return 25;
+        }
+    }
+    return 0;
+}
+static void formations(void *dev)
+{
+    if (!distant_enabled || distant_drawn || !dev)
+        return;
+    distant_drawn = 1;
+    lit_this_frame = 0;
+    float m[16], fog[4];
+    if (RC(dev, 95, 4)(dev, 0, (u32)m, 4) < 0 || RC(dev, 95, 4)(dev, 18, (u32)fog, 1) < 0) {
+        return;
+    }
+    int width = *(u8 *)0xc25960, height = *(u8 *)0xc25961;
+    const u8 *base = RP(0xc25910, 0);
+    if (!base)
+        return;
+    memset(totals, 0, sizeof totals);
+
+    figures = pose_count = 0;
+    u32 now = *(u32 *)0x9d12d4;
+    scan_live(now);
+    for (int pass = 0; pass < 2; pass++) {
+        for (int i = 2; i < SQUADS; i++) {
+            const u8 *s = SQUAD(i);
+            unsigned flags = SQUAD_FLAGS(s);
+            int live = !!(flags & SQUAD_ON_FIELD);
+            if (live != pass)
+                continue;
+            if (!(flags & 1) || (flags & (SQUAD_NOT_READY & ~SQUAD_ON_FIELD)) || !formation_supported(s)) {
+                continue;
+            }
+
+            last_visible[i] = now;
+            if (!live)
+                remember_squad(i, s);
+            if (live && !owners[i].active)
+                continue;
+            /* One rule per member: drawn where its actor is once it has one, and
+               otherwise where the spawn will put it (soldier_transfer.h). */
+            const struct spot *spots = live ? NULL : squad_spots(i);
+            for (int j = 0; j <= (live ? 12 : s[116]); j++) {
+                float x, z, sn, cs, facing;
+                if (live && !(owners[i].active & (1u << j)))
+                    continue;
+                u8 *actor = live ? owners[i].actor[j] : NULL;
+                if (live && !actor) {
+                    owners[i].active &= ~(1u << j);
+                    continue;
+                }
+                if (actor) {
+                    x = *(float *)(actor + 64);
+                    z = *(float *)(actor + 72);
+                    facing = *(float *)(actor + 0x54);
+                } else
+                    x = spots[j].x, z = spots[j].z, facing = spots[j].yaw;
+
+                if (!(x >= 0 && z >= 0 && x < 500 * width && z < 500 * height))
+                    continue;
+                int a = x / 500, b = z / 500;
+                const u8 *v = base + 20 * (a + b * (width + 1)) + 4;
+                float u = x / 500 - a, t = z / 500 - b;
+                float y = *(short *)v * (1 - u) + *(short *)(v + 20) * u;
+                v += 20 * (width + 1);
+                y = y * (1 - t) + t * (*(short *)v * (1 - u) + *(short *)(v + 20) * u);
+                if (actor)
+                    y = *(float *)(actor + 68);
+                else if (spots[j].stood)
+                    y = spots[j].y;
+#define PROJ(k) (x * m[4 * k] + y * m[4 * k + 1] + z * m[4 * k + 2] + m[4 * k + 3])
+                float w = PROJ(3), h = PROJ(0), l = PROJ(1);
+                if (!(w > 100 && w < 45000 && h > -1.02f * w && h < 1.02f * w && l > -1.02f * w && l < 1.1f * w))
+                    continue;
+#undef PROJ
+                float alpha = 1;
+                if (w > 40000)
+                    alpha *= (45000 - w) / 5000;
+                float haze = fog[0] * w + fog[1];
+                if (haze >= 1)
+                    continue;
+                if (haze > 0) {
+                    alpha *= 1 - haze;
+                }
+                if (alpha <= 0)
+                    continue;
+                u8 *cast = RP(s, j ? 12 : 8);
+                if (!cast || cast[6] >= 146) {
+                    continue;
+                }
+                sin_cos(facing, &sn, &cs);
+                unsigned pm, ps, motion = 0;
+                float frame;
+                if (actor && RP(actor, 0xe98) && RP(actor, 0x18cc)) {
+                    pm = RWORD(actor, 0xea0), ps = RP(actor, 0xe98)[0x1c];
+                    motion = motion_index(actor), frame = *(float *)(actor + 0x18d8);
+                } else {
+                    pe_resolve(cast, &pm, &ps);
+                    if (!actor && (spots[j].running || spots[j].busy)) {
+                        motion = spots[j].motion, frame = spots[j].mframe;
+                        if (spots[j].running && motion == 5)
+                            frame = pe_wrap(frame, pe_last_frame(ps, 5));
+                    } else
+                        frame = actor ? idle_frame(now, i, j) : spot_frame(spots + j, now, i, j);
+                }
+                unsigned k = pm;
+                if (!queue_pose(pm, ps, motion, frame))
+                    continue;
+                if (!live)
+                    owners[i].active |= 1u << j;
+                figure_pose[figures] = pose_count - 1;
+                u32 key = k;
+                keys[figures] = key;
+                totals[key]++;
+                items[figures++] = (struct res_item){x, y, z, sn, cs, alpha, 0, 0};
+                if (!live)
+                    owners[i].kind[j] = k;
+                /* The held weapon as draw_character 0x46ACB0 attaches it: weapon chr+0xEF8 =
+                   record+10, or 0x187 when the set is not resident (0x461BC0); each rigid part of the grip row (row 1
+                   while the motion carries 0x2000000) on its own bone, unless the motion's bit 21 + part hides it. */
+                {
+                    unsigned weapon = actor                           ? *(u16 *)(actor + 0xef8)
+                                      : pe_set_of(cast[7]) != cast[7] ? 0x187
+                                                                      : *(u16 *)(cast + 10);
+                    const u8 *me = pe_entry_of(pe_set_of(ps), motion), *skel = pe_skeleton(RP(0x8b6b3c, 188 * pm));
+                    if (weapon < 414 && RP(0x7fb5e8, 0) && me && skel) {
+                        u8 *desc = RP(0x7fb5e8, 0) + 48 * weapon;
+                        u32 mf = RWORD(me, 0x20), grip = !!(mf & 0x2000000), animated = desc[0x25 + grip];
+                        for (unsigned part = 0; part < 4; part++) {
+                            short id = *(short *)(desc + 2 + 16 * grip + 4 * part);
+                            int wb = pe_weapon_slot(desc[4 + 16 * grip + 4 * part]);
+                            if (id < 0 || id >= 580 || !RP(0x8ac960, id * 44) || wb < 0 || (mf & (1u << (21 + part))) ||
+                                (part < 2 && (animated == 3 || animated == part + 1)) ||
+                                pe_local(skel, pe_wbone[wb]) < 0)
+                                continue;
+                            unsigned pair = pair_ids[wb][id];
+                            if (!pair) {
+                                pair = next_pair++;
+                                pair_ids[wb][id] = pair, weapon_ids[pair] = id, rig_ids[pair] = wb;
+                            }
+                            key = pair;
+                            keys[figures] = key;
+                            totals[key]++;
+                            items[figures] = items[figures - 1];
+                            figure_pose[figures] = pose_count - 1;
+                            figures++;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if (!figures || !upload_poses(dev))
+        return;
+    void *state = 0;
+    if (RC(dev, 59, 3)(dev, 1, (u32)&state) < 0)
+        return;
+    int err = render_units(dev, m);
+    RC(dev, 102, 3)(dev, 0, 1);
+    RC(dev, 102, 3)(dev, 1, 1);
+    if (RC(state, 5, 1)(state) < 0 || err)
+        note("distant soldiers: draw failed", err);
+    RC(state, 2, 1)(state);
+}
+
+static int distant_hook(unsigned id, struct frame *f)
+{
+    switch (id) {
+    case 181:
+        f->eax = hud_alpha((const u8 *)f->edx);
+        return 1;
+    case 182:
+    case 183:
+        f->eax = (f->eax & ~255u) | body_alpha((u8 *)(id == 182 ? f->edi : f->ebx));
+        return 1;
+    case 184:
+        /* The reused shell packet keeps its initial opacity unless refreshed with the fill. */
+        *(u8 *)(f->edi + 0x1b) = *(u8 *)(f->esp + 12);
+        break;
+    case 185:
+        submit_actor((u32 *)f->esp);
+        break;
+    case 186:
+        note_spawn(f);
+        break;
+    case 187:
+        /* Keep team setup and special anchors on the game's original branch. */
+        if (initializing < SQUADS && !(RWORD(f->esi, 0xbc) & 0x60) && *(u32 *)(f->esp + 0x2c) == 0x440bdf) {
+            f->eax = f->ebp + 0x30;
+            return 1;
+        }
+        break;
+    case 188:
+        seed_idle(f);
+        break;
+    case 189: {
+        if (initializing >= SQUADS)
+            break;
+        /* Publish as 434E90 does, preserving the continuous anchor instead of
+           copying a previous waypoint over it for the first live tick. */
+        u8 *s = *(u8 **)f->esp;
+        RWORD(s, 0x14) = *(u32 *)(f->esp + 4);
+        SQUAD_FLAGS(s) |= SQUAD_ON_FIELD;
+        retire_squad(s, WALK_SPAWNED);
+        return 1;
+    }
+    case 190:
+        retire_squad((u8 *)f->esi, WALK_REPLACED);
+        break;
+    case 191:
+        forget_kept();
+        break;
+    case 192:
+        note_leave(f);
+        break;
+    case 193:
+        /* 0x68 local bytes and four saved registers above the return address. */
+        begin_spawn((u8 *)f->ebp, *(u32 *)(f->esp + 0x78));
+        break;
+    case 194:
+        walk_tick();
+        break;
+    case 195:
+        handover(f);
+        break;
+    case 196:
+        release_binding(*(u8 **)(f->esp + 4));
+        break;
+    }
+    return 0;
+}

@@ -133,3 +133,51 @@ def test_after_a_reset_a_slot_uploads_into_its_new_buffer(rings):
     slot.unlock(new)
     assert (old.contents.locks, new.contents.locks) == (1, 1)
     assert bytes(new.contents.mem[:4 * VERTEX * 4]) == tiles(4, 4)
+
+
+def test_ground_batches_keep_strip_winding_texture_order_and_vertex_range(c_library):
+    lib = c_library("ground_batch", r'''
+#include "ground_batch.h"
+int batch(unsigned short *out, unsigned *bounds, unsigned first, unsigned count, unsigned type) {
+    struct ground_command commands[] = {
+        {7, 0, type, first, count}, {7, 0, 4, 8, 4}, {2, 0, 4, 4, 4}, {7, 0, 4, 0, 4},
+    };
+    if (!ground_indices(commands, 4, out))
+        return 0;
+    return ground_run(commands, 4, bounds, bounds + 1);
+}
+''')
+    indices = (ctypes.c_ushort * 24)()
+    bounds = (ctypes.c_uint * 2)()
+    assert lib.batch(indices, bounds, 65532, 4, 4) == 2
+    assert list(bounds) == [8, 65536]
+    assert list(indices) == [v + i for v in (65532, 8, 4, 0) for i in (0, 1, 2, 1, 3, 2)]
+    for command in ((65533, 4, 4), (0, 3, 4), (0, 4, 5)):
+        assert lib.batch(indices, bounds, *command) == 0
+
+
+def test_ground_cache_requires_a_complete_pass_with_unchanged_inputs(c_library):
+    lib = c_library("ground_cache", r'''
+#include <stdlib.h>
+#include "ground_cache.h"
+int reuse(unsigned change) {
+    struct ground_cache *cache = calloc(1, sizeof *cache + 100);
+    struct ground_pass pass = {0};
+    unsigned char source[100] = {0};
+    unsigned bounds[8] = {0};
+    cache->valid = change != 1;
+    cache->source_size = 100;
+    if (change == 2) pass.grid[sizeof pass.grid - 1] = 1;
+    if (change == 3) pass.mask[sizeof pass.mask - 1] = 1;
+    if (change == 4) pass.lighting[5] = 1;
+    if (change == 5) pass.filter = 1;
+    if (change == 6) pass.rect = 1;
+    if (change == 7) source[99] = 1;
+    if (change == 8) bounds[6] = 1;
+    int match = ground_matches(cache, &pass, bounds, source, change == 9 ? 99 : 100);
+    free(cache);
+    return match;
+}
+''')
+    assert lib.reuse(0) == 1
+    assert all(lib.reuse(change) == 0 for change in range(1, 10))

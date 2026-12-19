@@ -175,11 +175,15 @@ In **Options**, then **Graphics**, wozmod changes these rows:
 In **Graphics → Advanced**, set **Quality** to **Customize**. Two rows
 offer **Full+** in single player. You can enable either one or both.
 
-- **Fog Distance** doubles the viewing distance for terrain, troops and
+- **Fog Distance** triples the viewing distance for terrain, troops and
   objects. Distant scenery stays clearer while the game keeps its
   stage-specific fog rules.
 - **Characters** lets nearby foot soldiers keep moving and fighting beyond
   the original display limit. More enemies can hit you at once.
+
+With both rows set to **Full+**, you can see distant formations march before
+they enter the battle around you. Soldiers beyond the active battle area
+cannot fight you or be hit by your attacks.
 
 Longer views and larger crowds can take more processing power. Split screen
 keeps the original limits. wozmod remembers each choice in
