@@ -3577,6 +3577,7 @@ struct controller {
     void *handle;
     u32 id, family, buttons, active, dualsense;
     u8 edges[128];
+    int state[44];
 };
 #define PAD_DEVICE(i) ((struct controller *)PADS[0][2 * (i)])
 
@@ -3682,7 +3683,9 @@ struct pad_event {
 _Static_assert(sizeof(struct pad_event) == 128, "SDL_Event");
 #define PAD_API(X) \
     X(_Bool, SetHint, const char *, const char *) \
-    X(_Bool, InitSubSystem, u32) X(_Bool, PollEvent, struct pad_event *) \
+    X(_Bool, InitSubSystem, u32) X(void, PumpEvents, void) \
+    X(int, PeepEvents, struct pad_event *, int, int, u32, u32) \
+    X(void, LockJoysticks, void) X(void, UnlockJoysticks, void) \
     X(u32 *, GetJoysticks, int *) X(void, free, void *) X(_Bool, IsGamepad, u32) \
     X(void *, OpenGamepad, u32) X(void, CloseGamepad, void *) X(int, GetGamepadType, void *) \
     X(int, GetGamepadButtonLabel, void *, int) \
@@ -3720,14 +3723,16 @@ static long __stdcall pad_events(void *device, u32 size, void *events, u32 *coun
     return 0;
 }
 
-static long __stdcall pad_state(struct controller *c, u32 size, int *state)
+/* Snapshot axes, POV hat and buttons. Called under SDL's joystick lock in
+   pads_pump so state and drained button events come from the same instant. */
+static void pad_capture(struct controller *c)
 {
     int axes[6], button;
     u32 i, hat = 0;
     void *h = c->handle;
-    u8 *buttons = (u8 *)(state + 12);
-    ZeroMemory(state, size);
-    state[8] = state[9] = state[10] = state[11] = -1;
+    u8 *buttons = (u8 *)(c->state + 12);
+    ZeroMemory(c->state, sizeof c->state);
+    c->state[8] = c->state[9] = c->state[10] = c->state[11] = -1;
     for (i = 0; i < 6; i++)
         axes[i] = c->family ? sdl.GetGamepadAxis(h, i) : sdl.GetJoystickAxis(h, i);
     if (c->family) {
@@ -3748,11 +3753,17 @@ static long __stdcall pad_state(struct controller *c, u32 size, int *state)
             buttons[i] = sdl.GetJoystickButton(h, i) ? 128 : 0;
         hat = sdl.GetJoystickHat(h, 0);
     }
-    pad_axes(state, c->family, axes, hat);
+    pad_axes(c->state, c->family, axes, hat);
     if (hat) {
         static const int pov[16] = {-1,0,9000,4500,18000,-1,13500,-1,27000,31500,-1,-1,22500,-1,-1,-1};
-        state[8] = pov[hat & 15];
+        c->state[8] = pov[hat & 15];
     }
+}
+
+static long __stdcall pad_state(struct controller *c, u32 size, int *state)
+{
+    ZeroMemory(state, size);
+    CopyMemory(state, c->state, size < sizeof c->state ? size : sizeof c->state);
     return 0;
 }
 
@@ -3789,6 +3800,7 @@ static void pad_connect(u32 id, u32 index)
     c->methods = methods;
     c->id = id;
     c->dualsense = type == 6;
+    pad_capture(c);
     name = sdl.GetJoystickNameForID(id);
     note(name ? name : "pad: unnamed", id);
     note("pad family", index << 8 | c->family);
@@ -3964,31 +3976,57 @@ static void pads_scan(void)
 
 /* SDL sends both raw and mapped events for a gamepad. Consume exactly one
    stream per instance. A button can go down and up in a single pump. */
+static void pads_drain(int *rescan)
+{
+    static struct pad_event batch[32];
+    int i, n;
+    while ((n = sdl.PeepEvents(batch, 32, 2 /* SDL_GETEVENT */, 0, 0xFFFFFFFFu)) > 0) {
+        for (i = 0; i < n; i++) {
+            struct pad_event *e = batch + i;
+            struct controller *c;
+            int button;
+            switch (e->type) {
+            case 0x605: case 0x606: /* joystick added or removed */
+                *rescan = 1;
+                continue;
+            case 0x603: case 0x604: /* joystick button */
+            case 0x651: case 0x652: /* gamepad button */
+                break;
+            default:
+                continue;
+            }
+            c = pad_find(e->id);
+            if (!c || !!c->family != (e->type >= 0x650))
+                continue;
+            button = pad_button(c->family, e->button);
+            if (button >= 0)
+                c->edges[button] |= e->down ? PAD_PRESS : PAD_RELEASE;
+        }
+    }
+}
+
+/* Drain events and snapshot every open pad under SDL's joystick lock (lock
+   order: joystick lock -> event queue, matching SDL_JoystickThread) so the
+   background Raw Input thread cannot update button state between the two. */
 static void pads_pump(void)
 {
-    struct pad_event e;
+    int rescan = 0;
+    u32 i;
     if (!pads_ready)
         return;
-    while (sdl.PollEvent(&e)) {
-        struct controller *c;
-        int button;
-        switch (e.type) {
-        case 0x605: case 0x606: /* joystick added or removed */
-            pads_scan();
-            continue;
-        case 0x603: case 0x604: /* joystick button */
-        case 0x651: case 0x652: /* gamepad button */
-            break;
-        default:
-            continue;
-        }
-        c = pad_find(e.id);
-        if (!c || !!c->family != (e.type >= 0x650))
-            continue;
-        button = pad_button(c->family, e.button);
-        if (button >= 0)
-            c->edges[button] |= e.down ? PAD_PRESS : PAD_RELEASE;
+    sdl.PumpEvents();
+    sdl.LockJoysticks();
+    pads_drain(&rescan);
+    if (rescan) {
+        sdl.UnlockJoysticks();
+        pads_scan();
+        sdl.LockJoysticks();
+        pads_drain(&rescan);
     }
+    for (i = 0; i < 8; i++)
+        if (controllers[i].id)
+            pad_capture(controllers + i);
+    sdl.UnlockJoysticks();
 }
 
 #define FPS_LIMITER 0x5CA36D
