@@ -20,6 +20,7 @@ from wozmod.runtime import text_table
 from wozmod.runtime.latin_font import LATIN_GLYPH
 from wozmod.runtime.musou import grip_index
 from wozmod.runtime.prompts import PROMPT_SLOTS, STICK_ITEMS
+from wozmod.runtime.draw_distance import DRAW_DISTANCE
 from wozmod.runtime.runtime_edits import (
     ALLY_ATTACKS, CODE_EDITS, FONT_ROUTE, PAD_CAMERA, PATH_CELLS, SAVED_PAD, SE_PRECISION, SOUND_3D, STAGE_DUCK,
     STANDARD_CAMERA, SYNC_INPUT_AFTER_PRESENT, V101_FIXES, VOICE_EDITS, camp_plate_edits, settings_rows,
@@ -161,6 +162,18 @@ def edit_groups(header: str) -> dict[int, list[tuple[int, bytes, bytes]]]:
     return groups
 
 
+def test_every_ground_pass_can_submit_a_full_visibility_grid() -> None:
+    # The ground pass stops at the first failed allocation. Stage 53 alone
+    # needed 3,739 quads in a view where the old list held only 1,024.
+    edits = {va: after for va, _, after in DRAW_DISTANCE}
+    for commands, vertices in ((0x5B7231, 0x5B7236), (0x5B7250, 0x5B7255), (0x5B726B, 0x5B7270)):
+        count = int.from_bytes(edits[commands], "little")
+        size = int.from_bytes(edits[vertices], "little")
+        assert count >= 64 * 64
+        assert size > count * 4 * 36  # 0x5B8D72 rejects an exact fit too
+        assert count * 4 <= 65536  # first vertex is stored in a 16-bit field
+
+
 def test_allies_take_the_ordinary_action_branch_against_the_enemy_commander() -> None:
     # A jump into the middle of the diversion can still make allies sidestep instead of attacking.
     (site, before, after), = ALLY_ATTACKS
@@ -192,6 +205,7 @@ def test_build_puts_each_edit_list_in_its_text_mode_group(stock_builds, variant:
              "V101_FIXES": (V101_FIXES, {1, 2}), "SOUND_3D": (SOUND_3D, {1, 2}),
              "PATH_CELLS": (PATH_CELLS, {1, 2}), "SE_PRECISION": (SE_PRECISION, {1, 2}),
              "STAGE_DUCK": (STAGE_DUCK, {1, 2}), "ALLY_ATTACKS": (ALLY_ATTACKS, {1, 2}),
+             "DRAW_DISTANCE": (DRAW_DISTANCE, {1, 2}),
              "VOICE_EDITS": (VOICE_EDITS, {2}),
              "camp plate": (camp_plate_edits(camp_plate.width(camp_plate.stock_plate(Path(os.environ["WOZMOD_GAME"])))),
                             {0})}

@@ -172,14 +172,19 @@ In **Options**, then **Graphics**, wozmod changes these rows:
 | RESOLUTION | Sizes from 1280x720 up to the size of the monitor the game is on. |
 | DISPLAY MODE | WINDOWED, BORDERLESS (a window without a frame that covers the monitor) or FULLSCREEN. |
 
-In **Graphics → Advanced**, set **Quality** to **Customize**. On the
-**Characters** row, select **Full+**. In single player,
-nearby foot soldiers can keep moving and fighting beyond the original
-display limit. More enemies can hit you at once, and large crowds can
-take more processing power. Split screen keeps the original limit.
+In **Graphics → Advanced**, set **Quality** to **Customize**. Two rows
+offer **Full+** in single player. You can enable either one or both.
 
-wozmod remembers Full+ in `wozmod/settings.ini`. The game saves the ordinary
-Full value, so the save still works without the mod.
+- **Fog Distance** doubles the viewing distance for terrain, troops and
+  objects. Distant scenery stays clearer while the game keeps its
+  stage-specific fog rules.
+- **Characters** lets nearby foot soldiers keep moving and fighting beyond
+  the original display limit. More enemies can hit you at once.
+
+Longer views and larger crowds can take more processing power. Split screen
+keeps the original limits. wozmod remembers each choice in
+`wozmod/settings.ini`. The game saves the ordinary Full value so the save
+still works without the mod.
 
 ## Troubleshooting
 

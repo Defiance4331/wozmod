@@ -2876,7 +2876,7 @@ static u32 area_h;  /* the 16:9 area's height in output px, set with the display
 /* The row after the last stock one, entry 0: the sheet of the Game Settings rows wozmod adds (1-based, 0 = none). */
 #define OPTION_BAND 42
 #define BAND_FULL_PLUS 11
-static u32 option_sheet, character_sheet;
+static u32 option_sheet, full_plus_sheet;
 /* The stock value sheets, 4069.14 dim and 4069.15 lit (1-based, 0 = none): bands 0 and 1 are ON and OFF. */
 static u32 value_sheet[2];
 
@@ -3187,7 +3187,7 @@ static int hires_bank_read(void)
             if (english)
                 option_sheet = hires_rows + 1;
             if (r->h >= (BAND_FULL_PLUS + 1) * OPTION_BAND)
-                character_sheet = hires_rows + 1;
+                full_plus_sheet = hires_rows + 1;
         }
         if (r->entry == 4069 && (r->item == 14 || r->item == 15))
             value_sheet[r->item - 14] = hires_rows + 1;
@@ -3212,7 +3212,7 @@ static void hires_load(void)
         u32 shape = hires_sheet[i].shape;
         if (!english) {  /* just the sheet holding the added value in each packing */
             u32 bank = hires_sheet[i].bank;
-            if (!character_sheet || bank >= hires_banks || HIRES_PLACE(bank, character_sheet - 1)[0] != i)
+            if (!full_plus_sheet || bank >= hires_banks || HIRES_PLACE(bank, full_plus_sheet - 1)[0] != i)
                 continue;
         }
         stand_in[4] = (u8)i, stand_in[5] = (u8)(i >> 8);
@@ -5398,19 +5398,40 @@ static struct stage_duck stage_duck;
 
 #define CHARACTER_LEVEL (*(u8 *)0x801526)
 #define GRAPHICS_QUALITY (*(u8 *)0x801528)
-static int all_characters;
+#define FOG_LEVEL (*(u8 *)0x801527)
+static int all_characters, long_distance;
 
-static int character_step(int increase)
+/* The terrain window is allocated once per stage. Select the matching camera,
+   actor and object limits then too. Leave the stage-specific fog overrides in
+   0x521EF0 intact. draw_distance.py reads this block after the two cell grids. */
+static void distance_limits(int extended)
 {
-    enum crowd_step step = crowd_step(GRAPHICS_QUALITY, CHARACTER_LEVEL, all_characters, increase, !english);
+    struct limits {
+        float troop, step_squared, far_squared;
+        u32 blocks;
+        double shift;
+        float view;
+        u32 battle, wide;
+    };
+    static const struct limits levels[] = {
+        {9000, 1000000, 400000000, 5, 2.5, 15000, 28, 31},
+        {18000, 4000000, 1600000000, 10, 5, 30000, 56, 62},
+    };
+    _Static_assert(__builtin_offsetof(struct limits, wide) == 32, "terrain window offset");
+    *(struct limits *)0x1413600 = levels[extended];
+}
+
+static int full_plus_step(int increase, u8 level, int *enabled, const WCHAR *key)
+{
+    enum crowd_step step = crowd_step(GRAPHICS_QUALITY, level, *enabled, increase, !english);
     int all = step == CROWD_ALL || step == CROWD_WRAP_IN;
     int same_byte = step == CROWD_FULL || step == CROWD_ALL;
-    if (!character_sheet || step == CROWD_STOCK)
+    if (!full_plus_sheet || step == CROWD_STOCK)
         return 0;
-    if (all_characters != all) {
+    if (*enabled != all) {
         WCHAR name[MAX_PATH];
-        all_characters = all;
-        WritePrivateProfileStringW(L"display", L"all_characters", all_characters ? L"1" : NULL, path(name, L"settings.ini"));
+        *enabled = all;
+        WritePrivateProfileStringW(L"display", key, all ? L"1" : NULL, path(name, L"settings.ini"));
         if (same_byte)
             ((void (*)(int, int, int, int, int))0x512EB0)(1, 0, 0x2CDC, 0x2CDC, 0x1000);
     }
@@ -5418,16 +5439,16 @@ static int character_step(int increase)
 }
 
 /* The first plate is Full, rightmost in English and leftmost in Japanese. */
-static void character_plate(u32 *a)
+static void full_plus_plate(u32 *a, u8 level, int enabled)
 {
-    int selected = crowd_selected(GRAPHICS_QUALITY, CHARACTER_LEVEL, all_characters, 0);
+    int selected = crowd_selected(GRAPHICS_QUALITY, level, enabled, 0);
     int centre = (int)a[2] + (int)a[5] / 2 + 140 * (english ? 1 : 3);
     if (selected) {
         const u32 *dim = *(const u32 **)0xC2FC94 + 2 * 14;
         a[0] = dim[0], a[1] = dim[1];
     }
     u32 tint = selected ? value_lit : value_dim;
-    sheet_text(character_sheet, BAND_FULL_PLUS, OPTION_W, centre - OPTION_W / 2, a[3], (tint & 0xFFFFFF) | (a[11] << 24));
+    sheet_text(full_plus_sheet, BAND_FULL_PLUS, OPTION_W, centre - OPTION_W / 2, a[3], (tint & 0xFFFFFF) | (a[11] << 24));
 }
 
 /* Match the general-purpose slots initialized at stage start. The game owns
@@ -5469,7 +5490,7 @@ static void bind_soldier(u8 *c, struct soldier_model *model)
 
 static void crowd_rank(const struct crowd_row *rows, u32 count, u32 *last_rank)
 {
-    if (!character_sheet || !crowd_selected(GRAPHICS_QUALITY, CHARACTER_LEVEL, all_characters, *(u32 *)0x801AA8) ||
+    if (!full_plus_sheet || !crowd_selected(GRAPHICS_QUALITY, CHARACTER_LEVEL, all_characters, *(u32 *)0x801AA8) ||
         !count || count > CROWD_ACTORS)
         return;
     if (!soldiers) {
@@ -5504,6 +5525,9 @@ static int always(u32 id, struct frame *f, u32 *replace)
         if ((f->eax == 173 || f->eax == 199) && (slot = musou_pose((const u8 *)f->ecx, f->eax)))
             f->eax = slot, *replace = 1;
         return 1;
+    case 175:
+        distance_limits(crowd_selected(GRAPHICS_QUALITY, FOG_LEVEL, long_distance, *(u32 *)0x801AA8));
+        return 1;
     case 167:  /* the ranked list, before excess models are released */
         crowd_rank((const struct crowd_row *)(f->esp + 0x30), f->esi, (u32 *)(f->esp + 0x14));
         return 1;
@@ -5524,7 +5548,11 @@ static int always(u32 id, struct frame *f, u32 *replace)
         return 1;
     case 171:  /* before the Characters step, after the options lookup */
         if (f->ret == 0x56E15E || f->ret == 0x56E173)
-            *replace = character_step(f->arg[0]);
+            *replace = full_plus_step(f->arg[0], CHARACTER_LEVEL, &all_characters, L"all_characters");
+        return 1;
+    case 176:
+        if (f->ret == 0x56E189 || f->ret == 0x56E197)
+            *replace = full_plus_step(f->arg[0], FOG_LEVEL, &long_distance, L"long_distance");
         return 1;
     case 53:
     case 54:
@@ -5956,8 +5984,10 @@ static int always(u32 id, struct frame *f, u32 *replace)
 #ifdef ENRT_TEST
         test_quad(id, f, 2);
 #endif
-        if (id == 21 && f->ret == 0x56C240 && character_sheet && (u16)f->arg[8] == *(u16 *)0x7173F4 * OPTION_BAND)
-            character_plate(f->arg);
+        if (id == 21 && f->ret == 0x56C240 && full_plus_sheet && (u16)f->arg[8] == *(u16 *)0x7173F4 * OPTION_BAND)
+            full_plus_plate(f->arg, CHARACTER_LEVEL, all_characters);
+        if (id == 21 && f->ret == 0x56C2DE && full_plus_sheet && (u16)f->arg[8] == *(u16 *)0x717400 * OPTION_BAND)
+            full_plus_plate(f->arg, FOG_LEVEL, long_distance);
         if (id == 21 && (f->ret == 0x56CC09 || f->ret == 0x56CC65) && option_sheet) {
             /* Graphics: the stock ON and OFF plates give way to the three display modes, the current one lit */
             int x = (int)f->arg[2] + DISPLAY_MODE_FIRST - OPTION_W / 2, i;
@@ -6800,6 +6830,7 @@ static int patch(void)
     const u8 *e;
     u8 *p, jump[16];
     u32 i, j, widths = (u32)enrt_widths, count = 0;
+    distance_limits(0);
     for (e = enrt_edits; *e != 0xFF; e = EDIT_NEXT(e))
         if (wanted(*e) && !write_at(EDIT_VA(e), e + 7 + EDIT_LEN(e), EDIT_LEN(e)))
             return note("failed: could not write", EDIT_VA(e)), 0;
@@ -6857,6 +6888,7 @@ static void install(HINSTANCE self)
     GetPrivateProfileStringW(L"language", L"voice", L"english", value, 16, name);
     voice_saved = !lstrcmpiW(value, L"japanese");
     all_characters = GetPrivateProfileIntW(L"display", L"all_characters", 0, name) == 1;
+    long_distance = GetPrivateProfileIntW(L"display", L"long_distance", 0, name) == 1;
     fov = GetPrivateProfileIntW(L"camera", L"fov", FOV_MIN, name);
     fov = fov < FOV_MIN ? FOV_MIN : fov > FOV_MAX ? FOV_MAX : fov / FOV_STEP * FOV_STEP;
     english = !text_saved;

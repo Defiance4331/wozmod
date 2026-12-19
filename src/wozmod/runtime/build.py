@@ -12,6 +12,7 @@ from .english_runtime import (
     data_header,
     hook_sites,
 )
+from .draw_distance import DRAW_DISTANCE
 from . import true_rate
 from .latin_font import WIDTHS
 from . import camp_plate
@@ -25,7 +26,7 @@ def edit_lists(camp_width: int, *, moving_fix: bool = False) -> list[tuple[int, 
     """(text-mode group, list name, edits) as a build installs them: the name picks the feature that owns the list
     (wozmod.runtime.guards). One of the two row groups installs in either text mode; TWO_ROWS with the English voice
     banks."""
-    both = [("PAD_CAMERA", PAD_CAMERA), ("SAVED_PAD", SAVED_PAD), ("STANDARD_CAMERA", STANDARD_CAMERA),
+    both = [("DRAW_DISTANCE", DRAW_DISTANCE), ("PAD_CAMERA", PAD_CAMERA), ("SAVED_PAD", SAVED_PAD), ("STANDARD_CAMERA", STANDARD_CAMERA),
             ("SYNC_INPUT_AFTER_PRESENT", SYNC_INPUT_AFTER_PRESENT),
             ("V101_FIXES", V101_FIXES), ("SOUND_3D", SOUND_3D), ("PATH_CELLS", PATH_CELLS),
             ("SE_PRECISION", SE_PRECISION), ("STAGE_DUCK", STAGE_DUCK), ("ALLY_ATTACKS", ALLY_ATTACKS)]

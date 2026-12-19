@@ -98,6 +98,8 @@ STAGE_DUCK_HOOKS = [
 FRAME_WORDS = re.search(r"struct frame \{\s*u32 ([^;]*);", SOURCE)[1].replace(" ", "").split(",")  # C, in order
 # Installed in both text modes.
 ALWAYS_HOOKS = [
+    (0x56C745, "05841e0000", 176, 0),          # Fog Distance input, after the options lookup
+    (0x517E60, "a1a01a8000", 175, None),  # terrain windows at stage load
     (0x41C0B0, "8b89980e0000", 174, 0),        # pose clip lookup (ecx character, eax action)
     (0x5062DE, "8bc6 8d78ff", 167, None),      # ranked actors before model release
     (0x4B6A90, "53 56 57 be50148c00", 168, None),  # stage model pools

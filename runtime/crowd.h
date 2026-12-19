@@ -1,4 +1,4 @@
-/* The save's character byte counts down from 2 to 0. Only Custom quality
+/* Both graphics rows count down from 2 to 0 in the save. Only Custom quality
    can step past 0. Leave presets, split screen and the save format alone. */
 enum crowd_step { CROWD_STOCK, CROWD_FULL, CROWD_ALL, CROWD_WRAP_IN, CROWD_WRAP_OUT };
 
