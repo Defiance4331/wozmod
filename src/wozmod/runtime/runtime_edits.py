@@ -1272,6 +1272,19 @@ PAD_CAMERA = [
 # 0x5E4020, 0x5E40C0, 0x5E4200 test 0x5E5740), so the binding waits for its pad: jne becomes jmp over the clear.
 SAVED_PAD = [(0x5E3C43, bytes.fromhex("750c"), bytes.fromhex("eb0c"))]
 
+# Frame sync (0x5D9920) polls controllers and keyboard (0x5ADE90) before Present and the frame-limiter sleep
+# (0x5CB040 -> 0x5CA330), so every button press waits through Present and the limiter (~16.6 ms at 60 Hz) before
+# returning to the next frame's simulation. Move 0x5ADE90 to run after 0x5CB040 returns, preserving 0x5D99B1 as
+# the target of true_rate's 0x5D999E branch and leaving 0x5C9FD0 (and tr_pump) in its stock position.
+SYNC_INPUT_AFTER_PRESENT = [
+    (0x5D992A, bytes.fromhex("e86145fdff"), b"\x90" * 5),  # nop out call 0x5ade90
+    (0x5D99B1, bytes.fromhex("b968457a00 e98516ffff"),
+     rel32(b"\xe9", 0x5D99B1, CAVE + 0xC20) + b"\x90" * 5),
+    (CAVE + 0xC20, b"\xcc" * 15,
+     assembled(CAVE + 0xC20, bytes.fromhex("b968457a00"), 0x5CB040,
+               rel32(b"\xe9", CAVE + 0xC2A, 0x5ADE90))),
+]
+
 # Once an ally has a target, 0x447C10 handles ordinary reactions, then diverts attacks on the enemy
 # commander to a wait or sidestep. Take the existing branch to normal action selection (0x447D7A)
 # for that target too. The commander damage rules at 0x44A550 stay in force.

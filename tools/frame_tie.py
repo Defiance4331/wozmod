@@ -44,6 +44,7 @@ import bisect
 import collections
 import hashlib
 import json
+import os
 import re
 import struct
 import sys
@@ -976,7 +977,7 @@ def to_judge(rows: dict[str, Row]) -> list[str]:
 def inputs() -> tuple[bytes, str]:
     found = checkout.inputs()
     exe = Path(found["WOZMOD_GAME"]) / "OROCHI_Z.exe"
-    dump = Path(found["WOZMOD_GHIDRA"]) / DUMP
+    dump = Path(os.environ.get("WOZMOD_GHIDRA") or found["WOZMOD_GHIDRA"]) / DUMP
     return exe.read_bytes(), dump.read_text(encoding="ascii")
 
 

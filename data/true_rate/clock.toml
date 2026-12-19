@@ -18,7 +18,7 @@ push 0x4b059c; ret;
 2: fstp st(0); push eax; call dword ptr [{press_keep}]; pop eax; pop ebx; add esp, 4; ret"""
 
 # The pads' press edges (runtime/true_rate.h, tr_press). The frame sync (0x5D9920) refreshes the pads once a pass
-# (0x5ADE90 at 0x5D992A; the catch-up's stand-in before each extra tick), and each refresh replaces the last one's
+# (0x5ADE90 at frame sync's exit after 0x5CB040; the catch-up's stand-in before each extra tick), and each refresh replaces the last one's
 # press edges (pad state 0xC87F60 + 0xF0 a player: +0x10 press edges, read by 0x5ADC60). Stock runs a tick after
 # every refresh, so the tick sees every press. A pass that runs no tick (above) dropped its refresh's presses: a
 # frame of 1/N s in which a press went unseen. When the passes outnumber the ticks (VSYNC on a monitor faster than the

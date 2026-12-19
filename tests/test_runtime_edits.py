@@ -99,6 +99,26 @@ def test_new_saves_and_controller_default_start_the_horizontal_camera_at_standar
     assert not wrong[:4]
 
 
+def test_sync_frame_polls_input_after_present_and_limiter_return() -> None:
+    """Bug: frame sync leaves the early 0x5ADE90 call live (polling twice or still before Present/limiter), shifts
+    the tail jump or cave rel32 base so 0x5CB040 or 0x5ADE90 is skipped or jumped into mid-instruction, or clobbers
+    true_rate's branch at 0x5D999E."""
+    edits = {va: (before, after) for va, before, after in runtime_edits.SYNC_INPUT_AFTER_PRESENT}
+    nop_before, nop_after = edits[0x5D992A]
+    assert nop_before[0] == 0xE8 and 0x5D992A + 5 + struct.unpack_from("<i", nop_before, 1)[0] == 0x5ADE90
+    assert nop_after == b"\x90" * 5
+    tail_before, tail_after = edits[0x5D99B1]
+    assert tail_before[:5] == bytes.fromhex("b968457a00")
+    assert tail_before[5] == 0xE9 and 0x5D99B6 + 5 + struct.unpack_from("<i", tail_before, 6)[0] == 0x5CB040
+    cave = 0x5D99B1 + 5 + struct.unpack_from("<i", tail_after, 1)[0]
+    assert tail_after[0] == 0xE9 and tail_after[5:] == b"\x90" * 5
+    cave_before, cave_after = edits[cave]
+    assert cave_before == b"\xcc" * 15
+    assert cave_after[:5] == bytes.fromhex("b968457a00")
+    assert cave_after[5] == 0xE8 and cave + 10 + struct.unpack_from("<i", cave_after, 6)[0] == 0x5CB040
+    assert cave_after[10] == 0xE9 and cave + 15 + struct.unpack_from("<i", cave_after, 11)[0] == 0x5ADE90
+
+
 def test_xbox_defaults_bind_each_camera_action_to_its_right_stick_half() -> None:
     """Bug: an edit lands on a neighbouring push (the flag's, a shifted offset) that holds the same stock byte, or
     swaps a direction, so a camera action stays unbound or turns the wrong way; read back by setter call target."""

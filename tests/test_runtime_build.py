@@ -22,7 +22,7 @@ from wozmod.runtime.musou import grip_index
 from wozmod.runtime.prompts import PROMPT_SLOTS, STICK_ITEMS
 from wozmod.runtime.runtime_edits import (
     ALLY_ATTACKS, CODE_EDITS, FONT_ROUTE, PAD_CAMERA, PATH_CELLS, SAVED_PAD, SE_PRECISION, SOUND_3D, STAGE_DUCK,
-    STANDARD_CAMERA, V101_FIXES, VOICE_EDITS, camp_plate_edits, settings_rows,
+    STANDARD_CAMERA, SYNC_INPUT_AFTER_PRESENT, V101_FIXES, VOICE_EDITS, camp_plate_edits, settings_rows,
 )
 from wozmod.runtime import camp_plate
 
@@ -188,7 +188,8 @@ def test_build_puts_each_edit_list_in_its_text_mode_group(stock_builds, variant:
     lists = {"FONT_ROUTE": (FONT_ROUTE, {0}), "CODE_EDITS": (CODE_EDITS, {0}),
              "one-row settings": (settings_rows(1, *rows), {1}), "two-row settings": (settings_rows(2, *rows), {2}),
              "PAD_CAMERA": (PAD_CAMERA, {1, 2}), "SAVED_PAD": (SAVED_PAD, {1, 2}),
-             "STANDARD_CAMERA": (STANDARD_CAMERA, {1, 2}), "V101_FIXES": (V101_FIXES, {1, 2}), "SOUND_3D": (SOUND_3D, {1, 2}),
+             "STANDARD_CAMERA": (STANDARD_CAMERA, {1, 2}), "SYNC_INPUT_AFTER_PRESENT": (SYNC_INPUT_AFTER_PRESENT, {1, 2}),
+             "V101_FIXES": (V101_FIXES, {1, 2}), "SOUND_3D": (SOUND_3D, {1, 2}),
              "PATH_CELLS": (PATH_CELLS, {1, 2}), "SE_PRECISION": (SE_PRECISION, {1, 2}),
              "STAGE_DUCK": (STAGE_DUCK, {1, 2}), "ALLY_ATTACKS": (ALLY_ATTACKS, {1, 2}),
              "VOICE_EDITS": (VOICE_EDITS, {2}),
