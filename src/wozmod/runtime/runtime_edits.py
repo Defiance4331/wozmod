@@ -121,6 +121,30 @@ def scale_ends(site: int, stock: str, test: str, cave: int, top: int, leave: int
     return [(site, head + rest, rel32(b"\xe9", site, cave) + b"\x90" * (len(head) + len(rest) - 5)),
             (cave, b"\xcc" * len(code), code)]
 
+def battle_dialogue() -> list:
+    """Set both portraits and window 1 from one top edge when the stage builds its HUD."""
+    cave = CAVE + 0xC40
+    # EBP is the stock portrait y. Keep split screen (283). In single player ask the same
+    # function as show_window (0x54E935) for the slide-in's y, with no x output (ESI)
+    # and a temporary y on the stack (EDI). Both registers are reassigned at 0x551294.
+    stock_y = 410
+    banner_height = 56  # 0x54FDB7
+    top = 362  # existing English layout, leaving room for the reserve gauges
+    single = assembled(cave + 8,
+                       bytes.fromhex("50 89e7 31f6"), 0x54E110,  # push eax; mov edi,esp; xor esi,esi; call
+                       bytes.fromhex("5d 83c5") + bytes([banner_height + 1]),  # pop ebp; leave one pixel clear
+                       b"\xb8" + p32(top) + bytes.fromhex("39c5 0f4ce8"))  # ebp = max(ebp, top)
+    init = b"\x81\xfd" + p32(stock_y) + bytes([0x75, len(single)]) + single
+    portraits = b"\xbf" + p32(0xC2B410)
+    window_y = p32(0xC2D094)
+    # The window initializer used to overwrite y after building the portraits.
+    reset = b"\xc7\x05" + window_y + p32(283) + b"\x75\x0a\xc7\x05" + window_y + p32(stock_y)
+    return [
+        *detour(0x551294, portraits, cave, 0x551299, init + b"\x89\x2d" + window_y + portraits),
+        (0x5519E2, reset, bytes([0xEB, len(reset) - 2]) + b"\x90" * (len(reset) - 2)),
+    ]
+
+
 PORTRAIT_WIDTH = 340  # the officer portrait boxes beside weapon lists and cards (stock 336)
 CODE_EDITS = [
     (0x5695C5, bytes.fromhex("8b0783f802"), bytes.fromhex("e98b000000")),
@@ -322,9 +346,7 @@ CODE_EDITS = [
 
     (0x595368, bytes.fromhex("e86364fbff"), bytes.fromhex("0f1f440000")),
 
-    (0x5519EE, bytes.fromhex("c70594d0c2009a010000"), bytes.fromhex("c70594d0c2006a010000")),
-    (0x55128E, bytes.fromhex("81c59a010000"), bytes.fromhex("81c56a010000")),
-    (0x551284, bytes.fromhex("83e581"), bytes.fromhex("83e5b1")),
+    *battle_dialogue(),
 
     (0x54EC48, bytes.fromhex("83c208"), bytes.fromhex("83c209")),
     (0x54EF45, bytes.fromhex("83c208"), bytes.fromhex("83c209")),

@@ -1,0 +1,46 @@
+# Both speakers share the same portrait top. Text starts 108 below it.
+[[screen]]
+name = "dialogue-short-map"
+route = "battle"
+battle = 40
+wait = { caller = "0x54f8cf", timeout = 40 }
+
+  [[screen.assert]]
+  kind = "text_position"
+  text = { caller = "0x54f8cf" }
+  y = 470
+  tol = 0
+
+  [[screen.assert]]
+  kind = "route_capture"
+
+[[screen]]
+name = "dialogue-tall-map"
+route = "battle"
+battle = 41
+wait = { box_caller = "0x5501b1", timeout = 40 }
+
+  [[screen.assert]]
+  kind = "text_position"
+  text = { caller = "0x54f8cf" }
+  y = 518
+  tol = 0
+
+  [[screen.assert]]
+  kind = "route_capture"
+
+# The next speaker on this stage has a right-hand nameplate at x 930.
+[[screen]]
+name = "dialogue-tall-map-right"
+route = "battle"
+battle = 41
+wait = { x = 930, timeout = 40 }
+
+  [[screen.assert]]
+  kind = "text_position"
+  text = { caller = "0x54f8cf" }
+  y = 518
+  tol = 0
+
+  [[screen.assert]]
+  kind = "route_capture"
