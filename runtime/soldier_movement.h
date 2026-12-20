@@ -620,6 +620,20 @@ static int on_grid(const float *map)
    travel as a running character does. All of it runs in walk_tick, once per
    game tick, never from the draw. */
 
+/* Stock checks the map and sweeps the slot from the leader's body.
+   A refused slot keeps the anchor. The sweep uses shared game scratch. */
+static void place_follower(const u8 *s, unsigned slot, float v[4], float yaw)
+{
+    u8 unit[0xd0] = {0};
+    u32 flags;
+    const u8 *record = member_record(s, slot < 13 ? slot : 12, &flags);
+    unit[0x7f] = (u8)slot;
+    *(u32 *)(unit + 0xbc) = flags;
+    *(const u8 **)(unit + 0x68) = record;
+    ((void (*)(u8 *, float *, float, int))0x44c210)(unit, v, yaw, 0);
+}
+#include "soldier_follow.h"
+
 /* The formation targets of an off-field squad: member_spot for every slot,
    recomputed only when one of its inputs changes. Those are the squad's anchor
    (squad+0x30), heading (+0x20), records (+8, +12), size (+0x74), leader count
@@ -629,10 +643,7 @@ struct targets {
     u32 valid, leader, troop, size, lead_n, sflags, gen;
     float ax, az, yaw;
     struct spot at[13];
-    /* the followers' targets (follow_targets), and their inputs */
-    u32 aim_valid, aim_gen, aim_leader, aim_troop, aim_size, aim_lead_n;
-    float aim_ax, aim_az, aim_yaw;
-    float aim[14][2]; /* by slot 1-13 (a live slot can exceed the size; a swap reaches 13) */
+    struct follow_plan follow;
 };
 static struct targets tgt_cache[SQUADS];
 static void forget_targets(void)
@@ -702,45 +713,19 @@ static void posed_position(const struct kept_member *m, float out[4])
 {
     out[0] = m->x + m->pivot_x, out[1] = m->y, out[2] = m->z + m->pivot_z, out[3] = 1;
 }
-static const float (*follow_targets(unsigned i, float body_yaw, const struct kept *k))[2]
+static void prepare_followers(unsigned i, float body_yaw, const struct kept *k)
 {
     const u8 *s = SQUAD(i);
-    struct targets *c = tgt_cache + i;
-    float ax, az, base[4];
-    spawn_anchor(s, &ax, &az);
-    float anchor[2] = {ax, az};
-    save_query();
-    /* 0x44C7F0 targets the leader's body plus the slot: the walkers follow the
-       body where it is, which push-apart can move off the squad position
-       (kept.pox/poz, walk_push). */
-    if (k && k->m[0].body) {
+    float base[4];
+    if (k->m[0].body)
         posed_position(k->m, base);
-    } else
+    else {
+        float anchor[2];
+        spawn_anchor(s, anchor, anchor + 1);
         to_world(base, anchor);
-    ax = base[0], az = base[2];
-    u32 lead_n = *(const u16 *)(s + 0x4e), gen = stage_generation();
-    if (c->aim_valid && c->aim_ax == ax && c->aim_az == az && c->aim_yaw == body_yaw && c->aim_leader == RWORD(s, 8) &&
-        c->aim_troop == RWORD(s, 12) && c->aim_size == s[0x74] && c->aim_lead_n == lead_n && c->aim_gen == gen) {
-        restore_query();
-        return (const float (*)[2])c->aim;
     }
-    c->aim_valid = 1, c->aim_gen = gen, c->aim_leader = RWORD(s, 8), c->aim_troop = RWORD(s, 12);
-    c->aim_size = s[0x74], c->aim_lead_n = lead_n, c->aim_ax = ax, c->aim_az = az, c->aim_yaw = body_yaw;
-    /* Every slot: a member keeps his live +0x7F (note_leave), which can exceed
-       the squad's size once lower slots died, and a swap reaches 13 at most. */
-    for (unsigned j = 1; j < 14; j++) {
-        u8 unit[0xd0] = {0};
-        u32 flags;
-        const u8 *record = member_record(s, j < 13 ? j : 12, &flags);
-        float v[4] = {base[0], base[1], base[2], 1};
-        unit[0x7f] = (u8)j;
-        *(u32 *)(unit + 0xbc) = flags;
-        *(const u8 **)(unit + 0x68) = record;
-        ((void (*)(u8 *, float *, float, int))0x44c210)(unit, v, body_yaw, 0);
-        c->aim[j][0] = v[0], c->aim[j][1] = v[2];
-    }
-    restore_query();
-    return (const float (*)[2])c->aim;
+    base[3] = 1;
+    plan_followers(&tgt_cache[i].follow, s, base, body_yaw, stage_generation());
 }
 /* 0x44C210's slot-pair swap (arg 4 != 0), which
    0x44C7F0 asks for on a think while the leader has not reached its own move

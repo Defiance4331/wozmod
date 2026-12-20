@@ -37,7 +37,6 @@ static void walk_tick(void)
         if (!kept_for(i, k))
             reseed(i, k, now);
         unsigned last = s[0x74] < 12 ? s[0x74] : 12;
-        const float (*aim)[2] = NULL;
         float lead_yaw = *(const float *)(s + 0x20); /* no body: the squad heading */
         /* Anonymous losses retire the tail. Growth always seeds new motion. */
         if (k->n > last + 1)
@@ -57,8 +56,8 @@ static void walk_tick(void)
         float root[3] = {leader->x, leader->y, leader->z}, goal[3] = {leader->tx, 0, leader->tz};
         int lead_away = leader->body && !reached(root, goal, leader->radius2);
         /* Every decision sees the same leader, before this tick's movement. */
-        if (think && last)
-            aim = follow_targets(i, lead_yaw, k);
+        if (think)
+            prepare_followers(i, lead_yaw, k);
         if (s[0x79] == 3 || s[0x79] == 4)
             guard = facing_of(*(const float *)(s + 0x20));
         struct walk_job *job = &batch.jobs[batch.count++];
@@ -100,11 +99,10 @@ static void walk_tick(void)
                 if (rule == 1 && !m->slot)
                     rule = 0; /* slot zero is the formation anchor */
                 if (rule == 1) {
-                    if (!aim)
-                        aim = follow_targets(i, lead_yaw, k);
                     if (lead_away)
                         swap_member(s, m, j, lead_yaw);
-                    t.x = aim[m->slot][0], t.z = aim[m->slot][1];
+                    const float *aim = follow_target(&tgt_cache[i].follow, s, m->slot);
+                    t.x = aim[0], t.z = aim[1];
                 } else if (rule == 2) {
                     float w[4];
                     to_world(w, st);

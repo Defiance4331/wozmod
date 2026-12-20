@@ -23,6 +23,29 @@ static u8 units[222 * 0xd0];
 typedef unsigned short u16;
 #include "soldier_hud.h"
 
+typedef unsigned u32;
+#define RWORD(s, off) (*(const u32 *)((s) + (off)))
+static unsigned queries;
+static void place_follower(const u8 *s, unsigned slot, float v[4], float yaw) {
+    queries++;
+    if (slot != 3) { /* the third slot is blocked */
+        v[0] += slot;
+        v[2] += yaw + v[1];
+    }
+}
+#include "soldier_follow.h"
+static struct follow_plan plan;
+static u8 squad[0x88];
+void prepare(int x, int y, int yaw, int size, int generation) {
+    float anchor[4] = {x, y, 100, 1};
+    squad[0x74] = size;
+    plan_followers(&plan, squad, anchor, yaw, generation);
+}
+unsigned query_count(void) { return queries; }
+void target(unsigned slot, float *out) {
+    memcpy(out, follow_target(&plan, squad, slot), 2 * sizeof(float));
+}
+
 /* A wall at x=10 and another at z=20. The stock sweep writes the
    contact and its normal into the same workspace on each collision. */
 static float contact[8];
@@ -172,6 +195,32 @@ def test_stock_bar_nearby_and_clear_of_the_head_at_distance(soldiers, height, bo
     y = soldiers.bar_y(200, height, 5400)
     assert int(y * height / 720) + bottom <= 204 * height / 720
     assert int((y + 1) * height / 720) + bottom > 204 * height / 720
+
+
+def test_followers_query_only_final_slots_and_share_the_original_anchor(soldiers):
+    def target(slot):
+        out = (ctypes.c_float * 2)()
+        soldiers.target(slot, out)
+        return tuple(out)
+
+    soldiers.prepare(30, 5, 1, 4, 1)
+    assert soldiers.query_count() == 0
+    assert target(13) == target(13) == (43, 106)  # swapped beyond the surviving roster
+    assert soldiers.query_count() == 1
+    assert target(3) == (30, 100)  # a refused slot stays at the leader
+    soldiers.prepare(30, 5, 1, 4, 1)
+    assert target(13) == (43, 106)
+    assert soldiers.query_count() == 2
+    soldiers.prepare(30, 5, 1, 4, 2)  # stage geometry changed
+    assert target(13) == (43, 106)
+    assert soldiers.query_count() == 3
+    soldiers.prepare(40, 7, 2, 4, 2)
+    assert target(13) == (53, 109)
+    assert target(3) == (40, 100)
+    assert soldiers.query_count() == 5
+    soldiers.prepare(40, 9, 2, 4, 2)  # same horizontal plan, original sweep height
+    assert target(2) == (42, 109)
+    assert soldiers.query_count() == 6
 
 
 def test_contact_cells_include_the_lower_edge_on_both_sides_of_zero(soldiers):

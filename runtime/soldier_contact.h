@@ -40,8 +40,9 @@ struct pusher {
     float yaw;
 };
 #define PUSH_CAP (SQUADS * 13 + 255)
-#define PUSH_SIDE 128u /* 32 KiB of bucket heads. Aliases are rejected by full cell coordinates. */
+#define PUSH_SIDE 256u /* 128 KiB of bucket heads. Aliases are rejected by full cell coordinates. */
 #define PUSH_HASH (PUSH_SIDE * PUSH_SIDE)
+_Static_assert(PUSH_HASH - 1 <= 0xffffu, "contact bucket must fit in u16");
 static struct pusher pushers[PUSH_CAP];
 static u16 push_head[PUSH_HASH], push_next[PUSH_CAP];
 static unsigned push_ai_eee = 0xff;
@@ -272,6 +273,8 @@ static void walk_push(struct walk_batch *batch)
        visits soldiers in ascending order. Zero denotes the end of a chain. */
     memset(push_head, 0, sizeof push_head);
     for (unsigned a = n; a-- > 0;) {
+        if (pushers[a].horse)
+            continue; /* Only the horse-led visit can resolve this pair. */
         unsigned cell = pushers[a].bucket;
         push_next[a] = push_head[cell];
         push_head[cell] = (u16)(a + 1);
@@ -295,11 +298,9 @@ static void walk_push(struct walk_batch *batch)
                 for (unsigned q = push_head[c]; q; q = push_next[q - 1]) {
                     unsigned b = q - 1;
                     struct pusher *B = pushers + b;
-                    if (b == a || B->horse || B->cx != acx + gx || B->cz != acz + gz)
+                    if (b == a || (A->live && B->live) || B->cx != acx + gx || B->cz != acz + gz)
                         continue;
                     float dx = B->x - ax, dy = B->yc - ay, dz = B->z - az, rr = A->r + B->r;
-                    if (A->horse && B->live)
-                        continue;
                     if (A->horse) {
                         float relative = atan2_x87(dx, dz) - A->yaw;
                         rr = ((float(__cdecl *)(float))0x421070)(relative) + B->r;
@@ -312,8 +313,6 @@ static void walk_push(struct walk_batch *batch)
                     float dist = __builtin_sqrtf(dx * dx + dz * dz), pen = rr - dist, nx = dx, nz = dz;
                     if (dist < (float)*(const double *)0x6cecf8 || dist > (float)*(const double *)0x6cecf0)
                         nx = dx / dist, nz = dz / dist; /* f64 -/+1.1920929e-5 */
-                    if (A->live && B->live)
-                        continue; /* stock's own pair */
                     /* push_apart_yield_compare 0x420EF0 (1 = B moves): objects, +0x17F0 & 1, +0x17E8 & 0x800 and
                        players never move (keeps); then a motion that holds its ground (0x4207D0), the class byte,
                        unit+0x7B, EF0. */
