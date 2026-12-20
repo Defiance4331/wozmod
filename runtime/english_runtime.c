@@ -5587,6 +5587,18 @@ static int always(u32 id, struct frame *f, u32 *replace)
         if (distant_enabled)
             *replace = distant_hook(id, f);
         return 1;
+    case 198: /* register_melee_hit: key hit bitset on actor index, not model slot[0x16F] */
+        f->ecx = (f->ecx & ~255u) | hit_slot(f->ebp), *replace = 1;
+        return 1;
+    case 199: /* test_hit_blocked */
+        f->esi = hit_slot(f->edi), *replace = 1;
+        return 1;
+    case 200: /* run_projectile_hit_pass test */
+        f->edi = hit_slot(f->ebx), *replace = 1;
+        return 1;
+    case 201: /* run_projectile_hit_pass set */
+        f->ecx = (f->ecx & ~255u) | hit_slot(f->ebx), *replace = 1;
+        return 1;
     case 177:
         *replace = ground_extended && ground_draw(f);
         /* Events draw the same terrain, but supply their own cast. */
@@ -6866,8 +6878,8 @@ static u8 *hook_stub(u8 *p, const struct site *s)
             *p++ = s->prologue[i];
     }
     *p++ = 0xe9, put32(p, s->va + s->len - (u32)(p + 4)), p += 4;
-    /* The batch replaces a loop inside the draw function. */
-    if ((s->id >= 181 && s->id <= 183) || s->id == 187 || s->id == 189) {
+    /* Mid-function hooks that skip their original instruction and resume inline. */
+    if ((s->id >= 181 && s->id <= 183) || s->id == 187 || s->id == 189 || (s->id >= 198 && s->id <= 201)) {
         u32 resume = s->id == 187 ? 0x440673 : s->va + s->len;
         *p++ = 0xe9, put32(p, resume - (u32)(p + 4)), p += 4;
     } else if (s->id == 177) {

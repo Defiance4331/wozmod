@@ -152,7 +152,7 @@ FEATURES = (
     Feature("distance", "battle visibility", hooks=(175, 176, 177, 178, 179, 180), edits=("DRAW_DISTANCE",),
             calls=(0x5B8040, 0x6057E0, 0x606000, 0x607380), spans=((0x5B2F22, 0x5B2F98 - 0x5B2F22),),
             returns=(0x56E189, 0x56E197, 0x56C2DE)),
-    Feature("crowd", "additional soldiers", hooks=(167, 168, 169, 170, 171),
+    Feature("crowd", "additional soldiers", hooks=(167, 168, 169, 170, 171, 198, 199, 200, 201),
             calls=(0x512EB0, 0x4BD150, 0x4BC100, 0x46A9D0),
             returns=(0x46AA8C, 0x472515, 0x4725D5, 0x4726E9, 0x56E15E, 0x56E173, 0x56C240)),
     Feature("weapon_slots", "weapon texture slots", shown="weapon loading in battle",

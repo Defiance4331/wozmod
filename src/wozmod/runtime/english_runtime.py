@@ -116,6 +116,10 @@ ALWAYS_HOOKS = [
     (0x4421F9, "e9e2faffff", 194, None),  # after army movement
     (0x44071B, "8b86bc000000", 195, None),  # path and locomotion
     (0x4444A0, "568b742408", 196, None),  # unit recycled
+    (0x4639E9, "8a886f010000", 198, 0),    # register_melee_hit: bit index from actor, not model slot
+    (0x46A603, "0fb6b16f010000", 199, 0),  # test_hit_blocked: bit index from actor, not model slot
+    (0x42196F, "0fb6b86f010000", 200, 0),  # run_projectile_hit_pass test: bit index from actor
+    (0x4219E5, "8a886f010000", 201, 0),    # run_projectile_hit_pass set: bit index from actor
     (0x5B2F1B, "8b7614 8b542430", 177, 0),  # ground command loop
     (0x5225D0, "83ec74 53 55", 178, 0),  # ground layer builder
     (0x522A11, "8b84248c000000", 179, None),  # layer complete

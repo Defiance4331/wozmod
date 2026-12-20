@@ -27,9 +27,19 @@ static int crowd_selected(unsigned quality, unsigned level, int all, unsigned ba
    Only ordinary foot soldiers use the general model allocator. Players,
    riders, linked actors and special models have their own acquisition rules. */
 #define CROWD_ACTORS 255
+#define CROWD_CHR_BASE 0x9DE420u
+#define CROWD_CHR_SIZE 0x2200u
 struct crowd_row {
     unsigned key, actor, data[2];
 };
+
+/* Unique 256-bit hit-set index for every character slot (0..254, including
+   sub-characters at 0xBE6E20). Bit 255 is reserved for any non-table pointer. */
+static unsigned hit_slot(unsigned victim)
+{
+    unsigned d = victim - CROWD_CHR_BASE;
+    return d < CROWD_ACTORS * CROWD_CHR_SIZE && d % CROWD_CHR_SIZE == 0 ? d / CROWD_CHR_SIZE : CROWD_ACTORS;
+}
 
 static int crowd_infantry(const unsigned char *c)
 {
