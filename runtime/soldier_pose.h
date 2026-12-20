@@ -121,10 +121,30 @@ static unsigned pe_eval_at(unsigned model, unsigned set, const u8 *e, u32 clip, 
     *(float **)(pose + 0x10) = &pe_mats[0][0], *(u32 *)(pose + 0x14) = 0, *(u32 *)(pose + 0x34) = 0;
     *(const u8 **)(pe_chr + 0x18cc) = e, *(u32 *)(pe_chr + 0xe98) = 0x8f3048 + set * 0x14d8;
     *(u32 *)(pe_chr + 0xea0) = model, *(float *)(pe_chr + 0x18d8) = frame;
+    /* Contact only consumes the root and hip locals. Give the stock bind
+       and track samplers a private two-bone view when IDs 0 and 1 own
+       those slots exclusively. Other skeletons and drawing use all tracks. */
+    short header[8];
+    const void *pair[] = {header, RP(skel, 4)};
+    const void *list[] = {pair};
+    const void *group[4] = {[3] = list};
+    const void *view[13] = {[12] = group};
+    if (!root && bones >= 2 && pe_local(skel, 0) == 0 && pe_local(skel, 1) == 1) {
+        const short *source = (const short *)RP(skel, 0);
+        int id = 2;
+        while (id < source[3] && (u16)source[6 + id] > 1)
+            id++;
+        if (id == source[3]) {
+            memcpy(header, source, sizeof header);
+            header[3] = header[5] = 2;
+            *(const void **)(pose + 0xc) = view;
+        }
+    }
     /* sample_motion_into_pose 0x41CBA0. */
     ((pe_fill_fn)0x6202d0)(pose);
     float t = ((pe_secs_fn)0x4be0e0)(frame);
     ((pe_sample_fn)0x621580)(pose, 0, clip, t);
+    *(const u8 **)(pose + 0xc) = md;
     /* evaluate_character_pose 0x41D8D0, unlinked and not riding: 0x41C1D0 (sets 0x1D-0x5F in a common motion). */
     {
         u8 *c = pe_chr;

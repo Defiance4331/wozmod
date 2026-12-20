@@ -37,6 +37,7 @@ static int sweep_clear(const float *from, const float *to, float radius) {
     return 1;
 }
 #include "soldier_slide.h"
+int cell(float position) { return push_coord(position); }
 void move_to(float *to) { walk_slide((float[]){0, 0, 0, 1}, to, 2, contact); }
 int bar_nameless(const u8 *cast) { return soldier_bar_is_nameless(cast); }
 int bar_y(int anchor, unsigned h, int depth) {
@@ -66,6 +67,7 @@ unsigned battle(int phase) {
     return upload();
 }
 ''')
+    lib.cell.argtypes = [ctypes.c_float]
     lib.pose.argtypes = [ctypes.c_int] * 3 + [ctypes.c_float, ctypes.c_int]
     return lib
 
@@ -129,6 +131,11 @@ def test_stock_bar_nearby_and_clear_of_the_head_at_distance(soldiers, height, bo
     y = soldiers.bar_y(200, height, 5400)
     assert int(y * height / 720) + bottom <= 204 * height / 720
     assert int((y + 1) * height / 720) + bottom > 204 * height / 720
+
+
+def test_contact_cells_include_the_lower_edge_on_both_sides_of_zero(soldiers):
+    points = [-128.01, -128, -0.01, 0, 127.99, 128, 57500]
+    assert [soldiers.cell(x) for x in points] == [-2, -1, -1, 0, 0, 1, 449]
 
 
 def test_grounded_walk_slides_along_a_wall_and_stops_at_a_second_contact(soldiers):

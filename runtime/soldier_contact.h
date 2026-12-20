@@ -141,7 +141,7 @@ static void walk_push(void)
                 if (!r || d < q->ef0)
                     q->ef0 = d;
             }
-            q->cx = (int)__builtin_floorf(m->x / 128.f), q->cz = (int)__builtin_floorf(m->z / 128.f);
+            q->cx = push_coord(m->x), q->cz = push_coord(m->z);
             q->bucket = (u16)push_cell(q->cx, q->cz);
             n++;
         }
@@ -186,8 +186,8 @@ static void walk_push(void)
             if (!r || d < q->ef0)
                 q->ef0 = d;
         }
-        q->cx = (int)__builtin_floorf(*(const float *)(la + 0x40) / 128.f),
-        q->cz = (int)__builtin_floorf(*(const float *)(la + 0x48) / 128.f);
+        q->cx = push_coord(*(const float *)(la + 0x40)),
+        q->cz = push_coord(*(const float *)(la + 0x48));
         q->bucket = (u16)push_cell(q->cx, q->cz);
         n++;
     }
@@ -207,8 +207,8 @@ static void walk_push(void)
            within rA + 22 + 50 = 122 a side, a superset of every overlap (rA + rB = 100). No B is dropped by its centre
            (0x422200 tests only the circle and the height), so A's cell is where A stands now and the 3x3 cells (128
            a side) cover every overlap. */
-        int acx = (int)__builtin_floorf((ax - A->ox) / 128.f),
-            acz = (int)__builtin_floorf((az - A->oz) / 128.f); /* +0x40 */
+        int acx = push_coord(ax - A->ox),
+            acz = push_coord(az - A->oz); /* +0x40 */
         for (int gx = -1; gx <= 1; gx++)
             for (int gz = -1; gz <= 1; gz++) {
                 unsigned c = push_cell(acx + gx, acz + gz);

@@ -1,3 +1,12 @@
+/* The grid extends across zero. Truncation alone would put the
+   negative strip next to the origin in the wrong bucket. */
+static int push_coord(float position)
+{
+    float cell = position / 128.f;
+    int whole = (int)cell;
+    return whole - (cell < whole);
+}
+
 /* 0x422F90 slides a grounded move along the first contact plane and
    casts that segment again. Use the read-only stock sphere sweep: the
    live actor cast can also damage breakables. The sweep record starts
