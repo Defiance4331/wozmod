@@ -2,6 +2,7 @@
    borrows the same position and motion regardless of camera visibility. */
 static int distant_enabled;
 #include "soldier_shader.h"
+#include "soldier_hud.h"
 #define RWORD(x, n) (*(u32 *)((u8 *)(x) + (n)))
 #define RP(x, n) (*(u8 **)((u8 *)(x) + (n)))
 #define RC(x, i, n) COM(x, (i) * 4, n)
@@ -522,6 +523,13 @@ static int distant_hook(unsigned id, struct frame *f)
 {
     switch (id) {
     case 181:
+        /* The projected anchor and cast are still on 0x577AC0's stack.
+           EDX holds the actor until stock reuses its slot for opacity. */
+        if (soldier_bar_is_nameless(*(const u8 *const *)(f->esp + 0x10))) {
+            float *y = (float *)(f->esp + 0x20);
+            *y = soldier_bar_anchor((int)*y, *(const u32 *)0x7a4578, (const float *)(f->edx + 0xc0),
+                                    (const float *)(*(const u32 *)0x9d1270 + 0xc0));
+        }
         f->eax = hud_alpha((const u8 *)f->edx);
         return 1;
     case 182:

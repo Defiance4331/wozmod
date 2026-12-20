@@ -62,6 +62,7 @@ static void walk_tick(void)
             guard = facing_of(*(const float *)(s + 0x20));
         for (unsigned j = 0; j <= last; j++) {
             struct kept_member *m = k->m + j;
+            m->before[0] = m->x, m->before[1] = m->y, m->before[2] = m->z;
             if (m->busy.active) {
                 /* Busy at the despawn: it holds where it stood (the arc aside) and neither thinks nor steps until the
                    motion has played out; then it idles on from where the replay ended (motion 0's frame, else 0). */
@@ -124,6 +125,9 @@ static void walk_tick(void)
             } else
                 unit_turn(s, m, &lead, &guard, dt);
             step_member(m, dt, m->body);
+            /* Mounted followers do not enter the foot-soldier contact pass. */
+            if ((m->uflags & 0x800) && !m->body && (m->x != m->before[0] || m->z != m->before[2]))
+                m->y = ground_at(m->x, m->z);
             if (m->busy.active && m->state) { /* a walk from an idle variant: the run start takes over */
                 const u8 *cast = RP(s, j ? 12 : 8);
                 pe_busy_finish(&m->busy, PE_BUSY_WALK);

@@ -1,9 +1,11 @@
+#include "soldier_slide.h"
+
 /* ---- Push-apart on walkers ----------------------------
    push_characters_apart 0x422200 and its yield rule 0x420EF0
    on every walker of every squad walk_tick moves,
    bodies included (stock takes officers like soldiers), once a tick after the
    steps (stock: after the character step and the pose, before the stage
-   collision 0x423A10, which walkers do not have):
+   collision 0x423A10):
    - A in order (squad, then walker index; stock: record index), its centre
      frozen for its neighbour loop; B read fresh, so earlier pushes count;
    - neighbours B whose position lies in A's box: A.pos +- (rA + 22.0) (f64
@@ -250,10 +252,23 @@ static void walk_push(void)
         struct pusher *P = pushers + a;
         if (P->live)
             continue;
-        if (!P->npush)
+        struct kept_member *m = P->m;
+        if (!P->npush && m->before[0] == m->x && m->before[2] == m->z)
             continue;
-        P->m->x = P->x - P->ox, P->m->z = P->z - P->oz, P->m->moved = 1;
-        if (P->body)
-            P->k->pox += P->x - P->x0, P->k->poz += P->z - P->z0; /* body_position + the push (step_body) */
+        if (!(m->busy.active && m->busy.airborne)) {
+            float y = m->before[1] - (float)*(const double *)0x6ce508;
+            float from[4] = {m->before[0], y, m->before[2], 1};
+            float to[4] = {P->x - P->ox, y, P->z - P->oz, 1};
+            walk_slide(from, to, P->r, (const float *)0xc257e8);
+            m->x = to[0], m->z = to[2];
+            m->y = ground_at(m->x, m->z);
+        } else
+            m->x = P->x - P->ox, m->z = P->z - P->oz;
+        if (P->npush)
+            m->moved = 1;
+        if (P->body) { /* Carry the resolved offset into the next squad step. */
+            P->k->pox += m->x + P->ox - P->x0;
+            P->k->poz += m->z + P->oz - P->z0;
+        }
     }
 }

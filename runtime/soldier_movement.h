@@ -341,6 +341,7 @@ struct kept_member {
     u8 body, state, motion, moved, input, bit2, bit8, arrived;
     float L[6]; /* get_motion_last_frame of motions 1-5 (index 1-5); -1 unknown */
     float start_frame, speed, radius2, mvx, mvz, tx, tz;
+    float before[3]; /* root before this tick's motion and pushes */
     float pivot_x, pivot_z; /* posed body relative to the root before the step */
     u32 motion_flags;
     float raw_x, raw_z;
@@ -956,24 +957,24 @@ static void decide_route(struct kept_member *m, const struct spot *t, const floa
     m->refresh |= formation || m->requested[0] != tm[0] || m->requested[1] != tm[1];
     memcpy(m->requested, tm, sizeof tm);
     if (!on_grid(pm) || !on_grid(tm)) {
-        goto done;
+        return;
     }
     if (m->refresh && !m->bit2) {
         if (!((int (*)(u8 *, float *, float *))0x4aa1a0)(m->rec, pm, tm)) {
-            goto done;
+            return;
         }
         m->bit2 = 1, m->bit8 = 0;
     } else if (m->refresh && !((int (*)(u8 *, float *))0x4aa4e0)(m->rec, tm)) {
         /* The old route no longer serves: stock stands this think and replans at the next. */
         m->path = prior_path; /* 44C8D0 returns before writing +7D. */
         m->bit2 = 0;
-        goto done;
+        return;
     }
     m->refresh = 0;
     if (reached(p, tw, m->radius2)) {
         m->bit2 = 0;
         m->arrived = 1;
-        goto done;
+        return;
     }
     if (tm[0] == m->wpx && tm[1] == m->wpz)
         m->bit8 = 0;
@@ -992,7 +993,7 @@ static void decide_route(struct kept_member *m, const struct spot *t, const floa
                 }
             }
             if (reached(p, g, m->radius2)) {
-                goto done;
+                return;
             }
         }
     }
@@ -1004,9 +1005,6 @@ static void decide_route(struct kept_member *m, const struct spot *t, const floa
         m->raw_x = direction[0], m->raw_z = direction[2];
         m->mvx = normalized[0], m->mvz = normalized[2];
     }
-done:
-    if (m->moved && !m->body)
-        m->y = ground_at(m->x, m->z); /* the ground under a member that has moved */
 }
 
 /* 407230 turns around +80 and observes the active true-rate patch.

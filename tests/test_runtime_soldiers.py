@@ -16,6 +16,35 @@ static u8 units[222 * 0xd0];
 #include "soldier_roster.h"
 #include "soldier_rows.h"
 
+typedef unsigned short u16;
+#include "soldier_hud.h"
+
+/* A wall at x=10 and another at z=20. The stock sweep writes the
+   contact and its normal into the same workspace on each collision. */
+static float contact[8];
+static int sweep_clear(const float *from, const float *to, float radius) {
+    for (int axis = 0; axis <= 2; axis += 2) {
+        float plane = (axis ? 20 : 10) - radius;
+        if (to[axis] <= plane)
+            continue;
+        float t = (plane - from[axis]) / (to[axis] - from[axis]);
+        memset(contact, 0, sizeof contact);
+        for (int i = 0; i < 3; i++)
+            contact[i] = from[i] + t * (to[i] - from[i]);
+        contact[4 + axis] = -1;
+        return 0;
+    }
+    return 1;
+}
+#include "soldier_slide.h"
+void move_to(float *to) { walk_slide((float[]){0, 0, 0, 1}, to, 2, contact); }
+int bar_nameless(const u8 *cast) { return soldier_bar_is_nameless(cast); }
+int bar_y(int anchor, unsigned h, int depth) {
+    float pos[3] = {0, 0, depth};
+    float matrix[16] = {[5] = 2, [11] = 1};
+    return soldier_bar_anchor(anchor, h, pos, matrix);
+}
+
 unsigned assign(unsigned unit, unsigned squad, unsigned member) {
     bindings[unit] = (struct binding){squad, member, new_identity()};
     return bindings[unit].identity;
@@ -76,3 +105,38 @@ def test_cache_rollover_reuploads_the_entire_visible_battle(soldiers):
     assert soldiers.battle(population // 2) == population
     assert [soldiers.row(i) for i in range(population)] == list(range(0, 3 * population, 3))
     assert soldiers.battle(population // 2) == 0
+
+
+def test_only_unnamed_troops_use_the_space_reserved_for_names(soldiers):
+    import struct
+
+    cast = (ctypes.c_ubyte * 0x24)()
+    struct.pack_into("<H", cast, 0, 0x379)
+    cast[0x20] = 2
+    assert not soldiers.bar_nameless(cast)
+    cast[0x20] = 0
+    assert soldiers.bar_nameless(cast)
+    struct.pack_into("<H", cast, 0, 0x37A)
+    cast[0x20] = 2
+    assert soldiers.bar_nameless(cast)
+
+
+@pytest.mark.parametrize(("height", "bottom"), [(720, 17), (1080, 23), (1440, 30), (2160, 43)])
+def test_stock_bar_nearby_and_clear_of_the_head_at_distance(soldiers, height, bottom):
+    assert soldiers.bar_y(200, height, 500) == 200
+    # At depth 5400 the head is 8 layout pixels below the anchor.
+    # The lower half of that space belongs to the head and helmet.
+    y = soldiers.bar_y(200, height, 5400)
+    assert int(y * height / 720) + bottom <= 204 * height / 720
+    assert int((y + 1) * height / 720) + bottom > 204 * height / 720
+
+
+def test_grounded_walk_slides_along_a_wall_and_stops_at_a_second_contact(soldiers):
+    def move(x, z):
+        point = (ctypes.c_float * 4)(x, 0, z, 1)
+        soldiers.move_to(point)
+        return point[0], point[2]
+
+    assert move(6, 16) == (6, 16)
+    assert move(12, 16) == pytest.approx((7.8, 16))
+    assert move(12, 24) == pytest.approx((5.85, 18))

@@ -350,6 +350,7 @@ static u32 texture(u32 handle)
 #endif
 
 /* The battle roster is shared by distant formations and the test spawner. */
+#define BATTLE_FLAGS (*(volatile u32 *)0x801AA8)
 #define SQUADS 388
 #define SQUAD(i) ((u8 *)0x7CDED0 + 0x88 * (i))
 #define SQUAD_FLAGS(s) (*(volatile u32 *)((s) + 0x80))
@@ -374,7 +375,6 @@ static u32 texture(u32 handle)
 #define SCRIPTS (*(u8 *const volatile *)0x9C919C)
 #define SCRIPT_COUNT (*(volatile u32 *)0x9C91A0)
 #define SCRIPT_STATE(i) ((*(u8 *const *const volatile *)0x9C91AC)[i])
-#define BATTLE_FLAGS (*(volatile u32 *)0x801AA8)
 #define QUEUE_SCRIPT ((u32 (*)(u32, u32, u32, u32, u32))0x4EEE60)
 
 
@@ -5582,7 +5582,8 @@ static int always(u32 id, struct frame *f, u32 *replace)
         return 1;
     case 177:
         *replace = ground_extended && ground_draw(f);
-        if (*replace && distant_enabled)
+        /* Events draw the same terrain, but supply their own cast. */
+        if (*replace && distant_enabled && !(BATTLE_FLAGS & 0x8000000))
             formations(ground_device);
         return 1;
     case 178:
