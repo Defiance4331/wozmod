@@ -3419,29 +3419,30 @@ static void hires_source(const struct hires *r, u32 *texture, u32 *rect, u32 x, 
     rect[3] = h * scale;
 }
 
-/* Both loops at 0x5780B2 and 0x578351 write the projected corners themselves. Only the source rect goes
-   through 0x5DDCF0. The texture is already in the packet, including the separate sheet for amounts and units. */
-static void hires_pickup(struct frame *f)
+/* Pickups and sliding reports set the corners themselves. A source cell has to fit whole, since
+   clipping even a blank margin would stretch the ink across those corners. */
+static int hires_hud_cell(u32 *texture, u32 *rect, int pickup)
 {
-    u32 *texture = (u32 *)(f->arg[0] + 0x38);
-    u32 i, x = (u16)f->arg[1], y = (u16)f->arg[2], w = (u16)f->arg[3], h = (u16)f->arg[4];
+    u32 i, x = (u16)rect[0], y = (u16)rect[1], w = (u16)rect[2], h = (u16)rect[3];
+    if (!PROMPT_TABLE)
+        return 0;
     for (i = 0; i < hires_rows; i++) {
         const struct hires *r = hires_row + i;
-        const u32 *table;
         u32 cx, cy, cw, ch;
-        if (r->entry != 4079 || r->item < 143 || r->item > 148)
+        if (pickup ? (r->item < 143 || r->item > 148) : (r->item != 30 && r->item != 32))
             continue;
-        table = *(const u32 *const *)hires_root[i];
-        if (!table || table[2 * r->item] != texture[0])
+        if (r->entry != 4079 || r->per_col || (r->scale & HIRES_OVERLAY) ||
+            PROMPT_TABLE[r->item] != ((unsigned long long)texture[1] << 32 | texture[0]))
             continue;
-        /* A pickup cell must fit whole, since the destination corners have already been set. */
         cx = r->crop_xy & 0xFFFF, cy = r->crop_xy >> 16;
         cw = r->crop_wh ? r->crop_wh & 0xFFFF : r->w;
         ch = r->crop_wh ? r->crop_wh >> 16 : r->h;
-        if (x >= cx && y >= cy && x + w <= cx + cw && y + h <= cy + ch && hires_ensure_sheet(r->sheet))
-            hires_source(r, texture, f->arg + 1, x - cx, y - cy, w, h);
-        return;
+        if (x >= cx && y >= cy && x + w <= cx + cw && y + h <= cy + ch && hires_ensure_sheet(r->sheet)) {
+            hires_source(r, texture, rect, x - cx, y - cy, w, h);
+            return 1;
+        }
     }
+    return 0;
 }
 
 static void hires_quad(u32 id, struct frame *f)
@@ -6049,7 +6050,8 @@ static int always(u32 id, struct frame *f, u32 *replace)
         }
         return 1;
     case 197:
-        hires_pickup(f);
+        /* 0x5780B2 and 0x578351 have written the texture, then pass the packet and source rect. */
+        hires_hud_cell((u32 *)(f->arg[0] + 0x38), f->arg + 1, 1);
         return 1;
     case 21:
     case 22:
@@ -6558,6 +6560,24 @@ static void hud_install(void)
     }
 }
 
+/* 0x54FB10 builds four sprite records at +0x160, bypassing the usual quad builders. One icon or up to
+   three digits and a suffix. Unused records keep stale textures but have their corners cleared. */
+static void report_sprite(u32 *record)
+{
+    u32 *q = record + 8, rect[4];
+    if (q[12] == q[16])
+        return;
+    rect[0] = (q[10] & 0xFFFF) >> 4;
+    rect[1] = q[10] >> 20;
+    rect[2] = ((q[14] & 0xFFFF) >> 4) - rect[0];
+    rect[3] = (q[14] >> 20) - rect[1];
+    if (!hires_hud_cell(q + 6, rect, 0))
+        return;
+    record[4] = record[5] = 0;  /* release the stock UV clamp */
+    q[10] = rect[1] << 20 | rect[0] << 4;
+    q[14] = (rect[1] + rect[3]) << 20 | (rect[0] + rect[2]) << 4;
+}
+
 /* 0x54FB10 queues an 800-byte banner directly. Its second sprite (offset
    0x1D0) never passes through the ordinary texture draws. Expand that sprite
    into native, pixel-fitted glyphs in the frame arena, keeping the moving
@@ -6568,8 +6588,27 @@ static void field_report(u32 *node)
     const struct glyph_slot *slots[16];
     u32 ps = display_scale();
     int x, y, w, h;
-    if (!glyph_handle || node[2] != 800 / 16 || !PROMPT_TABLE ||
+    if (!PROMPT_TABLE ||
         (u32)packet != 0xC2B8C0 + 800 * *(volatile u32 *)0x140A290)
+        return;
+    /* A KO report uses up to three digits and a suffix. Leave the stock packet intact
+       for the next frame, including any unused records with stale textures. */
+    for (i = 0; i < 4; i++) {
+        q = packet + (0x160 + i * 0x70) / 4 + 8;
+        if (q[12] == q[16])
+            continue;
+        unsigned long long texture = (unsigned long long)q[7] << 32 | q[6];
+        if (texture == PROMPT_TABLE[30] || texture == PROMPT_TABLE[32]) {
+            if (!(copy = ((u32 *(*)(u32))0x5DC070)(800)))
+                return;
+            memcpy(copy, packet, 800);
+            node[1] = (u32)copy | (ptr & 1);
+            for (; i < 4; i++)
+                report_sprite(copy + (0x160 + i * 0x70) / 4);
+            return;
+        }
+    }
+    if (!glyph_handle)
         return;
     sprite = packet + 0x1D0 / 4;
     q = sprite + 8;

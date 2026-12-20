@@ -117,6 +117,30 @@ def test_menu_copies_share_coverage_and_selection_keeps_the_same_ink(built, tmp_
 
 
 @installed_art
+def test_field_report_ko_digits_and_suffix_fit_their_source_rectangles(built, tmp_path):
+    """The banner writes whole cells directly into its packet, including the last digit and the suffix."""
+    from PIL import Image
+
+    from wozmod.art.hires import HIRES_PACKINGS, hires_extent
+
+    art = built("art", tmp_path) / "out/wozmod"
+    rows = {r.item: r for r in read_hires_bank((art / "hires.bin").read_bytes()) if r.entry == 4079}
+    for packing, (scale, levels) in enumerate(HIRES_PACKINGS):
+        def cell(item, x, w, h):
+            row = rows[item]
+            left, top, width, height = row.crop if row.crop[2] else (0, 0, row.w, row.h)
+            assert left <= x and x + w <= left + width and top == 0 and h <= height, item
+            size = hires_extent(scale, row.w, row.h, row.band, row.per_col, levels, row.crop)
+            image = Image.frombytes("RGBA", size, row.blocks[packing][0], "bcn", 3)
+            ink = image.crop(((x - left) * scale, 0, (x + w - left) * scale, h * scale))
+            assert ink.getbbox(), item
+            return ink.tobytes()
+
+        assert len({cell(30, digit * 56, 55, 70) for digit in range(10)}) == 10
+        cell(32, 0, 49, 28)
+
+
+@installed_art
 def test_field_report_words_reach_the_runtime_font(built, tmp_path):
     import struct
 
