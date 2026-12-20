@@ -80,6 +80,8 @@ MOZ_CAPTION_KEY = 0x112C  # the stock loader 0x56A2C0 reads key index + 0x112C (
 
 def movie_slot_entry(slot: str) -> int | None:
     """The LINKDATA2 entry of a movie slot's caption schedule (loader 0x56A2C0), or None when the slot loads none."""
+    if not re.fullmatch(r"movie\d{3}", slot):
+        return None
     number = int(slot[5:])
     index = number if number < 36 else 36 + number - 100 if number < 200 else 46 + number - 200
     if index == 0 or 26 <= index <= 37 or 42 <= index <= 45 or index >= 48:

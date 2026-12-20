@@ -95,7 +95,8 @@ def test_each_movie_slot_reads_the_schedule_entry_the_loader_reads() -> None:
     # Bug: a slot mapped to its neighbour's schedule entry, or a slot that loads none given one. Expected from the
     # loader 0x56A2C0 and its gate 0x56A3B0: slot = movie number (movie1NN at 36 + NN, movie2NN at 46 + NN); slots
     # 0, 26-37, 42-45 and 48 load nothing; entry = 145 + slot, with slots 38-41 at 26-29 and 46 on at slot - 16.
-    expected = {"movie000": None, "movie001": 146, "movie025": 170, "movie026": None, "movie035": None,
+    expected = {"movie000": None, "movie001": 146, "movie025": 170, "movie026": None, "movie027": None,
+                "movie027_wo1": None, "movie027_wo2": None, "movie035": None,
                 "movie100": None, "movie101": None, "movie102": 171, "movie105": 174, "movie106": None,
                 "movie200": 175, "movie201": 176, "movie202": None}
     assert {slot: movie_slot_entry(slot) for slot in expected} == expected

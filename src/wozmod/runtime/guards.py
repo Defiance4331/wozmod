@@ -132,7 +132,7 @@ FEATURES = (
             spans=(tuple((va, 4) for va in _column("to_window", 0) + _column("to_scene", 0))
                    + tuple((va, 5) for va in _column("ftol_x") + _column("ftol_y") + _column("hud_calls", 0))
                    + ((0x56D19D, 3), (0x56D1CA, 3), (0x5CB432, 5), (0x56C803, 4), (0x56CB70, 4)))),
-    Feature("movies", "English movies", hooks=(105,)),
+    Feature("movies", "English movies", hooks=(105, 202, 203), calls=(0x514150, 0x514520, 0x5D9920)),
     Feature("v101", "the version 1.01 fixes", hooks=(119,), edits=("V101_FIXES",),
             calls=(0x670730, 0x5D5D80, 0x5D5DC0,  # se_cutoff.h's query, stop and free
                    0x58E370,  # runtime_edits.DRAW_STATE, from the V101_FIXES caves

@@ -5459,13 +5459,54 @@ static int display_hook(u32 id, struct frame *f, u32 *replace);
 
 /* The movie path just made at 0x5146FA, "./movie/movieNNN.wmv" or "./movie/movieNNN_s.wmv" (byte 0x7A4718 picks the
  * small file): the English movie instead when it is installed and its language is on. The installer puts a speech
- * movie in wozmod/movie/voice/ and a title card in wozmod/movie/text/, one file for both sizes. */
+ * movie in wozmod/movie/voice/ and a title card in wozmod/movie/text/, one file for both sizes. Story Mode credits
+ * (movie027_wo1.wmv, movie027_wo2.wmv) live in wozmod/movie/text/ and are selected only from run_story_scene_flow. */
+static const WCHAR *story_credits_file;
+
+static int is_wo1_final_stage(u32 stage)
+{
+    return stage >= 0x80 && stage <= 0x83;
+}
+
+static int is_wo2_final_stage(u32 stage)
+{
+    return stage == 7 || stage == 15 || stage == 23 || stage == 31;
+}
+
+/* At 0x55CE9C (Story Mode exit): WO2 final stages (7, 15, 23, 31) play movie027_wo2.wmv; Orochi (39) stays stock. */
+static void story_credits_select(u32 stage, u32 play)
+{
+    story_credits_file = english && play && is_wo2_final_stage(stage) ? L"movie027_wo2.wmv" : 0;
+}
+
+/* At 0x55CE60 (WO1 stage 8 cleared; stock skips credits because 0x47C3F0 returns 0 for WO1 finals): play
+ * movie027_wo1.wmv when English text is on and the donor file is present, before returning to story select. */
+static void story_wo1_credits(u32 stage)
+{
+    WCHAR name[MAX_PATH];
+    if (!english || !is_wo1_final_stage(stage))
+        return;
+    if (lstrlenW(root) + sizeof "movie\\text\\movie027_wo1.wmv" >= MAX_PATH)
+        return;
+    lstrcatW(path(name, L"movie\\text\\"), L"movie027_wo1.wmv");
+    if (GetFileAttributesW(name) == INVALID_FILE_ATTRIBUTES)
+        return;
+    ((void (*)(void))0x514150)();
+    story_credits_file = L"movie027_wo1.wmv";
+    ((void (*)(u32))0x514520)(0x1b);
+    story_credits_file = 0;
+    ((void (*)(void))0x5D9920)();
+    ((void (*)(void))0x5D9920)();
+}
+
 static void movie_path(WCHAR *movie)
 {
     static const WCHAR stock[] = L"./movie/", *const dirs[2] = {L"voice", L"text"};
+    const WCHAR *override = story_credits_file;
     WCHAR name[MAX_PATH], file[40];
     char line[MAX_PATH];
     u32 i, n, d;
+    story_credits_file = 0;
     for (i = 0; i < sizeof stock / sizeof *stock - 1; i++)
         if (movie[i] != stock[i])
             return;
@@ -5474,10 +5515,16 @@ static void movie_path(WCHAR *movie)
             return;
     if (n > 6 && !lstrcmpiW(file + n - 6, L"_s.wmv"))
         lstrcpyW(file + n - 6, L".wmv"), n -= 2;
+    if (override && !lstrcmpiW(file, L"movie027.wmv")) {
+        lstrcpyW(file, override);
+        n = lstrlenW(file);
+    } else {
+        override = 0;
+    }
     if (lstrlenW(root) + sizeof "movie\\voice\\" + n >= MAX_PATH)
         return;
     for (d = 0; d < 2; d++) {
-        if (d ? !english : voice_saved)
+        if (d ? !english : (override || voice_saved))
             continue;
         lstrcatW(lstrcatW(lstrcatW(path(name, L"movie\\"), dirs[d]), L"\\"), file);
         if (GetFileAttributesW(name) == INVALID_FILE_ATTRIBUTES)
@@ -6033,6 +6080,12 @@ static int always(u32 id, struct frame *f, u32 *replace)
         return 1;
     case 105:  /* the path is the call's first argument, still on the stack */
         movie_path(*(WCHAR **)f->esp);
+        return 1;
+    case 202:  /* 0x55CE9C: Story Mode exit credits decision ([esp + 0x24] != 0 plays movie027) */
+        story_credits_select(SCRIPT_STAGE, *(const u32 *)(f->esp + 0x24));
+        return 1;
+    case 203:  /* 0x55CE60: WO1 stage 8 cleared; stock skips credits */
+        story_wo1_credits(SCRIPT_STAGE);
         return 1;
     case 31:
         if ((e = served(f->arg[0])))

@@ -209,6 +209,22 @@
       "language": "voice"
     },
     {
+      "slot": "movie027_wo1",
+      "donor": "wo1-x360",
+      "source": "data/movie/mev10.wmv",
+      "size": 124859253,
+      "sha256": "6f9f919e8427260ececa848143f8d9a0c3fe6e64717038c258273555b75c771d",
+      "language": "text"
+    },
+    {
+      "slot": "movie027_wo2",
+      "donor": "wo2-x360",
+      "source": "data/movie/MEV27.wmv",
+      "size": 128044897,
+      "sha256": "ee9607d9646882e381390bd8dc9a5b3f85e9540c8b152d4d58a69bf75b511201",
+      "language": "text"
+    },
+    {
       "slot": "movie031",
       "donor": "wo2-x360",
       "source": "data/movie/story_title0.wmv",

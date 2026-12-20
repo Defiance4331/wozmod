@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import struct
 import uuid
 from pathlib import Path
@@ -43,6 +44,8 @@ def test_every_movie_row_matches_its_stock_scene_length():
             continue
         with _open_disc(image, DONORS[name]) as disc:
             for row in (row for row in rows if row["donor"] == name):
+                if not re.fullmatch(r"movie\d{3}", row["slot"]):
+                    continue  # alternate story credits (movie027_wo1/wo2) have no matching-length stock slot
                 with disc.open(row["source"]) as member:
                     donor = _seconds(member.read(8192))
                 stock = _seconds(Path(game, "movie", row["slot"] + ".wmv").read_bytes()[:8192])

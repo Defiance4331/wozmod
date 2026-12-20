@@ -139,6 +139,8 @@ ALWAYS_HOOKS = [
     (0x5D1A30, "6aff 68c4ba6b00", 30, 0x14),    # archive read (thiscall): loose entries
     (0x5D06D0, "8b442404 8bd1", 31, 4),         # archive entry size (thiscall)
     (0x5146FF, "d90538e57000", 105, None),      # movie path made, "./movie/movieNNN.wmv" at [esp] (mid-function)
+    (0x55CE9C, "8b742424 3bf7", 202, None),     # Story Mode credits decision (WO2/Orochi stage 8)
+    (0x55CE60, "33f6 897c241c", 203, None),     # Story Mode WO1 stage 8 cleared: play WO1 credits
     (0x4F17E0, "0fb74602 57", 118, None),       # stage speak command (esi at word 1): its line, for the voice slots
     (0x5D7CE0, "53 8b5c2408", 36, 8),           # voice offset (thiscall): English voices
     (0x5D7D30, "8b442404 85c0", 37, 8),         # voice size (thiscall)
