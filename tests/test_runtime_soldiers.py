@@ -1,6 +1,10 @@
 """Exercise the formation roster and the GPU row planner without a game or a graphics device."""
 
 import ctypes
+import os
+import shutil
+import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -147,3 +151,62 @@ def test_grounded_walk_slides_along_a_wall_and_stops_at_a_second_contact(soldier
     assert move(6, 16) == (6, 16)
     assert move(12, 16) == pytest.approx((7.8, 16))
     assert move(12, 24) == pytest.approx((5.85, 18))
+
+
+@pytest.mark.linux_only("runs the Windows thread pool through MinGW and Wine")
+@pytest.mark.skipif(os.environ.get("WOZMOD_RUNTIME_COMPILE") != "1", reason="set WOZMOD_RUNTIME_COMPILE=1")
+def test_walkers_finish_each_batch_once_with_the_game_rounding_mode(tmp_path, private_display):
+    if not (shutil.which("i686-w64-mingw32-gcc") and shutil.which("wine")):
+        pytest.skip("i686-w64-mingw32-gcc or wine absent")
+    source = tmp_path / "walk.c"
+    source.write_text(r'''
+#include <windows.h>
+enum { WALK_LANES = 3 };
+struct walk_batch { unsigned count; };
+static LONG hits[388], failed, helpers;
+static DWORD main_thread;
+static int unavailable;
+
+static void walk_range(const struct walk_batch *batch, unsigned lane, unsigned lanes)
+{
+    unsigned short cw;
+    unsigned mxcsr;
+    __asm__ volatile("fnstcw %0; stmxcsr %1" : "=m"(cw), "=m"(mxcsr));
+    if ((cw & 0xc00) != 0x400 || (mxcsr & 0x6000) != 0x2000)
+        InterlockedIncrement(&failed);
+    if (GetCurrentThreadId() != main_thread)
+        InterlockedIncrement(&helpers);
+    for (unsigned i = lane; i < batch->count; i += lanes)
+        InterlockedIncrement(&hits[i]);
+}
+#define CreateThreadpoolWork(cb, ctx, env) (unavailable ? NULL : CreateThreadpoolWork(cb, ctx, env))
+#include "soldier_workers.h"
+
+int main(void)
+{
+    main_thread = GetCurrentThreadId();
+    unsigned short cw = 0x77f;
+    unsigned mxcsr = 0x3f80;
+    __asm__ volatile("fldcw %0; ldmxcsr %1" : : "m"(cw), "m"(mxcsr));
+    for (unsigned pass = 0; pass < 50; pass++) {
+        struct walk_batch batch = {pass < 4 ? pass : 388 - pass};
+        unavailable = pass % 5 == 0;
+        memset(hits, 0, sizeof hits);
+        helpers = 0;
+        walk_parallel(&batch);
+        for (unsigned i = 0; i < 388; i++)
+            if (hits[i] != (i < batch.count))
+                return 1;
+        if (!!helpers != (batch.count >= WALK_LANES && !unavailable))
+            return 2;
+    }
+    return failed ? 3 : 0;
+}
+''', encoding="utf-8")
+    exe = tmp_path / "walk.exe"
+    runtime = Path(__file__).resolve().parents[1] / "runtime"
+    subprocess.run(["i686-w64-mingw32-gcc", "-O2", "-Wall", "-Werror", "-I", str(runtime),
+                    str(source), "-o", str(exe)], check=True)
+    env = {**os.environ, "WINEPREFIX": str(tmp_path / "prefix"), "WINEDEBUG": "-all",
+           "WINEDLLOVERRIDES": "mscoree,mshtml="}
+    subprocess.run(["wine", str(exe)], env=env, capture_output=True, check=True)

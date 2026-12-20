@@ -16,9 +16,12 @@ typedef int(__cdecl *pe_len_fn)(u32 clip);
 
 /* The scratch character: what 0x41C1D0 reads (+0x18CC entry, +0xE98 set, +0xEA0 model, the pose object at
    +0x160 whose vtable 0x6D3E8C slot 5 maps a bone id), and its joint buffer (pose+0x10 = chr+0x170). */
-static u8 pe_chr[0x2200] __attribute__((aligned(16)));
-static float pe_mats[PE_BONES][16] __attribute__((aligned(16)));
-static float pe_scales[PE_BONES][4] __attribute__((aligned(16)));
+struct pose_scratch {
+    u8 chr[0x2200] __attribute__((aligned(16)));
+    float mats[PE_BONES][16] __attribute__((aligned(16)));
+    float scales[PE_BONES][4] __attribute__((aligned(16)));
+};
+static struct pose_scratch draw_pose;
 static const float pe_identity[16] __attribute__((aligned(16))) = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
 
 struct pe_entry {
@@ -102,13 +105,15 @@ static int pe_local(const u8 *skel, unsigned id)
 
 /* One pose into pe_mats: the stock calls on the scratch character, 0x41D8D0's additions, the hierarchy.
    Returns the bone count, 0 on failure. */
-static unsigned pe_eval_at(unsigned model, unsigned set, const u8 *e, u32 clip, float frame, const float *root);
+static unsigned pe_eval_at(struct pose_scratch *scratch, unsigned model, unsigned set, const u8 *e, u32 clip,
+                           float frame, const float *root);
 static unsigned pe_eval(unsigned model, unsigned set, const u8 *e, u32 clip, float frame)
 {
-    return pe_eval_at(model, set, e, clip, frame, (const float *)0x140a2f0);
+    return pe_eval_at(&draw_pose, model, set, e, clip, frame, (const float *)0x140a2f0);
 }
 /* The same with another root: G for the bake, G x E for a placed character (0x41D8D0's chr+0x1A0). */
-static unsigned pe_eval_at(unsigned model, unsigned set, const u8 *e, u32 clip, float frame, const float *root)
+static unsigned pe_eval_at(struct pose_scratch *scratch, unsigned model, unsigned set, const u8 *e, u32 clip,
+                           float frame, const float *root)
 {
     const u8 *md = RP(0x8b6b3c, 188 * model), *skel = pe_skeleton(md);
     if (!skel || !RP(skel, 0) || !RP(skel, 4))
@@ -116,6 +121,8 @@ static unsigned pe_eval_at(unsigned model, unsigned set, const u8 *e, u32 clip, 
     unsigned bones = *(const u16 *)(RP(skel, 0) + 0xa);
     if (!bones || bones > PE_BONES)
         return 0;
+    u8 *pe_chr = scratch->chr;
+    float (*pe_mats)[16] = scratch->mats, (*pe_scales)[4] = scratch->scales;
     u8 *pose = pe_chr + 0x160;
     *(u32 *)(pose + 0) = 0x6d3e8c, *(u32 *)(pose + 4) = 0, *(const u8 **)(pose + 0xc) = md;
     *(float **)(pose + 0x10) = &pe_mats[0][0], *(u32 *)(pose + 0x14) = 0, *(u32 *)(pose + 0x34) = 0;
@@ -266,7 +273,7 @@ static void pe_skin_row(const struct pe_model *pm, const u8 *inv, float *pose, i
             memset(row + 12 * n, 0, 48);
             continue;
         }
-        const float *p = pe_mats[pm->e[n].joint],
+        const float *p = draw_pose.mats[pm->e[n].joint],
                     *a = pm->e[n].slot < 0 ? pe_identity : (const float *)(inv + 16 + 64 * pm->e[n].slot);
         float m[4][3];
         for (int r = 0; r < 4; r++)
@@ -441,12 +448,30 @@ struct body_sample {
     float frame;
     float local[2][16] __attribute__((aligned(16)));
 };
-/* Two ways keep two commonly alternating keys from evicting each other.
-   Capacity affects work only. A miss always evaluates the requested pose. */
-static struct body_sample body_samples[16384][2];
-static u8 body_next[16384];
-static int sample_body(unsigned model, unsigned set, const u8 *e, u32 clip, float frame, const float *euler,
-                       const float *pos, float *out)
+/* The game thread takes one share. Keep a private two-way cache per
+   share so neither a cache fill nor eviction touches another thread's pose.
+   A miss always evaluates the requested frame. */
+enum { WALK_LANES = 3, BODY_BUCKETS = 8192 };
+struct walk_scratch {
+    struct pose_scratch pose;
+    u8 actor[0x1948] __attribute__((aligned(16)));
+    u8 entry[36];
+    struct {
+        float yaw;
+        int valid;
+        float rotation[16] __attribute__((aligned(16)));
+    } rotations[256];
+    struct body_sample samples[BODY_BUCKETS][2];
+    u8 next[BODY_BUCKETS];
+};
+static struct walk_scratch walkers[WALK_LANES];
+static void forget_body_samples(void)
+{
+    for (unsigned i = 0; i < WALK_LANES; i++)
+        memset(walkers[i].samples, 0, sizeof walkers[i].samples);
+}
+static int sample_body(struct walk_scratch *scratch, unsigned model, unsigned set, const u8 *e, u32 clip,
+                       float frame, const float *euler, const float *pos, float *out)
 {
     const u8 *skel = pe_skeleton(RP(0x8b6b3c, 188 * model));
     if (!skel || !RP(skel, 0))
@@ -459,41 +484,41 @@ static int sample_body(unsigned model, unsigned set, const u8 *e, u32 clip, floa
     multiply mul = (multiply)0x5eb38e;
     /* G has no translation. Reuse the exact placed rotation for
        repeated yaw angles. Do not reassociate the two bone multiplies. */
-    static struct {
-        float yaw;
-        int valid;
-        float rotation[16] __attribute__((aligned(16)));
-    } rotations[256];
     unsigned angle;
     memcpy(&angle, euler + 1, 4);
     unsigned slot = (angle * 2654435761u) >> 24;
     int upright = euler[0] == 0 && euler[2] == 0 && pos[3] == 1;
-    if (upright && rotations[slot].valid && rotations[slot].yaw == euler[1]) {
-        memcpy(root, rotations[slot].rotation, 48);
-        memcpy(root + 12, pos, 16);
+    if (upright && scratch->rotations[slot].valid && scratch->rotations[slot].yaw == euler[1]) {
+        memcpy(root, scratch->rotations[slot].rotation, 48);
     } else {
-        ((void (*)(float *, const float *, const float *))0x41e7c0)(root, euler, pos);
+        /* Compute the cached rotation at the origin. Multiplying the full
+           placement would mix 0 * position into the rotation and let a
+           non-finite coordinate affect other units with the same yaw. */
+        const float origin[4] = {0, 0, 0, 1};
+        ((void (*)(float *, const float *, const float *))0x41e7c0)(root, euler, upright ? origin : pos);
         mul(root, (const void *)0x140a2f0, root);
         if (upright) {
-            rotations[slot].valid = 1;
-            rotations[slot].yaw = euler[1];
-            memcpy(rotations[slot].rotation, root, 48);
+            scratch->rotations[slot].valid = 1;
+            scratch->rotations[slot].yaw = euler[1];
+            memcpy(scratch->rotations[slot].rotation, root, 48);
         }
     }
+    if (upright)
+        memcpy(root + 12, pos, 16);
     /* 622960 and 6206E0. Keep the original multiplication order and use
        the full hierarchy for any other skeleton. */
     if (hip > 1 || (RWORD(RP(skel, 0), 0) & 0xfffe) || (hip && RWORD(RP(skel, 4), 0x3c))) {
 
-        if (!pe_eval_at(model, set, e, clip, frame, root))
+        if (!pe_eval_at(&scratch->pose, model, set, e, clip, frame, root))
             return 3;
-        memcpy(out, pe_mats[hip] + 12, 16);
+        memcpy(out, scratch->pose.mats[hip] + 12, 16);
         return 0;
     }
     unsigned bits;
     memcpy(&bits, &frame, sizeof bits);
     unsigned key = bits ^ (bits >> 16) ^ (bits >> 7) ^ (model * 65537u) ^ (clip >> 4);
-    unsigned index = (key * 2654435761u) >> 18;
-    struct body_sample *b = body_samples[index];
+    unsigned index = (key * 2654435761u) >> (32 - __builtin_ctz(BODY_BUCKETS));
+    struct body_sample *b = scratch->samples[index];
     for (unsigned w = 0; w < 2; w++, b++)
         if (b->entry == e && b->clip == clip && b->model == model && b->set == set && b->frame == frame &&
             b->skeleton == skel) {
@@ -501,11 +526,11 @@ static int sample_body(unsigned model, unsigned set, const u8 *e, u32 clip, floa
         }
     {
 
-        b = body_samples[index] + (body_next[index] ^= 1);
-        if (!pe_eval_at(model, set, e, clip, frame, NULL))
+        b = scratch->samples[index] + (scratch->next[index] ^= 1);
+        if (!pe_eval_at(&scratch->pose, model, set, e, clip, frame, NULL))
             return 3;
         *b = (struct body_sample){model, set, clip, e, skel, frame};
-        memcpy(b->local, pe_mats, (hip + 1) * 64);
+        memcpy(b->local, scratch->pose.mats, (hip + 1) * 64);
     }
 place:
     mul(root, b->local[0], root);
@@ -533,8 +558,8 @@ static float pe_wrap(float frame, float last)
     return last < 0 ? 0 : __builtin_fmodf(frame, last + 1);
 }
 
-static int pe_body_point(unsigned model, unsigned set, unsigned motion, float frame, const float *euler,
-                         const float *pos, float *out)
+static int pe_body_point(struct walk_scratch *scratch, unsigned model, unsigned set, unsigned motion, float frame,
+                         const float *euler, const float *pos, float *out)
 {
     set = pe_set_of(set);
     const u8 *e = pe_entry_of(set, motion);
@@ -547,7 +572,7 @@ static int pe_body_point(unsigned model, unsigned set, unsigned motion, float fr
     }
     if (!clip || !RP(clip, 0xc))
         return 2;
-    return sample_body(model, set, e, clip, frame, euler, pos, out);
+    return sample_body(scratch, model, set, e, clip, frame, euler, pos, out);
 }
 /* ---- A busy soldier's motion played out after a despawn -------------------- */
 /* Display only: the pose plays, the position holds except the vertical arc. The motion follows entry+4 (loop,

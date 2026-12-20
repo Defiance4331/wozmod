@@ -25,6 +25,7 @@ static void walk_tick(void)
     kept_epoch(now);
     update_stage_generation();
     begin_batch();
+    struct walk_batch batch = {0};
     for (unsigned i = 2; i < SQUADS; i++) {
         const u8 *s = SQUAD(i);
         struct kept *k = kept + i;
@@ -60,9 +61,18 @@ static void walk_tick(void)
             aim = follow_targets(i, lead_yaw, k);
         if (s[0x79] == 3 || s[0x79] == 4)
             guard = facing_of(*(const float *)(s + 0x20));
+        struct walk_job *job = &batch.jobs[batch.count++];
+        job->squad = i;
+        job->lead = lead;
+        job->guard = guard;
+        job->engaged = engaged;
+        job->opponent = engaged ? opponent.target : 0;
+        job->first = batch.contacts;
         for (unsigned j = 0; j <= last; j++) {
             struct kept_member *m = k->m + j;
             m->before[0] = m->x, m->before[1] = m->y, m->before[2] = m->z;
+            if (!(m->uflags & 0x800))
+                batch.contacts++;
             if (m->busy.active) {
                 /* Busy at the despawn: it holds where it stood (the arc aside) and neither thinks nor steps until the
                    motion has played out; then it idles on from where the replay ended (motion 0's frame, else 0). */
@@ -119,23 +129,16 @@ static void walk_tick(void)
                     decide_route(m, &t, body, rule == 1, now);
                 }
             }
-            if (engaged && !m->path && !m->input && !m->state) {
-                /* Face the actual target as a group while standing. No synthetic attack. */
-                m->yaw = opponent.target;
+            if (m->uflags & 0x800) {
+                /* Mounts can query the stage and never enter foot contact. */
+                advance_walker(&walkers[0], job, j);
+                if (!m->body && (m->x != m->before[0] || m->z != m->before[2]))
+                    m->y = ground_at(m->x, m->z);
             } else
-                unit_turn(s, m, &lead, &guard, dt);
-            step_member(m, dt, m->body);
-            /* Mounted followers do not enter the foot-soldier contact pass. */
-            if ((m->uflags & 0x800) && !m->body && (m->x != m->before[0] || m->z != m->before[2]))
-                m->y = ground_at(m->x, m->z);
-            if (m->busy.active && m->state) { /* a walk from an idle variant: the run start takes over */
-                const u8 *cast = RP(s, j ? 12 : 8);
-                pe_busy_finish(&m->busy, PE_BUSY_WALK);
-                m->frame_off = cast ? -idle_frame(now, i, j) : 0;
-            }
+                job->moving |= 1u << j;
         }
     }
-    walk_push();
+    walk_push(&batch);
     end_batch();
 }
 /* A formation may be drawn before its first movement tick. */

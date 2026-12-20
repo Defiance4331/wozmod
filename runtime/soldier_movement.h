@@ -381,7 +381,7 @@ static void forget_targets(void);
 static void forget_kept(void)
 {
     memset(kept, 0, sizeof kept);
-    memset(body_samples, 0, sizeof body_samples);
+    forget_body_samples();
     memset(bindings, 0, sizeof bindings);
     clear_owners();
     initializing = ~0u, kept_last_tick = 0;
@@ -658,7 +658,7 @@ static void update_stage_generation(void)
         }
     if (h != stage_hash_last) {
         stage_hash_last = h, stage_gen++;
-        memset(body_samples, 0, sizeof body_samples);
+        forget_body_samples();
     }
 }
 static u32 stage_generation(void)
@@ -1010,10 +1010,9 @@ static void decide_route(struct kept_member *m, const struct spot *t, const floa
 /* 407230 turns around +80 and observes the active true-rate patch.
    Its only external read through the actor is motion entry +1C. All
    writes go to a private scratch actor, never a live unit or model. */
-static void turn_member(struct kept_member *m, float goal, float rate, float dt, int fixed)
+static void turn_member(struct walk_scratch *scratch, struct kept_member *m, float goal, float rate, float dt, int fixed)
 {
-    static u8 actor[0x1948] __attribute__((aligned(16)));
-    static u8 entry[36];
+    u8 *actor = scratch->actor, *entry = scratch->entry;
     RWORD(entry, 0x1c) = m->motion_flags;
     RP(actor, 0x18cc) = entry;
     *(float *)(actor + 0x40) = m->x;
@@ -1025,10 +1024,13 @@ static void turn_member(struct kept_member *m, float goal, float rate, float dt,
     *(float *)(actor + 0x18ec) = rate;
     u32 bits;
     memcpy(&bits, &dt, 4);
+    /* The stock turn uses the x87 stack for all four pivot components.
+       Spill any live movement operands across this non-C call. */
     __asm__ volatile("push %0; call *%1; add $4, %%esp"
                      :
                      : "r"(bits), "r"(0x407230), "S"(actor)
-                     : "eax", "ecx", "edx", "cc", "memory");
+                     : "eax", "ecx", "edx", "cc", "memory", "st", "st(1)", "st(2)", "st(3)", "st(4)", "st(5)",
+                       "st(6)", "st(7)");
     m->yaw = *(float *)(actor + 0x54);
     m->x = *(float *)(actor + 0x40);
     m->z = *(float *)(actor + 0x48);
@@ -1123,7 +1125,7 @@ static void unit_turn(const u8 *s, struct kept_member *m, const struct facing *l
     }
     m->ivx = fx, m->ivz = fz, m->c0 |= 0x10; /* 0x449360 -> set_chr_move_direction 0x408110 */
 }
-static void step_member(struct kept_member *m, float dt, int fixed)
+static void step_member(struct walk_scratch *scratch, struct kept_member *m, float dt, int fixed)
 {
     /* The move bits: the think's steering, or the follower turn's impulse while
        its bits live (it sets them only with no path, so the two never overlap). */
@@ -1170,10 +1172,10 @@ static void step_member(struct kept_member *m, float dt, int fixed)
             if (!fixed)
                 displace_member(m, dt, mvx, mvz);
         } else
-            turn_member(m, goal, *(const float *)0x6ce72c, dt, fixed);
+            turn_member(scratch, m, goal, *(const float *)0x6ce72c, dt, fixed);
         return;
     }
-    turn_member(m, goal, *(const float *)0x6ce558, dt, fixed);
+    turn_member(scratch, m, goal, *(const float *)0x6ce558, dt, fixed);
     if (!fixed)
         displace_member(m, dt, mvx, mvz);
     /* advance_motion_frame 0x40D3A0 on the looping run (entry+4 == 5): frame +=

@@ -71,21 +71,46 @@ static unsigned push_cell(int cx, int cz)
 {
     return ((unsigned)cx * PUSH_SIDE + (unsigned)cz) & (PUSH_HASH - 1);
 }
-static void walk_push(void)
-{
-    if (push_ai_eee == 0xff)
-        return; /* no AI actor seen yet: the type records are unknown */
+/* Planning has finished. Squad and model tables stay read-only until
+   the join. Each job owns one squad and its slice of the contact list.
+   Busy poses participate in contact even when their step is frozen. */
+struct walk_job {
+    unsigned squad, first, moving;
+    struct facing lead, guard;
+    int engaged;
+    float opponent;
+};
+struct walk_batch {
+    struct walk_job jobs[SQUADS];
+    unsigned count, contacts, np;
     const float *pl[2];
-    unsigned np = 0, n = 0;
-    for (unsigned r = 0; r < 2; r++)
-        if (*(const u8 *)(0x9de420 + 0x2200 * r + 0x17e8) & 2)
-            pl[np++] = (const float *)(0x9de420 + 0x2200 * r + 0x40);
-    for (unsigned i = 2; i < SQUADS && n < PUSH_CAP; i++) {
+};
+static void advance_walker(struct walk_scratch *scratch, const struct walk_job *job, unsigned j)
+{
+    unsigned i = job->squad, now = *(u32 *)0x9d12d4;
+    const u8 *s = SQUAD(i);
+    struct kept_member *m = kept[i].m + j;
+    float dt = tr.step;
+    if (job->engaged && !m->path && !m->input && !m->state) {
+        /* Face the actual target as a group while standing. No synthetic attack. */
+        m->yaw = job->opponent;
+    } else
+        unit_turn(s, m, &job->lead, &job->guard, dt);
+    step_member(scratch, m, dt, m->body);
+    if (m->busy.active && m->state) { /* a walk from an idle variant: the run start takes over */
+        const u8 *cast = RP(s, j ? 12 : 8);
+        pe_busy_finish(&m->busy, PE_BUSY_WALK);
+        m->frame_off = cast ? -idle_frame(now, i, j) : 0;
+    }
+}
+static void walk_range(const struct walk_batch *batch, unsigned lane, unsigned lanes)
+{
+    struct walk_scratch *scratch = walkers + lane;
+    for (unsigned at = lane; at < batch->count; at += lanes) {
+        const struct walk_job *job = batch->jobs + at;
+        unsigned i = job->squad, n = job->first;
         const u8 *s = SQUAD(i);
         struct kept *k = kept + i;
-        if (!drawn_off_field(s) || !kept_for(i, k))
-            continue;
-        unsigned last = s[0x74] < 12 ? s[0x74] : 12;
         /* Member 0 and members 1..n share two records (member_record), so their
            type record, radius, height and level are read once a squad. */
         float rr2[2] = {0, 0}, hh2[2] = {0, 0};
@@ -94,9 +119,11 @@ static void walk_push(void)
         unsigned idle_length[2] = {1, 1};
         unsigned pm2[2] = {0, 0}, ps2[2] = {0, 0};
         unsigned now = *(u32 *)0x9d12d4;
-        for (unsigned j = 0; j <= last && j < k->n && n < PUSH_CAP; j++) {
+        for (unsigned j = 0; j < k->n; j++) {
             struct kept_member *m = k->m + j;
-            if (m->uflags & 0x800)
+            if (job->moving & (1u << j))
+                advance_walker(scratch, job, j);
+            if (push_ai_eee == 0xff || (m->uflags & 0x800))
                 continue;
             unsigned w = j != 0;
             if (!have[w]) {
@@ -113,7 +140,6 @@ static void walk_push(void)
             }
             struct pusher *q = pushers + n;
             q->m = m, q->k = k, q->body = m->body, q->npush = 0;
-            ;
             {
                 /* One pose after movement supplies contact, then the next tick's
                    planning origin and turn pivot. Contact translates root and body
@@ -124,7 +150,7 @@ static void walk_push(void)
                 const u8 *e = pc2[w] ? pe_entry_of(ps2[w], motion) : NULL;
                 float frame = motion ? at.mframe : member_idle(at.frame_off, now, i, j, idle_length[w]);
                 if (e)
-                    pe_body_point(pm2[w], ps2[w], motion, frame, angles, base, c);
+                    pe_body_point(scratch, pm2[w], ps2[w], motion, frame, angles, base, c);
                 m->pivot_x = c[0] - m->x, m->pivot_z = c[2] - m->z;
                 m->motion_flags = e ? RWORD(e, 0x1c) : 0;
                 q->live = 0, q->keeps = 0, q->hold = 0;
@@ -136,8 +162,8 @@ static void walk_push(void)
             }
             q->cls = (m->uflags & 0x200) ? (s[0x7a] < 4 ? s[0x7a] : 3) : 7;
             q->ef0 = 0;
-            for (unsigned r = 0; r < np; r++) {
-                float dx = pl[r][0] - m->x, dz = pl[r][2] - m->z, d = dx * dx + dz * dz;
+            for (unsigned r = 0; r < batch->np; r++) {
+                float dx = batch->pl[r][0] - m->x, dz = batch->pl[r][2] - m->z, d = dx * dx + dz * dz;
                 if (!r || d < q->ef0)
                     q->ef0 = d;
             }
@@ -146,6 +172,19 @@ static void walk_push(void)
             n++;
         }
     }
+}
+#include "soldier_workers.h"
+
+static void walk_push(struct walk_batch *batch)
+{
+    for (unsigned r = 0; r < 2; r++)
+        if (*(const u8 *)(0x9de420 + 0x2200 * r + 0x17e8) & 2)
+            batch->pl[batch->np++] = (const float *)(0x9de420 + 0x2200 * r + 0x40);
+    walk_parallel(batch);
+    if (push_ai_eee == 0xff)
+        return;
+    unsigned n = batch->contacts, np = batch->np;
+    const float **pl = batch->pl;
     /* Live characters take part as stock's pass 1 admits them (0x422246-0x42229D: record active, motion entry without
        0x200, not carried, +0x17EC & 0x008008C0 clear), without its model test (the camera). A live character never
        moves here: stock has no walker to push it, and when the squad spawns stock's own push settles that pair.
