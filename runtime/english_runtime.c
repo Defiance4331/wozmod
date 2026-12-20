@@ -5181,8 +5181,14 @@ static u32 english_hook(u32 id, struct frame *f)
         char name[96];
         int x = (int)f->arg[2], cells = (int)name_cells(f->arg[0], f->arg[1]);
         compose(name, f->arg[0], f->arg[1]);
-        if (f->ret == BANNER_NAME_DRAW && *(volatile u8 *)0xC2AF70 == 5)
-            x += 0x93 - 0x85;
+        u32 y = f->arg[3];
+        if (f->ret == BANNER_NAME_DRAW) {
+            /* 0x54FB10 draws a 56-row strip and passes its top + 14 to the name draw.
+               Centre the English cap line and baseline on the moving strip. */
+            y = block_y(y - 14, 56, name, 0, y);
+            if (*(volatile u8 *)0xC2AF70 == 5)
+                x += 0x93 - 0x85;
+        }
         u8 cell_w = FONT_CELL[0], cell_h = FONT_CELL[1];
         if (f->ret == STILL_Z_PLATE) {
             int glyphs = (int)(NAME_GLYPHS(f->arg[0]) + NAME_GLYPHS(f->arg[1])) * 28;
@@ -5190,7 +5196,7 @@ static u32 english_hook(u32 id, struct frame *f)
         }
         if (f->ret == STILL_PLATE)  /* the stock centring, by the name's own width instead of whole cells */
             x += (cells * 24 - (int)measure(name)) / 2;
-        draw_fit(name, x, f->arg[3], f->arg[4], 0,
+        draw_fit(name, x, y, f->arg[4], 0,
                  f->ret == STILL_PLATE ? 0 : f->ret == STILL_Z_PLATE ? STILL_Z_LANE
                  : f->ret == BANNER_NAME_DRAW ? banner_width : single_width(f->ret),
                  f->ret == STILL_PLATE || f->ret == STILL_Z_PLATE);
