@@ -2,6 +2,8 @@
    borrows the same position and motion regardless of camera visibility. */
 static int distant_enabled;
 #include "soldier_shader.h"
+#include "soldier_lighting.h"
+#include "soldier_texture.h"
 #include "soldier_hud.h"
 #define RWORD(x, n) (*(u32 *)((u8 *)(x) + (n)))
 #define RP(x, n) (*(u8 **)((u8 *)(x) + (n)))
@@ -26,7 +28,24 @@ static u8 *linked_horse(const u8 *rider)
 static u32 last_visible[SQUADS];
 static unsigned figures;
 static u16 pair_ids[9][580], weapon_ids[KINDS], rig_ids[KINDS];
-static unsigned next_pair;
+/* A mesh is shared across all its colours. Allocate draw keys only for
+   combinations seen this battle, including the full byte range of variants. */
+#define DRAW_KEYS (KINDS + HORSE_MODEL * 255)
+static u16 body_keys[HORSE_MODEL][256], key_mesh[DRAW_KEYS];
+static u8 key_variant[DRAW_KEYS];
+static unsigned next_pair, next_key;
+static unsigned body_key(unsigned model, u8 variant)
+{
+    if (!variant || model >= HORSE_MODEL)
+        return model;
+    u16 *key = &body_keys[model][variant];
+    if (!*key) {
+        *key = next_key++;
+        key_mesh[*key] = model;
+        key_variant[*key] = variant;
+    }
+    return *key;
+}
 static unsigned pe_idle_length(unsigned squad, unsigned slot);
 /* Idle phase follows battle time even while the camera looks away. */
 static float idle_at_length(unsigned now, unsigned squad, unsigned slot, unsigned length)
@@ -60,7 +79,7 @@ struct resident {
 };
 static struct resident bank[KINDS];
 static struct res_item items[CAP];
-static u32 keys[CAP], totals[KINDS], offsets[KINDS];
+static u32 keys[CAP], totals[DRAW_KEYS], offsets[DRAW_KEYS];
 /* A slot belongs to the extra pass only until the native actor is drawn at
    full opacity. Do not re-create a casualty just because it leaves the list. */
 struct owner {
@@ -286,7 +305,9 @@ static void clear_outfits(void)
     memset(bank, 0, sizeof bank);
 
     memset(pair_ids, 0, sizeof pair_ids);
-    next_pair = WEAPON_BASE;
+    memset(body_keys, 0, sizeof body_keys);
+    memset(totals, 0, sizeof totals);
+    next_pair = next_key = WEAPON_BASE;
     clear_owners();
     pe_clear();
 }
@@ -318,7 +339,7 @@ static int render_units(void *dev, float *m)
     if (RC(stream, 11, 5)(stream, 0, figures * sizeof(*buf), (u32)&buf, 0x2000) < 0)
         return 20;
     u32 at = 0;
-    for (int i = 0; i < next_pair; i++) {
+    for (int i = 0; i < next_key; i++) {
         offsets[i] = at;
         at += totals[i];
     }
@@ -349,21 +370,33 @@ static int render_units(void *dev, float *m)
     if (pe_bind(dev))
         return 28;
     if (material) {
-        if (RC(dev, 107, 2)(dev, (u32)material) < 0 || RC(dev, 109, 4)(dev, 0, (u32)lighting, 11) < 0 ||
-            RC(dev, 94, 4)(dev, 4, (u32)eye, 1) < 0)
+        /* Only stage and fog are shared. The sampled character's c7..c9
+           include its own material, buffs and damage flashes. */
+        if (RC(dev, 107, 2)(dev, (u32)material) < 0 || RC(dev, 109, 4)(dev, 0, (u32)lighting, 7) < 0 ||
+            RC(dev, 109, 4)(dev, 10, (u32)lighting[10], 1) < 0 || RC(dev, 94, 4)(dev, 4, (u32)eye, 1) < 0)
             return 26;
     }
-    for (int key = 0; key < next_pair; key++) {
+    float base_tint[3];
+    stage_base_tint(*(const u32 *)0x801AA8, *(const float *const *)0xC23918, *(const float *)0x78EDC4, base_tint);
+    for (int key = 0; key < next_key; key++) {
         u32 count = totals[key];
         if (!count)
             continue;
         /* All six coats use the same mesh (draw_character 0x46AE6C). */
-        int k = key >= HORSE_MODEL && key < WEAPON_BASE ? HORSE_MODEL : key;
+        int k = key >= WEAPON_BASE ? key_mesh[key] : key >= HORSE_MODEL ? HORSE_MODEL : key;
         struct resident *b = bank + k;
         if (!b->vb && pe_mesh(dev, k, b))
             continue;
         void *texture = b->texture;
-        if (k == HORSE_MODEL) {
+        if (k < HORSE_MODEL && key >= WEAPON_BASE) {
+            u8 *textures = RP(0x8b6b24, 188 * k);
+            if (!textures || !RWORD(textures, 8))
+                continue;
+            unsigned off = soldier_texture_offset(key_variant[key], RWORD(0x8b6b40, 188 * k), RWORD(textures, 8));
+            texture = pe_body_texture(textures, off);
+            if (!texture)
+                continue;
+        } else if (k == HORSE_MODEL) {
             u8 *textures = RP(0x8b6b24, 188 * HORSE_MODEL);
             unsigned index = key - HORSE_MODEL;
             /* Stock selects the base coat when the texture set is shorter (0x46AEC3). */
@@ -381,12 +414,10 @@ static int render_units(void *dev, float *m)
             if (!surface->length)
                 continue;
             float colors[12];
-            memcpy(colors, surface->color, sizeof colors);
             if (k < PE_BODIES)
-                for (int h = 0; h < 3; h++) {
-                    colors[h] *= lighting[7][h];
-                    colors[h + 4] *= lighting[8][h];
-                }
+                apply_surface_tint(colors, surface->color, base_tint);
+            else
+                memcpy(colors, surface->color, sizeof colors);
             if (material && RC(dev, 109, 4)(dev, 7, (u32)colors, 3) < 0)
                 return 27;
             if (R7(dev, 82)(dev, 4, 0, 0, b->vertices, surface->index, surface->length / 3) < 0)
@@ -427,7 +458,7 @@ static void formations(void *dev)
     const u8 *base = RP(0xc25910, 0);
     if (!base)
         return;
-    memset(totals, 0, sizeof totals);
+    memset(totals, 0, next_key * sizeof *totals);
 
     figures = pose_count = 0;
     u32 now = *(u32 *)0x9d12d4;
@@ -522,7 +553,7 @@ static void formations(void *dev)
                     if (!draw_batch(dev, m))
                         return;
                     figures = pose_count = 0;
-                    memset(totals, 0, sizeof totals);
+                    memset(totals, 0, next_key * sizeof *totals);
                 }
                 unsigned begin = pose_count;
                 unsigned mount_bit = 1u << (j + NO_MEMBER);
@@ -577,7 +608,8 @@ static void formations(void *dev)
                 if (!live)
                     owners[i].active |= 1u << j;
                 figure_pose[figures] = pose_count - 1;
-                u32 key = k;
+                unsigned variant = actor ? actor[0xeef] : soldier_texture_variant((u32)cast, RWORD(0x9c8fd0, 0), s[0x7d]);
+                u32 key = body_key(k, variant);
                 keys[figures] = key;
                 totals[key]++;
                 items[figures++] = (struct res_item){x, y, z, sn, cs, alpha, 0, 0};
@@ -601,12 +633,13 @@ static void formations(void *dev)
                                 (part < 2 && (animated == 3 || animated == part + 1)) ||
                                 pe_local(skel, pe_wbone[wb]) < 0)
                                 continue;
-                            unsigned pair = pair_ids[wb][id];
-                            if (!pair) {
-                                pair = next_pair++;
-                                pair_ids[wb][id] = pair, weapon_ids[pair] = id, rig_ids[pair] = wb;
+                            key = pair_ids[wb][id];
+                            if (!key) {
+                                unsigned pair = next_pair++;
+                                key = pair_ids[wb][id] = next_key++;
+                                key_mesh[key] = pair;
+                                weapon_ids[pair] = id, rig_ids[pair] = wb;
                             }
-                            key = pair;
                             keys[figures] = key;
                             totals[key]++;
                             items[figures] = items[figures - 1];

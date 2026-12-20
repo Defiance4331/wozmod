@@ -22,6 +22,22 @@ static u8 units[222 * 0xd0];
 
 typedef unsigned short u16;
 #include "soldier_hud.h"
+#include "soldier_lighting.h"
+#include "soldier_texture.h"
+
+unsigned tex_variant(unsigned cast_addr, unsigned cast_base, unsigned squad_variant) {
+    return soldier_texture_variant(cast_addr, cast_base, squad_variant);
+}
+unsigned tex_offset(unsigned variant, unsigned stride, unsigned tex_count) {
+    return soldier_texture_offset(variant, stride, tex_count);
+}
+
+void base_tint(unsigned flags, const float *zone, float bright, float *out) {
+    stage_base_tint(flags, zone, bright, out);
+}
+void tint_surface(float *out, const float *surface, const float *tint) {
+    apply_surface_tint(out, surface, tint);
+}
 
 typedef unsigned u32;
 #define RWORD(s, off) (*(const u32 *)((s) + (off)))
@@ -108,6 +124,9 @@ unsigned battle(int phase) {
 ''')
     lib.cell.argtypes = [ctypes.c_float]
     lib.pose.argtypes = [ctypes.c_int] * 3 + [ctypes.c_float, ctypes.c_int]
+    lib.base_tint.argtypes = [ctypes.c_uint, ctypes.POINTER(ctypes.c_float), ctypes.c_float,
+                              ctypes.POINTER(ctypes.c_float)]
+    lib.tint_surface.argtypes = [ctypes.POINTER(ctypes.c_float)] * 3
     return lib
 
 
@@ -296,3 +315,39 @@ int main(void)
     env = {**os.environ, "WINEPREFIX": str(tmp_path / "prefix"), "WINEDEBUG": "-all",
            "WINEDLLOVERRIDES": "mscoree,mshtml="}
     subprocess.run(["wine", str(exe)], env=env, capture_output=True, check=True)
+
+
+def test_distant_surface_tint_uses_stage_light_not_character_buff(soldiers):
+    # Bug caught: wrong 0x46D422..0x46D5EE stage-tint formula/flag check, or
+    # overwriting material alpha/specular when applying the tint per surface.
+    f3 = ctypes.c_float * 3
+    f4 = ctypes.c_float * 4
+    f12 = ctypes.c_float * 12
+    out = f3()
+    soldiers.base_tint(0, f4(256.0, 128.0, 0.0, 128.0), 0.5, out)
+    assert list(out) == pytest.approx([1.5, 1.0, 0.5])
+    soldiers.base_tint(0x1680000, f4(256.0, 0.0, 64.0, 128.0), 0.5, out)
+    assert list(out) == pytest.approx([1.0, 1.0, 1.0])
+    soldiers.base_tint(0, None, 0.5, out)
+    assert list(out) == pytest.approx([1.0, 1.0, 1.0])
+    surface = f12(0.8, 0.6, 0.4, 1.0, 0.5, 0.5, 0.5, 0.9, 0.2, 0.3, 0.4, 16.0)
+    tinted = f12()
+    soldiers.tint_surface(tinted, surface, f3(1.5, 1.0, 0.5))
+    assert list(tinted) == pytest.approx([1.2, 0.6, 0.2, 1.0, 0.75, 0.5, 0.25, 0.9, 0.2, 0.3, 0.4, 16.0])
+
+
+def test_distant_soldier_texture_variant_matches_stock_rules(soldiers):
+    # Bug caught: ignoring squad[0x7D] (always binding texture 0), applying squad[0x7D]
+    # outside cast indices [0x6E, 0x346), or overflowing tex_count in 0x46C3C0.
+    base = 0x10000000
+    assert soldiers.tex_variant(base + 0x6D * 0x24, base, 4) == 0
+    assert soldiers.tex_variant(base + 0x6E * 0x24, base, 4) == 4
+    assert soldiers.tex_variant(base + 0x345 * 0x24, base, 7) == 7
+    assert soldiers.tex_variant(base + 0x346 * 0x24, base, 4) == 0
+    assert soldiers.tex_variant(base + 0x6E * 0x24 + 1, base, 4) == 0
+    assert soldiers.tex_variant(base - 0x24, base, 4) == 0
+    assert soldiers.tex_variant(base + 0x6E * 0x24, 0, 4) == 0
+    assert [soldiers.tex_offset(v, 1, 10) for v in range(12)] == [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 0]
+    assert [soldiers.tex_offset(v, 3, 10) for v in range(5)] == [0, 3, 6, 0, 0]
+    assert soldiers.tex_offset(0xFFFFFFFF, 2, 10) == 0
+    assert soldiers.tex_offset(1, 0, 10) == 0

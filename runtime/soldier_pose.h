@@ -289,6 +289,13 @@ struct pe_vertex {
     u32 color;
     float normal[3], at[4], weight[4], dv[4];
 }; /* dv: entry's line */
+/* The stock body renderer selects the material's texture through the
+   texture list at +16. Horses and weapons use the separate array at +20. */
+static void *pe_body_texture(u8 *textures, unsigned offset)
+{
+    u8 **list = (u8 **)RP(textures, 16);
+    return list && list[offset] ? RP(list[offset], 0) : 0;
+}
 #pragma GCC push_options
 #pragma GCC target("sse2,fpmath=sse")
 static int pe_mesh(void *dev, int k, struct resident *b)
@@ -306,9 +313,9 @@ static int pe_mesh(void *dev, int k, struct resident *b)
         if (!(pm = pe_model_entries(k)))
             return 30;
     }
-    if (!model || !textures || !RWORD(textures, 8) || !RP(textures, 20))
+    if (!model || !textures || !RWORD(textures, 8) || (k >= HORSE_MODEL && !RP(textures, 20)))
         return 5;
-    b->texture = RP(RP(textures, 20), 0);
+    b->texture = k < HORSE_MODEL ? pe_body_texture(textures, 0) : RP(RP(textures, 20), 0);
     if (!b->texture)
         return 6;
     u8 *vb = RP(model, 56), *ib = RP(model, 52), *parts = RP(model, 84), *maps = RP(model, 68);
