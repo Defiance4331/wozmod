@@ -71,7 +71,7 @@ static void walk_tick(void)
         for (unsigned j = 0; j <= last; j++) {
             struct kept_member *m = k->m + j;
             m->before[0] = m->x, m->before[1] = m->y, m->before[2] = m->z;
-            if (!(m->uflags & 0x800))
+            if (!m->mounted)
                 batch.contacts++;
             if (m->busy.active) {
                 /* Busy at the despawn: it holds where it stood (the arc aside) and neither thinks nor steps until the
@@ -86,7 +86,7 @@ static void walk_tick(void)
                     continue;
                 }
                 if (!on) {
-                    const u8 *cast = RP(s, j ? 12 : 8);
+                    const u8 *cast = member_cast(s, j);
                     m->frame_off = cast ? (bm == 0 ? bf : 0) - idle_frame(now, i, j) : 0;
                 }
             }
@@ -129,7 +129,7 @@ static void walk_tick(void)
                     decide_route(m, &t, body, rule == 1, now);
                 }
             }
-            if (m->uflags & 0x800) {
+            if (m->mounted) {
                 /* Mounts can query the stage and never enter foot contact. */
                 advance_walker(&walkers[0], job, j);
                 if (!m->body && (m->x != m->before[0] || m->z != m->before[2]))
@@ -202,7 +202,7 @@ static void handover(struct frame *f)
     if (!kk || j >= kk->n)
         return;
     const struct kept_member *m = kk->m + j;
-    if (RWORD(u, 0xbc) & 0x800) {
+    if (m->mounted || (RWORD(u, 0xbc) & 0x800)) {
         return;
     }
     /* The body is drawn running only while the squad position carries it

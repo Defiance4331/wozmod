@@ -147,8 +147,8 @@ FEATURES = (
             calls=(0x442A40, 0x412CB0, 0x44C210, 0x4AC3C0, 0x43D380, 0x4031A0, 0x4AC400, 0x4AE3A0,
                    0x51F790, 0x4AA1A0, 0x4AA220, 0x4AA4E0, 0x4BE400, 0x408110, 0x4130A0, 0x402850,
                    0x407230, 0x460A50, 0x6202D0, 0x621580, 0x622960, 0x4BE0E0, 0x41C1D0, 0x460AE0,
-                   0x41E7C0, 0x5EB38E, 0x4089E0),
-            returns=(0x440BDF, 0x46B659, 0x4419C9), spans=((0x44065F, 0x440673 - 0x44065F), (0x440850, 0x16))),
+                   0x41E7C0, 0x5EB38E, 0x4089E0, 0x421070) + _c("CELL_FLAG"),
+            returns=(0x440BDF, 0x46B243, 0x46B659, 0x4419C9), spans=((0x44065F, 0x440673 - 0x44065F), (0x440850, 0x16))),
     Feature("distance", "battle visibility", hooks=(175, 176, 177, 178, 179, 180), edits=("DRAW_DISTANCE",),
             calls=(0x5B8040, 0x6057E0, 0x606000, 0x607380), spans=((0x5B2F22, 0x5B2F98 - 0x5B2F22),),
             returns=(0x56E189, 0x56E197, 0x56C2DE)),
@@ -172,7 +172,7 @@ FEATURES = (
     Feature("test", "test harness", hooks=(73, 74, 112, 128, 129, 130, 131, 132, 134, 162, 163, 166), define="ENRT_TEST",
             calls=_c("WINDOW_SET_TEXT", "WINDOW_OPEN", "WINDOW_STYLE", "QUEUE_SCRIPT", "GAIN_EXP", "GIVE_WEAPON",
                      "PLAY_SCENE", "SCENE_ARG", "SPAWN_SQUAD", "DESPAWN_SQUAD", "PLACE_UNIT", "CALL_HORSE", "MOUNT",
-                     "CELL_FLAG", "MAP_POSITION", "NAV_CELL")),
+                     "MAP_POSITION", "NAV_CELL")),
 )
 
 

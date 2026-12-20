@@ -1,3 +1,16 @@
+/* 0x440850 uses the troop record for slot zero after the officer is lost.
+   0x440721 requests a mount for cavalry. 0x44074B also mounts an officer
+   on squad flag 0x80000, even without a cavalry record. */
+static int officer_slot(const u8 *s, unsigned j)
+{
+    return !j && *(const short *)(s + 0x4e) >= 1;
+}
+static int requests_mount(const u8 *s, unsigned j, unsigned record_flags, unsigned battle_flags)
+{
+    return (record_flags & 4) ||
+           (officer_slot(s, j) && (*(const unsigned *)(s + 0x80) & 0x80000) && !(battle_flags & 4));
+}
+
 /* One binding for each live unit. A slot changes on a formation turn.
    A member number remains fixed until the live roster is retired. */
 struct binding {

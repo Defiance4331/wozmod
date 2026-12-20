@@ -59,9 +59,21 @@ unsigned find(unsigned unit, unsigned squad) { return unit_index(UNIT(unit), squ
 int replan(int previous, int goal, int destination) {
     return invalidated((float[]){7, previous}, (float[]){7, goal}, (float[]){7, destination});
 }
+int mounted(int leader_count, unsigned j, unsigned flags, unsigned record, unsigned mode) {
+    unsigned squad[34] = {0};
+    squad[32] = flags;
+    u8 *s = (u8 *)squad;
+    *(short *)(s + 0x4e) = leader_count;
+    return requests_mount(s, j, record, mode);
+}
 void begin(void) { empty_atlas(); pose_count = 0; }
 void pose(int model, int set, int entry, float frame, int lines) {
     requests[pose_count++] = (struct pose_request){model, set, 1, lines, units + entry, frame};
+}
+void ride(int gait) {
+    pose(146, 129, gait, 0, 2);
+    pose(67, 67, 87, 0, 3);
+    requests[pose_count - 1].riding = 1;
 }
 unsigned upload(void) { plan_rows(); pose_count = 0; return missing_count; }
 unsigned row(unsigned i) { return pose_v[i] * PE_H; }
@@ -100,6 +112,31 @@ def test_fractional_poses_share_only_an_identical_motion(soldiers):
         soldiers.pose(model, motion_set, entry, 60 / rate, 2)
     assert soldiers.upload() == 5
     assert [soldiers.row(i) for i in range(6)] == [0, 2, 0, 4, 6, 8]
+
+
+def test_officer_mount_does_not_spread_to_the_escort_or_a_replacement(soldiers):
+    # Stage 135, squad 7. Its officer record alone does not request a horse.
+    assert soldiers.mounted(1, 0, 0x80c09, 2, 0)
+    assert not soldiers.mounted(1, 1, 0x80c09, 2, 0)
+    assert not soldiers.mounted(0, 0, 0x80c09, 2, 0)
+    assert not soldiers.mounted(1, 0, 0xc09, 2, 0)
+    assert not soldiers.mounted(1, 0, 0x80c09, 2, 4)
+    assert soldiers.mounted(1, 1, 0xc09, 4, 0)
+
+
+def test_rider_row_follows_the_current_horse_pose(soldiers):
+    soldiers.begin()
+    for gait in (0, 7, 0):
+        soldiers.ride(gait)
+    assert soldiers.upload() == 4
+    assert [soldiers.row(i) for i in range(6)] == [0, 2, 5, 7, 0, 2]
+    soldiers.ride(7)
+    assert soldiers.upload() == 0
+    assert soldiers.row(1) == 7
+    soldiers.battle(0)
+    soldiers.battle(5000)
+    soldiers.ride(0)
+    assert soldiers.upload() == 2
 
 
 def test_cache_rollover_reuploads_the_entire_visible_battle(soldiers):

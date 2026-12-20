@@ -1,6 +1,6 @@
 #define PE_ENTRIES 256
 /* One texel per matrix column. Three lines hold all 256 entries.
-   Weapons share their wearer's pose. Even a frame of unique poses fits. */
+   Weapons share their wearer's pose. Each batch fits even with unique poses. */
 #define PE_LINE ((PE_ENTRIES + 2) / 3)
 #define PE_W (3 * PE_LINE)
 #define PE_H 16384
@@ -14,13 +14,14 @@ struct pose_request {
     unsigned model, set, clip, lines;
     const u8 *entry;
     float frame;
+    unsigned riding; /* The preceding request poses this rider's horse. */
 };
 static struct pose_request requests[FIGURE_LIMIT];
 static unsigned pose_count;
 static float pose_v[FIGURE_LIMIT];
 struct pose_slot {
     struct pose_request pose;
-    unsigned row;
+    unsigned row, parent; /* saddle row + 1, zero for an independent pose */
 };
 static struct pose_slot atlas[2 * PE_H]; /* one or more rows per pose, at most half full */
 static unsigned atlas_rows;
@@ -38,16 +39,18 @@ static int place_poses(void)
     missing_count = 0;
     for (unsigned i = 0; i < pose_count; ++i) {
         struct pose_request p = requests[i];
+        /* Rows remain stable for the life of this atlas. Rebuild links on rollover. */
+        unsigned parent = p.riding ? (unsigned)(pose_v[i - 1] * PE_H) + 1 : 0;
         unsigned bits;
         memcpy(&bits, &p.frame, sizeof bits);
         /* Multiplicative hash into the upper 15 bits, one slot per half row. */
         unsigned key =
-            ((bits ^ (bits >> 16) ^ (p.clip >> 4) ^ p.model) * 2654435761u) >> (32 - __builtin_ctz(2 * PE_H));
+            ((bits ^ (bits >> 16) ^ (p.clip >> 4) ^ p.model ^ parent) * 2654435761u) >> (32 - __builtin_ctz(2 * PE_H));
         struct pose_slot *slot = atlas + key;
         while (slot->pose.clip) {
             struct pose_request *q = &slot->pose;
             if (q->clip == p.clip && q->model == p.model && q->entry == p.entry && q->frame == p.frame &&
-                q->set == p.set)
+                q->set == p.set && slot->parent == parent)
                 break;
             key = (key + 1) % (2 * PE_H);
             slot = atlas + key;
@@ -56,7 +59,7 @@ static int place_poses(void)
             unsigned lines = p.lines;
             if (atlas_rows + lines > PE_H)
                 return 0;
-            *slot = (struct pose_slot){p, atlas_rows};
+            *slot = (struct pose_slot){p, atlas_rows, parent};
             atlas_rows += lines;
             missing[missing_count++] = slot;
         }

@@ -4,7 +4,7 @@ static int queue_pose(unsigned model, unsigned set, unsigned motion, float frame
 {
     set = pe_set_of(set);
     const u8 *entry = pe_entry_of(set, motion);
-    if (!entry || model >= 146 || !(frame >= 0))
+    if (!entry || model >= PE_BODIES || !(frame >= 0))
         return 0;
     unsigned clip = pe_clip_of(set, entry);
     if (!clip) {
@@ -26,6 +26,9 @@ static void pe_clear(void)
     memset(pe_models, 0, sizeof pe_models);
 }
 
+/* The native linked hierarchy (0x41DD7B, 0x62276E) uses horse joint 5
+   as the rider root. Save it with the row even when the rider changes clips. */
+static float saddle[PE_H][16] __attribute__((aligned(16)));
 static int upload_poses(void *dev)
 {
     typedef long(__stdcall * com9)(void *, u32, u32, u32, u32, u32, u32, u32, u32);
@@ -44,9 +47,19 @@ static int upload_poses(void *dev)
         for (unsigned i = 0; i < missing_count; i++) {
             struct pose_slot *slot = missing[i];
             struct pose_request p = slot->pose;
-            if (!pe_eval(p.model, p.set, p.entry, p.clip, p.frame)) {
+            const float *root = slot->parent ? saddle[slot->parent - 1] : (const float *)0x140a2f0;
+            unsigned bones = pe_eval_at(&draw_pose, p.model, p.set, p.entry, p.clip, p.frame, root);
+            if (!bones) {
                 ok = 0;
                 break;
+            }
+            if (p.model == HORSE_MODEL) {
+                int joint = pe_local(pe_skeleton(RP(0x8b6b3c, 188 * p.model)), 5);
+                if ((unsigned)joint >= bones) {
+                    ok = 0;
+                    break;
+                }
+                memcpy(saddle[slot->row], draw_pose.mats[joint], 64);
             }
             const u8 *inv = RP(RP(0x8b6b3c, 188 * p.model), 64);
             pe_skin_row(pe_models + p.model, inv, (float *)(lock.bits + (slot->row - first) * lock.pitch),

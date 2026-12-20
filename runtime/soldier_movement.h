@@ -141,6 +141,7 @@ struct spot {
     float x, y, z;
     u32 flags;       /* the unit flags 0x44C210 reads */
     u8 rejected;     /* the stock slot failed a test */
+    u8 mounted;
     u8 running;      /* that walker is in its run start or run */
     u8 placed_off;   /* refused, placed on a candidate spot */
     u8 stood;        /* root already includes the sampled height */
@@ -156,7 +157,7 @@ struct spot {
    that decide the formation kind. */
 static const u8 *member_record(const u8 *s, unsigned j, u32 *flags)
 {
-    const u8 *leader = RP(s, 8), *troop = RP(s, 12);
+    const u8 *leader = RP(s, 8);
     short with_leader = *(const short *)(s + 0x4e);
     unsigned count = s[0x74] + 1u;
     if (count > 13)
@@ -168,7 +169,7 @@ static const u8 *member_record(const u8 *s, unsigned j, u32 *flags)
         __asm__ volatile("call *%1" : "=a"(size) : "r"(0x43d380), "a"(index) : "ecx", "edx", "cc", "memory");
         large = (unsigned)(size * 4 / 5) <= count;
     }
-    const u8 *record = (j == 0 && with_leader >= 1) ? leader : troop;
+    const u8 *record = member_cast(s, j);
     u32 f = 0;
     if ((RWORD(record, 0x20) & 0xfc) && large)
         f |= 0x2000;
@@ -287,6 +288,11 @@ static struct spot member_spot(unsigned i, unsigned j, const struct spot *prior)
                 r.x = at[0], r.z = at[1], r.placed_off = 1;
         }
     }
+    /* 0x43FDB4 refuses horses on flagged cells. Only stock reserves a horse. */
+    if (requests_mount(s, j, RWORD(record, 0x20), BATTLE_FLAGS)) {
+        float placed[4] = {r.x, pos[1], r.z, 1};
+        r.mounted = !CELL_FLAG(placed, 8);
+    }
     restore_query();
     return r;
 }
@@ -346,7 +352,7 @@ struct kept_member {
     u32 motion_flags;
     float raw_x, raw_z;
     float requested[2]; /* previous goal in map coordinates, independent of path destination */
-    u8 refresh;
+    u8 refresh, mounted;
     float wpx, wpz;  /* the waypoint, map xz (unit+0x30) */
     u8 rec[0x30];    /* the path record (unit+0x38) */
     u32 uflags;      /* unit+0xBC */
@@ -370,7 +376,7 @@ struct kept {
     float pox, poz; /* the body's push-apart offset from body_position */
     struct kept_member m[13];
 };
-#include "soldier_roster.h"
+
 static struct kept kept[SQUADS];
 static u32 initializing = ~0u, kept_last_tick;
 enum { WALK_SPAWNED, WALK_REPLACED };
@@ -494,12 +500,14 @@ static void note_leave(struct frame *f)
         m->yaw = *(const float *)(a + 0x54);
         m->pivot_x = *(float *)(a + 0x80), m->pivot_z = *(float *)(a + 0x88);
         m->slot = u[0x7f]; /* the live slot, swaps and gaps included: the spawn hands it back */
-        cast = RP(s, nj ? 12 : 8);
+        cast = member_cast(s, nj);
         int idle = cast && RP(a, 0xe98) && RP(a, 0x18cc) && motion_index(a) == 0;
         m->motion_flags = RP(a, 0x18cc) ? RWORD(RP(a, 0x18cc), 0x1c) : 0;
         float frame = *(const float *)(a + 0x18d8);
         m->frame_off = idle ? frame - idle_frame(now, i, nj) : 0;
-        pe_busy_capture(a, &m->busy, now); /* busy: a motion past the run (> 5), played out to idle */
+        m->mounted = linked_horse(a) != NULL;
+        if (!m->mounted)
+            pe_busy_capture(a, &m->busy, now); /* busy: a motion past the run (> 5), played out to idle */
         unsigned id = unit_index(u, i);
         m->identity = id < NO_MEMBER ? bindings[(u - UNIT(0)) / 0xd0].identity : new_identity();
         if (RP(a, 0xe98) && RP(a, 0x18cc)) {
@@ -671,7 +679,7 @@ static const struct spot *squad_targets(unsigned i, int *changed)
     struct targets *c = tgt_cache + i;
     float ax, az, yaw = *(const float *)(s + 0x20);
     spawn_anchor(s, &ax, &az);
-    u32 lead_n = *(const u16 *)(s + 0x4e), sflags = SQUAD_FLAGS(s) & 0x8000, gen = stage_generation();
+    u32 lead_n = *(const u16 *)(s + 0x4e), sflags = SQUAD_FLAGS(s) & 0x88000, gen = stage_generation();
     if (c->valid && c->ax == ax && c->az == az && c->yaw == yaw && c->leader == RWORD(s, 8) &&
         c->troop == RWORD(s, 12) && c->size == s[0x74] && c->lead_n == lead_n && c->sflags == sflags && c->gen == gen) {
         *changed = 0;
@@ -836,8 +844,7 @@ static int area_stop(const u8 *s, const struct kept_member *m)
 static int drawn_off_field(const u8 *s)
 {
     u32 flags = SQUAD_FLAGS(s);
-    return (flags & 1) && !(flags & SQUAD_ON_FIELD) && !(flags & (SQUAD_NOT_READY & ~SQUAD_ON_FIELD)) &&
-           formation_supported(s);
+    return (flags & 1) && !(flags & SQUAD_ON_FIELD) && !(flags & DISTANT_EXCLUDED) && formation_supported(s);
 }
 
 /* Where member j is, for the draw and the spawn. */
@@ -846,6 +853,7 @@ static struct spot walker_spot(const struct kept *k, unsigned j)
     struct spot r = {0};
     const struct kept_member *m = k->m + j;
     r.x = m->x, r.y = m->y, r.z = m->z, r.yaw = m->yaw;
+    r.mounted = m->mounted;
     r.stood = 1, r.frame_off = m->frame_off;
     r.running = m->state != 0 && (!m->body || m->moved);
     r.motion = m->state == 1 ? m->motion : m->state == 2 ? 5 : 0;
@@ -871,13 +879,13 @@ static float ground_at(float x, float z)
    Slots 1-12 get none of the officer bits (0x80, 0x100, 0x200). */
 static u32 seed_unit_flags(const u8 *s, unsigned j, u32 flags)
 {
-    const u8 *record = RP(s, j == 0 && *(const short *)(s + 0x4e) >= 1 ? 8 : 12);
+    const u8 *record = member_cast(s, j);
     u32 sf = SQUAD_FLAGS(s);
     /* spawn_squad 0x440850 (decomp: uVar10): the leader turn gets 0x80 (0x280 with
        squad 0x400), 0x100000 with squad 0x800, 0x80000 on side 1 with squad 0x200
        (or 0x400 and a leader record below 0x60) unless squad+0x84 & 0x2000000;
        every member gets 0x200000 for squad 0x20000000 and 0x10000 for 0x200000. */
-    if (j == 0 && *(const short *)(s + 0x4e) >= 1) {
+    if (officer_slot(s, j)) {
         flags |= sf & 0x400 ? 0x280 : 0x80;
         if (sf & 0x800)
             flags |= 0x100000;
@@ -892,20 +900,18 @@ static u32 seed_unit_flags(const u8 *s, unsigned j, u32 flags)
         flags |= 0x10000;
     if (sf & 0x8000)
         flags |= 0x8000;
-    if (record && (RWORD(record, 0x20) & 0xfc) && (RWORD(record, 0x20) & 4))
+    if (record && (RWORD(record, 0x20) & 4))
         flags |= 0x800;
     return flags;
 }
 /* unit_reached_move_target 0x44BB20 for a member: 600 when mounted (unit+0xC,
    linked by 0x416C90 for flag 0x800 or a 0x9A model; the mount can fail for want
    of a free horse, which is not modelled), 100 for 0x8000, else 300. */
-static float seed_radius2(const u8 *s, unsigned j, u32 flags)
+static float seed_radius2(const struct kept_member *m)
 {
-    u32 f = seed_unit_flags(s, j, flags);
-    const u8 *record = RP(s, j == 0 && *(const short *)(s + 0x4e) >= 1 ? 8 : 12);
-    if ((f & 0x800) || (record && record[6] == 0x9a))
+    if (m->mounted)
         return *(const float *)0x6d1c34;
-    return (f & 0x8000) ? *(const float *)0x6cf028 : *(const float *)0x6cf9d0;
+    return (m->uflags & 0x8000) ? *(const float *)0x6cf028 : *(const float *)0x6cf9d0;
 }
 /* The path record: zero but for rec+0x20 (0x440396-0x44040C): 0.0 for 0x8000;
    otherwise stock rolls the LCG, 1.0 or 0.0 with probability 1/2 each. No roll
@@ -929,7 +935,8 @@ static void seed_member(unsigned i, unsigned j, struct kept_member *m, const str
     m->slot = (u8)j, m->body = j == 0;
     m->uflags = seed_unit_flags(s, j, flags);
     m->speed = walk_speed(record, m->uflags);
-    m->radius2 = seed_radius2(s, j, flags);
+    m->mounted = t->mounted;
+    m->radius2 = seed_radius2(m);
     seed_record(s, j, m->rec);
     motion_lengths(pe_set_of(record[7]), m->L);
     m->tx = t->sx, m->tz = t->sz;
@@ -1091,7 +1098,7 @@ static void unit_turn(const u8 *s, struct kept_member *m, const struct facing *l
         m->c0 = (m->c0 & ~0x10u) | 0x20;
     else if (m->c0 & 0x20)
         m->c0 &= ~0x20u, m->input = 0; /* zeroes +0xEDC: the move bits, a think's too */
-    if (m->uflags & (0x8400 | 0x2000 | 0x200000 | 0x800) || m->path)
+    if (m->mounted || m->uflags & (0x8400 | 0x2000 | 0x200000 | 0x800) || m->path)
         return;
     const struct facing *f = lead;
     if (m->uflags & 0x180) {

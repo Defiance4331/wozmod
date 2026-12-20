@@ -32,7 +32,7 @@ struct pe_model {
     u16 n;
     struct pe_entry e[PE_ENTRIES];
 };
-static struct pe_model pe_models[146];
+static struct pe_model pe_models[PE_BODIES];
 
 static void *pe_tex;
 static unsigned pe_model_of(unsigned m)
@@ -105,13 +105,7 @@ static int pe_local(const u8 *skel, unsigned id)
 
 /* One pose into pe_mats: the stock calls on the scratch character, 0x41D8D0's additions, the hierarchy.
    Returns the bone count, 0 on failure. */
-static unsigned pe_eval_at(struct pose_scratch *scratch, unsigned model, unsigned set, const u8 *e, u32 clip,
-                           float frame, const float *root);
-static unsigned pe_eval(unsigned model, unsigned set, const u8 *e, u32 clip, float frame)
-{
-    return pe_eval_at(&draw_pose, model, set, e, clip, frame, (const float *)0x140a2f0);
-}
-/* The same with another root: G for the bake, G x E for a placed character (0x41D8D0's chr+0x1A0). */
+/* Root is G for the bake, G x E for a placed character, or the sampled saddle for a rider. */
 static unsigned pe_eval_at(struct pose_scratch *scratch, unsigned model, unsigned set, const u8 *e, u32 clip,
                            float frame, const float *root)
 {
@@ -299,7 +293,7 @@ struct pe_vertex {
 #pragma GCC target("sse2,fpmath=sse")
 static int pe_mesh(void *dev, int k, struct resident *b)
 {
-    int weapon = k >= 146;
+    int weapon = k >= PE_BODIES;
     u8 *model, *textures;
     struct pe_model *pm = NULL;
     if (weapon) {
@@ -543,7 +537,7 @@ place:
    model and set. */
 static unsigned pe_idle_length(unsigned squad, unsigned slot)
 {
-    const u8 *cast = RP(SQUAD(squad), slot ? 12 : 8);
+    const u8 *cast = member_cast(SQUAD(squad), slot);
     unsigned model, set;
     if (!cast)
         return 1;

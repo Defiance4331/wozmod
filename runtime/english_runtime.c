@@ -354,8 +354,9 @@ static u32 texture(u32 handle)
 #define SQUADS 388
 #define SQUAD(i) ((u8 *)0x7CDED0 + 0x88 * (i))
 #define SQUAD_FLAGS(s) (*(volatile u32 *)((s) + 0x80))
+#define CELL_FLAG ((u32 (*)(const void *, u32))0x4AD250)  /* map cell test; flag 8 refuses the horse call */
 #define SQUAD_ON_FIELD 0x20000
-#define SQUAD_NOT_READY (0xC40002 | SQUAD_ON_FIELD | 0x4000 | 0x80000 | 0x100000)  /* dead, mount-only, reserve, waiting */
+#define SQUAD_NOT_READY (0xC40002 | SQUAD_ON_FIELD | 0x4000 | 0x100000)  /* dead, reserve, waiting */
 #define UNIT(i) ((u8 *)0x7DDC30 + 0xD0 * (i))
 #define UNIT_USED(u) (*(const volatile u32 *)((u) + 0xBC) & 1)
 
@@ -456,7 +457,7 @@ static u32 spawn_troops(u32 want, float inner, u32 *despawned, u32 *refused)
     for (i = POOL_FIRST; i < SQUADS && placed < want && count < sizeof spawned / sizeof *spawned; i++) {
         u8 *s = SQUAD(i), *u;
         u32 need, k;
-        if (!*(const u32 *)(s + 8) || SQUAD_ARMY(s) != 1 || !(SQUAD_FLAGS(s) & 1) || SQUAD_FLAGS(s) & SQUAD_NOT_READY
+        if (!*(const u32 *)(s + 8) || SQUAD_ARMY(s) != 1 || !(SQUAD_FLAGS(s) & 1) || SQUAD_FLAGS(s) & (SQUAD_NOT_READY | 0x80000)
             || !SQUAD_GENERIC(s))
             continue;
         need = s[0x74] + 1u;
@@ -506,7 +507,6 @@ static u32 spawn_troops(u32 want, float inner, u32 *despawned, u32 *refused)
 #define GAME_MODE (*(volatile u32 *)0x801A98)  /* 3 and 4: modes the horse call returns quietly in */
 #define CALL_HORSE ((void (*)(u8 *, u32))0x417AC0)  /* spawn or fetch the player's horse beside it */
 #define MOUNT ((void (*)(u8 *, u8 *, u32))0x46A730)  /* rider, horse, 5: the save restore's mount */
-#define CELL_FLAG ((u32 (*)(const void *, u32))0x4AD250)  /* map cell test; flag 8 refuses the horse call */
 #define PLAYER_HORSE(slot) (((u8 *const volatile *)0x7EAB8C)[slot])  /* the horse's unit */
 #define HORSE_REFUSED 0x40000000u  /* set in +0x17EC when the horse call found no horse or no room */
 /* A player's four sub-characters, 0xBE6E20 + 0x2200 * (4 * slot + i), live while +0x17E8 & 2: its afterimage

@@ -9,8 +9,20 @@ static int distant_enabled;
 typedef long(__stdcall *res7)(void *, u32, u32, u32, u32, u32, u32);
 #define R7(x, i) ((res7)(*(void ***)(x))[i])
 
-#define KINDS (146 + 580 * 9) /* A weapon mesh can attach to any of nine bones. */
-#define CAP (SQUADS * 13 * 5) /* A body plus at most four weapon parts. */
+#include "soldier_roster.h"
+enum { HORSE_MODEL = 0x92, HORSE_SET = 0x81, PE_BODIES = HORSE_MODEL + 1, WEAPON_BASE = HORSE_MODEL + 6 };
+#define DISTANT_EXCLUDED (SQUAD_NOT_READY & ~SQUAD_ON_FIELD)
+static u8 *member_cast(const u8 *s, unsigned j)
+{
+    return RP(s, officer_slot(s, j) ? 8 : 12);
+}
+static u8 *linked_horse(const u8 *rider)
+{
+    u8 *horse = RP(rider, 0x1944);
+    return horse && RP(horse, 0x1948) == rider ? horse : NULL;
+}
+#define KINDS (WEAPON_BASE + 580 * 9) /* A weapon mesh can attach to any of nine bones. */
+#define CAP (SQUADS * 13 * 5)         /* At most four weapon parts per pose. A horse uses a pose too. */
 static u32 last_visible[SQUADS];
 static unsigned figures;
 static u16 pair_ids[9][580], weapon_ids[KINDS], rig_ids[KINDS];
@@ -56,6 +68,12 @@ struct owner {
     u8 kind[13];
     u8 *actor[13];
 };
+/* Native horse and rider packets arrive separately. Both belong to
+   the rider's binding, including when its formation slot changes. */
+static unsigned member_bits(unsigned j)
+{
+    return (1u | (1u << NO_MEMBER)) << j;
+}
 static struct owner owners[SQUADS];
 static void drop_gpu(void **p);
 
@@ -79,7 +97,7 @@ static void scan_live(unsigned now)
             struct owner *o = owners + i;
             u8 *s = SQUAD(i);
             if (o->leader != RWORD(s, 8) || o->troop != RWORD(s, 12) || !(SQUAD_FLAGS(s) & 1) ||
-                (SQUAD_FLAGS(s) & (SQUAD_NOT_READY & ~SQUAD_ON_FIELD)) || now - last_visible[i] > tr.rate / 8)
+                (SQUAD_FLAGS(s) & DISTANT_EXCLUDED) || now - last_visible[i] > tr.rate / 8)
                 o->active = 0;
             memset(o->actor, 0, sizeof o->actor);
         }
@@ -95,7 +113,7 @@ static void scan_live(unsigned now)
             continue;
         struct owner *o = owners + diff / 136;
         unsigned d = RWORD(unit, 20) - 0x9de420;
-        if ((o->active & (1u << j)) && d < 255 * 8704 && d % 8704 == 0)
+        if ((o->active & member_bits(j)) && d < 255 * 8704 && d % 8704 == 0)
             o->actor[j] = RP(unit, 20);
     }
 }
@@ -141,16 +159,19 @@ static void find_pending(unsigned now)
             continue;
         unsigned i = diff / 136;
         struct owner *o = owners + i;
-        if ((o->active & (1u << j)) && now - last_visible[i] <= tr.rate / 8 && o->leader == RWORD(SQUAD(i), 8) &&
+        if ((o->active & member_bits(j)) && now - last_visible[i] <= tr.rate / 8 && o->leader == RWORD(SQUAD(i), 8) &&
             o->troop == RWORD(SQUAD(i), 12) && (SQUAD_FLAGS(SQUAD(i)) & SQUAD_ON_FIELD))
             pending[d / 8704] = k;
     }
 }
 static unsigned body_alpha(const u8 *a)
 {
+    const u8 *body = a;
+    if (distant_enabled && RWORD(a, 0xea0) == HORSE_MODEL && RP(a, 0x1948) && linked_horse(RP(a, 0x1948)) == a)
+        a = RP(a, 0x1948);
     unsigned d = (unsigned)a - 0x9de420;
     if (!distant_enabled || d >= 255 * 8704 || d % 8704)
-        return a[0xeed];
+        return body[0xeed];
     unsigned k = d / 8704, now = *(u32 *)0x9d12d4;
     if (sampled_tick != now)
         find_pending(now);
@@ -159,30 +180,38 @@ static unsigned body_alpha(const u8 *a)
         u8 *u = UNIT(pending[k]);
         unsigned i = (RWORD(u, 16) - (u32)SQUAD(0)) / 136, j = unit_index(u, i);
         if (i >= SQUADS || j >= 13 || owners[i].kind[j] != RWORD(a, 0xea0))
-            return a[0xeed];
+            return body[0xeed];
         *h = (struct handoff){pending[k], i, j, RWORD(a, 0xea0), now, 1, bindings[pending[k]].identity};
     }
     if (!same_actor(h, a))
-        return a[0xeed];
+        return body[0xeed];
     /* Stop suppressing the spawn fade as soon as the body reaches normal
        opacity. Death and scripted fades still belong to the game. */
-    if (a[0xeed] == 128)
+    if (a == body && a[0xeed] == 128)
         h->entering = 0;
-    return h->entering ? 128 : a[0xeed];
+    return h->entering ? 128 : body[0xeed];
 }
 static void submit_actor(u32 *sp)
 {
 
-    if (sp[0] != 0x46b659)
+    int mount = sp[0] == 0x46b243;
+    if (!mount && sp[0] != 0x46b659)
         return;
     u32 d = sp[1] - 0x9de420 - 352;
     if (d >= 255 * 8704 || d % 8704)
         return;
     u8 *a = (u8 *)(sp[1] - 352);
+    if (mount) {
+        u8 *rider = RP(a, 0x1948);
+        d = (unsigned)rider - 0x9de420;
+        if (d >= 255 * 8704 || d % 8704 || RP(rider, 0x1944) != a)
+            return;
+        a = rider;
+    }
     struct handoff *h = handoffs + d / 8704;
     int known = same_actor(h, a);
     if (known)
-        owners[h->squad].active &= ~(1u << h->slot);
+        owners[h->squad].active &= ~(1u << (h->slot + (mount ? NO_MEMBER : 0)));
 }
 /* Only the overhead HUD reads this value. Leave native visibility untouched. */
 static unsigned hud_alpha(const u8 *a)
@@ -257,7 +286,7 @@ static void clear_outfits(void)
     memset(bank, 0, sizeof bank);
 
     memset(pair_ids, 0, sizeof pair_ids);
-    next_pair = 146;
+    next_pair = WEAPON_BASE;
     clear_owners();
     pe_clear();
 }
@@ -328,11 +357,19 @@ static int render_units(void *dev, float *m)
         u32 count = totals[key];
         if (!count)
             continue;
-        int k = key;
+        /* All six coats use the same mesh (draw_character 0x46AE6C). */
+        int k = key >= HORSE_MODEL && key < WEAPON_BASE ? HORSE_MODEL : key;
         struct resident *b = bank + k;
         if (!b->vb && pe_mesh(dev, k, b))
             continue;
-        if (RC(dev, 65, 3)(dev, 0, (u32)b->texture) < 0 || RC(dev, 104, 2)(dev, (u32)b->ib) < 0 ||
+        void *texture = b->texture;
+        if (k == HORSE_MODEL) {
+            u8 *textures = RP(0x8b6b24, 188 * HORSE_MODEL);
+            unsigned index = key - HORSE_MODEL;
+            /* Stock selects the base coat when the texture set is shorter (0x46AEC3). */
+            texture = RP(RP(textures, 20), index < RWORD(textures, 8) ? 4 * index : 0);
+        }
+        if (RC(dev, 65, 3)(dev, 0, (u32)texture) < 0 || RC(dev, 104, 2)(dev, (u32)b->ib) < 0 ||
             RC(dev, 100, 5)(dev, 0, (u32)b->vb, 0, sizeof(struct pe_vertex)) < 0)
             return 23;
         if (RC(dev, 102, 3)(dev, 0, 0x40000000 | count) < 0 ||
@@ -345,7 +382,7 @@ static int render_units(void *dev, float *m)
                 continue;
             float colors[12];
             memcpy(colors, surface->color, sizeof colors);
-            if (k < 146)
+            if (k < PE_BODIES)
                 for (int h = 0; h < 3; h++) {
                     colors[h] *= lighting[7][h];
                     colors[h + 4] *= lighting[8][h];
@@ -357,6 +394,24 @@ static int render_units(void *dev, float *m)
         }
     }
     return 0;
+}
+static int draw_batch(void *dev, float *m)
+{
+    if (!figures)
+        return 1;
+    if (!upload_poses(dev))
+        return 0;
+    void *state = 0;
+    if (RC(dev, 59, 3)(dev, 1, (u32)&state) < 0)
+        return 0;
+    int err = render_units(dev, m);
+    RC(dev, 102, 3)(dev, 0, 1);
+    RC(dev, 102, 3)(dev, 1, 1);
+    if (RC(state, 5, 1)(state) < 0 || err)
+        note("distant soldiers: draw failed", err);
+    RC(state, 2, 1)(state);
+
+    return !err;
 }
 static void formations(void *dev)
 {
@@ -384,7 +439,7 @@ static void formations(void *dev)
             int live = !!(flags & SQUAD_ON_FIELD);
             if (live != pass)
                 continue;
-            if (!(flags & 1) || (flags & (SQUAD_NOT_READY & ~SQUAD_ON_FIELD)) || !formation_supported(s)) {
+            if (!(flags & 1) || (flags & DISTANT_EXCLUDED) || !formation_supported(s)) {
                 continue;
             }
 
@@ -398,11 +453,11 @@ static void formations(void *dev)
             const struct spot *spots = live ? NULL : squad_spots(i);
             for (int j = 0; j <= (live ? 12 : s[116]); j++) {
                 float x, z, sn, cs, facing;
-                if (live && !(owners[i].active & (1u << j)))
+                if (live && !(owners[i].active & member_bits(j)))
                     continue;
                 u8 *actor = live ? owners[i].actor[j] : NULL;
                 if (live && !actor) {
-                    owners[i].active &= ~(1u << j);
+                    owners[i].active &= ~member_bits(j);
                     continue;
                 }
                 if (actor) {
@@ -440,7 +495,7 @@ static void formations(void *dev)
                 }
                 if (alpha <= 0)
                     continue;
-                u8 *cast = RP(s, j ? 12 : 8);
+                u8 *cast = member_cast(s, j);
                 if (!cast || cast[6] >= 146) {
                     continue;
                 }
@@ -460,7 +515,64 @@ static void formations(void *dev)
                         frame = actor ? idle_frame(now, i, j) : spot_frame(spots + j, now, i, j);
                 }
                 unsigned k = pm;
-                if (!queue_pose(pm, ps, motion, frame))
+                u8 *horse = actor ? linked_horse(actor) : NULL;
+                int riding = actor ? horse != NULL : spots[j].mounted;
+                /* Reserve both poses before publishing either. Weapons reuse the rider row. */
+                if (pose_count + 1 + riding > FIGURE_LIMIT) {
+                    if (!draw_batch(dev, m))
+                        return;
+                    figures = pose_count = 0;
+                    memset(totals, 0, sizeof totals);
+                }
+                unsigned begin = pose_count;
+                unsigned mount_bit = 1u << (j + NO_MEMBER);
+                if (!riding)
+                    owners[i].active &= ~mount_bit;
+                unsigned coat = 0;
+                if (riding) {
+                    unsigned gait;
+                    float phase;
+                    if (horse) {
+                        if (!RP(horse, 0xe98) || !RP(horse, 0x18cc))
+                            continue;
+                        gait = motion_index(horse);
+                        phase = *(float *)(horse + 0x18d8);
+                    } else {
+                        int moving = spots[j].running;
+                        gait = moving ? 7 : 0;
+                        motion = moving ? 0x58 : 0x57;
+                        /* A horse has its own clip lengths. The foot run wraps at a
+                           different frame and would restart the gait mid-stride. */
+                        float clock = (float)now * 60 / tr.rate;
+                        phase = pe_wrap(clock, pe_last_frame(HORSE_SET, gait));
+                        frame = pe_wrap(clock, pe_last_frame(ps, motion));
+                    }
+                    /* 0x43FE13 selects the mount. 0x4B3800 maps it to a coat. */
+                    unsigned selector = horse ? horse[0xf3c] : cast[8];
+                    coat = ((const u8 *)0x7925ec)[selector];
+                    if (HORSE_MODEL + coat >= WEAPON_BASE)
+                        continue;
+                    if (!queue_pose(HORSE_MODEL, HORSE_SET, gait, phase))
+                        continue;
+                }
+                int draw_body = !live || (owners[i].active & (1u << j));
+                if (draw_body && !queue_pose(pm, ps, motion, frame)) {
+                    pose_count = begin;
+                    continue;
+                }
+                if (riding) {
+                    if (draw_body)
+                        requests[begin + 1].riding = 1;
+                    if (!live)
+                        owners[i].active |= mount_bit;
+                    if (owners[i].active & mount_bit) {
+                        figure_pose[figures] = begin;
+                        keys[figures] = HORSE_MODEL + coat;
+                        totals[HORSE_MODEL + coat]++;
+                        items[figures++] = (struct res_item){x, y, z, sn, cs, alpha, 0, 0};
+                    }
+                }
+                if (!draw_body)
                     continue;
                 if (!live)
                     owners[i].active |= 1u << j;
@@ -506,17 +618,7 @@ static void formations(void *dev)
             }
         }
     }
-    if (!figures || !upload_poses(dev))
-        return;
-    void *state = 0;
-    if (RC(dev, 59, 3)(dev, 1, (u32)&state) < 0)
-        return;
-    int err = render_units(dev, m);
-    RC(dev, 102, 3)(dev, 0, 1);
-    RC(dev, 102, 3)(dev, 1, 1);
-    if (RC(state, 5, 1)(state) < 0 || err)
-        note("distant soldiers: draw failed", err);
-    RC(state, 2, 1)(state);
+    draw_batch(dev, m);
 }
 
 static int distant_hook(unsigned id, struct frame *f)

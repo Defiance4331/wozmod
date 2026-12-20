@@ -28,7 +28,7 @@
    camera-independent rule). No LCG: the special contact branches (0x420A20,
    0x420B30, 0x420C70, 0x420D70) need attack or horse states walkers lack.
    A body that yields keeps the push as an offset from its squad position
-   (kept.pox/poz). Mounted walkers (0x800, horse ellipse) are left out.
+   (kept.pox/poz). Mounted walkers contribute the horse footprint after the worker join.
    */
 struct pusher {
     struct kept_member *m;
@@ -36,9 +36,10 @@ struct pusher {
     float x, z, yc, r, h, ef0, x0, z0, ox, oz;
     int cx, cz;
     u16 npush, bucket;
-    u8 cls, lvl, body, live, keeps, hold;
+    u8 cls, lvl, body, live, keeps, hold, horse;
+    float yaw;
 };
-#define PUSH_CAP (SQUADS * 13 + 222)
+#define PUSH_CAP (SQUADS * 13 + 255)
 #define PUSH_SIDE 128u /* 32 KiB of bucket heads. Aliases are rejected by full cell coordinates. */
 #define PUSH_HASH (PUSH_SIDE * PUSH_SIDE)
 static struct pusher pushers[PUSH_CAP];
@@ -98,7 +99,7 @@ static void advance_walker(struct walk_scratch *scratch, const struct walk_job *
         unit_turn(s, m, &job->lead, &job->guard, dt);
     step_member(scratch, m, dt, m->body);
     if (m->busy.active && m->state) { /* a walk from an idle variant: the run start takes over */
-        const u8 *cast = RP(s, j ? 12 : 8);
+        const u8 *cast = member_cast(s, j);
         pe_busy_finish(&m->busy, PE_BUSY_WALK);
         m->frame_off = cast ? -idle_frame(now, i, j) : 0;
     }
@@ -123,7 +124,7 @@ static void walk_range(const struct walk_batch *batch, unsigned lane, unsigned l
             struct kept_member *m = k->m + j;
             if (job->moving & (1u << j))
                 advance_walker(scratch, job, j);
-            if (push_ai_eee == 0xff || (m->uflags & 0x800))
+            if (push_ai_eee == 0xff || m->mounted)
                 continue;
             unsigned w = j != 0;
             if (!have[w]) {
@@ -153,7 +154,7 @@ static void walk_range(const struct walk_batch *batch, unsigned lane, unsigned l
                     pe_body_point(scratch, pm2[w], ps2[w], motion, frame, angles, base, c);
                 m->pivot_x = c[0] - m->x, m->pivot_z = c[2] - m->z;
                 m->motion_flags = e ? RWORD(e, 0x1c) : 0;
-                q->live = 0, q->keeps = 0, q->hold = 0;
+                q->horse = 0, q->live = 0, q->keeps = 0, q->hold = 0;
                 q->hold = e && (RWORD(e, 0x1c) & 0x20) &&
                           (RWORD(e, 0x1c) & 0x800); /* 0x4207D0: the motion holds its ground */
                 q->ox = c[0] - m->x, q->oz = c[2] - m->z;
@@ -175,6 +176,24 @@ static void walk_range(const struct walk_batch *batch, unsigned lane, unsigned l
 }
 #include "soldier_workers.h"
 
+/* 0x42262D and 0x42266B measure the angle to the other body in
+   horse space. 0x421070 supplies the directional radius (45 to 140).
+   Only private infantry can yield to a mount in this pass. */
+static void horse_contact(struct pusher *q, float x, float y, float z, float yaw, float height)
+{
+    *q = (struct pusher){.x = x,
+                         .z = z,
+                         .yc = y + height,
+                         .h = height,
+                         .live = 1,
+                         .keeps = 1,
+                         .horse = 1,
+                         .yaw = yaw,
+                         .cx = push_coord(x),
+                         .cz = push_coord(z)};
+    q->bucket = push_cell(q->cx, q->cz);
+}
+
 static void walk_push(struct walk_batch *batch)
 {
     for (unsigned r = 0; r < 2; r++)
@@ -185,16 +204,26 @@ static void walk_push(struct walk_batch *batch)
         return;
     unsigned n = batch->contacts, np = batch->np;
     const float **pl = batch->pl;
+    for (unsigned at = 0; at < batch->count; at++) {
+        const struct kept *k = kept + batch->jobs[at].squad;
+        for (unsigned j = 0; j < k->n; j++) {
+            const struct kept_member *m = k->m + j;
+            if (m->mounted) {
+                const u8 *type = type_record(HORSE_MODEL, push_ai_eee);
+                horse_contact(pushers + n++, m->x, m->y, m->z, m->yaw, *(const float *)(type + 0x84) * .5f);
+            }
+        }
+    }
     /* Live characters take part as stock's pass 1 admits them (0x422246-0x42229D: record active, motion entry without
        0x200, not carried, +0x17EC & 0x008008C0 clear), without its model test (the camera). A live character never
        moves here: stock has no walker to push it, and when the squad spawns stock's own push settles that pair.
-       Horses (type 0x92, the ellipse rule) stay out, as mounted walkers do. */
-    for (unsigned k = 0; k < 222 && n < PUSH_CAP; k++) {
+       Count each horse once, omitting its linked rider. */
+    for (unsigned k = 0; k < 255 && n < PUSH_CAP; k++) {
         u8 *la = (u8 *)0x9de420 + 0x2200 * k;
         if (!(RWORD(la, 0x17e8) & 2) || !RP(la, 0x18cc) || !RP(la, 0xe9c))
             continue;
         u32 type = RWORD(la, 0xea0);
-        if (type == 0x92 || (RWORD(RP(la, 0x18cc), 0x1c) & 0x200))
+        if (RP(la, 0x1944) || (RWORD(RP(la, 0x18cc), 0x1c) & 0x200))
             continue;
         if (RWORD(la, 0x1940) && la[0x1931] != 0xff)
             continue;
@@ -204,6 +233,15 @@ static void walk_push(struct walk_batch *batch)
         const u8 *tr = RP(la, 0xe9c);
         struct pusher *q = pushers + n;
 
+        if (type == HORSE_MODEL) {
+            const float *pos = (const float *)(la + 0x40);
+            horse_contact(q, pos[0], pos[1], pos[2], *(float *)(la + 0x54), *(const float *)(tr + 0x84) * .5f);
+            n++;
+            continue;
+        }
+        if (k >= 222)
+            continue;
+        q->horse = 0;
         q->m = NULL, q->k = NULL, q->body = 0, q->npush = 0;
         q->live = 1, q->keeps = obj || (la[0x17f0] & 1) || (RWORD(la, 0x17e8) & 0x800) || la[0xeee] < 2;
         q->hold = (RWORD(RP(la, 0x18cc), 0x1c) & 0x20) && (RWORD(RP(la, 0x18cc), 0x1c) & 0x800);
@@ -248,15 +286,24 @@ static void walk_push(struct walk_batch *batch)
            a side) cover every overlap. */
         int acx = push_coord(ax - A->ox),
             acz = push_coord(az - A->oz); /* +0x40 */
-        for (int gx = -1; gx <= 1; gx++)
-            for (int gz = -1; gz <= 1; gz++) {
+        /* A horse reaches 140 + 50 across 128-unit cells. Visit the
+           pair from the horse side so ordinary queries stay 3 by 3. */
+        int reach = A->horse ? 2 : 1;
+        for (int gx = -reach; gx <= reach; gx++)
+            for (int gz = -reach; gz <= reach; gz++) {
                 unsigned c = push_cell(acx + gx, acz + gz);
                 for (unsigned q = push_head[c]; q; q = push_next[q - 1]) {
                     unsigned b = q - 1;
                     struct pusher *B = pushers + b;
-                    if (b == a || B->cx != acx + gx || B->cz != acz + gz)
+                    if (b == a || B->horse || B->cx != acx + gx || B->cz != acz + gz)
                         continue;
                     float dx = B->x - ax, dy = B->yc - ay, dz = B->z - az, rr = A->r + B->r;
+                    if (A->horse && B->live)
+                        continue;
+                    if (A->horse) {
+                        float relative = atan2_x87(dx, dz) - A->yaw;
+                        rr = ((float(__cdecl *)(float))0x421070)(relative) + B->r;
+                    }
                     if (dx * dx + dz * dz > rr * rr)
                         continue;
                     if (__builtin_fabsf(dy) > A->h + B->h) {
