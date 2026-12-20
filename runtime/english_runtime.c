@@ -3407,6 +3407,43 @@ static void camp_hint(struct frame *f)
 }
 
 
+static void hires_source(const struct hires *r, u32 *texture, u32 *rect, u32 x, u32 y, u32 w, u32 h)
+{
+    u32 scale = r->scale & HIRES_SCALE_MASK;
+    unsigned long long handle = hires_sheet[r->sheet].handle;
+    texture[0] = (u32)handle;
+    texture[1] = (u32)(handle >> 32);
+    rect[0] = (r->origin & 0xFFFF) + x * scale;
+    rect[1] = (r->origin >> 16) + y * scale;
+    rect[2] = w * scale;
+    rect[3] = h * scale;
+}
+
+/* Both loops at 0x5780B2 and 0x578351 write the projected corners themselves. Only the source rect goes
+   through 0x5DDCF0. The texture is already in the packet, including the separate sheet for amounts and units. */
+static void hires_pickup(struct frame *f)
+{
+    u32 *texture = (u32 *)(f->arg[0] + 0x38);
+    u32 i, x = (u16)f->arg[1], y = (u16)f->arg[2], w = (u16)f->arg[3], h = (u16)f->arg[4];
+    for (i = 0; i < hires_rows; i++) {
+        const struct hires *r = hires_row + i;
+        const u32 *table;
+        u32 cx, cy, cw, ch;
+        if (r->entry != 4079 || r->item < 143 || r->item > 148)
+            continue;
+        table = *(const u32 *const *)hires_root[i];
+        if (!table || table[2 * r->item] != texture[0])
+            continue;
+        /* A pickup cell must fit whole, since the destination corners have already been set. */
+        cx = r->crop_xy & 0xFFFF, cy = r->crop_xy >> 16;
+        cw = r->crop_wh ? r->crop_wh & 0xFFFF : r->w;
+        ch = r->crop_wh ? r->crop_wh >> 16 : r->h;
+        if (x >= cx && y >= cy && x + w <= cx + cw && y + h <= cy + ch && hires_ensure_sheet(r->sheet))
+            hires_source(r, texture, f->arg + 1, x - cx, y - cy, w, h);
+        return;
+    }
+}
+
 static void hires_quad(u32 id, struct frame *f)
 {
     u32 i, x = f->arg[7], y = f->arg[8], w = f->arg[9], h = f->arg[10];
@@ -3501,9 +3538,7 @@ static void hires_quad(u32 id, struct frame *f)
             }
             x = ix0 - cx, y = iy0 - cy, w = ix1 - ix0, h = iy1 - iy0;
         }
-        f->arg[0] = (u32)hires_sheet[r->sheet].handle, f->arg[1] = (u32)(hires_sheet[r->sheet].handle >> 32);
-        f->arg[7] = (r->origin & 0xFFFF) + x * scale, f->arg[8] = (r->origin >> 16) + y * scale;
-        f->arg[9] = w * scale, f->arg[10] = h * scale;
+        hires_source(r, f->arg, f->arg + 7, x, y, w, h);
         return;
     }
 }
@@ -6011,6 +6046,9 @@ static int always(u32 id, struct frame *f, u32 *replace)
             if (n)
                 note("SE banks loaded again in the voice language:", n);
         }
+        return 1;
+    case 197:
+        hires_pickup(f);
         return 1;
     case 21:
     case 22:

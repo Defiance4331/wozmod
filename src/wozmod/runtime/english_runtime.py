@@ -181,6 +181,7 @@ ALWAYS_HOOKS = [
     (0x5DDAB0, "8b0d08a24001", 21, None),       # draw quad: hi-res sheets
                                                 #   back past the beams (ENRT_LOG/ENRT_TEST: every quad logged)
     (0x5DE620, "8b442408 8b4c2404", 22, None),  # draw quad, second builder, the same
+    (0x5DDCF0, "53 55 0fb75c2410", 197, None),  # pickup packet, source rectangle for each word or digit
     (0x533200, "53 55 8b6c2418", 165, None),    # camp hint and its strip (cdecl: item, x, y, w, h): the hint's width
     # Display sizes and screen shapes: the size list in place of the stock index.
     (0x475CE0, "0fb6052d158000", 75, 0),       # resolution index

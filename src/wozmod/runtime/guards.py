@@ -120,7 +120,7 @@ FEATURES = (
             + (0x5E8710,),  # take_frame_clock_tick: an event's lead-in step pays its tick (hook 127)
             spans=((layout.DEFINES["FPS_LIMITER"], 2),)  # push 60
             + tuple((site.va, len(site.stock)) for site in true_rate.load())),  # the catalogue rewrites each
-    Feature("art", "sharp menu art", requires=("core",), hooks=(21, 22, 165),
+    Feature("art", "sharp menu art", requires=("core",), hooks=(21, 22, 165, 197),
             calls=_c("TEXTURE_HANDLE", "GAME_QUAD") + (0x5DE620,)),
     Feature("display", "display sizes",
             hooks=(75, 76, 77, 78, 80, 81, 101, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 98, 102, 103, 104, 94,

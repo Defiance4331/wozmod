@@ -10,6 +10,32 @@ installed_art = pytest.mark.skipif(os.environ.get("WOZMOD_ART_COMPOSE") != "1",
 
 
 @installed_art
+def test_pickup_sheets_cover_whole_cells(built, tmp_path):
+    """The game projects the corners before selecting a texture. Clipping even a blank margin would move the ink."""
+    import struct
+    from pathlib import Path
+
+    from wozmod.formats import pe
+
+    exe = Path(os.environ.get("WOZMOD_GAME") or "", "OROCHI_Z.exe")
+    if not exe.is_file():
+        pytest.skip("set WOZMOD_GAME to the stock game folder")
+    image = exe.read_bytes()
+    start = pe.file_offset(pe.layout(image), 0x79E710)
+    cells = [struct.unpack_from("<4H", image, start + i * 16) for i in range(17)]
+    # The last record describes the first of eleven equal cells for amounts and signs.
+    x, y, w, h = cells[-1]
+    cells.extend((x + i * w, y, w, h) for i in range(1, 11))
+    art = built("art", tmp_path) / "out/wozmod"
+    rows = read_hires_bank((art / "hires.bin").read_bytes())
+    for item in range(143, 149):
+        row, = (r for r in rows if (r.entry, r.item) == (4079, item))
+        left, top, width, height = row.crop if row.crop[2] else (0, 0, row.w, row.h)
+        for x, y, w, h in cells:
+            assert left <= x and x + w <= left + width and top <= y and y + h <= top + height, (item, x, y)
+
+
+@installed_art
 def test_each_digit_strip_has_one_source(built, tmp_path):
     art = built("art", tmp_path) / "out/wozmod"
     rows = read_hires_bank((art / "hires.bin").read_bytes())
