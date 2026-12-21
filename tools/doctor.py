@@ -37,7 +37,7 @@ def tkinter_version():
 def speech():
     model = asr_audit.speech_option("WOZMOD_WHISPER_MODEL")
     if not model:
-        return "CPU candidate (no GGML model configured)"
+        raise FileNotFoundError("set WOZMOD_WHISPER_MODEL for the default GPU audit or use --engine cpu")
     if not Path(model).is_file():
         raise FileNotFoundError(model)
     return f"{asr_audit.whisper_cli()} (GPU required at inference)"

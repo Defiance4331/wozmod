@@ -56,9 +56,8 @@ uses whisper.cpp and requires a GPU backend announcement. Use a GPU-enabled buil
 (Vulkan or CUDA). The CLI loads the model once per batch of up to 256 independent clips.
 Rerunning reuses completed transcripts. The CPU still handles decoding and
 scoring. For CPU inference, select `--engine cpp-cpu` or use `--engine cpu`
-with `uv run --extra native --with faster-whisper==1.2.1`. The latter is the
-default without a configured model. Only explicit CUDA runs can update the
-reviewed cache.
+with `uv run --extra native --with faster-whisper==1.2.1`. The default audit requires a configured
+model and GPU. Only explicit CUDA runs can update the reviewed cache.
 
 Add `--compare` to a candidate command to evaluate the same reviewed cases
 without replacing the reviewed cache. This includes all unresolved lines and up

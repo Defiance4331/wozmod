@@ -326,7 +326,7 @@ def test_no_reviewed_voice_shows_a_neighbours_line(world, contexts) -> None:
 
     found = asr_audit.verdicts(contexts["english"], heard)
     stale = [c.id for c in contexts["english"] if c.banked and c.id not in found]
-    assert not stale, f"{len(stale)} voiced contexts play a clip with no transcript: run tools/asr_audit.py ({stale[:20]})"
+    assert not stale, f"{len(stale)} voiced contexts play a clip with no transcript: run tools/asr_audit.py --engine cuda ({stale[:20]})"
     failing = {f"{where} english": f"crossed: the clip's words score higher on {best}"
                for where, (kind, best, _) in found.items() if kind == "crossed"}
     _verdict("ASR", failing, len(found))

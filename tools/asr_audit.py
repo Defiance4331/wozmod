@@ -1,17 +1,17 @@
 """Speech-recognise each English voice clip and say whether its subtitle is the line it speaks (developer tool).
 
-    uv run --extra native --with faster-whisper==1.2.1 python tools/asr_audit.py [--limit N] [--ids 2442,5562]
-    uv run --extra native python tools/asr_audit.py --engine cpp --model PATH [--limit N]
+    uv run --extra native python tools/asr_audit.py [--limit N] [--ids 2442,5562]
+    uv run --extra native --with faster-whisper==1.2.1 python tools/asr_audit.py --engine cpu [--limit N]
 
 For every English-voice context of src/wozmod/text/contexts.py with a donor clip, it transcribes the clip and scores
 the transcript against the context's shown English and against the donor lines of its neighbours and of every other
 context behind the same table key. Verdict per context id: match (the shown English scores best), crossed (another
-line scores clearly better), unclear. Writes work/asr/verdicts.json (context ids, voice ids, clip hashes, verdicts,
+line scores clearly better), unclear. Writes work/asr/verdicts-<settings>.json (context ids, voice ids, clip hashes, verdicts,
 scores) and work/asr/transcripts/ (game text: it stays in work/). Each transcript is cached by (clip SHA-256,
 settings hash), so a rerun only does new or changed clips; tests/test_subtitle_contexts.py recomputes the verdicts
 from those transcripts under WOZMOD_ASR=1 with verdicts() below.
 
-A configured GGML model selects GPU inference by default. Otherwise use CPU int8.
+GPU inference is the default. Set WOZMOD_WHISPER_MODEL or pass --model. Select cpu for faster-whisper int8.
 cpp uses the installed whisper-cli (build with Vulkan for acceleration),
 cpp-cpu disables its GPU. cuda reproduces the reviewed cache with nvidia-cublas-cu12 and nvidia-cudnn-cu12.
 Candidate runs write separate verdicts until their accuracy has been checked against the reviewed cache.
@@ -252,19 +252,26 @@ def classify(shown, rival):
     return "match" if shown >= MATCH else "unclear"
 
 
-def main() -> int:
+def parse_args(argv=None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--limit", type=int, help="transcribe at most this many new clips (a pilot run)")
     parser.add_argument("--ids", help="only these voice ids, comma separated")
-    parser.add_argument("--engine", choices=("cpu", "cuda", "cpp", "cpp-cpu"))
+    parser.add_argument("--engine", choices=("cpu", "cuda", "cpp", "cpp-cpu"), default="cpp",
+                        help="default: cpp (GPU required). Select cpu or cpp-cpu for CPU inference")
     parser.add_argument("--model", type=Path, default=speech_option("WOZMOD_WHISPER_MODEL"))
     parser.add_argument("--compare-all", action="store_true", help="compare every reviewed context")
     parser.add_argument("--compare", action="store_true", help="score a fixed panel against reviewed verdicts")
-    args = parser.parse_args()
-    args.engine = args.engine or ("cpp" if args.model else "cpu")
+    args = parser.parse_args(argv)
+    if args.engine.startswith("cpp") and not args.model:
+        parser.error("set WOZMOD_WHISPER_MODEL or pass --model for whisper.cpp, or select --engine cpu")
     args.compare = args.compare or args.compare_all
     if args.compare and (args.ids or args.limit is not None or args.engine == "cuda"):
         parser.error("--compare requires an unrestricted candidate engine")
+    return args
+
+
+def main() -> int:
+    args = parse_args()
     recipe = settings(args.engine, args.model)
     print(f"Speech engine: {args.engine}, transcript cache: {transcripts(recipe).name}", flush=True)
     from wozmod.formats.audio import donor_clips
