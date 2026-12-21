@@ -33,3 +33,9 @@ def test_control_swaps_count_a_false_acceptance_and_keep_unclear_separate():
     assert asr_audit.compare(reference, changed, reference) == {
         "cases": 2, "changes": {"two": ["unclear", "match"]}, "swaps": 1,
         "missed": ["one"], "false_accepts": ["one"]}
+
+
+def test_an_early_substitution_does_not_hide_the_rest_of_a_long_spoken_line():
+    shown = "a long line " * 20
+    kind, _, scores = asr_audit.verdict("b" + shown[1:], shown, {})
+    assert kind == "match" and scores["shown"] > .99

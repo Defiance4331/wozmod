@@ -51,7 +51,9 @@ def _norm(text: str) -> str:
 
 
 def score(heard: str, text: str) -> float:
-    return SequenceMatcher(None, _norm(heard), _norm(text)).ratio()
+    # At 200 characters the default heuristic can discard every common letter as an anchor.
+    # A single early substitution then hides the rest of a nearly identical line.
+    return SequenceMatcher(None, _norm(heard), _norm(text), autojunk=False).ratio()
 
 
 def verdict(heard: str, shown: str, others: dict[str, str]) -> tuple[str, str | None, dict[str, float]]:
