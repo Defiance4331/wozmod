@@ -630,7 +630,7 @@ static struct test_report reports[2], *current = reports, *last = reports + 1;
    next tick, between its block's frame 0 and its widest open key, arg >> 8 & 0xFF ticks each, so a recording shows
    which Present a tick's pose reaches. arg >> 16, when set, is the seconds after which the probe ends by itself (a
    recording's length), its log written out. Rows are buffered and written each 4 KB or half second, without a flush
-   to disk, so the probe cannot stall a pass. Wine's QPC is CLOCK_MONOTONIC_RAW (lip-premise.md). */
+   to disk, so the probe cannot stall a pass. Wine's QPC is CLOCK_MONOTONIC in 100 ns units. */
 #define AV_CELL 8
 typedef unsigned long long av_u64;
 static u32 av_mode, av_presents, av_ticks, av_square_from;
@@ -721,26 +721,104 @@ typedef long (__stdcall *av_fill_fn)(void *, void *, const RECT *, u32);
 typedef long (__stdcall *av_desc_fn)(void *, u32 *);
 typedef u32 (__stdcall *av_release_fn)(void *);
 
-/* Before the real Present: the corner code, painted on the back buffer. */
-static av_u64 av_before(void *device)
+/* Test op 30 bit 3 samples the back buffer on a tick's first Present. Give the GPU three more
+   submissions before locking a readback. The eight shared slots (tools/tick_capture.c) belong
+   to the encoder until it marks them free. Never block the game waiting for a free slot. */
+enum { AV_READBACKS = 4, AV_SLOTS = 8, AV_HEADER = 4096, AV_READY = 16 };
+typedef long (__stdcall *av_surface_fn)(void *, u32, u32, u32, u32, void **, void *);
+typedef long (__stdcall *av_copy_fn)(void *, void *, void *);
+typedef long (__stdcall *av_lock_fn)(void *, void *, void *, u32);
+typedef long (__stdcall *av_unlock_fn)(void *);
+static void *av_stage[AV_READBACKS];
+static u32 av_written;
+static volatile LONG *av_map;
+static u32 av_next, av_last, av_w, av_h;
+
+static void release_video(void)
+{
+    u32 i;
+    for (i = 0; i < AV_READBACKS; i++)
+        if (av_stage[i])
+            ((av_release_fn)(*(void ***)av_stage[i])[2])(av_stage[i]), av_stage[i] = 0;
+    if (av_map)
+        UnmapViewOfFile((const void *)av_map);
+    av_written = av_last = 0;
+    av_map = 0;
+    av_next = 0;
+}
+
+static void stage_video(void *device, void *back, const u32 *desc, u32 tick)
+{
+    void **vt = *(void ***)device;
+    struct { int pitch; u8 *bits; } locked;
+    u32 w = desc[6], h = desc[7], y;
+    void *surface;
+    if (av_written && tick == av_last)
+        return;
+    if (!av_map) {
+        HANDLE file, mapping;
+        /* Only X8R8G8B8 and A8R8G8B8, without multisampling. */
+        if ((desc[0] != 21 && desc[0] != 22) || w > 1920 || h > 1080 || desc[4])
+            return;
+        file = CreateFileA("frames.bin", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, 0, OPEN_EXISTING, 0, 0);
+        if (file == INVALID_HANDLE_VALUE)
+            return;
+        mapping = CreateFileMappingA(file, 0, PAGE_READWRITE, 0, 0, 0);
+        CloseHandle(file);
+        if (!mapping)
+            return;
+        av_map = MapViewOfFile(mapping, FILE_MAP_WRITE, 0, 0, AV_HEADER + AV_SLOTS * w * h * 4);
+        CloseHandle(mapping);
+        if (!av_map)
+            return;
+        for (y = 0; y < AV_READBACKS; y++)
+            if (((av_surface_fn)vt[36])(device, w, h, desc[0], 2, &av_stage[y], 0) < 0) {
+                release_video();
+                return;
+            }
+        av_w = w;
+        av_h = h;
+    }
+    if (av_w != w || av_h != h || !av_map[AV_READY] || av_map[av_next])
+        return;
+    if (((av_copy_fn)vt[32])(device, back, av_stage[av_written % AV_READBACKS]) < 0)
+        return;
+    av_last = tick;
+    if (++av_written < AV_READBACKS)
+        return;
+    surface = av_stage[av_written % AV_READBACKS];
+    if (((av_lock_fn)(*(void ***)surface)[13])(surface, &locked, 0, 16) < 0)
+        return;
+    for (y = 0; y < h; y++)
+        __builtin_memcpy((void *)(av_map + AV_HEADER / 4 + (av_next * h + y) * w),
+                         locked.bits + y * locked.pitch, w * 4);
+    ((av_unlock_fn)(*(void ***)surface)[14])(surface);
+    InterlockedExchange(&av_map[av_next], 1);
+    av_next = (av_next + 1) % AV_SLOTS;
+}
+
+static av_u64 av_before(void *device, u32 tick)
 {
     void *back = 0, **vt = *(void ***)device;
     u32 i, desc[8];
     av_presents++;
     if (av_mode & 2 && ((av_back_fn)vt[18])(device, 0, 0, 0, &back) >= 0 && back) {
         void **sv = *(void ***)back;
-        if (((av_desc_fn)sv[12])(back, desc) >= 0 && desc[6] >= 14 * AV_CELL)
+        if (((av_desc_fn)sv[12])(back, desc) >= 0 && desc[6] >= 14 * AV_CELL) {
             for (i = 0; i < 14; i++) {
                 RECT cell = {(long)(i * AV_CELL), 0, (long)((i + 1) * AV_CELL), AV_CELL};
                 u32 white = i == 0 || (i < 13 && av_presents >> (i - 1) & 1);
                 ((av_fill_fn)vt[35])(device, back, &cell, white ? 0xFFFFFFFF : 0xFF000000);
             }
+            if (av_mode & 8)
+                stage_video(device, back, desc, tick);
+        }
         ((av_release_fn)sv[2])(back);
     }
     return av_qpc();
 }
 
-static void av_after(av_u64 before)
+static void av_after(av_u64 before, long result, u32 tick)
 {
     char row[96];
     av_u64 q = av_qpc();
@@ -749,12 +827,13 @@ static void av_after(av_u64 before)
             av_mode = 0, av_until = 0;
         return;
     }
-    wsprintfA(row, "P %u %08X%08X %08X%08X\r\n", av_presents, (u32)(before >> 32), (u32)before, (u32)(q >> 32), (u32)q);
+    wsprintfA(row, "P %u %08X%08X %08X%08X %08X %u\r\n", av_presents, (u32)(before >> 32), (u32)before,
+              (u32)(q >> 32), (u32)q, (u32)result, tick);
     av_row(row);
     if (q - av_flushed > av_hz / 2)
         av_flush(), av_flushed = q;
     if (av_until && q >= av_until)
-        av_row("E probe ended\r\n"), av_flush(), av_mode = 0, av_until = 0;
+        av_row("E probe ended\r\n"), av_flush(), release_video(), av_mode = 0, av_until = 0;
 }
 
 static void words(void *dst, const void *src, u32 bytes)
@@ -1062,7 +1141,10 @@ static void test_frame(void)
         QueryPerformanceFrequency(&hz);
         if (b->arg & 4 && !(av_mode & 4))
             av_square_from = av_ticks + 1;
+        release_video();
         av_mode = b->arg & 0x7, av_hz = (av_u64)hz.QuadPart;
+        if ((b->arg & 11) == 11 && b->arg >> 16)
+            av_mode |= 8;
         av_until = b->arg >> 16 && av_mode ? av_qpc() + (av_u64)(b->arg >> 16) * av_hz : 0;
         if (av_mode & 4)
             av_mode |= b->arg & 0xFF00;
@@ -4711,12 +4793,12 @@ static long __stdcall present(void *device, const void *from, const void *to, vo
     if (display_mode == BORDERLESS && !to && !window)  /* the output scaled onto the desktop, its shape kept */
         to = view ? 0 : &present_to, window = view;
 #ifdef ENRT_TEST
-    av_u64 av_at = av_mode ? av_before(device) : 0;
+    av_u64 av_at = av_mode ? av_before(device, tr.ticks) : 0;
 #endif
     result = REAL(present_fn, device, SLOT_PRESENT)(device, from, to, window, dirty);
 #ifdef ENRT_TEST
     if (av_at)
-        av_after(av_at);
+        av_after(av_at, result, tr.ticks);
 #endif
     if (result == D3DERR_INVALIDCALL && to == &present_to && (view = (rect_refused = 1, present_window(DISPLAY_WINDOW)))) {
         note("display: Present refuses a destination rectangle; borderless presents into a child window", 0);

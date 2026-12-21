@@ -1725,3 +1725,19 @@ def test_a_monitor_gap_is_flagged_even_when_the_game_stream_reports_no_xruns(tmp
         (evidence / f"{name}.timing.json").write_text(json.dumps({"monitor": {"max_error_ns": error}}), encoding="utf-8")
     (evidence / "gap.timing.json").write_text(json.dumps({"presents_missing": 1}), encoding="utf-8")
     assert harness.recordings_dropped(tmp_path) == ["gap", "lost"]
+
+
+def test_tick_recording_cannot_fall_back_to_the_compositor(tmp_path, monkeypatch):
+    for folder in ("evidence", "game", "tmp"):
+        (tmp_path / folder).mkdir()
+    session = {"target_fps": 240, "output_size": [1280, 720], "render_size": [1280, 720]}
+    (tmp_path / "evidence/session.json").write_text(json.dumps(session), encoding="utf-8")
+    monkeypatch.setattr(harness.video_encoder, "encoder", lambda *args: ("x264enc",))
+    monkeypatch.setattr(harness, "build_capture", lambda *args: None)
+    def no_game():
+        raise ValueError("no game")
+
+    monkeypatch.setattr(harness, "game_pid", no_game)
+    with pytest.raises(ValueError, match="test runtime"):
+        harness.perform(tmp_path, {"action": "video", "name": "clip", "seconds": 1, "tick_frames": True})
+    assert not (tmp_path / "game/frames.bin").exists()

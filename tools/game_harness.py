@@ -1216,14 +1216,31 @@ def perform(root: Path, request: dict) -> dict:
             raise ValueError(f"video already exists: {destination}")
         session = json.loads((root / "evidence/session.json").read_text(encoding="utf-8"))
         pipeline = video_encoder.encoder(*session["output_size"], session["target_fps"])
+        ring = None
+        if request.get("tick_frames"):
+            if any(t.is_alive() for t in FINISHING):
+                raise ValueError("wait for the previous video to finish")
+            w, h = session["output_size"]
+            hz = session["target_fps"]
+            if hz <= 60 or w > 1920 or h > 1080 or session["render_size"] != [w, h]:
+                raise ValueError("tick recording requires --video at up to 1920x1080 and a target above 60")
+            helper = root / "tmp/tick-capture"
+            if not helper.exists():
+                build_capture(helper, "tick_capture.c", "gstreamer-app-1.0")
+            ring = local_path(root, "game/frames.bin")
+            with ring.open("xb") as f:
+                f.truncate(4096 + w * h * 4 * 8)
         log_path, ended = local_path(root, "game/lipav.log"), 0
         try:
             ended = log_path.read_text(errors="replace", encoding="utf-8").count("E probe ended") if log_path.exists() else 0
             with open(f"/proc/{game_pid()}/mem", "r+b", buffering=0) as memory:
                 # test op 30: lipav.log's Present rows and the corner code, ending by itself after the recording
-                test_command(memory.fileno(), test_block(memory.fileno()), 30, 3 | (int(seconds) + 2) << 16)
+                test_command(memory.fileno(), test_block(memory.fileno()), 30, (11 if ring else 3) | (int(seconds) + 2) << 16)
             probe = True
         except (ValueError, Refused):  # no test mailbox (Xenia) or no probe: stamped on arrival, as before
+            if ring:
+                ring.unlink()
+                raise ValueError("tick recording requires a test runtime") from None
             probe = False
         picture = destination.with_suffix(".raw.mkv") if probe else destination
         if probe:
@@ -1235,24 +1252,31 @@ def perform(root: Path, request: dict) -> dict:
             tail = ["!", "queue", "!", "mux.", "pulsesrc", "device=musou_harness.monitor", "do-timestamp=true", "!",
                     "audioconvert", "!", "opusenc", "bitrate=192000", "!", "queue", "!", "mux.",
                     "matroskamux", "name=mux", "!", "filesink", f"location={picture}"]
-        # Copy out of the small compositor pool before queuing frames for conversion.
-        # Otherwise the encoder can hold every buffer while Gamescope tries to present.
+        if ring:
+            command = ["timeout", "-k", "3", str(seconds + 10), str(helper), str(w), str(h), str(hz),
+                       str(ring), str(seconds), "appsrc", "name=input", "is-live=true", "format=time",
+                       f"caps=video/x-raw,format=BGRx,width={w},height={h},framerate={hz}/1", "!", *pipeline, *tail]
+        else:
+            trace = os.environ.get("WOZMOD_VIDEO_TRACE") == "1"
+            source = ["identity", "name=received", "silent=false", "!"] if trace else []
+            encoded = ["!", "identity", "name=encoded", "silent=false"] if trace else []
+            # Release the compositor's small pool before queueing frames for conversion.
+            command = ["timeout", "-s", "INT", str(seconds), "gst-launch-1.0", "-e", *(["-v"] if trace else []),
+                       "pipewiresrc", "use-bufferpool=false", "target-object=gamescope", "do-timestamp=true", "!",
+                       "video/x-raw,format=BGRx", "!", *source, "queue", "!", *pipeline, *encoded, *tail]
         with local_path(root, f"evidence/{name}.log").open("w", encoding="utf-8") as log:
-            recorder = subprocess.Popen(
-                ["timeout", "-s", "INT", str(seconds), "gst-launch-1.0", "-e",
-                 "pipewiresrc", "use-bufferpool=false", "target-object=gamescope", "do-timestamp=true", "!", "video/x-raw,format=BGRx", "!",
-                 "queue", "!", *pipeline, *tail],
-                stdout=log, stderr=subprocess.STDOUT)
+            recorder = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT)
         threading.Thread(target=watch_recording, args=(root, name, seconds), daemon=True).start()
         if probe:
             sink = destination.with_suffix(".sink.f32")
             with sink.open("wb") as audio:
                 reader = subprocess.Popen(["timeout", str(seconds + 5), str(monitor), str(seconds),
                                            str(sink.with_suffix(".json"))], stdout=audio)
-            finisher = threading.Thread(target=finish_video, args=(recorder, reader, log_path, ended, destination))
+            finisher = threading.Thread(target=finish_video, args=(recorder, reader, log_path, ended, destination, ring))
             FINISHING.append(finisher)
             finisher.start()
-        return {"path": str(destination), "seconds": seconds, "clock": "game" if probe else "arrival", "encoder": " ".join(pipeline)}
+        return {"path": str(destination), "seconds": seconds, "clock": "game" if probe else "arrival",
+                "source": "ticks" if ring else "screen", "encoder": " ".join(pipeline)}
     elif action not in ("status", "stop"):
         raise ValueError(f"unknown action: {action}")
     return {"action": action}
@@ -1262,24 +1286,32 @@ FINISHING: list[threading.Thread] = []  # videos still being put on the game's c
 
 
 def build_monitor(destination: Path) -> None:
-    """Build against the host PipeWire headers before starting either recorder."""
+    build_capture(destination, "sink_clock.c", "libpipewire-0.3 >= 1.0.5")
+
+
+def build_capture(destination: Path, source: str, package: str) -> None:
     import shlex
 
-    flags = subprocess.check_output(["pkg-config", "--cflags", "--libs", "libpipewire-0.3 >= 1.0.5"],
+    flags = subprocess.check_output(["pkg-config", "--cflags", "--libs", package],
                                     text=True, encoding="utf-8")
-    subprocess.run(["cc", "-O2", str(Path(__file__).with_name("sink_clock.c")), *shlex.split(flags),
+    subprocess.run(["cc", "-O2", str(Path(__file__).with_name(source)), *shlex.split(flags),
                     "-o", str(destination)], check=True)
 
 
-def finish_video(recorder: subprocess.Popen, reader: subprocess.Popen, log: Path, ended: int, destination: Path) -> None:
+def finish_video(recorder: subprocess.Popen, reader: subprocess.Popen, log: Path, ended: int, destination: Path,
+                 ring: Path | None = None) -> None:
     """Once the picture and the sound are recorded and the probe has written its last rows, the video on the game's
     clock (av_sync.retime_files); the raw recordings go once it is made, and stay, with the error, if it fails."""
-    recorder.wait()
+    video_status = recorder.wait()
     audio_status = reader.wait()
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline and log.read_text(errors="replace", encoding="utf-8").count("E probe ended") <= ended:
         time.sleep(0.25)
+    if ring:
+        ring.unlink(missing_ok=True)
     try:
+        if ring and video_status:
+            raise ValueError(f"tick recorder exited {video_status}, see {destination.stem}.log")
         if audio_status:
             raise ValueError(f"PipeWire monitor exited {audio_status}")
         av_sync.retime_files(destination, log)
@@ -2773,6 +2805,8 @@ def main(argv: list[str] | None = None) -> int:
                                  help="seconds between keys of a sequence (one key settles 1 s)")
         if action == "capture":
             command.add_argument("name")
+        if action == "video":
+            command.add_argument("--tick-frames", action="store_true", help="read the high-rate game back buffer")
         if action in ("record", "video"):
             command.add_argument("name")
             command.add_argument("--seconds", type=bounded, default=60,
@@ -2920,6 +2954,8 @@ def main(argv: list[str] | None = None) -> int:
             request["name"] = args.name
         if args.action == "plug":
             request["on"] = args.state == "on"
+        if args.action == "video" and args.tick_frames:
+            request["tick_frames"] = True
         if args.action in ("record", "video"):
             request.update(name=args.name, seconds=args.seconds)
         if args.action in ("peek", "poke"):

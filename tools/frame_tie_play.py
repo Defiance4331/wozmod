@@ -554,7 +554,7 @@ def phase(g: oracle.Game, player: Player, rate: int, seconds: float, moves: list
     w1 = [g.u32(g.rates + 32), g.u32(g.rates + 36)]
     worker.join(timeout=15)
     dt = b["t"] - a["t"]
-    return {"rate": rate, "seconds": round(dt, 3),
+    return {"rate": rate, "start_ns": round(a["t"] * 1e9), "end_ns": round(b["t"] * 1e9), "seconds": round(dt, 3),
             "ticks_per_s": round((b["ticks"] - a["ticks"]) / dt, 2) if rate != 60 else None,
             "periods_per_s": round((b["periods"] - a["periods"]) / dt, 2) if rate != 60 else None,
             "presents_per_s": round((b["presents"] - a["presents"]) / dt, 2),
@@ -564,7 +564,7 @@ def phase(g: oracle.Game, player: Player, rate: int, seconds: float, moves: list
 
 
 def play(g: oracle.Game, scenario: Scenario, rate: int, cycles: int, seconds: float, rates_: list[int] | None = None,
-         record: dict | None = None) -> dict:
+         record: dict | None = None, capture: str | None = None) -> dict:
     """Play the cycles into record (also when the game ends part way: the phases so far and the sites' counts at the
     end of the last one stay in it)."""
     player = Player(g, scenario)
@@ -577,6 +577,16 @@ def play(g: oracle.Game, scenario: Scenario, rate: int, cycles: int, seconds: fl
         moves = plan(scenario, cycle)
         order = rates_ or ((60, rate) if cycle % 2 == 0 else (rate, 60))
         for r in order:
+            if capture:
+                g.set_rate(r)
+                done = harness("video", "phase", "--root", g.root.name, "--seconds", str(seconds + 4),
+                               *(["--tick-frames"] if capture == "ticks" else []))
+                if done.returncode:
+                    raise RuntimeError(done.stderr or done.stdout)
+                record["capture"] = json.loads(done.stdout)
+                if record["capture"]["clock"] != "game":
+                    raise ValueError("capture needs the test runtime A/V probe")
+                time.sleep(1)  # pre-roll, verified against the recorded boundaries below
             record["phases"].append(phase(g, player, r, seconds, moves, scenario.storm, f"{scenario.name}/{cycle}")
                                     | {"cycle": cycle})
             record.update({"windows": [g.u32(g.rates + 32), g.u32(g.rates + 36)],
@@ -594,10 +604,12 @@ def harness(*args: str) -> subprocess.CompletedProcess:
                           encoding="utf-8", errors="replace")
 
 
-def launch(scenario: Scenario, install: Path, rate: int, tag: str = "") -> str:
+def launch(scenario: Scenario, install: Path, rate: int, tag: str = "", capture_size: str | None = None) -> str:
     """Stage and boot a --test game at the scenario's battle; the run's name."""
     command = [sys.executable, str(REPO / "tools" / "run_check.py"), "--install", str(install), "--setting",
                f"display.fps={rate}", "--to", scenario.route, "--name", f"ftp-{scenario.name}{'-' + tag if tag else ''}"]
+    if capture_size:
+        command += ["--video", "--size", capture_size]
     if scenario.stage is not None:
         command += ["--stage", str(scenario.stage)]
     for officer in scenario.officers:
@@ -622,7 +634,8 @@ def setup(g: oracle.Game, scenario: Scenario) -> list[str]:
 
 def one(scenario: Scenario, args) -> Path:
     out = Path(args.out) / f"{scenario.name}.json"
-    run = args.attach or launch(scenario, args.install, args.rate, args.tag)
+    rate = int(args.rates) if args.capture else args.rate
+    run = args.attach or launch(scenario, args.install, rate, args.tag, args.capture_size if args.capture else None)
     record: dict = {}
     try:
         g = oracle.Game(run)
@@ -633,9 +646,32 @@ def one(scenario: Scenario, args) -> Path:
             oracle.arm(argparse.Namespace(run=run, per_window=args.per_window, only=None, classes="open"))
         record["setup"] = notes
         play(g, scenario, args.rate, args.cycles, args.seconds,
-             [int(r) for r in args.rates.split(",")] if args.rates else None, record)
+             [int(r) for r in args.rates.split(",")] if args.rates else None, record, args.capture)
         if not args.no_oracle:
             oracle.stop(argparse.Namespace(run=run))
+        if args.capture:
+            evidence = g.root / "evidence"
+            path = evidence / "phase.timing.json"
+            deadline = time.monotonic() + 300
+            while not path.exists():
+                if time.monotonic() >= deadline:
+                    raise TimeoutError("phase recording did not finish")
+                time.sleep(.2)
+            timing = json.loads(path.read_text(encoding="utf-8"))
+            evidence_counts = capture_coverage(record["phases"][0], timing)
+            evidence_counts["clock_kept"] = oracle.kept_clock(record)
+            trace = (evidence / "phase.log").read_text(encoding="utf-8", errors="replace")
+            for stage in ("received", "encoded"):
+                count = trace.count(f"GstIdentity:{stage}: last-message = chain")
+                if count:
+                    record["capture"][stage] = count
+            if args.capture == "ticks":
+                record["capture"]["received"] = int(re.search(r"^received (\d+)$", trace, re.M).group(1))
+                record["capture"]["encoded"] = timing["frames"]
+                if record["capture"]["received"] != timing["frames"]:
+                    raise ValueError("frame count changed during encoding")
+            record["coverage"] = evidence_counts
+            print(evidence_counts, flush=True)
     except (Exception, SystemExit) as error:  # noqa: BLE001 - the game or the battle ended part way (set_rate exits
         # when no battle takes the rate): keep what it played
         if not record.get("phases"):
@@ -649,10 +685,53 @@ def one(scenario: Scenario, args) -> Path:
     out.write_text(json.dumps(record), encoding="utf-8")
     ran = sum(s["ran"] for s in record.get("sites", []))
     print(f"{scenario.name}: wrote {out}: {ran} sites ran; refused {record['refused']}", flush=True)
+    if args.capture and not record.get("coverage", {}).get("covered"):
+        raise ValueError(f"phase not covered, see {out}")
+    if args.capture == "ticks" and (record.get("ended") or not record["coverage"].get("tick_complete")
+                                    or not record["coverage"]["clock_kept"]):
+        raise ValueError(f"incomplete tick recording, see {out}")
     return out
 
 
+def capture_coverage(phase, timing):
+    """Count only calls in the measured interval. A reported success need not have been displayed."""
+    if "error" in timing:
+        raise ValueError(timing["error"])
+    first = timing["probe_first"]
+    stamps = timing["present_times_ns"]
+    seen = {n for n in timing["frame_presents"] if n is not None}
+    start, end = phase["start_ns"], phase["end_ns"]
+    calls = {n for n, stamp in enumerate(stamps, first) if start <= stamp < end}
+    failed = calls.intersection(timing["failed_calls"])
+    covered = bool(calls and seen and stamps[min(seen) - first] <= start and stamps[max(seen) - first] >= end)
+    captured = calls & seen
+    counts = {"markers_per_s": round(len(captured) * 1e9 / (end - start), 2)}
+    if phase.get("rate", 60) > 60 and timing.get("present_ticks"):
+        ticks = dict(enumerate(timing["present_ticks"], first))
+        counts["submitted_ticks"] = len({ticks[n] for n in calls - failed})
+        counts["captured_ticks"] = len({ticks[n] for n in captured - failed})
+        # A tick can straddle the phase boundary. Attribute its first call only to the phase where it began.
+        starts = {n for n in calls if n > first and ticks[n] != ticks[n - 1]}
+        counts["first_submissions"] = len(starts)
+        counts["first_captured"] = len((starts & seen) - failed)
+        counts["skipped_ticks"] = sum(max(0, ticks[n] - ticks[n - 1] - 1) for n in starts)
+        counts["tick_complete"] = bool(covered and starts and starts <= seen - failed
+                                       and all(ticks[n] == ticks[n - 1] + 1 for n in starts)
+                                       and not timing["unread_codes"])
+    return {**counts, "covered": covered, "all_calls_seen": covered and calls <= seen,
+            "calls": len(calls), "failed": len(failed), "captured": len(captured),
+            "successful_unseen": len(calls - failed - seen), "unread_in_clip": timing["unread_codes"]}
+
+
 def cmd_run(args) -> int:
+    if args.capture_size and (args.attach or not args.capture):
+        raise SystemExit("--capture-size needs a new --capture run")
+    if args.capture and not args.attach and not args.capture_size:
+        args.capture_size = "1920x1080"
+    if args.capture and (args.cycles != 1 or not args.rates or "," in args.rates):
+        raise SystemExit("--capture requires --cycles 1 and one --rates value")
+    if args.capture == "ticks" and int(args.rates) <= 60:
+        raise SystemExit("--capture-ticks needs a rate above 60")
     every = Scenario.load()
     chosen = [s for s in every if not args.names or s.name in args.names]
     if unknown := set(args.names) - {s.name for s in every}:
@@ -793,6 +872,11 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--per-window", type=int, default=256, help="the oracle's rotating sites a tick (1024 cost "
                    "a fighting battle a tenth of its presents at 240)")
     r.add_argument("--parallel", type=int, default=2, help="games at once (two at most on the machine)")
+    capture = r.add_mutually_exclusive_group()
+    capture.add_argument("--capture", action="store_const", const="screen", help="record one phase after warm-up")
+    capture.add_argument("--capture-ticks", dest="capture", action="store_const", const="ticks",
+                         help="sample the game back buffer once per high-rate tick before composition")
+    r.add_argument("--capture-size", help="render and record a new game at WxH (default 1920x1080)")
     r.add_argument("--attach", help="a run already up in the scenario's battle (it is left running)")
     r.add_argument("--no-oracle", action="store_true", help="play without the rate oracle's int3s (outcomes only)")
     r.add_argument("--tag", default="", help="added to the run's name: two launches of one scenario at once")

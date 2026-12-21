@@ -11,7 +11,8 @@ scores) and work/asr/transcripts/ (game text: it stays in work/). Each transcrip
 settings hash), so a rerun only does new or changed clips; tests/test_subtitle_contexts.py recomputes the verdicts
 from those transcripts under WOZMOD_ASR=1 with verdicts() below.
 
-The default uses CPU int8. cpp uses the installed whisper-cli (build with Vulkan for acceleration),
+A configured GGML model selects GPU inference by default. Otherwise use CPU int8.
+cpp uses the installed whisper-cli (build with Vulkan for acceleration),
 cpp-cpu disables its GPU. cuda reproduces the reviewed cache with nvidia-cublas-cu12 and nvidia-cudnn-cu12.
 Candidate runs write separate verdicts until their accuracy has been checked against the reviewed cache.
 """
@@ -21,12 +22,15 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import subprocess
+import os
 import shutil
+import subprocess
 import sys
 import tempfile
-from difflib import SequenceMatcher
+import tomllib
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from difflib import SequenceMatcher
 from pathlib import Path
 
 import checkout
@@ -102,6 +106,22 @@ def _samples(riff: bytes):
     return numpy.frombuffer(pcm, numpy.float32)
 
 
+def speech_option(name: str) -> str | None:
+    if value := os.environ.get(name):
+        return value
+    config = checkout.config()
+    if config.is_file():
+        return tomllib.loads(config.read_text(encoding="utf-8")).get("speech", {}).get(name)
+    return None
+
+
+def whisper_cli() -> Path:
+    program = shutil.which(speech_option("WOZMOD_WHISPER_CLI") or "whisper-cli")
+    if not program:
+        raise FileNotFoundError("whisper-cli is missing")
+    return Path(program).resolve()
+
+
 def settings(engine: str, model: Path | None = None) -> dict:
     if engine == "cuda":
         return SETTINGS  # preserve the reviewed transcript cache
@@ -109,30 +129,65 @@ def settings(engine: str, model: Path | None = None) -> dict:
         return dict(SETTINGS, compute_type="int8", device="cpu")
     if model is None:
         raise ValueError("whisper.cpp requires --model pointing to the large-v3 GGML model")
-    program = shutil.which("whisper-cli")
-    if not program:
-        raise FileNotFoundError("whisper-cli is missing")
+    program = whisper_cli()
     with model.open("rb") as f:
         digest = hashlib.file_digest(f, "sha256").hexdigest()
-    return dict(whisper_cpp=hashlib.sha256(Path(program).read_bytes()).hexdigest(),
-                model=digest, device=engine, beam_size=5, language="en", temperature=0.0)
+    # A private CLI build may keep the same executable across changes to its adjacent inference libraries.
+    build = hashlib.sha256(program.read_bytes())
+    for library in sorted({p.resolve() for pattern in ("libwhisper.so*", "libggml*.so*")
+                           for p in program.parent.glob(pattern)}):
+        build.update(hashlib.sha256(library.read_bytes()).digest())
+    return dict(whisper_cpp=build.hexdigest(),
+                model=digest, device=engine, batch_version=1, beam_size=5, language="en", temperature=0.0)
 
 
-def transcriber(engine: str, recipe: dict, model_file: Path | None):
-    if engine.startswith("cpp"):
-        def recognize(riff: bytes) -> str:
-            with tempfile.TemporaryDirectory() as tmp:
-                wav = Path(tmp) / "clip.wav"
-                subprocess.run(["ffmpeg", "-v", "error", "-i", "pipe:0", "-ac", "1", "-ar", "16000",
-                                "-c:a", "pcm_s16le", str(wav)], input=riff, check=True)
-                command = ["whisper-cli", "-m", str(model_file), "-l", recipe["language"], "-bs",
-                           str(recipe["beam_size"]), "-tp", str(recipe["temperature"]), "-nf", "-nt", "-otxt",
-                           "-of", str(wav), "-f", str(wav)]
-                if engine == "cpp-cpu":
-                    command.append("-ng")
-                subprocess.run(command, check=True)
-                return Path(str(wav) + ".txt").read_text(encoding="utf-8").strip()
-        return recognize
+def cpp_batch(recipe: dict, model: Path, pending: dict[Path, bytes]) -> None:
+    """Load the model once per batch. Publish only complete transcripts from the requested backend."""
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp)
+        command = [str(whisper_cli()), "-m", str(model.resolve()),
+                   "-l", recipe["language"], "-bs", str(recipe["beam_size"]), "-tp", str(recipe["temperature"]),
+                   "-nf", "-nt", "-otxt"]
+        gpu = recipe["device"] == "cpp"
+        if not gpu:
+            command.append("-ng")
+
+        def convert(item):
+            index, riff = item
+            name = f"{index}.wav"
+            subprocess.run(["ffmpeg", "-v", "error", "-i", "pipe:0", "-ac", "1", "-ar", "16000",
+                            "-c:a", "pcm_s16le", name], input=riff, check=True, cwd=folder)
+            return name
+
+        with ThreadPoolExecutor(max_workers=4) as workers:
+            names = list(workers.map(convert, enumerate(pending.values())))
+        for name in names:
+            command.extend(["-f", name])
+        with subprocess.Popen(command, cwd=folder, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                              encoding="utf-8", errors="replace") as process:
+            backend = None
+            tail = []
+            for line in process.stderr:
+                tail = (tail + [line])[-8:]
+                if "whisper_backend_init_gpu: using " in line:
+                    backend = line.strip()
+                    print(backend, flush=True)
+                if gpu and not backend and "processing '" in line:
+                    process.kill()
+                    break
+            if gpu and not backend:
+                raise RuntimeError("whisper-cli did not confirm a GPU backend. Check its build and device. " + "".join(tail))
+            if process.wait():
+                raise RuntimeError("whisper-cli failed. " + "".join(tail))
+        for name, path in zip(names, pending, strict=True):
+            words = (folder / (name + ".txt")).read_text(encoding="utf-8").strip()
+            with tempfile.NamedTemporaryFile(dir=path.parent, mode="w", encoding="utf-8", delete=False) as f:
+                f.write(words)
+            Path(f.name).replace(path)
+        print(f"Cached {len(names)} transcripts", flush=True)
+
+
+def transcriber(engine: str, recipe: dict):
     if engine == "cuda":
         _load_cuda()
     from faster_whisper import WhisperModel
@@ -199,13 +254,17 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--limit", type=int, help="transcribe at most this many new clips (a pilot run)")
     parser.add_argument("--ids", help="only these voice ids, comma separated")
-    parser.add_argument("--engine", choices=("cpu", "cuda", "cpp", "cpp-cpu"), default="cpu")
-    parser.add_argument("--model", type=Path)
+    parser.add_argument("--engine", choices=("cpu", "cuda", "cpp", "cpp-cpu"))
+    parser.add_argument("--model", type=Path, default=speech_option("WOZMOD_WHISPER_MODEL"))
+    parser.add_argument("--compare-all", action="store_true", help="compare every reviewed context")
     parser.add_argument("--compare", action="store_true", help="score a fixed panel against reviewed verdicts")
     args = parser.parse_args()
+    args.engine = args.engine or ("cpp" if args.model else "cpu")
+    args.compare = args.compare or args.compare_all
     if args.compare and (args.ids or args.limit is not None or args.engine == "cuda"):
         parser.error("--compare requires an unrestricted candidate engine")
     recipe = settings(args.engine, args.model)
+    print(f"Speech engine: {args.engine}, transcript cache: {transcripts(recipe).name}", flush=True)
     from wozmod.formats.audio import donor_clips
     from wozmod.text.contexts import World, build_text_stage
 
@@ -220,9 +279,18 @@ def main() -> int:
     selected = None
     if args.compare:
         reviewed = json.loads((out / "verdicts.json").read_text(encoding="utf-8"))["verdicts"]
-        selected = panel(found, reviewed)
+        selected = set(reviewed) if args.compare_all else panel(found, reviewed)
         if not selected:
             raise ValueError("no reviewed contexts in this checkout")
+
+    def flush():
+        import machine_lock
+
+        with machine_lock.holding("build", f"speech audit ({len(pending)} clips)"):
+            cpp_batch(recipe, args.model, pending)
+            pending.clear()
+
+    pending = {}
     recognize = None
     digests, new = {}, 0
     for clip in dict.fromkeys(c.banked for c in found if c.banked and (not wanted or c.voice_id in wanted)
@@ -230,14 +298,22 @@ def main() -> int:
         riff = donor_clips(world.banks, [clip])[clip]
         digest = hashlib.sha256(riff).hexdigest()
         cached = cache / f"{digest}.txt"
-        if not cached.exists():
+        if not cached.exists() and cached not in pending:
             if args.limit is not None and new >= args.limit:
                 continue
-            if recognize is None:
-                recognize = transcriber(args.engine, recipe, args.model)
-            cached.write_text(recognize(riff), encoding="utf-8")
+            if args.engine.startswith("cpp"):
+                pending[cached] = riff
+                if len(pending) == 256:
+                    flush()
+            else:
+                if recognize is None:
+                    recognize = transcriber(args.engine, recipe)
+                cached.write_text(recognize(riff), encoding="utf-8")
             new += 1
         digests[clip] = digest
+
+    if pending:
+        flush()
 
     def heard(context) -> str | None:
         return (cache / f"{digests[context.voice]}.txt").read_text(encoding="utf-8") if context.voice in digests else None
@@ -250,7 +326,8 @@ def main() -> int:
                          else f"verdicts-{cache.name}.json")
     report = {"settings": recipe, "verdicts": results}
     if args.compare:
-        destination = out / f"comparison-{cache.name}.json"
+        prefix = "comparison-all" if args.compare_all else "comparison"
+        destination = out / f"{prefix}-{cache.name}.json"
         results = {where: results[where] for where in sorted(selected)}
         report["verdicts"] = results
         report["comparison"] = compare(reviewed, results, selected)

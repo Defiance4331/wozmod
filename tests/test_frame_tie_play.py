@@ -278,3 +278,28 @@ def test_a_played_battle_lands_hits_and_keeps_its_clock_at_both_rates(tmp_path, 
         assert len(phase["samples"]) >= 45  # four a battle second: none lost to the cap the tick stores first
         assert phase["outcomes"]["enemies/life lost"] > 0, f"no hit landed at {phase['rate']}"
     assert sum(s["ran"] for s in record["sites"]) > 1000
+
+
+def test_capture_distinguishes_duration_from_missing_successful_calls():
+    phase = {"rate": 120, "start_ns": 20_000_000, "end_ns": 60_000_000}
+    timing = {"probe_first": 99, "present_times_ns": [i * 10_000_000 for i in range(1, 7)],
+              "present_ticks": [1, 2, 2, 3, 4, 5],
+              "frame_presents": [99, 100, 100, None, 103, 104], "failed_calls": [101], "unread_codes": 1}
+    assert play.capture_coverage(phase, timing) == {
+        "covered": True, "all_calls_seen": False, "calls": 4, "captured": 2, "successful_unseen": 1,
+        "failed": 1, "unread_in_clip": 1, "markers_per_s": 50, "submitted_ticks": 3, "captured_ticks": 2,
+        "first_submissions": 3, "first_captured": 2, "skipped_ticks": 0, "tick_complete": False}
+    timing["frame_presents"] = [100, 101, 102, 103]
+    assert not play.capture_coverage(phase, timing)["covered"]
+
+
+def test_first_submission_of_each_tick_must_survive_even_if_the_frame_count_matches():
+    phase = {"rate": 240, "start_ns": 20, "end_ns": 60}
+    timing = {"probe_first": 1, "present_times_ns": [10, 20, 30, 40, 50, 60],
+              "present_ticks": [7, 7, 8, 8, 9, 10], "failed_calls": [], "unread_codes": 0}
+    # Tick 7 began during pre-roll. The second call for tick 8 cannot replace the first.
+    assert play.capture_coverage(phase, dict(timing, frame_presents=[1, 3, 5, 6]))["tick_complete"]
+    assert not play.capture_coverage(phase, dict(timing, frame_presents=[1, 4, 5, 6]))["tick_complete"]
+    timing["present_ticks"] = [7, 7, 8, 8, 10, 11]
+    gap = play.capture_coverage(phase, dict(timing, frame_presents=[1, 3, 5, 6]))
+    assert gap["skipped_ticks"] == 1 and not gap["tick_complete"]

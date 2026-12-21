@@ -9,6 +9,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+import asr_audit
 import checkout
 import cleanup
 import video_encoder
@@ -31,6 +32,15 @@ def owner():
 def tkinter_version():
     import tkinter
     return tkinter.TkVersion
+
+
+def speech():
+    model = asr_audit.speech_option("WOZMOD_WHISPER_MODEL")
+    if not model:
+        return "CPU candidate (no GGML model configured)"
+    if not Path(model).is_file():
+        raise FileNotFoundError(model)
+    return f"{asr_audit.whisper_cli()} (GPU required at inference)"
 
 
 def monitor():
@@ -85,6 +95,7 @@ def main() -> int:
         ("Storage", lambda: ", ".join(sorted(cleanup.storage(checkout.work())[0]))),
         ("DXVK", lambda: wine_template.dxvk(checkout.work())),
         ("1080p60 capture", lambda: " ".join(video_encoder.encoder(1920, 1080, 60))),
+        ("Speech audit", speech),
         ("Offline H.264", lambda: video_encoder.check_offline()),
     ):
         try:

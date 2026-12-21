@@ -42,8 +42,23 @@ on the unchanged revision before attributing a miss to the change.
 
 For speech checks, see the commands in `tools/asr_audit.py`. The CPU and
 whisper.cpp candidate caches are separate from the existing reviewed transcripts.
-Use a Vulkan-enabled whisper-cli for accelerated execution. Compare its reported
-device and verdicts with the CPU run before relying on acceleration.
+For GPU inference, configure the paths in the main checkout's ignored
+`work/harness.toml`. Environment variables with the same names take precedence.
+
+```toml
+[speech]
+WOZMOD_WHISPER_CLI = "/path/to/whisper-cli"
+WOZMOD_WHISPER_MODEL = "/path/to/ggml-large-v3.bin"
+```
+
+With a model configured, `uv run --extra native python tools/asr_audit.py --compare`
+uses whisper.cpp and requires a GPU backend announcement. Use a GPU-enabled build
+(Vulkan or CUDA). The CLI loads the model once per batch of up to 256 independent clips.
+Rerunning reuses completed transcripts. The CPU still handles decoding and
+scoring. For CPU inference, select `--engine cpp-cpu` or use `--engine cpu`
+with `uv run --extra native --with faster-whisper==1.2.1`. The latter is the
+default without a configured model. Only explicit CUDA runs can update the
+reviewed cache.
 
 Add `--compare` to a candidate command to evaluate the same reviewed cases
 without replacing the reviewed cache. This includes all unresolved lines and up
@@ -52,6 +67,8 @@ to five short, five borderline and five high-scoring matches per donor.
 rival line that the reviewed recognizer could distinguish. A missed swap includes
 an unclear verdict. A false acceptance is a swap classified as a match.
 These controls cannot estimate the frequency of real assignment errors.
+Use `--compare-all` for every reviewed context. Check the changes, missed swaps
+and false accepts in `work/asr/comparison-all-*.json` before relying on a candidate.
 
 ## Isolated build tools
 
@@ -109,6 +126,55 @@ displays fewer frames than the game presents. Compare the harness log for
 buffer exhaustion. Treat discontinuous audio as unsuitable for sync evidence.
 The stop report lists failed or discontinuous recordings in `dropped_recordings`
 and unfinished ones in `pending_videos`. Check pending timing files after retiming finishes.
+
+To measure a single battle phase after warm-up, run the following through
+`tools/bench.py` when comparing rates. Use separate output directories.
+
+```sh
+WOZMOD_VIDEO_TRACE=1 uv run python tools/frame_tie_play.py run free-melee \
+  --install work/install --cycles 1 --rates 240 --seconds 8 --capture \
+  --capture-size 1280x720 --out work/scratch/capture-240
+```
+
+The default capture size is 1920x1080. The optional trace counts frames at
+the PipeWire source and after H.264 parsing across the whole clip. The phase
+report separately counts successful calls with no recorded marker and the
+distinct high-rate game ticks represented by the markers. A phase is covered
+when markers bracket both boundaries. Check `all_calls_seen` for completeness.
+Several calls can share a game tick, and a compositor can skip successful
+calls. Review footage with missing calls cannot prove frame-exact behaviour.
+On VA hardware the harness probes GPU conversion and encoding together.
+Above 120 Hz it tries a separate conversion queue and the encoder's speed
+preset with one reference frame. If the driver refuses those controls, it
+probes the standard VA path. Use `WOZMOD_VIDEO_ENCODER=vapostproc` to
+require GPU conversion and VA encoding.
+
+Use `--capture-ticks` in place of `--capture` to check the first submission
+of each high-rate game tick. This requires the test runtime, GStreamer app
+development files (`gstreamer-app-1.0`), an unscaled output up to 1920x1080
+and a rate above 60. Four staging surfaces delay GPU readback by three
+submissions. Eight shared slots feed the encoder. The recorder skips a
+submission if the encoder still owns its slot. The measured phase starts
+after pre-roll and ends before the recorder stops.
+
+For video evidence alone, use `--no-oracle`. The optional trace of game code
+can make the game advance multiple ticks between submissions. To investigate
+that interaction, run a separate comparison with the trace enabled.
+
+```sh
+uv run python tools/frame_tie_play.py run free-melee --install work/install \
+  --no-oracle --cycles 1 --rates 240 --seconds 8 --capture-ticks \
+  --capture-size 1920x1080 --out work/scratch/ticks-240
+```
+
+A tick that started before the interval can also have calls inside it.
+Compare `first_captured` with `first_submissions`. The command fails on a
+missing first submission, skipped tick, unread marker, incomplete interval
+or a game that lost its normal clock. Check monitor drift before using the
+clip for A/V evidence. This path reads the back buffer before presentation,
+so it cannot show compositor
+behaviour. The stop report still flags gaps between Present calls, including
+deliberately omitted repeat submissions. Use `--capture` for screen footage.
 
 The release measurement step writes `performance.json` beside its JUnit report.
 For comparison, set `WOZMOD_PERFORMANCE_REFERENCE` to that file from the unchanged

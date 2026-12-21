@@ -76,3 +76,11 @@ def test_monitor_cycle_stamps_follow_sample_positions_when_buffer_size_changes()
         av_sync.sink_timing(cycles, 1199 * 8)
     with pytest.raises(ValueError, match="discontinuous"):
         av_sync.sink_timing(cycles[1:], 720 * 8)
+
+
+def test_retiming_an_old_clip_ignores_later_probes_with_the_same_corner_codes():
+    log = "H 10000000\nP 12 9 A 0 41\nP 13 C F 8876086C 41\nH 10000000\nP 4108 20 21"
+    assert av_sync.probe_log(log, 1100) == ({12: 1000, 13: 1500}, [13], [41, 41])
+    assert av_sync.probe_log(log, 3300) == ({4108: 3300}, [], [])
+    with pytest.raises(ValueError, match="incomplete"):
+        av_sync.probe_log("P 12 9 A\nP 14 C F", 1100)

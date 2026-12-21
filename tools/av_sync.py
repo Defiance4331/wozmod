@@ -5,7 +5,7 @@ Gamescope's screencast reaches GStreamer about 73 ms after the game's Present (c
 carry no time of their own), and `pulsesrc do-timestamp` stamped sound about 6 ms before the sink, so a recording
 stamped on arrival showed the picture about 80 ms late against the sound (work/handbacks/lip-av-offset.md). The
 `--test` runtime's A/V probe (test op 30) paints each Present's number into the top-left corner and logs the QPC when
-each Present returns (`P n before after` rows in the game folder's lipav.log); Wine's QPC is CLOCK_MONOTONIC in
+each Present returns (`P n before after result tick` rows in the game folder's lipav.log); Wine's QPC is CLOCK_MONOTONIC in
 100 ns units. The sound uses the cycle timestamp of each PipeWire monitor buffer.
 """
 
@@ -26,14 +26,35 @@ FRAME_BYTES = 8  # float32 stereo
 JUMP = 120  # Presents a recording may skip between two frames (2 s at 60 fps)
 
 
-def present_log(text: str) -> dict[int, int]:
-    """Each Present's number and the CLOCK_MONOTONIC ns when it returned, from lipav.log's P rows."""
-    out = {}
-    for line in text.splitlines():
-        words = line.split()
-        if len(words) == 4 and words[0] == "P":
-            out[int(words[1])] = int(words[3], 16) * 100
-    return out
+def probe_log(text: str, start_ns: int) -> tuple[dict[int, int], list[int], list[int]]:
+    """Select the probe nearest the monitor start, including when reprocessing an older clip.
+
+    The corner code repeats after 4096 calls. Earlier probes can contain the same codes.
+    Old runtimes logged only the two timestamps, with no result or tick.
+    """
+    probes = []
+    for section in text.split("H "):
+        rows = [w for line in section.splitlines() if (w := line.split()) and w[0] == "P"]
+        if rows:
+            if any(len(w) not in (4, 5, 6) for w in rows):
+                raise ValueError("invalid Present log")
+            probes.append(rows)
+    if not probes:
+        raise ValueError("empty Present log")
+
+    def distance(rows):
+        first, last = (int(row[3], 16) * 100 for row in (rows[0], rows[-1]))
+        return max(first - start_ns, start_ns - last, 0)
+
+    rows = min(probes, key=distance)
+    first = int(rows[0][1])
+    if any(len(w) != len(rows[0]) or int(w[1]) != first + i
+           for i, w in enumerate(rows)):
+        raise ValueError("incomplete Present log")
+    presents = {int(w[1]): int(w[3], 16) * 100 for w in rows}
+    failed = [int(w[1]) for w in rows if len(w) >= 5 and int(w[4], 16) & 0x80000000]
+    ticks = [int(w[5]) for w in rows if len(w) == 6]
+    return presents, failed, ticks
 
 
 def corner_code(row: bytes, width: int) -> int:
@@ -149,16 +170,17 @@ def strip_rows(video: Path, x: int, y: int) -> tuple[list[bytes], int]:
 def retime(video: Path, sink: Path, reads: list[tuple[int, int, int]], log: Path, out: Path) -> dict:
     """Write `out`: `video`'s frames at their Presents' times, the corner code blanked, and the sink recording (float32
     stereo, kept lossless: FLAC has no encoder delay to shift it) at its sink time, both on one origin. Returns the timing summary also written beside `out`."""
-    presents = present_log(log.read_text(errors="replace", encoding="utf-8"))
+    audio = sink_timing(reads, sink.stat().st_size)
+    start = audio["start_ns"]
+    presents, failed, ticks = probe_log(log.read_text(errors="replace", encoding="utf-8"), start)
     x, y = locate(video)
     rows, width = strip_rows(video, x, y)
     numbers = frame_presents([corner_code(r, width) for r in rows], presents)
     times, filled = frame_times(numbers, presents)
-    audio = sink_timing(reads, sink.stat().st_size)
-    start = audio["start_ns"]
     origin = min(times[0], start)
     seen = [n for n in numbers if n is not None]
-    summary = {"monitor": audio, "duplicate_frames": len(seen) - len(set(seen)),
+    summary = {"monitor": audio, "present_times_ns": list(presents.values()), "probe_first": min(presents),
+               "failed_calls": failed, "present_ticks": ticks, "duplicate_frames": len(seen) - len(set(seen)),
                "present_gaps": [[a, b] for a, b in zip(seen, seen[1:], strict=False) if b > a + 1],
                "marker_origin": [x, y], "frames": len(times), "unread_codes": filled, "first_present": seen[0], "last_present": seen[-1],
                "presents_missing": seen[-1] - seen[0] + 1 - len(set(seen)),
@@ -197,5 +219,5 @@ if __name__ == "__main__":
     import sys
     if len(sys.argv) != 3:
         sys.exit("usage: av_sync.py RUN/evidence/NAME RUN/game/lipav.log   (retime a video whose finishing failed)")
-    print(json.dumps({k: v for k, v in retime_files(Path(sys.argv[1]), Path(sys.argv[2])).items() if k != "frame_presents"}))
+    print(json.dumps({k: v for k, v in retime_files(Path(sys.argv[1]), Path(sys.argv[2])).items() if k not in ("frame_presents", "present_times_ns", "present_ticks")}))
 
