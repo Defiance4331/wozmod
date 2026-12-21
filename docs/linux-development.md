@@ -2,7 +2,8 @@
 
 Run `uv run python tools/doctor.py` from a checkout. It checks local tools, reads the
 MinGW package notice, fingerprints the renderer, resolves the work volume and encodes
-synthetic frames. A successful probe does not establish game or audio compatibility.
+synthetic frames. It creates two temporary virtual pads and reads a button press
+from each. Close other controller clients before running it. A successful probe does not establish game or audio compatibility.
 
 ## Running the game
 
@@ -22,7 +23,9 @@ A fresh Wine version or changed DXVK files produce a new prefix on first use.
 Each run sees its own writable overlay. No Steam installation or custom launcher
 is needed. Screenshots use gamescopectl. For video, install GStreamer with
 PipeWire, H.264 parsing, Matroska and a working NVENC, VA-API or x264 encoder.
-Retiming uses FFmpeg with libx264 and mkvmerge.
+The PipeWire source must support `use-bufferpool=false` to release compositor
+buffers before queueing. Retiming requires a C compiler, pkg-config, PipeWire
+development files (1.0.5 or later), FFmpeg with libx264, ffprobe and mkvmerge.
 
 ## Building and testing
 
@@ -42,24 +45,70 @@ whisper.cpp candidate caches are separate from the existing reviewed transcripts
 Use a Vulkan-enabled whisper-cli for accelerated execution. Compare its reported
 device and verdicts with the CPU run before relying on acceleration.
 
-## Renderer checks
+Add `--compare` to a candidate command to evaluate the same reviewed cases
+without replacing the reviewed cache. This includes all unresolved lines and up
+to five short, five borderline and five high-scoring matches per donor.
+`work/asr/comparison-*.json` reports verdict changes and simulated swaps with a
+rival line that the reviewed recognizer could distinguish. A missed swap includes
+an unclear verdict. A false acceptance is a swap classified as a match.
+These controls cannot estimate the frequency of real assignment errors.
 
-Use the generic Arch FontForge build for release-equivalent geometry.
-The optimized 20251009-6.1 library changed outline bounds and the 24 px Latin
-raster. Check with `uv run pytest -q tests/test_art_lettering.py tests/test_fonts_rendering.py`.
-Install Tk for the Python that runs the test suite.
+## Isolated build tools
 
-The virtual Xbox pad needs write access to `/dev/uinput` and read access to the
-event node it creates. PlayStation emulation needs `/dev/uhid` and the resulting
-hidraw node. A headless session may lack the desktop seat's device grants.
-Give access only to the test devices. The harness supervises its own Wine children
-and works with Linux's parent-only debugger policy.
+On x86-64 Linux with Docker and bubblewrap, prepare a private font worker once.
+Keep the printed absolute path for subsequent shells and use it for verification.
 
-To compare recording paths, set `WOZMOD_VIDEO_ENCODER=x264enc` or
-`WOZMOD_VIDEO_ENCODER=vah264enc` before starting the game. The requested pipeline
-must pass the same encoding probe. Inspect the recording's timing JSON for
-unread markers and missing Presents. The sound clock assumes Wine's 10 MHz
-monotonic performance counter and a 480-frame monitor cycle at 48 kHz.
+```sh
+WOZMOD_FONT_PYTHON=$(python3 tools/machine_lock.py tools/sdk/prepare-renderer)
+export WOZMOD_FONT_PYTHON
+WOZMOD_FONT_GEOMETRY=1 uv run pytest -q tests/test_art_lettering.py tests/test_fonts_rendering.py
+```
+
+The worker uses a read-only copy of the Arch snapshot's /usr, including Python,
+FontForge, Cairo, Pillow and NumPy. The host needs no FontForge package.
+Other distro FontForge builds can change outline bounds and the
+24 px Latin raster. Keep Tk installed for the Python running pytest.
+
+To rebuild the standalone converters, run each command separately.
+The compiler image provides both static glibc
+and the UCRT cross tools. The first build needs network access for dependencies
+and checksummed sources. Docker receives the recipe directory read-only and a
+private build directory. Outputs under `work/sdk/ffmpeg/out/` are candidates only.
+Follow the [FFmpeg checks](../packaging/ffmpeg/README.md) before changing pins.
+
+```sh
+python3 tools/machine_lock.py tools/sdk/build-ffmpeg linux
+python3 tools/machine_lock.py tools/sdk/build-ffmpeg windows
+```
+
+## Headless controller access
+
+Run `tools/setup-pads` as the trusted developer account on a systemd host with
+sudo, udev and setfacl. This grants that account persistent input injection
+through uinput and uhid, including outside the harness. Use it only on a trusted
+machine. The event and hidraw rules match virtual harness pads only.
+Run `uv run python tools/doctor.py` after setup and after reboot.
+
+To revoke access, stop pad runs, remove the account's
+`/etc/udev/rules.d/90-wozmod-UID.rules`, reload udev rules and remove that
+account's ACL entries on `/dev/uinput` and `/dev/uhid` with `setfacl -x u:UID`.
+Remove `/etc/modules-load.d/wozmod.conf` when no account needs it.
+
+## Checking recordings
+
+Set `WOZMOD_VIDEO_ENCODER=x264enc` or `WOZMOD_VIDEO_ENCODER=vah264enc` before
+starting the game. Run `uv run python tools/calibrate_av.py` with each selection
+to check flash and impulse offsets through encoding, retiming and muxing.
+This tests file timing. It cannot measure physical display or speaker latency.
+
+The game probe uses Wine's 10 MHz monotonic counter. The private monitor
+logs the graph timestamp and frame count of each buffer at 48 kHz.
+Inspect the timing JSON for unread codes, gaps between Presents, duplicate
+frames and monitor drift. A gap can occur before capture if the compositor
+displays fewer frames than the game presents. Compare the harness log for
+buffer exhaustion. Treat discontinuous audio as unsuitable for sync evidence.
+The stop report lists failed or discontinuous recordings in `dropped_recordings`
+and unfinished ones in `pending_videos`. Check pending timing files after retiming finishes.
 
 The release measurement step writes `performance.json` beside its JUnit report.
 For comparison, set `WOZMOD_PERFORMANCE_REFERENCE` to that file from the unchanged

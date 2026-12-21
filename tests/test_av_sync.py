@@ -63,3 +63,16 @@ def test_wine_window_frame_does_not_hide_or_shift_the_present_code():
         for i, frame in enumerate(frames):
             frame[y:y + av_sync.CELL, x:x + 112] = numpy.frombuffer(painted(i)[:112], dtype=numpy.uint8)
         assert av_sync.probe_origin(frames) == (x, y)
+
+
+def test_monitor_cycle_stamps_follow_sample_positions_when_buffer_size_changes():
+    start = 1_000_000_000
+    cycles = [(start, 0, 480), (start + 10_000_000, 480, 240), (start + 15_000_000, 720, 480)]
+    timing = av_sync.sink_timing(cycles, 1200 * 8)
+    assert timing == {"start_ns": start, "drift_ns": 0, "max_error_ns": 0, "cycle_frames": [240, 480]}
+    cycles[-1] = (start + 20_000_000, 720, 480)
+    assert av_sync.sink_timing(cycles, 1200 * 8)["drift_ns"] == 5_000_000
+    with pytest.raises(ValueError, match="samples"):
+        av_sync.sink_timing(cycles, 1199 * 8)
+    with pytest.raises(ValueError, match="discontinuous"):
+        av_sync.sink_timing(cycles[1:], 720 * 8)

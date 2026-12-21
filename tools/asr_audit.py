@@ -56,9 +56,7 @@ def verdict(heard: str, shown: str, others: dict[str, str]) -> tuple[str, str | 
     others = {where: text for where, text in others.items() if _norm(text)}
     scores = {"shown": score(heard, shown), **{where: score(heard, text) for where, text in others.items()}}
     best = max(others, key=scores.get, default=None)
-    if best and scores[best] >= max(scores["shown"] + CROSSED_MARGIN, CROSSED_FLOOR):
-        return "crossed", best, scores
-    return ("match" if scores["shown"] >= MATCH else "unclear"), best, scores
+    return classify(scores["shown"], scores[best] if best else 0), best, scores
 
 
 def transcripts(recipe: dict = SETTINGS) -> Path:
@@ -149,13 +147,64 @@ def transcriber(engine: str, recipe: dict, model_file: Path | None):
     return recognize_fast
 
 
+def panel(contexts, reviewed):
+    """All unresolved clips and short, borderline and clear examples per donor."""
+    groups = {}
+    selected = set()
+    for c in contexts:
+        if not c.banked or c.id not in reviewed:
+            continue
+        row = reviewed[c.id]
+        if row["verdict"] != "match":
+            selected.add(c.id)
+        else:
+            groups.setdefault(c.banked[0], []).append((row["scores"]["shown"], len(c.text), c.id))
+    for rows in groups.values():
+        for sample in (sorted(rows), sorted(rows, reverse=True), sorted(rows, key=lambda r: r[1:])):
+            selected.update(where for _, _, where in sample[:5])
+    return selected
+
+
+def compare(reviewed, candidate, selected):
+    """Compare identical clips. Swap shown and rival scores to simulate a wrong subtitle."""
+    changes, controls, accepted, missed = {}, 0, [], []
+    for where in sorted(selected):
+        old, new = reviewed[where], candidate[where]
+        if new["clip_sha256"] != old["clip_sha256"]:
+            raise ValueError(f"changed clip at {where}")
+        if old["verdict"] != new["verdict"]:
+            changes[where] = [old["verdict"], new["verdict"]]
+        rival = old["best"]
+        if old["verdict"] != "match" or not rival:
+            continue
+        # Only count swaps the reviewed recognizer can distinguish.
+        if classify(old["scores"][rival], old["scores"]["shown"]) != "crossed":
+            continue
+        controls += 1
+        result = classify(new["scores"][rival], new["scores"]["shown"])
+        if result != "crossed":
+            missed.append(where)
+        if result == "match":
+            accepted.append(where)
+    return dict(cases=len(selected), changes=changes, swaps=controls, missed=missed, false_accepts=accepted)
+
+
+def classify(shown, rival):
+    if rival >= max(shown + CROSSED_MARGIN, CROSSED_FLOOR):
+        return "crossed"
+    return "match" if shown >= MATCH else "unclear"
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--limit", type=int, help="transcribe at most this many new clips (a pilot run)")
     parser.add_argument("--ids", help="only these voice ids, comma separated")
     parser.add_argument("--engine", choices=("cpu", "cuda", "cpp", "cpp-cpu"), default="cpu")
     parser.add_argument("--model", type=Path)
+    parser.add_argument("--compare", action="store_true", help="score a fixed panel against reviewed verdicts")
     args = parser.parse_args()
+    if args.compare and (args.ids or args.limit is not None or args.engine == "cuda"):
+        parser.error("--compare requires an unrestricted candidate engine")
     recipe = settings(args.engine, args.model)
     from wozmod.formats.audio import donor_clips
     from wozmod.text.contexts import World, build_text_stage
@@ -168,9 +217,16 @@ def main() -> int:
         world = World(game, donors, build_text_stage(game, donors, Path(stage)), checkout.REPO / "data/text")
         found = world.contexts("english")
     wanted = {int(i) for i in args.ids.split(",")} if args.ids else None
+    selected = None
+    if args.compare:
+        reviewed = json.loads((out / "verdicts.json").read_text(encoding="utf-8"))["verdicts"]
+        selected = panel(found, reviewed)
+        if not selected:
+            raise ValueError("no reviewed contexts in this checkout")
     recognize = None
     digests, new = {}, 0
-    for clip in dict.fromkeys(c.banked for c in found if c.banked and (not wanted or c.voice_id in wanted)):
+    for clip in dict.fromkeys(c.banked for c in found if c.banked and (not wanted or c.voice_id in wanted)
+                              and (selected is None or c.id in selected)):
         riff = donor_clips(world.banks, [clip])[clip]
         digest = hashlib.sha256(riff).hexdigest()
         cached = cache / f"{digest}.txt"
@@ -192,7 +248,14 @@ def main() -> int:
                for where, (kind, best, scores) in verdicts(found, heard).items()}
     destination = out / ("verdicts.json" if args.engine == "cuda" and not wanted and args.limit is None
                          else f"verdicts-{cache.name}.json")
-    destination.write_text(json.dumps({"settings": recipe, "verdicts": results}, indent=1), encoding="utf-8")
+    report = {"settings": recipe, "verdicts": results}
+    if args.compare:
+        destination = out / f"comparison-{cache.name}.json"
+        results = {where: results[where] for where in sorted(selected)}
+        report["verdicts"] = results
+        report["comparison"] = compare(reviewed, results, selected)
+        print(json.dumps(report["comparison"]))
+    destination.write_text(json.dumps(report, indent=1), encoding="utf-8")
     print(f"{len(results)} verdicts ({new} new transcripts) in {destination}")
     return 0
 

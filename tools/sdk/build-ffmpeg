@@ -1,0 +1,10 @@
+#!/bin/bash
+# Run the unmodified release recipe with a fixed toolchain and private Wine prefix.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+case ${1-} in linux|windows) ;; *) echo "usage: $0 linux|windows" >&2; exit 2;; esac
+mkdir -p work/sdk/ffmpeg
+image=$(docker build -q - < tools/sdk/compiler/Dockerfile)
+exec docker run --rm --user "$(id -u):$(id -g)" -e HOME=/wozmod-sdk/work -e WINEPREFIX=/wozmod-sdk/work/ffmpeg-build/wine -w /wozmod-sdk \
+    -v "$PWD/packaging/ffmpeg:/wozmod-sdk/packaging/ffmpeg:ro" -v "$PWD/work/sdk/ffmpeg:/wozmod-sdk/work" \
+    "$image" bash packaging/ffmpeg/build.sh "$1" work/out

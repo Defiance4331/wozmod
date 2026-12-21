@@ -1,0 +1,6 @@
+#!/bin/bash
+set -eu
+unset LD_LIBRARY_PATH LD_PRELOAD PYTHONHOME
+export PYTHONNOUSERSITE=1
+exec bwrap --bind / / --ro-bind "$(dirname "$(realpath "$0")")/usr" /usr \
+    --ro-bind /dev/null /etc/ld.so.cache -- /usr/bin/python3 "$@"

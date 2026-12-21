@@ -1542,6 +1542,7 @@ def test_video_pins_the_screen_stream_to_bgrx(tmp_path, monkeypatch):
     command = calls[0]
     link = command.index("!", command.index("pipewiresrc"))
     assert command[link + 1] == "video/x-raw,format=BGRx"
+    assert "use-bufferpool=false" in command[command.index("pipewiresrc"):link]
 
 
 def hid_inputs(descriptor: bytes) -> dict[int, list[tuple[int, int, list[int]]]]:
@@ -1713,3 +1714,14 @@ def test_a_label_already_visible_cannot_prove_a_reload(tmp_path, monkeypatch):
     monkeypatch.setattr(routes, "shows", lambda *args: True)
     with pytest.raises(ValueError, match="absent"):
         harness.preview(tmp_path, tmp_path / "unused", "free-select", "synthetic")
+
+
+def test_a_monitor_gap_is_flagged_even_when_the_game_stream_reports_no_xruns(tmp_path):
+    evidence = tmp_path / "evidence"
+    evidence.mkdir()
+    rows = [dict(name=name, first=0, last=0) for name in ("steady", "lost")]
+    (evidence / "xruns.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+    for name, error in (("steady", 374), ("lost", 5333148)):
+        (evidence / f"{name}.timing.json").write_text(json.dumps({"monitor": {"max_error_ns": error}}), encoding="utf-8")
+    (evidence / "gap.timing.json").write_text(json.dumps({"presents_missing": 1}), encoding="utf-8")
+    assert harness.recordings_dropped(tmp_path) == ["gap", "lost"]

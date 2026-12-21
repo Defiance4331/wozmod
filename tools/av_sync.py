@@ -6,7 +6,7 @@ carry no time of their own), and `pulsesrc do-timestamp` stamped sound about 6 m
 stamped on arrival showed the picture about 80 ms late against the sound (work/handbacks/lip-av-offset.md). The
 `--test` runtime's A/V probe (test op 30) paints each Present's number into the top-left corner and logs the QPC when
 each Present returns (`P n before after` rows in the game folder's lipav.log); Wine's QPC is CLOCK_MONOTONIC in
-100 ns units. The sound is read from the sink's monitor with that clock read at each read.
+100 ns units. The sound uses the cycle timestamp of each PipeWire monitor buffer.
 """
 
 from __future__ import annotations
@@ -24,7 +24,6 @@ CELLS = 14  # white, 12 bits low first, black
 RATE = 48000
 FRAME_BYTES = 8  # float32 stereo
 JUMP = 120  # Presents a recording may skip between two frames (2 s at 60 fps)
-QUANTUM = 480  # frames a read lags the sink by: one cycle of the game's stream (10 ms at 48 kHz)
 
 
 def present_log(text: str) -> dict[int, int]:
@@ -87,12 +86,24 @@ def frame_times(numbers: list[int | None], presents: dict[int, int]) -> tuple[li
     return [int(t) for t in times], filled
 
 
-def sink_start(reads: list[tuple[int, int]]) -> int:
-    """CLOCK_MONOTONIC ns when the first recorded frame reached the sink, from (clock at each read's return, bytes
-    so far): the read with the least time to spare bounds it, one cycle late (work/handbacks/lip-premise.md)."""
-    if not reads:
-        raise ValueError("the sink recording read nothing")
-    return min(t - total * 1_000_000_000 // (FRAME_BYTES * RATE) for t, total in reads) + QUANTUM * 1_000_000_000 // RATE
+def sink_timing(reads: list[tuple[int, int, int]], size: int) -> dict:
+    """Each PipeWire cycle names its first sample, independent of Python scheduling and buffer size."""
+    if not reads or len(reads[0]) != 3:
+        raise ValueError("no PipeWire cycle timestamps in this recording")
+    start = reads[0][0]
+    frames = 0
+    offsets = []
+    previous = 0
+    for stamp, first, count in reads:
+        if first != frames or count <= 0 or stamp <= previous:
+            raise ValueError("discontinuous monitor buffer sequence")
+        offsets.append(stamp - start - first * 1_000_000_000 // RATE)
+        frames += count
+        previous = stamp
+    if frames * FRAME_BYTES != size:
+        raise ValueError("monitor samples disagree with the cycle log")
+    return {"start_ns": start, "drift_ns": offsets[-1], "max_error_ns": max(map(abs, offsets)),
+            "cycle_frames": sorted({count for _, _, count in reads})}
 
 
 def probe_origin(frames) -> tuple[int, int]:
@@ -135,7 +146,7 @@ def strip_rows(video: Path, x: int, y: int) -> tuple[list[bytes], int]:
     return [raw[i:i + width] for i in range(0, len(raw), width)], width
 
 
-def retime(video: Path, sink: Path, reads: list[tuple[int, int]], log: Path, out: Path) -> dict:
+def retime(video: Path, sink: Path, reads: list[tuple[int, int, int]], log: Path, out: Path) -> dict:
     """Write `out`: `video`'s frames at their Presents' times, the corner code blanked, and the sink recording (float32
     stereo, kept lossless: FLAC has no encoder delay to shift it) at its sink time, both on one origin. Returns the timing summary also written beside `out`."""
     presents = present_log(log.read_text(errors="replace", encoding="utf-8"))
@@ -143,10 +154,13 @@ def retime(video: Path, sink: Path, reads: list[tuple[int, int]], log: Path, out
     rows, width = strip_rows(video, x, y)
     numbers = frame_presents([corner_code(r, width) for r in rows], presents)
     times, filled = frame_times(numbers, presents)
-    start = sink_start(reads)
+    audio = sink_timing(reads, sink.stat().st_size)
+    start = audio["start_ns"]
     origin = min(times[0], start)
     seen = [n for n in numbers if n is not None]
-    summary = {"marker_origin": [x, y], "frames": len(times), "unread_codes": filled, "first_present": seen[0], "last_present": seen[-1],
+    summary = {"monitor": audio, "duplicate_frames": len(seen) - len(set(seen)),
+               "present_gaps": [[a, b] for a, b in zip(seen, seen[1:], strict=False) if b > a + 1],
+               "marker_origin": [x, y], "frames": len(times), "unread_codes": filled, "first_present": seen[0], "last_present": seen[-1],
                "presents_missing": seen[-1] - seen[0] + 1 - len(set(seen)),
                "video_delay_ms": round((times[0] - origin) / 1e6, 3),
                "audio_delay_ms": round((start - origin) / 1e6, 3), "origin_monotonic_ns": origin,
@@ -163,7 +177,9 @@ def retime(video: Path, sink: Path, reads: list[tuple[int, int]], log: Path, out
                         "--sync", f"0:{round((start - origin) / 1e6)}", str(work / "a.mka")], check=True,
                        capture_output=True)
         shutil.move(work / "out.mkv", out)
-    out.with_suffix(".timing.json").write_text(json.dumps(summary, indent=1) + "\n", encoding="utf-8")
+    temporary = out.with_suffix(".timing.next")
+    temporary.write_text(json.dumps(summary, indent=1) + "\n", encoding="utf-8")
+    temporary.replace(out.with_suffix(".timing.json"))
     return summary
 
 

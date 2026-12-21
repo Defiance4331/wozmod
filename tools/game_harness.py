@@ -354,6 +354,7 @@ class VirtualPad:
                 fcntl.ioctl(self.fd, 0x40045567, axis)  # UI_SET_ABSBIT
                 flat = 128 if high == STICK else 0
                 fcntl.ioctl(self.fd, 0x401C5504, struct.pack("<H2x6i", axis, 0, low, high, 16 if flat else 0, flat, 0))
+            fcntl.ioctl(self.fd, 0x4008556C, b"wozmod-pad\0")  # UI_SET_PHYS, for scoped event access
             vendor, product, name = XINPUT_PADS[model]
             fcntl.ioctl(self.fd, 0x405C5503, struct.pack("<4H80sI", 3, vendor, product, 0x110, name, 0))  # UI_DEV_SETUP
             fcntl.ioctl(self.fd, 0x5501)  # UI_DEV_CREATE
@@ -672,11 +673,20 @@ def watch_growth(wav: Path, seconds: float = 3.0, gap: float = 0.002) -> None:
 
 
 def recordings_dropped(root: Path) -> list[str]:
-    """Recordings over whose stretch the audio server's xrun count rose: their audio lost or gained time."""
-    path = root / "evidence/xruns.jsonl"
+    """Recordings with lost samples, incomplete frame evidence or a timing failure."""
+    evidence = root / "evidence"
+    path = evidence / "xruns.jsonl"
     rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()] if path.is_file() else []
-    return [row["name"] for row in rows if row["first"] is not None and row["last"] is not None
-            and row["last"] > row["first"]]
+    dropped = {row["name"] for row in rows if row["first"] is not None and row["last"] is not None
+               and row["last"] > row["first"]}
+    for timing in evidence.glob("*.timing.json"):
+        video = json.loads(local_path(root, f"evidence/{timing.name}").read_text(encoding="utf-8"))
+        # A monitor can miss a graph cycle even when the game stream reports no xruns.
+        error = video.get("monitor", {}).get("max_error_ns", 0)
+        if ("error" in video or error * av_sync.RATE >= 1_000_000_000
+                or video.get("presents_missing") or video.get("unread_codes")):
+            dropped.add(timing.name.removesuffix(".timing.json"))
+    return sorted(dropped)
 
 
 def log_frames(root: Path, stop: "threading.Event") -> None:
@@ -1216,23 +1226,29 @@ def perform(root: Path, request: dict) -> dict:
         except (ValueError, Refused):  # no test mailbox (Xenia) or no probe: stamped on arrival, as before
             probe = False
         picture = destination.with_suffix(".raw.mkv") if probe else destination
-        if probe:  # the picture alone; record_sink takes the sound
+        if probe:
+            monitor = root / "tmp/sink-clock"
+            if not monitor.exists():
+                build_monitor(monitor)
             tail = ["!", "matroskamux", "!", "filesink", f"location={picture}"]
         else:
             tail = ["!", "queue", "!", "mux.", "pulsesrc", "device=musou_harness.monitor", "do-timestamp=true", "!",
                     "audioconvert", "!", "opusenc", "bitrate=192000", "!", "queue", "!", "mux.",
                     "matroskamux", "name=mux", "!", "filesink", f"location={picture}"]
+        # Copy out of the small compositor pool before queuing frames for conversion.
+        # Otherwise the encoder can hold every buffer while Gamescope tries to present.
         with local_path(root, f"evidence/{name}.log").open("w", encoding="utf-8") as log:
             recorder = subprocess.Popen(
                 ["timeout", "-s", "INT", str(seconds), "gst-launch-1.0", "-e",
-                 "pipewiresrc", "target-object=gamescope", "do-timestamp=true", "!", "video/x-raw,format=BGRx", "!",
+                 "pipewiresrc", "use-bufferpool=false", "target-object=gamescope", "do-timestamp=true", "!", "video/x-raw,format=BGRx", "!",
                  "queue", "!", *pipeline, *tail],
                 stdout=log, stderr=subprocess.STDOUT)
         threading.Thread(target=watch_recording, args=(root, name, seconds), daemon=True).start()
         if probe:
-            sink, reads = destination.with_suffix(".sink.f32"), []
-            reader = threading.Thread(target=record_sink, args=(sink, seconds, reads), daemon=True)
-            reader.start()
+            sink = destination.with_suffix(".sink.f32")
+            with sink.open("wb") as audio:
+                reader = subprocess.Popen(["timeout", str(seconds + 5), str(monitor), str(seconds),
+                                           str(sink.with_suffix(".json"))], stdout=audio)
             finisher = threading.Thread(target=finish_video, args=(recorder, reader, log_path, ended, destination))
             FINISHING.append(finisher)
             finisher.start()
@@ -1245,39 +1261,31 @@ def perform(root: Path, request: dict) -> dict:
 FINISHING: list[threading.Thread] = []  # videos still being put on the game's clock; the server waits for them
 
 
-def record_sink(path: Path, seconds: float, reads: list[tuple[int, int]]) -> None:
-    """The private sink's monitor, float32 stereo, with CLOCK_MONOTONIC (the game's QPC) read at each read's return
-    and the bytes so far (av_sync.sink_start); the reads also go to PATH's .json."""
-    reader = subprocess.Popen(["parec", "--device=musou_harness.monitor", "--raw", "--format=float32le", "--rate=48000",
-                               "--channels=2", "--latency-msec=10"], stdout=subprocess.PIPE, bufsize=0)
-    total, end = 0, time.monotonic() + seconds
-    with path.open("wb") as out:
-        while time.monotonic() < end:
-            block = os.read(reader.stdout.fileno(), 1 << 16)
-            now = time.monotonic_ns()
-            if not block:
-                break
-            out.write(block)
-            total += len(block)
-            reads.append((now, total))
-    reader.terminate()
-    reader.wait()
-    path.with_suffix(".json").write_text(json.dumps(reads), encoding="utf-8")  # with the audio, so a failed retime can be rerun
+def build_monitor(destination: Path) -> None:
+    """Build against the host PipeWire headers before starting either recorder."""
+    import shlex
+
+    flags = subprocess.check_output(["pkg-config", "--cflags", "--libs", "libpipewire-0.3 >= 1.0.5"],
+                                    text=True, encoding="utf-8")
+    subprocess.run(["cc", "-O2", str(Path(__file__).with_name("sink_clock.c")), *shlex.split(flags),
+                    "-o", str(destination)], check=True)
 
 
-def finish_video(recorder: subprocess.Popen, reader: threading.Thread, log: Path, ended: int, destination: Path) -> None:
+def finish_video(recorder: subprocess.Popen, reader: subprocess.Popen, log: Path, ended: int, destination: Path) -> None:
     """Once the picture and the sound are recorded and the probe has written its last rows, the video on the game's
     clock (av_sync.retime_files); the raw recordings go once it is made, and stay, with the error, if it fails."""
     recorder.wait()
-    reader.join()
+    audio_status = reader.wait()
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline and log.read_text(errors="replace", encoding="utf-8").count("E probe ended") <= ended:
         time.sleep(0.25)
     try:
+        if audio_status:
+            raise ValueError(f"PipeWire monitor exited {audio_status}")
         av_sync.retime_files(destination, log)
     except (OSError, ValueError, subprocess.CalledProcessError) as exc:  # rerun: tools/av_sync.py
         detail = exc.stderr.decode(errors="replace")[-400:] if getattr(exc, "stderr", None) else ""
-        destination.with_suffix(".timing.json").write_text(json.dumps({"error": str(exc), "stderr": detail}) + "\n", encoding="utf-8")
+        write_json(destination.with_suffix(".timing.json"), {"error": str(exc), "stderr": detail})
 
 
 def start_audio(root: Path) -> None:
@@ -1366,7 +1374,10 @@ def serve(root: Path) -> int:
                                                  ("record", "video") else 0)
                 if request.get("action") == "stop":  # how the game kept its frame rate, for every run's last word
                     response.update(fps=fps_summary(root, target), slow_recordings=recordings_slow(root, target),
-                                    dropped_recordings=recordings_dropped(root))
+                                    dropped_recordings=recordings_dropped(root),
+                                    pending_videos=sorted(p.name.removesuffix(".raw.mkv")
+                                                          for p in (root / "evidence").glob("*.raw.mkv")
+                                                          if not p.with_suffix("").with_suffix(".timing.json").exists()))
                 with (root / "evidence/actions.jsonl").open("a", encoding="utf-8") as journal:
                     journal.write(json.dumps({
                         "time": time.time(), "request": request,

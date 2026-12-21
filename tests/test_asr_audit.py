@@ -22,3 +22,14 @@ def test_a_wordless_neighbour_is_no_rival_but_a_worded_one_is() -> None:
     found = asr_audit.verdicts(lines, lambda context: heard[context.id])
     assert {where: kind for where, (kind, _, _) in found.items()} == {"s.1": "unclear", "s.3": "crossed"}
     assert found["s.3"][1] == "s.4"
+
+
+def test_control_swaps_count_a_false_acceptance_and_keep_unclear_separate():
+    def clip(kind, shown, rival):
+        return dict(verdict=kind, best="other", clip_sha256="same", scores={"shown": shown, "other": rival})
+
+    reference = {"one": clip("match", 1, .3), "two": clip("unclear", .4, .3)}
+    changed = {"one": clip("match", .8, .75), "two": clip("match", .8, .3)}
+    assert asr_audit.compare(reference, changed, reference) == {
+        "cases": 2, "changes": {"two": ["unclear", "match"]}, "swaps": 1,
+        "missed": ["one"], "false_accepts": ["one"]}

@@ -1,0 +1,17 @@
+#!/bin/bash
+# Install a private /usr next to the launcher. Keep caller paths and stdin usable for the font worker.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+mkdir -p work/sdk
+image=$(docker build -q - < tools/sdk/renderer/Dockerfile)
+target=work/sdk/renderer-${image#sha256:}-$(sha256sum tools/sdk/font-python | cut -c1-12)
+if [[ ! -x "$target/font-python" ]]; then
+    stage=$(mktemp -d work/sdk/stage.XXXXXXXX)
+    container=$(docker create "$image")
+    trap 'docker rm "$container" >/dev/null' EXIT
+    docker cp "$container:/usr" "$stage/"
+    cp tools/sdk/font-python "$stage/"
+    "$stage/font-python" -c 'import fontforge, psMat, cairo, numpy, PIL' >&2
+    mv -Tn "$stage" "$target"
+fi
+realpath "$target/font-python"

@@ -1,0 +1,21 @@
+#!/bin/bash
+# Run as the account which will run the harness. Only installation requires root.
+set -euo pipefail
+uid=$(id -u)
+acl=$(command -v setfacl)
+dir=$(mktemp -d)
+trap 'rm -f "$dir/wozmod.conf" "$dir/90-wozmod-$uid.rules"; rmdir "$dir"' EXIT
+printf '%s\n' uinput uhid hid-playstation > "$dir/wozmod.conf"
+cat > "$dir/90-wozmod-$uid.rules" <<RULES
+ACTION!="add|change", GOTO="wozmod_end"
+SUBSYSTEM=="misc", KERNEL=="uinput|uhid", RUN+="$acl -m u:$uid:rw /dev/%k"
+SUBSYSTEM=="input", KERNEL=="event*", DEVPATH=="/devices/virtual/input/*", ATTRS{phys}=="wozmod-pad", RUN+="$acl -m u:$uid:r /dev/input/%k"
+SUBSYSTEM=="hidraw", DEVPATH=="/devices/virtual/misc/uhid/0003:054C:05C4.*/*|/devices/virtual/misc/uhid/0003:054C:0CE6.*/*", ATTRS{uevent}=="*HID_PHYS=harness-pad*", RUN+="$acl -m u:$uid:rw /dev/%k"
+LABEL="wozmod_end"
+RULES
+udevadm verify "$dir/90-wozmod-$uid.rules"
+sudo install -Dm644 "$dir/wozmod.conf" /etc/modules-load.d/wozmod.conf
+sudo install -Dm644 "$dir/90-wozmod-$uid.rules" "/etc/udev/rules.d/90-wozmod-$uid.rules"
+sudo modprobe -a uinput uhid hid-playstation
+sudo udevadm control --reload
+sudo udevadm trigger --settle --subsystem-match=misc --sysname-match=uinput --sysname-match=uhid
