@@ -49,7 +49,7 @@ def test_cached_hash_is_reused_until_the_file_changes(tools, tmp_path, monkeypat
     assert tools.prepare_run.cached_sha256s([path], cache)[0] == digest(b"three!")
 
 
-def staging(tools, tmp_path, monkeypatch) -> SimpleNamespace:
+def staging(tools, tmp_path, monkeypatch, *, stub_template=True) -> SimpleNamespace:
     """A stock backup, an install with its record, a save fixture and a pinned template, all in tmp_path, ready for
     prepare_run.prepare(name, install, None, "s", cache)."""
     work, prep = tmp_path / "work", tools.prepare_run
@@ -61,9 +61,9 @@ def staging(tools, tmp_path, monkeypatch) -> SimpleNamespace:
     (install / "wozmod/entries").mkdir(parents=True)
     (install / "wozmod/table.bin").write_bytes(b"table")
     (install / "wozmod/entries/4059.bin").write_bytes(b"entry")
-    for part in ("prefix/pfx/drive_c/Games", "steamrt"):
-        (template / part).mkdir(parents=True)
-    pinned(template)
+    (template / "prefix").mkdir(parents=True)
+    if stub_template:
+        monkeypatch.setattr(prep.wine_template, "template", lambda work: template)
     fixture.mkdir(parents=True)
     (fixture / "save.dat").write_bytes(b"save")
     (fixture / "meta.json").write_text(json.dumps({"save_sha256": digest(b"save")}), encoding="utf-8")
@@ -72,9 +72,7 @@ def staging(tools, tmp_path, monkeypatch) -> SimpleNamespace:
     monkeypatch.setattr(prep, "CONFIG", tmp_path / "harness.toml")
     monkeypatch.setattr(prep, "reflink", lambda source, target: shutil.copytree(source, target, symlinks=True)
                         if source.is_dir() else shutil.copy2(source, target))
-    monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")
-    for sdk in ("sdk32", "sdk64"):
-        (tmp_path / "home/.steam" / sdk).mkdir(parents=True)
+
     (install / "d3d9.dll").write_bytes(b"dll one")
     record(install)
     return SimpleNamespace(stock=stock, install=install, template=template, cache=tmp_path / "cache.json")
@@ -96,8 +94,8 @@ def test_staged_game_sha256_covers_every_file_launch_checks_and_follows_a_new_dl
     assert not (game / "d3d9.dll").is_symlink() and (game / "OROCHI_Z.exe").read_bytes() == b"OROCHI_Z.exe"
     written = sorted(p.relative_to(root).as_posix() for part in prep.OVERLAID for p in (root / part).rglob("*")
                      if p.is_symlink() or not p.is_dir())
-    assert written == ["prefix/pfx/drive_c/Games/Musou Orochi Z", prep.SAVE]
-    assert (root / "prefix/pfx/drive_c/Games/Musou Orochi Z").resolve() == game
+    assert written == ["prefix/drive_c/Games/Musou Orochi Z", prep.SAVE]
+    assert (root / "prefix/drive_c/Games/Musou Orochi Z").resolve() == game
     assert (root / prep.SAVE).read_bytes() == b"save"
     assert json.loads((root / "fixtures.json").read_text(encoding="utf-8"))["overlays"] == {
         part: str(template / part) for part in prep.OVERLAID}
@@ -159,104 +157,6 @@ def test_tools_and_tests_read_the_main_checkouts_harness_toml_from_a_linked_work
     assert os.environ["WOZMOD_TEST_PATH"] == "shared"
     assert (stager["CONFIG"], stager["WORK"]) == (main / "work/harness.toml", main / "work")
 
-
-# The part of Proton's script that keep_identical patches: try_copy as Proton has it, reduced to its copy.
-PROTON = """import os
-import shutil
-
-
-def try_copy(src, dst, prefix=None, add_write_perm=True, copy_metadata=False, optional=False,
-             follow_symlinks=True, track_file=None, link_debug=False):
-    if prefix is not None:
-        dst = os.path.join(prefix, dst)
-    if os.path.isdir(dst):
-        dst = os.path.join(dst, os.path.basename(src))
-    if os.path.lexists(dst):
-        os.remove(dst)
-    shutil.copyfile(src, dst)
-
-
-def try_copyfile(src, dst):
-    pass
-"""
-
-
-def pinned(template: Path) -> None:
-    """A template as a refresh leaves it: launch.sh runs the pinned, patched Proton, which set the prefix up after
-    Steam's last update, so config_info holds what Proton computes at launch."""
-    import prepare_run
-    proton, steam = template / "proton", template.parents[2] / "steam"
-    (proton / "files/share/wine").mkdir(parents=True)
-    (proton / "files/share/wine/wine.inf").write_text("[Version]\n", encoding="utf-8")
-    (proton / "files/share/default_pfx").mkdir()
-    (proton / "files/share/default_pfx/system.reg").write_text("WINE REGISTRY Version 2\n", encoding="utf-8")
-    (steam / "legacycompat").mkdir(parents=True)
-    for name in ("steamclient.dll", "steamclient64.dll", "Steam.dll"):
-        (steam / "legacycompat" / name).write_bytes(b"MZ")
-    (template / "launch.sh").write_text(f'PROTON="{proton}/proton"\nexit 0\n', encoding="utf-8")
-    (proton / "proton").write_text(prepare_run.keep_identical(PROTON), encoding="utf-8")
-    (template / "prefix/pfx").mkdir(parents=True, exist_ok=True)
-    (template / "prefix/pfx/.update-timestamp").write_text(str(int((proton / "files/share/wine/wine.inf").stat().st_mtime)), encoding="utf-8")
-    mtime = lambda path: str(os.path.getmtime(path))  # noqa: E731  Proton's getmtimestr
-    (template / "prefix/config_info").write_text("\n".join([
-        "CachyOS-11.0-100", f"{proton}/files/share/fonts/", f"{proton}/files/lib/", str(steam),
-        *(mtime(steam / "legacycompat" / n) for n in ("steamclient.dll", "steamclient64.dll", "Steam.dll")),
-        f"{proton}/files/share/default_pfx/", mtime(proton / "files/share/default_pfx/system.reg"), "False", "True"]), encoding="utf-8")
-
-
-@pytest.mark.parametrize("drift", ["self-updating launcher", "proton updated", "set up by another proton",
-                                   "steam updated", "unpatched proton"])
-def test_template_a_launch_would_rebuild_is_refused(tools, tmp_path, monkeypatch, drift):
-    """Bugs: the launcher runs a Proton that updates itself, the prefix was set up by another Proton build, or Steam
-    updated its client DLLs since the prefix was set up, so every launch rewrites about 300 MB of Wine DLLs into the
-    run's own overlay (the 100+ GB work/ held in 2026-10; ~210 GB of runs by 2026-11-15 after a Steam update)."""
-    work, prep = tmp_path / "work", tools.prepare_run
-    template = work / "runtime-tests/_template"
-    pinned(template)
-    monkeypatch.setattr(prep, "WORK", work)
-    if drift == "self-updating launcher":
-        (template / "launch.sh").write_text('PROTON="$STEAM_ROOT/compatibilitytools.d/Proton-CachyOS Latest/proton"\n', encoding="utf-8")
-    elif drift == "proton updated":  # the pinned copy replaced in place by a newer build
-        inf = template / "proton/files/share/wine/wine.inf"
-        os.utime(inf, (inf.stat().st_atime, inf.stat().st_mtime + 86400))
-    elif drift == "set up by another proton":
-        info = template / "prefix/config_info"
-        info.write_text(info.read_text(encoding="utf-8").replace(str(template / "proton"), "/elsewhere/Proton-CachyOS Latest"), encoding="utf-8")
-    elif drift == "steam updated":  # Steam's client update replaces steamclient.dll, whose mtime Proton keys on
-        dll = tmp_path / "steam/legacycompat/steamclient.dll"
-        os.utime(dll, (dll.stat().st_atime, dll.stat().st_mtime + 86400))
-    else:  # a new pinned copy, not yet patched to keep identical DLLs
-        (template / "proton/proton").write_text(PROTON, encoding="utf-8")
-    with pytest.raises(ValueError, match="pinned Proton|another Proton build|recopies unchanged"):
-        prep.prepare("run", tmp_path / "install", None, "s")
-    assert not (work / "runtime-tests/run").exists()
-
-
-def test_patched_proton_keeps_identical_dlls_and_replaces_changed_ones(tools, tmp_path):
-    """Bugs: the patched try_copy recopies a DLL the prefix already holds byte for byte (about 120 MB into every run's
-    overlay), keeps one whose bytes differ (a run gets a stale DXVK after a Proton update), or patching twice wraps
-    it twice."""
-    patched = tools.prepare_run.keep_identical(PROTON)
-    assert tools.prepare_run.keep_identical(patched) == patched
-    proton = {}
-    exec(compile(patched, "proton", "exec"), proton)
-    source, prefix = tmp_path / "dist", tmp_path / "prefix/drive_c/windows/system32"
-    source.mkdir()
-    prefix.mkdir(parents=True)
-    for name, held in (("same.dll", b"MZ same"), ("changed.dll", b"MZ old")):
-        (source / name).write_bytes(b"MZ same" if name == "same.dll" else b"MZ new")
-        (prefix / name).write_bytes(held)
-    kept = (prefix / "same.dll").stat().st_ino
-    for name in ("same.dll", "changed.dll"):
-        proton["try_copy"](str(source / name), "drive_c/windows/system32", prefix=str(tmp_path / "prefix"))
-    assert (prefix / "same.dll").stat().st_ino == kept
-    assert (prefix / "changed.dll").read_bytes() == b"MZ new"
-
-
-def test_a_proton_whose_try_copy_changed_is_not_patched(tools):
-    """Bug: a newer Proton's try_copy takes other arguments, and the wrapper, patched in blind, breaks every launch."""
-    with pytest.raises(ValueError, match="try_copy changed"):
-        tools.prepare_run.keep_identical(PROTON.replace("link_debug=False", "link_debug=False, sandbox=None"))
 
 
 def record(install: Path) -> None:
@@ -326,7 +226,7 @@ def test_fixture_key_config_lands_where_the_game_reads_it(tools, tmp_path, monke
     meta = json.loads((fixture / "meta.json").read_text(encoding="utf-8"))
     (fixture / "meta.json").write_text(json.dumps({**meta, "inputmap_sha256": {"inputmap1.dat": digest(b"pad map")}}), encoding="utf-8")
     root = prep.prepare("mapped", staged.install, None, "s", staged.cache)
-    profile = root / "prefix/pfx/drive_c/users/steamuser/Documents/KOEI/Musou OROCHI Z"
+    profile = (root / prep.SAVE).parent.parent
     assert (profile / "inputmap1.dat").read_bytes() == b"pad map"
     assert json.loads((root / "fixtures.json").read_text(encoding="utf-8"))["save"]["key_configs"] == ["inputmap1.dat"]
     (fixture / "inputmap1.dat").write_bytes(b"edited map")
@@ -751,3 +651,82 @@ def test_wrong_art_is_reported_before_taking_a_game_slot(tools, tmp_path, spec, 
 
     with pytest.raises(ValueError, match="hires.bin"):
         tools.run_check.run_check(options, stage, lambda *a, **k: pytest.fail("started the game"), lambda *a: None)
+
+
+@pytest.fixture
+def wine_staging(tools, tmp_path, monkeypatch):
+    """Stage through the actual prefix builder with synthetic Wine programs and DLLs."""
+    from fake_program import program
+
+    staged = staging(tools, tmp_path, monkeypatch, stub_template=False)
+    binaries = tmp_path / "bin"
+    program(binaries / "wine", "print('wine-11')")
+    program(binaries / "wineserver", "")
+    program(binaries / "xvfb-run", """
+import getpass, os, sys
+from pathlib import Path
+assert sys.argv[2:] == ['wineboot', '-i']
+drive = Path(os.environ['WINEPREFIX']) / 'drive_c'
+(drive / 'windows/syswow64').mkdir(parents=True)
+(drive / 'users' / getpass.getuser()).mkdir(parents=True)
+""")
+    monkeypatch.setenv("PATH", str(binaries))
+    dxvk = tmp_path / "dxvk"
+    dxvk.mkdir()
+    monkeypatch.setenv("WOZMOD_DXVK", str(dxvk))
+    for name in ("dxgi.dll", "d3d9.dll"):
+        (dxvk / name).write_bytes(b"original")
+    return staged
+
+
+# Keep the historical regression IDs. Existing checkouts can still have all of these
+# old template files. A Wine launch must not reuse or modify any of them.
+@pytest.mark.parametrize("drift", ["self-updating launcher", "proton updated", "set up by another proton",
+                                   "steam updated", "unpatched proton"])
+def test_template_a_launch_would_rebuild_is_refused(tools, wine_staging, drift):
+    staged = wine_staging
+    legacy = staged.template / {
+        "self-updating launcher": "launch.sh",
+        "proton updated": "proton/files/share/wine/wine.inf",
+        "set up by another proton": "prefix/config_info",
+        "steam updated": "steamrt/run",
+        "unpatched proton": "proton/proton",
+    }[drift]
+    legacy.parent.mkdir(parents=True, exist_ok=True)
+    legacy.write_text(drift, encoding="utf-8")
+    root = tools.prepare_run.prepare("fresh", staged.install, None, "s", staged.cache)
+    script = (root / "launch.sh").read_text(encoding="utf-8")
+    prefix = Path(json.loads((root / "fixtures.json").read_bytes())["overlays"]["prefix"])
+    assert "exec wine " in script and "proton" not in script.lower()
+    assert prefix != staged.template / "prefix"
+    assert (prefix / "drive_c/windows/syswow64/dxgi.dll").read_bytes() == b"original"
+    assert legacy.read_text(encoding="utf-8") == drift
+
+
+def test_patched_proton_keeps_identical_dlls_and_replaces_changed_ones(tools, wine_staging, tmp_path):
+    """An unchanged DLL keeps its inode. A changed one reaches new runs without changing active ones."""
+    staged = wine_staging
+
+    def library(name):
+        root = tools.prepare_run.prepare(name, staged.install, None, "s", staged.cache)
+        prefix = json.loads((root / "fixtures.json").read_bytes())["overlays"]["prefix"]
+        return Path(prefix) / "drive_c/windows/syswow64/d3d9.dll"
+
+    original = library("first")
+    assert original.samefile(library("same"))
+    (tmp_path / "dxvk/d3d9.dll").write_bytes(b"updated")
+    assert library("changed").read_bytes() == b"updated"
+    assert original.read_bytes() == b"original"
+
+
+def test_a_proton_whose_try_copy_changed_is_not_patched(tools, wine_staging, tmp_path):
+    """A foreign launcher's copy routine must stay untouched even when Wine setup fails."""
+    staged = wine_staging
+    script = staged.template / "proton/proton"
+    script.parent.mkdir()
+    script.write_bytes(b"def try_copy(*args): raise RuntimeError")
+    (tmp_path / "dxvk/dxgi.dll").unlink()
+    with pytest.raises(FileNotFoundError, match="dxgi.dll"):
+        tools.prepare_run.prepare("broken", staged.install, None, "s", staged.cache)
+    assert script.read_bytes() == b"def try_copy(*args): raise RuntimeError"
+    assert not (staged.template.parent / "broken").exists()

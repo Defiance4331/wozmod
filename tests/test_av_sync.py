@@ -53,3 +53,13 @@ def test_a_recording_that_starts_seconds_into_the_probe_finds_its_first_present(
     numbers = av_sync.frame_presents([216, 217, 219, -1, 220], presents)
     assert numbers == [216, 217, 219, None, 220]
 
+
+
+def test_wine_window_frame_does_not_hide_or_shift_the_present_code():
+    import numpy
+
+    for x, y in ((0, 0), (2, 13)):
+        frames = numpy.full((8, 50, 144), 90, dtype=numpy.uint8)
+        for i, frame in enumerate(frames):
+            frame[y:y + av_sync.CELL, x:x + 112] = numpy.frombuffer(painted(i)[:112], dtype=numpy.uint8)
+        assert av_sync.probe_origin(frames) == (x, y)

@@ -325,7 +325,7 @@ def test_the_catalogue_loads_with_known_kinds_and_classes():
         assert s.what, f"{s.va:#x} says nothing about what it steps"
 
 
-@pytest.mark.linux_only("the DLL is assembled with Fedora's MinGW cross tools, on the Linux machine that builds a release")
+@pytest.mark.linux_only("the DLL is assembled with the MinGW cross tools, on the Linux machine that builds a release")
 def test_catalogue_code_assembles_without_stray_branches():
     """Literal bytes branch only within themselves: a relative branch out of a thunk must be {call:VA} or {jmp:VA}
     (a call through a register holding a VA lands there from anywhere)."""
@@ -361,7 +361,7 @@ def test_a_gate_that_runs_its_stock_bytes_holds_no_relative_branch():
                     f"{s.va:#x}: the gate runs its stock {insn.mnemonic} {insn.op_str} from the thunk")
 
 
-@pytest.mark.linux_only("the DLL is assembled with Fedora's MinGW cross tools, on the Linux machine that builds a release")
+@pytest.mark.linux_only("the DLL is assembled with the MinGW cross tools, on the Linux machine that builds a release")
 def test_a_label_past_a_branch_out_is_refused():
     """Bug: each piece between {jmp:VA} or {call:VA} is assembled alone, so a label defined in another piece was left
     to the linker and the branch to it went to the next instruction (a mode test that always fell through)."""

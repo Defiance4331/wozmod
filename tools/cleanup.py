@@ -47,7 +47,6 @@ KINDS = ("runs", "lettering-cache", "install-e2e", "packages", "verify", "window
 KEEP_WINDOWS_ENVS = 2
 DAY = 86400
 CHUNK = 2000  # entries removed between two looks at the disk
-DISK = "nvme0n1"  # the drive work/ is on; btrfs reports no device per file, so it is named here
 BUSY = 80  # percent of the last 2 s the drive was busy, above which the delete waits
 STALLS = {"handle_reserve_ticket", "wait_for_commit"}  # btrfs waits seen while the desktop froze
 ROUND = re.compile(r"(?P<name>.+?)(?:-r(?P<round>\d+))?")
@@ -108,17 +107,42 @@ def held(lock: Path) -> bool:
     return False
 
 
-def busy(disk: str = DISK, seconds: float = 2.0) -> float:
-    """Percent of the next `seconds` the drive spends on I/O (/proc/diskstats io_ticks); 0 without that drive."""
-    def ticks() -> int:
-        for line in Path("/proc/diskstats").read_text(encoding="utf-8").splitlines():
-            fields = line.split()
-            if fields[2] == disk:
-                return int(fields[12])
-        return 0
+def backing_disks(device: Path) -> set[str]:
+    """Follow device-mapper and RAID members, counting each physical drive once."""
+    device = device.resolve(strict=True)
+    if (device / "partition").exists():
+        device = device.parent
+    slaves = list((device / "slaves").iterdir())
+    return set().union(*(backing_disks(s) for s in slaves)) if slaves else {device.name}
+
+
+def storage(path: Path) -> tuple[set[str], bool]:
+    kind, identity = subprocess.check_output(["findmnt", "-n", "-T", str(path), "-o", "FSTYPE,MAJ:MIN"],
+                                             text=True, encoding="utf-8").split()
+    if kind == "btrfs":
+        uuid = subprocess.check_output(["findmnt", "-n", "-T", str(path), "-o", "UUID"], text=True, encoding="utf-8").strip()
+        if not uuid:
+            raise OSError(f"cannot identify Btrfs volume for {path}")
+        members = list((Path("/sys/fs/btrfs") / uuid / "devices").iterdir())
+        if not members:
+            raise OSError(f"no backing devices found for {path}")
+        return set().union(*(backing_disks(m) for m in members)), True
+    return backing_disks(Path("/sys/dev/block") / identity), False
+
+
+def busy(disks: set[str], seconds: float = 2.0) -> float:
+    """Peak drive utilisation over the sample. Missing counters cannot establish idle storage."""
+    def ticks() -> dict[str, int]:
+        rows = (line.split() for line in Path("/proc/diskstats").read_text(encoding="utf-8").splitlines())
+        found = {row[2]: int(row[12]) for row in rows if row[2] in disks}
+        if disks - found.keys():
+            raise OSError(f"missing disk statistics for {sorted(disks - found.keys())}")
+        return found
     before = ticks()
+    start = time.monotonic()
     time.sleep(seconds)
-    return (ticks() - before) / (seconds * 10)
+    after = ticks()
+    return max(after[d] - before[d] for d in disks) / ((time.monotonic() - start) * 10)
 
 
 def stalled() -> bool:
@@ -133,10 +157,11 @@ def stalled() -> bool:
     return False
 
 
-def pace() -> None:
+def pace(path: Path) -> None:
     """Before each chunk: a pause, then wait until the drive is under BUSY and btrfs is not stalled."""
     time.sleep(1)
-    while stalled() or busy() > BUSY:
+    disks, btrfs = storage(path)
+    while (btrfs and stalled()) or busy(disks) > BUSY:
         time.sleep(10)
 
 
@@ -471,7 +496,7 @@ def remove_tree(path: Path) -> None:
     else:
         visit(str(path))
     for start in range(0, len(order), CHUNK):
-        pace()
+        pace(path.parent)
         for name, folder in order[start:start + CHUNK]:
             os.rmdir(name) if folder else os.unlink(name)
 

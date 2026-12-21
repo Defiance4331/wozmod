@@ -1,7 +1,7 @@
 """Speech-recognise each English voice clip and say whether its subtitle is the line it speaks (developer tool).
 
-    uv run --with faster-whisper==1.2.1 --with nvidia-cublas-cu12==12.9.2.10 --with nvidia-cudnn-cu12==9.27.0.42 \
-        python tools/asr_audit.py [--limit N] [--ids 2442,5562]
+    uv run --extra native --with faster-whisper==1.2.1 python tools/asr_audit.py [--limit N] [--ids 2442,5562]
+    uv run --extra native python tools/asr_audit.py --engine cpp --model PATH [--limit N]
 
 For every English-voice context of src/wozmod/text/contexts.py with a donor clip, it transcribes the clip and scores
 the transcript against the context's shown English and against the donor lines of its neighbours and of every other
@@ -11,8 +11,9 @@ scores) and work/asr/transcripts/ (game text: it stays in work/). Each transcrip
 settings hash), so a rerun only does new or changed clips; tests/test_subtitle_contexts.py recomputes the verdicts
 from those transcripts under WOZMOD_ASR=1 with verdicts() below.
 
-Needs faster-whisper and NVIDIA's CUDA 12 cuBLAS and cuDNN 9 wheels (not project dependencies; the command above
-supplies them), ffmpeg and an NVIDIA GPU.
+The default uses CPU int8. cpp uses the installed whisper-cli (build with Vulkan for acceleration),
+cpp-cpu disables its GPU. cuda reproduces the reviewed cache with nvidia-cublas-cu12 and nvidia-cudnn-cu12.
+Candidate runs write separate verdicts until their accuracy has been checked against the reviewed cache.
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ import argparse
 import hashlib
 import json
 import subprocess
+import shutil
 import sys
 import tempfile
 from difflib import SequenceMatcher
@@ -59,9 +61,9 @@ def verdict(heard: str, shown: str, others: dict[str, str]) -> tuple[str, str | 
     return ("match" if scores["shown"] >= MATCH else "unclear"), best, scores
 
 
-def transcripts() -> Path:
+def transcripts(recipe: dict = SETTINGS) -> Path:
     """The transcript cache of these settings: <clip SHA-256>.txt per clip."""
-    settings = hashlib.sha256(json.dumps(SETTINGS, sort_keys=True).encode()).hexdigest()[:16]
+    settings = hashlib.sha256(json.dumps(recipe, sort_keys=True).encode()).hexdigest()[:16]
     return checkout.work() / "asr/transcripts" / settings
 
 
@@ -102,31 +104,71 @@ def _samples(riff: bytes):
     return numpy.frombuffer(pcm, numpy.float32)
 
 
+def settings(engine: str, model: Path | None = None) -> dict:
+    if engine == "cuda":
+        return SETTINGS  # preserve the reviewed transcript cache
+    if engine == "cpu":
+        return dict(SETTINGS, compute_type="int8", device="cpu")
+    if model is None:
+        raise ValueError("whisper.cpp requires --model pointing to the large-v3 GGML model")
+    program = shutil.which("whisper-cli")
+    if not program:
+        raise FileNotFoundError("whisper-cli is missing")
+    with model.open("rb") as f:
+        digest = hashlib.file_digest(f, "sha256").hexdigest()
+    return dict(whisper_cpp=hashlib.sha256(Path(program).read_bytes()).hexdigest(),
+                model=digest, device=engine, beam_size=5, language="en", temperature=0.0)
+
+
+def transcriber(engine: str, recipe: dict, model_file: Path | None):
+    if engine.startswith("cpp"):
+        def recognize(riff: bytes) -> str:
+            with tempfile.TemporaryDirectory() as tmp:
+                wav = Path(tmp) / "clip.wav"
+                subprocess.run(["ffmpeg", "-v", "error", "-i", "pipe:0", "-ac", "1", "-ar", "16000",
+                                "-c:a", "pcm_s16le", str(wav)], input=riff, check=True)
+                command = ["whisper-cli", "-m", str(model_file), "-l", recipe["language"], "-bs",
+                           str(recipe["beam_size"]), "-tp", str(recipe["temperature"]), "-nf", "-nt", "-otxt",
+                           "-of", str(wav), "-f", str(wav)]
+                if engine == "cpp-cpu":
+                    command.append("-ng")
+                subprocess.run(command, check=True)
+                return Path(str(wav) + ".txt").read_text(encoding="utf-8").strip()
+        return recognize
+    if engine == "cuda":
+        _load_cuda()
+    from faster_whisper import WhisperModel
+    from huggingface_hub import snapshot_download
+    model = WhisperModel(snapshot_download(recipe["model"], revision=recipe["revision"]),
+                         device=engine, compute_type=recipe["compute_type"])
+
+    def recognize_fast(riff: bytes) -> str:
+        segments, _ = model.transcribe(_samples(riff), **{k: recipe[k] for k in (
+            "beam_size", "temperature", "language", "vad_filter", "condition_on_previous_text")})
+        return " ".join(s.text for s in segments)
+    return recognize_fast
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--limit", type=int, help="transcribe at most this many new clips (a pilot run)")
     parser.add_argument("--ids", help="only these voice ids, comma separated")
+    parser.add_argument("--engine", choices=("cpu", "cuda", "cpp", "cpp-cpu"), default="cpu")
+    parser.add_argument("--model", type=Path)
     args = parser.parse_args()
-    try:
-        _load_cuda()
-        from faster_whisper import WhisperModel
-        from huggingface_hub import snapshot_download
-    except ImportError:
-        print("faster-whisper is not installed: run it as the docstring shows", file=sys.stderr)
-        return 2
+    recipe = settings(args.engine, args.model)
     from wozmod.formats.audio import donor_clips
     from wozmod.text.contexts import World, build_text_stage
 
     found = checkout.inputs()
     game, donors = Path(found["WOZMOD_GAME"]), Path(found["WOZMOD_DONORS"])
-    out, cache = checkout.work() / "asr", transcripts()
+    out, cache = checkout.work() / "asr", transcripts(recipe)
     cache.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as stage:
         world = World(game, donors, build_text_stage(game, donors, Path(stage)), checkout.REPO / "data/text")
         found = world.contexts("english")
     wanted = {int(i) for i in args.ids.split(",")} if args.ids else None
-    model = WhisperModel(snapshot_download(SETTINGS["model"], revision=SETTINGS["revision"]),
-                         compute_type=SETTINGS["compute_type"])
+    recognize = None
     digests, new = {}, 0
     for clip in dict.fromkeys(c.banked for c in found if c.banked and (not wanted or c.voice_id in wanted)):
         riff = donor_clips(world.banks, [clip])[clip]
@@ -135,10 +177,9 @@ def main() -> int:
         if not cached.exists():
             if args.limit is not None and new >= args.limit:
                 continue
-            segments, _ = model.transcribe(_samples(riff), **{k: v for k, v in SETTINGS.items()
-                                                              if k not in ("faster_whisper", "model", "revision",
-                                                                           "compute_type")})
-            cached.write_text(" ".join(s.text for s in segments), encoding="utf-8")
+            if recognize is None:
+                recognize = transcriber(args.engine, recipe, args.model)
+            cached.write_text(recognize(riff), encoding="utf-8")
             new += 1
         digests[clip] = digest
 
@@ -149,8 +190,10 @@ def main() -> int:
     results = {where: {"voice_id": by_id[where].voice_id, "clip_sha256": digests[by_id[where].voice], "verdict": kind,
                        "best": best, "scores": scores}
                for where, (kind, best, scores) in verdicts(found, heard).items()}
-    (out / "verdicts.json").write_text(json.dumps({"settings": SETTINGS, "verdicts": results}, indent=1), encoding="utf-8")
-    print(f"{len(results)} verdicts ({new} new transcripts) in {out / 'verdicts.json'}")
+    destination = out / ("verdicts.json" if args.engine == "cuda" and not wanted and args.limit is None
+                         else f"verdicts-{cache.name}.json")
+    destination.write_text(json.dumps({"settings": recipe, "verdicts": results}, indent=1), encoding="utf-8")
+    print(f"{len(results)} verdicts ({new} new transcripts) in {destination}")
     return 0
 
 

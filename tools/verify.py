@@ -362,7 +362,20 @@ def _build(python: list[str], folder: Path, step: str, key: str, tree: str, env:
 
 POLICY = "tools/verify_checks.toml"
 HYGIENE = "tests/test_repository_hygiene.py"
-PARALLEL = ["-n", "6", "--dist", "loadgroup"]
+
+
+def worker_capacity() -> int:
+    """Share CPUs with other checkouts. Budget two GiB per pytest process for private fixtures."""
+    if override := os.getenv("WOZMOD_TEST_WORKERS"):
+        if not override.isdecimal() or int(override) < 1:
+            raise SystemExit("WOZMOD_TEST_WORKERS must be a positive integer")
+        return int(override)
+    capacity = max(1, (os.process_cpu_count() or 1) // 2)
+    if sys.platform == "linux":
+        for line in Path("/proc/meminfo").read_text(encoding="utf-8").splitlines():
+            if line.startswith("MemAvailable:"):
+                return min(capacity, max(1, int(line.split()[1]) // (2 * 1024 ** 2)))
+    return capacity
 
 
 def select(policy, paths, files, requested=(), dependencies=None):
@@ -583,10 +596,10 @@ def execute(repo, tree, selection, *, replay=False, base=None):
     trees = work(repo) / "verify/trees"
     trees.mkdir(exist_ok=True)
     phases = [name for name in ("fast", "slow") if selection[name]]
-    capacity = os.process_cpu_count() or 1
+    capacity = worker_capacity()
     overlap = len(phases) == 2 and capacity >= 3
-    ordinary = min(6, (capacity * 2 // 3) if overlap else capacity)
-    strict = min(3, capacity - ordinary if overlap else capacity)
+    ordinary = capacity * 2 // 3 if overlap else capacity
+    strict = capacity - ordinary if overlap else capacity
 
     def run(phase):
         # Fixtures, temporary files and the release encoder stay private to the phase.
@@ -636,6 +649,44 @@ def execute(repo, tree, selection, *, replay=False, base=None):
     return results
 
 
+def performance_report(folder: Path, tree: str) -> list[str]:
+    """Compare only measured targets. A failed launch or incomplete run cannot diagnose host capacity."""
+    junit = folder / "junit.xml"
+    if not junit.exists():
+        return ["Measurement invalid, no test report"]
+    context = [os.uname().nodename, os.uname().release, os.process_cpu_count(),
+               os.getenv("WOZMOD_JOBS"), os.getenv("WOZMOD_FONT_PYTHON")]
+    checks = {}
+    for entry in ET.parse(junit).iterfind(".//testcase/properties/property[@name='performance']"):
+        name, target, passed = json.loads(entry.attrib["value"])
+        checks[name] = [target, passed]
+    path = folder / "performance.json"
+    path.write_text(json.dumps(dict(tree=tree, context=context, checks=checks), indent=2), encoding="utf-8")
+    messages = [f"Measurements saved in {path}"]
+    reference = {}
+    if previous := os.getenv("WOZMOD_PERFORMANCE_REFERENCE"):
+        baseline = json.loads(Path(previous).read_bytes())
+        if baseline["context"] == context and baseline["tree"] != tree:
+            reference = baseline["checks"]
+        else:
+            messages.append("Reference requires the same host and settings and a different tree")
+    for name in ("install", "free-melee"):
+        if name not in checks:
+            status = "invalid measurement"
+        else:
+            target, passed = checks[name]
+            if passed:
+                status = "passed"
+            elif name not in reference or reference[name][0] != target:
+                status = "target missed, no comparable reference"
+            elif reference[name][1]:
+                status = "regression against reference"
+            else:
+                status = "host could not meet the target on the reference either"
+        messages.append(f"{name}: {status}")
+    return messages
+
+
 def release(repo, tree):
     out = run_dir(repo, tree)
     lock = machine_lock(repo)
@@ -650,7 +701,8 @@ def release(repo, tree):
             env = environment(repo, True) | export_env(repo, folder) | exported_path(folder)
             env.update(WOZMOD_RELEASE=packages, WOZMOD_RELEASE_HEAD=head, WOZMOD_TRACKED_TREE=tree)
             refs = references(repo, folder, tree, python, STEPS)
-            result = pytest(folder, out / "suite", [*PARALLEL, *(f"--omit-case={p}" for p in ALONE)], env | refs, python)
+            parallel = ["-n", str(worker_capacity()), "--dist", "loadgroup"]
+            result = pytest(folder, out / "suite", [*parallel, *(f"--omit-case={p}" for p in ALONE)], env | refs, python)
             print(result["summary"], flush=True)
             if result["verdict"] != "pass":
                 return 1
@@ -660,6 +712,9 @@ def release(repo, tree):
             env[lock.HELD] = lock.ALONE
             result = pytest(folder, out / "alone", ["-n0", *ALONE], env, python)
             print(result["summary"])
+            if result["verdict"] != "blocked":
+                for message in performance_report(out / "alone", tree):
+                    print(message)
             return int(result["verdict"] != "pass")
 
 

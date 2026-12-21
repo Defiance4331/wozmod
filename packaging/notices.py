@@ -293,14 +293,53 @@ def _distribution_licence(dist: importlib.metadata.Distribution) -> str:
     return "; ".join(classifiers) or "see its licence file"
 
 
+def _query(*args: str) -> str:
+    result = subprocess.run(args, capture_output=True, text=True, encoding="utf-8",
+                            env=dict(os.environ, LC_ALL="C"))
+    return result.stdout.strip() if not result.returncode else ""
+
+
 def system_package(path: Path) -> Part:
+    """Only a database that claims this exact file can supply its notice."""
+    if shutil.which("rpm") and (part := _rpm(path)):
+        return part
+    if shutil.which("pacman") and (owner := _query("pacman", "-Qqo", str(path))):
+        info = _query("pacman", "-Qi", owner)
+        fields = {key.strip(): value.strip() for line in info.splitlines()
+                  for key, sep, value in [line.partition(":")] if sep}
+        licence = fields["Licenses"]
+        files = [Path(line) for line in _query("pacman", "-Qql", owner).splitlines()
+                 if "/share/licenses/" in Path(line).as_posix() and Path(line).is_file()]
+        # Arch splits shared SPDX texts from package-specific notices (e.g. the GCC exception).
+        for label in re.findall(r"[A-Za-z0-9][A-Za-z0-9.+-]*", licence):
+            shared = Path("/usr/share/licenses/spdx") / f"{label}.txt"
+            if shared.is_file() and shared not in files:
+                files.append(shared)
+        if not files:
+            raise SystemExit(f"missing licence text for {owner}: {licence}")
+        return Part(owner, fields["Version"], licence, files)
+    if shutil.which("dpkg-query") and (result := _query("dpkg-query", "-S", str(path))):
+        owners = [line.rpartition(": ")[0] for line in result.splitlines() if line.endswith(f": {path}")]
+        if len(owners) == 1:
+            owner = owners[0]
+            version = _query("dpkg-query", "-W", "-f=${Version}", owner)
+            copyright_file = Path("/usr/share/doc") / owner.split(":")[0] / "copyright"
+            if version and copyright_file.is_file():
+                texts = [copyright_file]
+                for name in sorted(set(re.findall(r"/usr/share/common-licenses/([A-Za-z0-9.+-]+)",
+                                                   _text(copyright_file)))):
+                    texts.append(Path("/usr/share/common-licenses") / name.rstrip("."))
+                return Part(owner, version, "See Debian copyright file", texts)
+    raise SystemExit(f"cannot establish package ownership and licence for {path}")
+
+
+def _rpm(path: Path) -> Part | None:
     """The Fedora package a system library came from, with its licence files, or those of the packages built from the
     same source (zlib-ng-compat's are in zlib-ng)."""
     query = subprocess.run(["rpm", "-qf", "--qf", "%{NAME}\t%{VERSION}-%{RELEASE}\t%{LICENSE}\t%{SOURCERPM}\n",
                             str(path)], capture_output=True, text=True, encoding="utf-8")
     if query.returncode:
-        raise SystemExit(f"{path}, which PyInstaller put in the program, belongs to no system package, so the release "
-                         "cannot name its licence")
+        return None
     name, version, licence, source = query.stdout.splitlines()[0].split("\t")
     siblings = subprocess.run(["rpm", "-qa", "--qf", "%{NAME}\t%{SOURCERPM}\n"], capture_output=True, text=True,
                               encoding="utf-8", check=True).stdout.splitlines()

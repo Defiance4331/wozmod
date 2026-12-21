@@ -163,3 +163,17 @@ def test_a_std_crate_rust_src_vendors_gets_its_licence_without_the_cargo_registr
     monkeypatch.setenv("CARGO_HOME", str(tmp_path / "empty-cargo-home"))
     part = notices._std_crate(tmp_path / "sysroot", "gimli", "0.34.0")
     assert (part.version, part.licence, part.files) == ("0.34.0", "MIT OR Apache-2.0", [crate / "LICENSE-MIT"])
+
+
+def test_foreign_rpm_database_cannot_hide_the_actual_pacman_owner(tmp_path, monkeypatch):
+    file = tmp_path / "share/licenses/tool/COPYING"
+    file.parent.mkdir(parents=True)
+    file.write_text("terms", encoding="utf-8")
+    monkeypatch.setattr(notices.shutil, "which", lambda name: name)
+    answers = {"-Qqo": "tool", "-Qi": "Version : 2:1-1\nLicenses : MIT", "-Qql": str(file)}
+
+    def run(args, **kwargs):
+        return notices.subprocess.CompletedProcess(args, int(args[0] == "rpm"), answers.get(args[1], ""))
+
+    monkeypatch.setattr(notices.subprocess, "run", run)
+    assert notices.system_package(tmp_path / "tool") == notices.Part("tool", "2:1-1", "MIT", [file])

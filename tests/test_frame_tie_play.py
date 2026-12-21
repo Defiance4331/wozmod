@@ -259,7 +259,7 @@ def test_every_scenario_names_known_moves_and_a_route():
 @pytest.mark.linux_only("plays the game in the Linux harness (Gamescope, /proc memory)")
 @pytest.mark.skipif(os.environ.get("WOZMOD_FRAME_TIE") != "1",
                     reason="set WOZMOD_FRAME_TIE=1: boots the game and plays a battle, about 3 minutes")
-def test_a_played_battle_lands_hits_and_keeps_its_clock_at_both_rates(tmp_path):
+def test_a_played_battle_lands_hits_and_keeps_its_clock_at_both_rates(tmp_path, request):
     """Bugs: the scripted moves hit nothing (an earlier unit's keys wrote only the held-key table and every arm ended
     on 0 KOs, d7-crash2), so the outcomes compare a player standing still; the battle time samples come from a clock
     that stands at 60 (the true rate's periods count only above 60) and a phase gets one sample, or a read catches
@@ -270,7 +270,9 @@ def test_a_played_battle_lands_hits_and_keeps_its_clock_at_both_rates(tmp_path):
         pytest.fail(f"no game install at {install} (wozmod install into it)")
     assert play.main(["run", "free-melee", "--cycles", "1", "--seconds", "15", "--out", str(tmp_path)]) == 0
     record = json.loads((tmp_path / "free-melee.json").read_text(encoding="utf-8"))
-    assert frame_tie_oracle.kept_clock(record)
+    kept = frame_tie_oracle.kept_clock(record)
+    request.node.user_properties.append(("performance", json.dumps(["free-melee", [p["rate"] for p in record["phases"]], kept])))
+    assert kept
     for phase in record["phases"]:
         assert 58 <= phase["timer_per_s"] <= 62, phase["rate"]
         assert len(phase["samples"]) >= 45  # four a battle second: none lost to the cap the tick stores first

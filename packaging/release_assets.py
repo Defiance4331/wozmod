@@ -9,7 +9,7 @@ three from work/release-assets/:
         --donors "<donors folder, as the installer lays it out>"
     uv run python packaging/release_assets.py --dll PATH --lettering PATH
 
---build renders both files (MinGW, Fedora's mingw32-gcc, for the DLL, the system python3 with FontForge, Cairo and
+--build renders both files (32-bit MinGW-w64, for the DLL, the system python3 with FontForge, Cairo and
 NumPy for the lettering, which reads the menu words from the donors); --dll and --lettering take files made before.
 Either way both land in work/release-assets/ and their pins in packaging/pins.json (packaging/pins.py), which the
 release commit carries: a release pins what it ships (installer decision 55). A changed DLL pin needs a play-test of

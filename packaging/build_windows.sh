@@ -8,7 +8,7 @@
 # (voices/phones.py MODEL), which the zip carries and the Windows phones are checked with. SEPARATOR is the Dream
 # voice separator's folder (voices/separation.py MODEL), which the zip carries.
 # The zip lands in build/packaging/. Needs: wine (64-bit), uv, rustup with a stable toolchain, curl,
-# Xvfb, and MinGW (Fedora: sudo dnf install mingw64-gcc mingw64-binutils mingw64-winpthreads-static).
+# Xvfb, and MinGW-w64 with x86_64 binutils and static winpthreads.
 # Everything it sets up lives in WOZMOD_WIN_WORK (default work/windows-build) and is reused next time:
 # a Wine prefix, Windows CPython (with Tcl/Tk), the locked Python packages and the cross-built Rust codecs.
 # Downloads are pinned: Python below, packages in uv.lock (with hashes). ffmpeg is our own build (packaging/ffmpeg/), the
@@ -38,10 +38,9 @@ WORK=${WOZMOD_WIN_WORK:-$ROOT/work/windows-build}
 read -r PYTHON_URL PYTHON_SHA256 MATURIN < <(python3 -c "import json; p = json.load(open('$ROOT/packaging/windows-build.json', \
   encoding='utf-8')); print(p['python']['url'], p['python']['sha256'], 'maturin==' + p['maturin'])")
 
-for tool in wine uv curl x86_64-w64-mingw32-gcc x86_64-w64-mingw32-dlltool x86_64-w64-mingw32-windres Xvfb; do
+for tool in wine wineserver winepath rustup uv curl x86_64-w64-mingw32-gcc x86_64-w64-mingw32-dlltool x86_64-w64-mingw32-windres Xvfb; do
   command -v "$tool" >/dev/null || { echo "missing $tool (see the header of this script)" >&2; exit 1; }
 done
-[ -x "$HOME/.cargo/bin/rustup" ] || { echo "missing rustup in ~/.cargo/bin" >&2; exit 1; }
 
 export WINEPREFIX=$WORK/prefix WINEARCH=win64 WINEDEBUG=-all WINEDLLOVERRIDES="mscoree,mshtml="
 # Wine runs on a private virtual display, as in tools/windows_suite.py: the Python installer needs a display, and
@@ -83,7 +82,7 @@ wine "$PY" -m ensurepip >/dev/null
 wine "$PY" -m pip install -q --require-hashes --only-binary=:all: --no-warn-script-location -r "$(winpath "$WORK/requirements.txt")"
 
 # 3. The Rust codecs, cross-built to an abi3 wheel with MinGW, and checked against the Python codecs under Wine
-export PATH=$HOME/.cargo/bin:$PATH RUSTUP_TOOLCHAIN=stable
+export RUSTUP_TOOLCHAIN=stable
 rustup target add x86_64-pc-windows-gnu >/dev/null
 rm -f "$WORK"/wheels/*.whl
 (cd "$ROOT/native" && CARGO_TARGET_DIR=$WORK/cargo-target \

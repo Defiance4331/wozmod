@@ -177,13 +177,14 @@ def _install(game: Path, release_files: dict[str, Path], force: bool = False):
     return game, command, seconds, run.stdout.splitlines()
 
 
-def test_install_finishes_within_its_time_budget(installed, capsys):
+def test_install_finishes_within_its_time_budget(installed, capsys, request):
     # Bug: a stage falls back to serial work (one worker, one ffmpeg per clip) or stops overlapping the others.
     _, _, seconds, log, _ = installed
     budget = float(os.environ.get("WOZMOD_INSTALL_BUDGET", "300"))
     with capsys.disabled():
         print(f"\ninstall: {seconds:.0f} s (budget {budget:.0f} s, WOZMOD_JOBS={os.environ.get('WOZMOD_JOBS', 'CPU count')})")
         print("\n".join(line for line in log if line.endswith(" s)")))
+    request.node.user_properties.append(("performance", json.dumps(["install", budget, seconds <= budget])))
     assert seconds <= budget
 
 

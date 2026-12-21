@@ -137,7 +137,7 @@ def check(exe: bytes, sites: list[Site]) -> None:
 def assemble(text: str) -> bytes:
     """Bytes of Intel-syntax lines (GNU as of the MinGW toolchain that also builds the DLL)."""
     if shutil.which(ASSEMBLER) is None:
-        raise FileNotFoundError(f"{ASSEMBLER} is missing: install Fedora's mingw32-binutils package")
+        raise FileNotFoundError(f"{ASSEMBLER} is missing: install 32-bit MinGW-w64 binutils")
     with tempfile.TemporaryDirectory() as tmp:
         source, obj = Path(tmp, "a.s"), Path(tmp, "a.o")
         source.write_text(".intel_syntax noprefix\n" + text.replace(";", "\n") + "\n", encoding="ascii")

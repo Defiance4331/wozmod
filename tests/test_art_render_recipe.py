@@ -3,7 +3,6 @@ from __future__ import annotations
 import hashlib
 import importlib
 import json
-import os
 import subprocess
 from pathlib import Path
 
@@ -222,23 +221,17 @@ def test_a_render_from_a_partial_layer_cache_ships_the_bundle_a_full_render_does
 def test_the_layer_cache_key_changes_with_each_renderer_input(tmp_path, monkeypatch):
     """Bug: a renderer input drops out of the cache key, so a render after a change to the font code (the faces among
     it), the font Python or the system libraries serves layers the old renderer drew."""
-    repo, python, packages = tmp_path / "repo", tmp_path / "python", tmp_path / "rpmdb.sqlite"
+    repo, python = tmp_path / "repo", tmp_path / "python"
     paths = [repo / "src/wozmod/fonts/menu.py", repo / "src/wozmod/art/lettering.py",
              repo / "src/wozmod/runtime/latin_font.py"]
-    for path in [*paths, packages]:
+    for path in paths:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("a", encoding="utf-8")
     python = fake_program.program(python, "print('fontforge 20251009')\n")
     monkeypatch.setattr(renderer.build, "REPO", repo)
-    monkeypatch.setattr(renderer, "SYSTEM_PACKAGES", (packages,))
-
-    def later(path):
-        os.utime(path, ns=(path.stat().st_atime_ns, path.stat().st_mtime_ns + 10**9))
-
     edits = {**{path.relative_to(repo).as_posix(): lambda path=path: path.write_text("b", encoding="utf-8") for path in paths},
              "a new font module": lambda: (repo / "src/wozmod/fonts/new.py").write_text("a", encoding="utf-8"),
-             "font Python libraries": lambda: fake_program.program(python, "print('fontforge 20260101')\n"),
-             "system package update": lambda: later(packages)}
+             "font Python libraries": lambda: fake_program.program(python, "print('fontforge 20260101')\n")}
     unchanged = []
     for name, edit in edits.items():
         before = renderer.renderer_key(str(python))

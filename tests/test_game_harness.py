@@ -98,16 +98,14 @@ def test_control_round_trip(tmp_path, monkeypatch):
 
 
 def _slot_runtime(tmp_path: Path, monkeypatch) -> Path:
-    """A main checkout in tmp_path with the first game slot's Steam runtime, so a launch never reads the machine's."""
     monkeypatch.setattr(checkout, "REPO", tmp_path)
-    steamrt = tmp_path / "work/runtime-tests/_template/steamrt"
-    steamrt.mkdir(parents=True)
-    (steamrt / "run").write_text("", encoding="utf-8")
-    return steamrt
+    template = tmp_path / "work/runtime-tests/_template"
+    template.mkdir(parents=True)
+    return template
 
 
 def test_launch_boundaries_and_isolation(tmp_path, monkeypatch):
-    steamrt = _slot_runtime(tmp_path, monkeypatch)
+    template = _slot_runtime(tmp_path, monkeypatch)
     root = tmp_path / "run"
     root.mkdir()
     game = _staged(root / "game")
@@ -138,12 +136,12 @@ def test_launch_boundaries_and_isolation(tmp_path, monkeypatch):
         assert flag in command
     assert command[command.index("--backend") + 1] == "headless"
     binds = [command[i + 1:i + 3] for i, item in enumerate(command) if item == "--bind"]
-    shader_cache = steamrt.parent / "shader-cache"
+    shader_cache = template / "shader-cache"
     assert binds == [[str(root), str(root)], [str(root / "tmp"), "/tmp"],
-                     [str(root / "runtime"), f"/run/user/{harness.os.getuid()}"], [str(steamrt), str(steamrt)],
-                     [str(shader_cache / "nvidia"), str(root / "home/cache/nvidia")],
-                     [str(shader_cache / "dxvk"), str(root / "home/cache/dxvk")]]
-    assert "PROTON_USE_XALIA" in command
+                     [str(root / "runtime"), f"/run/user/{harness.os.getuid()}"],
+                     *[[str(shader_cache / name), str(root / "home/cache" / name)] for name in
+                       ("nvidia", "dxvk", "mesa_shader_cache", "mesa_shader_cache_db", "mesa_shader_cache_sf")]]
+    assert command[command.index("WINEPREFIX") + 1] == str(root / "prefix")
     assert json.loads((root / "evidence/session.json").read_text(encoding="utf-8"))["game"] == str(game)
     with pytest.raises(FileExistsError):
         harness.run(root, args)
@@ -1402,15 +1400,14 @@ def test_route_leaves_a_gallery_movie_between_two_captions_and_keeps_its_place_a
 
 
 def test_staged_run_sees_the_template_prefix_through_an_overlay_on_its_own_folder(tmp_path, monkeypatch):
-    """Bug: the overlay is missing, or mounted before the run's own bind hides it, so Proton finds an empty
+    """Bug: the overlay is missing, or mounted before the run's own bind hides it, so Wine finds an empty
     prefix (or writes into the shared template) and the run plays a different Wine setup than the template's."""
     monkeypatch.setattr(checkout, "REPO", tmp_path)
     root = tmp_path / "work/runtime-tests/overlay"
     _staged(root / "game")
     (root / "launch.sh").write_text("exit 0\n", encoding="utf-8")
     template = tmp_path / "work/runtime-tests/_template"
-    (template / "steamrt").mkdir(parents=True)
-    (template / "steamrt/run").write_text("", encoding="utf-8")
+
     overlays = {"prefix": str(template / "prefix")}
     (root / "fixtures.json").write_text(json.dumps({**json.loads((root / "fixtures.json").read_text(encoding="utf-8")), "overlays": overlays}), encoding="utf-8")
     calls = []
@@ -1465,13 +1462,8 @@ def test_two_runs_hold_the_two_game_slots_and_a_third_waits_across_worktrees(mon
 
 
 def test_two_games_at_once_each_run_their_own_writable_steam_runtime(tmp_path, monkeypatch):
-    """Bug: both game slots launch the same Steam runtime, so two games share pressure-vessel's var/; or the runtime
-    is left read-only (or bound as two mounts), so pressure-vessel cannot hard-link it into var/."""
+    """The two slots now isolate writes through private Wine prefixes, without any Steam runtime."""
     monkeypatch.setattr(checkout, "REPO", tmp_path)
-    template = tmp_path / "work/runtime-tests/_template"
-    for runtime in harness.RUNTIMES:
-        (template / runtime).mkdir(parents=True)
-        (template / runtime / "run").write_text("", encoding="utf-8")
     calls = []
     monkeypatch.setattr(harness.subprocess, "Popen", lambda command, **kwargs: calls.append(command) or
                         SimpleNamespace(wait=lambda: 0, poll=lambda: 0, returncode=0))
@@ -1486,11 +1478,8 @@ def test_two_games_at_once_each_run_their_own_writable_steam_runtime(tmp_path, m
         held = held or harness.take_slot("first")[0]
     os.close(held)
     launched = [c for c in calls if "bwrap" in c]
-    used = [c[c.index("SLR4") + 1] for c in launched]
-    assert used == [str(template / runtime / "run") for runtime in harness.RUNTIMES]
-    for command, runtime in zip(launched, harness.RUNTIMES, strict=True):
-        bind = command.index(str(template / runtime)) - 1
-        assert command[bind:bind + 3] == ["--bind", str(template / runtime), str(template / runtime)]
+    assert [c[c.index("WINEPREFIX") + 1] for c in launched] == [
+        str(tmp_path / "work/runtime-tests" / name / "prefix") for name in ("first", "second")]
 
 
 def test_a_game_launch_waits_while_a_measuring_run_has_the_machine(tmp_path, monkeypatch):
@@ -1547,6 +1536,8 @@ def test_video_pins_the_screen_stream_to_bgrx(tmp_path, monkeypatch):
     def no_game():  # as with no game in the run: a game another run has on the machine is not this test's
         raise ValueError("no game")
     monkeypatch.setattr(harness, "game_pid", no_game)
+    (tmp_path / "evidence/session.json").write_text(json.dumps({"output_size": [1920, 1080], "target_fps": 60}), encoding="utf-8")
+    monkeypatch.setattr(harness.video_encoder, "encoder", lambda *args: ("x264enc", "!", "h264parse"))
     harness.perform(tmp_path, {"action": "video", "name": "clip", "seconds": 5})
     command = calls[0]
     link = command.index("!", command.index("pipewiresrc"))

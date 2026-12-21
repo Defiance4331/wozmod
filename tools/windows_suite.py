@@ -64,8 +64,7 @@ def path_lists(environ: dict[str, str]) -> dict[str, str]:
 
 
 def _rust() -> dict[str, str]:
-    return dict(os.environ, PATH=f"{Path.home() / '.cargo/bin'}{os.pathsep}{os.environ['PATH']}",
-                RUSTUP_TOOLCHAIN="stable")
+    return dict(os.environ, RUSTUP_TOOLCHAIN="stable")
 
 
 def _run(command: list, **options) -> None:
@@ -87,6 +86,9 @@ def key(tree: Path) -> str:
     for step in RECIPE:
         digest.update(inspect.getsource(step).encode("utf-8"))
     digest.update(rustc(tree).encode("utf-8"))
+    for tool in ("wine", "x86_64-w64-mingw32-gcc"):
+        if program := shutil.which(tool):
+            digest.update(subprocess.check_output([program, "--version"]))
     for path in files:
         digest.update(f"\0{path.relative_to(tree).as_posix()}\0".encode("utf-8"))
         digest.update(hashlib.sha256(path.read_bytes()).digest())

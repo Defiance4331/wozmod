@@ -28,12 +28,22 @@ TEXT_SOURCES = (build.REPO / "data/art/menu_textures.json",
                 build.REPO / "data/art/hires_extra.json")
 # Everything that decides a drawn layer's pixels and metrics besides its request: the code and face sources the font
 # Python runs (its imports never leave these), that Python and its drawing libraries, and the system libraries under
-# them (the package database). A layer cache keyed on less serves layers an older renderer drew.
+# them (loaded executable mappings). A layer cache keyed on less serves layers an older renderer drew.
 RENDERER_SOURCES = ("src/wozmod/fonts", "src/wozmod/art/lettering.py", "src/wozmod/runtime/latin_font.py",
                     "src/wozmod/platform")
-FONT_SETUP = """import sys, cairo, fontforge, numpy, PIL
+FONT_SETUP = """import sys, cairo, fontforge, numpy, PIL, hashlib
+from pathlib import Path
+from PIL import Image
+Image.init()
+libraries = set()
+for line in Path("/proc/self/maps").read_text(encoding="utf-8").splitlines():
+    fields = line.split(maxsplit=5)
+    if len(fields) == 6 and "x" in fields[1] and fields[5].startswith("/"):
+        libraries.add(fields[5])
+for path in sorted(libraries):
+    print(hashlib.sha256(Path(path).read_bytes()).hexdigest())
 print(sys.version, fontforge.version(), cairo.version, cairo.cairo_version_string(), numpy.__version__, PIL.__version__)"""
-SYSTEM_PACKAGES = (Path("/usr/lib/sysimage/rpm/rpmdb.sqlite"), Path("/usr/lib/sysimage/rpm/rpmdb.sqlite-wal"))
+
 
 
 def _strings(value):
@@ -212,9 +222,6 @@ def renderer_key(python: str) -> str:
                                 hashlib.sha256(each.read_bytes()).hexdigest())).encode())
     setup = platform.run_hidden([python, "-c", FONT_SETUP], capture_output=True, text=True, encoding="utf-8", check=True)
     digest.update(repr((setup.stdout, PIL.__version__)).encode())  # Pillow here reads the drawn PNGs
-    for path in SYSTEM_PACKAGES:
-        if path.exists():
-            digest.update(repr((str(path), path.stat().st_size, path.stat().st_mtime_ns)).encode())
     return digest.hexdigest()
 
 

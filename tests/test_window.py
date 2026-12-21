@@ -75,7 +75,7 @@ def screen():
         yield None
         return
     if not shutil.which("Xvfb"):
-        pytest.skip("install Xvfb (Fedora: xorg-x11-server-Xvfb) to run the window tests off the desktop")
+        pytest.skip("install Xvfb to run the window tests off the desktop")
     read, write = os.pipe()
     xvfb = subprocess.Popen(["Xvfb", "-displayfd", str(write), "-screen", "0", "1920x1080x24", "-nolisten", "tcp"],
                             pass_fds=(write,), stderr=subprocess.DEVNULL)

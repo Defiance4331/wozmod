@@ -5,7 +5,7 @@ Gamescope's screencast reaches GStreamer about 73 ms after the game's Present (c
 carry no time of their own), and `pulsesrc do-timestamp` stamped sound about 6 ms before the sink, so a recording
 stamped on arrival showed the picture about 80 ms late against the sound (work/handbacks/lip-av-offset.md). The
 `--test` runtime's A/V probe (test op 30) paints each Present's number into the top-left corner and logs the QPC when
-each Present returns (`P n before after` rows in the game folder's lipav.log); Wine's QPC is CLOCK_MONOTONIC_RAW in
+each Present returns (`P n before after` rows in the game folder's lipav.log); Wine's QPC is CLOCK_MONOTONIC in
 100 ns units. The sound is read from the sink's monitor with that clock read at each read.
 """
 
@@ -17,6 +17,8 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+import video_encoder
+
 CELL = 8  # px, english_runtime.c AV_CELL
 CELLS = 14  # white, 12 bits low first, black
 RATE = 48000
@@ -26,7 +28,7 @@ QUANTUM = 480  # frames a read lags the sink by: one cycle of the game's stream 
 
 
 def present_log(text: str) -> dict[int, int]:
-    """Each Present's number and the CLOCK_MONOTONIC_RAW ns when it returned, from lipav.log's P rows."""
+    """Each Present's number and the CLOCK_MONOTONIC ns when it returned, from lipav.log's P rows."""
     out = {}
     for line in text.splitlines():
         words = line.split()
@@ -86,18 +88,49 @@ def frame_times(numbers: list[int | None], presents: dict[int, int]) -> tuple[li
 
 
 def sink_start(reads: list[tuple[int, int]]) -> int:
-    """CLOCK_MONOTONIC_RAW ns when the first recorded frame reached the sink, from (clock at each read's return, bytes
+    """CLOCK_MONOTONIC ns when the first recorded frame reached the sink, from (clock at each read's return, bytes
     so far): the read with the least time to spare bounds it, one cycle late (work/handbacks/lip-premise.md)."""
     if not reads:
         raise ValueError("the sink recording read nothing")
     return min(t - total * 1_000_000_000 // (FRAME_BYTES * RATE) for t, total in reads) + QUANTUM * 1_000_000_000 // RATE
 
 
-def strip_rows(video: Path) -> tuple[list[bytes], int]:
+def probe_origin(frames) -> tuple[int, int]:
+    """Locate the game's marker inside the compositor output, including Wine window decorations.
+
+    The pilot stays white, the last cell stays black and the low bit changes. Score entire cell areas
+    so a shifted sample cannot tie the true corner simply because its centre reads the same bit.
+    """
+    import numpy as np
+
+    sums = np.pad(frames.astype(np.float32), ((0, 0), (1, 0), (1, 0))).cumsum(1).cumsum(2)
+    cells = (sums[:, CELL:, CELL:] - sums[:, :-CELL, CELL:] -
+             sums[:, CELL:, :-CELL] + sums[:, :-CELL, :-CELL]) / CELL ** 2
+    count = frames.shape[2] - CELLS * CELL + 1
+    contrast = cells[:, :, :count] - cells[:, :, -count:]
+    changing = np.ptp(cells[:, :, CELL:CELL + count], axis=0)
+    score = contrast.mean(axis=0) + changing
+    y, x = np.unravel_index(score.argmax(), score.shape)
+    return int(x), int(y)
+
+
+def locate(video: Path) -> tuple[int, int]:
+    import numpy as np
+
+    width, height = CELLS * CELL * 2, CELLS * CELL
+    sample = subprocess.run(["ffmpeg", "-v", "error", "-i", str(video), "-frames:v", "32", "-vf",
+                             f"format=gray,crop={width}:{height}:0:0", "-f", "rawvideo", "-"],
+                            capture_output=True, check=True).stdout
+    if not sample:
+        raise ValueError("the recorder produced no frames")
+    return probe_origin(np.frombuffer(sample, dtype=np.uint8).reshape(-1, height, width))
+
+
+def strip_rows(video: Path, x: int, y: int) -> tuple[list[bytes], int]:
     """Each frame's grey cell row (the middle row of the corner cells), in recording order."""
     width = CELLS * CELL
     raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(video), "-map", "0:v:0", "-fps_mode", "passthrough", "-vf",
-                          f"format=gray,crop={width}:1:0:{CELL // 2}", "-f", "rawvideo", "-"],
+                          f"format=gray,crop={width}:1:{x}:{y + CELL // 2}", "-f", "rawvideo", "-"],
                          capture_output=True, check=True).stdout
     return [raw[i:i + width] for i in range(0, len(raw), width)], width
 
@@ -106,23 +139,24 @@ def retime(video: Path, sink: Path, reads: list[tuple[int, int]], log: Path, out
     """Write `out`: `video`'s frames at their Presents' times, the corner code blanked, and the sink recording (float32
     stereo, kept lossless: FLAC has no encoder delay to shift it) at its sink time, both on one origin. Returns the timing summary also written beside `out`."""
     presents = present_log(log.read_text(errors="replace", encoding="utf-8"))
-    rows, width = strip_rows(video)
+    x, y = locate(video)
+    rows, width = strip_rows(video, x, y)
     numbers = frame_presents([corner_code(r, width) for r in rows], presents)
     times, filled = frame_times(numbers, presents)
     start = sink_start(reads)
     origin = min(times[0], start)
     seen = [n for n in numbers if n is not None]
-    summary = {"frames": len(times), "unread_codes": filled, "first_present": seen[0], "last_present": seen[-1],
+    summary = {"marker_origin": [x, y], "frames": len(times), "unread_codes": filled, "first_present": seen[0], "last_present": seen[-1],
                "presents_missing": seen[-1] - seen[0] + 1 - len(set(seen)),
-               "audio_delay_ms": round((start - origin) / 1e6, 3), "origin_monotonic_raw_ns": origin,
+               "video_delay_ms": round((times[0] - origin) / 1e6, 3),
+               "audio_delay_ms": round((start - origin) / 1e6, 3), "origin_monotonic_ns": origin,
                "frame_presents": numbers}
     with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
         work = Path(tmp)
         stamps = work / "stamps.txt"
         stamps.write_text("# timestamp format v4\n" + "".join(f"{(t - origin) / 1e6:.3f}\n" for t in times), encoding="utf-8")
         subprocess.run(["ffmpeg", "-v", "error", "-i", str(video), "-map", "0:v:0", "-fps_mode", "passthrough", "-vf",
-                        f"drawbox=x=0:y=0:w={width}:h={CELL}:color=black:t=fill", "-c:v", "h264_nvenc", "-b:v", "12M",
-                        "-bf", "0", str(work / "v.mkv")], check=True, capture_output=True)
+                        f"drawbox=x={x}:y={y}:w={width}:h={CELL}:color=black:t=fill", *video_encoder.OFFLINE, str(work / "v.mkv")], check=True, capture_output=True)
         subprocess.run(["ffmpeg", "-v", "error", "-f", "f32le", "-ar", str(RATE), "-ac", "2", "-i", str(sink),
                         "-c:a", "flac", "-sample_fmt", "s32", str(work / "a.mka")], check=True, capture_output=True)
         subprocess.run(["mkvmerge", "-q", "-o", str(work / "out.mkv"), "--timestamps", f"0:{stamps}", str(work / "v.mkv"),

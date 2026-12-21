@@ -1,0 +1,42 @@
+"""Check the entire BGRx to H.264 conversion on the device visible inside the game sandbox."""
+import os
+import subprocess
+from functools import cache
+
+ENCODERS = (
+    "nvh264enc bitrate=12000",
+    "videoconvert ! video/x-raw,format=NV12 ! vah264enc bitrate=12000",
+    "videoconvert ! video/x-raw,format=NV12 ! vaapih264enc bitrate=12000",
+    "videoconvert ! video/x-raw,format=I420 ! x264enc bitrate=12000 speed-preset=ultrafast tune=zerolatency",
+)
+
+
+@cache
+def encoder(width: int, height: int, hz: int) -> tuple[str, ...]:
+    failures = []
+    requested = os.environ.get("WOZMOD_VIDEO_ENCODER")
+    for candidate in ENCODERS:
+        if requested and requested != candidate.split(" ! ")[-1].split()[0]:
+            continue
+        pipeline = (*candidate.split(), "!", "h264parse")
+        try:
+            subprocess.run(["gst-launch-1.0", "-q", "videotestsrc", "num-buffers=3", "!",
+                            f"video/x-raw,format=BGRx,width={width},height={height},framerate={hz}/1",
+                            "!", *pipeline, "!", "matroskamux", "!", "fakesink"],
+                           capture_output=True, check=True, timeout=10)
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
+            failures.append(f"{candidate}: {exc.stderr or exc}")
+        else:
+            return pipeline
+    if not failures:
+        raise ValueError(f"Unknown WOZMOD_VIDEO_ENCODER: {requested}")
+    raise ValueError("No working H.264 encoder. " + " ".join(failures))
+
+
+OFFLINE = ("-c:v", "libx264", "-preset", "veryfast", "-crf", "16", "-bf", "0")
+
+
+def check_offline() -> str:
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=size=1920x1080",
+                    "-frames:v", "1", *OFFLINE, "-f", "null", "-"], check=True)
+    return OFFLINE[1]

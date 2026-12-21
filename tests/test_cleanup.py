@@ -37,7 +37,7 @@ def _folder(path: Path, days: float, files: int = 1) -> Path:
 def repo(tmp_path, monkeypatch) -> Path:
     """A main checkout with one commit on main, and no process using any of it."""
     monkeypatch.delenv("WOZMOD_HARNESS_CONFIG", raising=False)
-    monkeypatch.setattr(cleanup, "pace", lambda: None)
+    monkeypatch.setattr(cleanup, "pace", lambda path: None)
     monkeypatch.setattr(cleanup, "processes", lambda: [])
     root = git_repo(tmp_path / "repo", {"tracked.txt": "one\n"}, message="first")
     (root / "work/runtime-tests").mkdir(parents=True)
@@ -269,3 +269,16 @@ def test_new_run_or_changed_export_after_planning_survives_cleanup(repo):
     os.utime(export)
     cleanup.delete(item, repo)
     assert export.exists()
+
+
+def test_layered_disk_counts_physical_drives_instead_of_partitions(tmp_path):
+    mapper = tmp_path / "dm-1/slaves"
+    mapper.mkdir(parents=True)
+    for name in ("sda", "sdb"):
+        drive = tmp_path / name
+        (drive / "slaves").mkdir(parents=True)
+        part = drive / (name + "1")
+        part.mkdir()
+        (part / "partition").touch()
+        (mapper / part.name).symlink_to(part)
+    assert cleanup.backing_disks(mapper.parent) == {"sda", "sdb"}

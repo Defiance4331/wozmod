@@ -2,7 +2,7 @@
 """Stage a disposable MOZ harness run under work/runtime-tests/.
 
 The run gets links to the stock backup's files, reflinks of the install's d3d9.dll and wozmod/ folder (checked
-against the installer's record), an overlay folder over the template Proton prefix, a seeded save
+against the installer's record), an overlay folder over the template Wine prefix, a seeded save
 and a record of the mod files (game.sha256, and their stamps in fixtures.json), which game_harness.py run checks with
 verify_copy before each launch. Runs, caches and saves live in the main checkout's work/, from any checkout; machine
 paths come from its ignored work/harness.toml.
@@ -14,7 +14,6 @@ import argparse
 import hashlib
 import json
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -23,13 +22,14 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import checkout
+import wine_template
 from wozmod import install as installer
 from wozmod.runtime.layout import c_array
 
 REPO = Path(__file__).resolve().parents[1]
 WORK = checkout.work()
 CONFIG = checkout.config()
-SAVE = "prefix/pfx/drive_c/users/steamuser/Documents/KOEI/Musou OROCHI Z/Savedata/save.dat"
+SAVE = f"prefix/drive_c/users/{wine_template.USER}/Documents/KOEI/Musou OROCHI Z/Savedata/save.dat"
 STOCK_HASHED = ["OROCHI_Z.exe", *(f"LINKDATA{n}.{ext}" for n in "123" for ext in ("BIN", "IDX")),
                 "data/Sound/Voice/Voice.bin"]
 
@@ -46,8 +46,7 @@ SETTINGS = {"language.text": ("english", "japanese"), "language.voice": ("englis
             # the runtime's display size list, read from its one source
             "display.size": tuple(f"{w}x{h}" for w, h in c_array(
                 "display_sizes", (REPO / "runtime/display_fit.h").read_text(encoding="utf-8")))}
-OVERLAID = ("prefix",)  # template parts a run sees through an overlay instead of a copy (the Steam runtime is its
-# game slot's own: game_harness.RUNTIMES)
+OVERLAID = ("prefix",)
 
 
 def sha256(path: Path) -> str:
@@ -82,7 +81,7 @@ def cached_sha256s(paths: list[Path], cache_file: Path = HASH_CACHE) -> list[str
 
 
 def reflink(source: Path, target: Path) -> None:
-    subprocess.run(["cp", "-a", "--reflink=always", str(source), str(target)], check=True)
+    subprocess.run(["cp", "-a", "--reflink=auto", str(source), str(target)], check=True)
 
 
 def stock_backup() -> Path:
@@ -163,74 +162,6 @@ def settings_ini(settings: list[str]) -> str:
     return "".join(f"[{section}]\r\n" + "".join(f"{line}\r\n" for line in lines) for section, lines in sections.items())
 
 
-# Proton deletes and recopies its Steam client, DXVK and vkd3d DLLs into the prefix on every launch (try_copy). A run
-# sees the template prefix through an overlay, so each recopy writes the whole file into the run's own folder, about
-# 120 MB a launch. The pinned copy is patched to keep a file that already holds the same bytes.
-KEEP_IDENTICAL = "# wozmod: try_copy keeps a file that already holds the same bytes"
-TRY_COPY = ("def try_copy(src, dst, prefix=None, add_write_perm=True, copy_metadata=False, optional=False,\n"
-            "             follow_symlinks=True, track_file=None, link_debug=False):\n")
-TRY_COPYFILE = "\ndef try_copyfile(src, dst):\n"
-KEEP_IDENTICAL_CODE = f"""{KEEP_IDENTICAL}
-def _keep_identical(copy):
-    import filecmp
-
-    def try_copy(src, dst, prefix=None, add_write_perm=True, copy_metadata=False, optional=False,
-                 follow_symlinks=True, track_file=None, link_debug=False):
-        path = os.path.join(prefix, dst) if prefix is not None else dst
-        if os.path.isdir(path):
-            path = os.path.join(path, os.path.basename(src))
-        if (os.path.isfile(src) and (follow_symlinks or not os.path.islink(src)) and os.path.isfile(path)
-                and not os.path.islink(path) and filecmp.cmp(src, path, shallow=False)):
-            return
-        return copy(src, dst, prefix, add_write_perm, copy_metadata, optional, follow_symlinks, track_file, link_debug)
-    return try_copy
-
-
-try_copy = _keep_identical(try_copy)
-
-"""
-
-
-def keep_identical(proton: str) -> str:
-    """The Proton script with try_copy wrapped to keep identical files; unchanged when already patched. Refuses a
-    script whose try_copy is not the one the wrapper was written for, so a newer Proton is not patched blind."""
-    if KEEP_IDENTICAL in proton:
-        return proton
-    if TRY_COPY not in proton or TRY_COPYFILE not in proton or proton.index(TRY_COPY) > proton.index(TRY_COPYFILE):
-        raise ValueError("this Proton's try_copy changed; update KEEP_IDENTICAL_CODE in tools/prepare_run.py for it")
-    return proton.replace(TRY_COPYFILE, "\n" + KEEP_IDENTICAL_CODE + TRY_COPYFILE.lstrip("\n"), 1)
-
-
-def proton_mtime(path: Path) -> str:
-    """A file's mtime as Proton writes it into config_info (its getmtimestr): str of the float, "0" when missing."""
-    try:
-        return str(path.stat().st_mtime)
-    except OSError:
-        return "0"
-
-
-def check_template(template: Path) -> None:
-    """Refuse a template whose prefix a launch would rebuild. Wine rewrites its built-in DLLs when the prefix's
-    .update-timestamp is not wine.inf's mtime, and Proton recopies them when config_info differs from what it computes
-    at launch: its build's folders, the Steam folder, and the mtimes of Steam's client DLLs and of its default prefix.
-    In a run those writes land in its own overlay, about 300 MB of unshared data per launch. So launch.sh runs a pinned
-    copy of Proton in the template, and the prefix must have been set up by that copy since Steam last updated."""
-    proton = template / "proton"
-    if f'PROTON="{proton}/proton"' not in (template / "launch.sh").read_text(encoding="utf-8"):
-        raise ValueError(f"{template}/launch.sh must run the pinned Proton {proton}/proton, not a copy that updates "
-                         "itself (copy it there with cp -a --reflink=always)")
-    if KEEP_IDENTICAL not in (proton / "proton").read_text(encoding="utf-8"):
-        raise ValueError(f"{proton}/proton recopies unchanged DLLs into every run; patch it once with: "
-                         "uv run python tools/refresh_template.py")
-    stamp = (template / "prefix/pfx/.update-timestamp").read_text(encoding="utf-8").strip()
-    info = (template / "prefix/config_info").read_text(encoding="utf-8").split("\n")
-    steam, files = Path(info[3] if len(info) > 3 else ""), f"{proton}/files/"
-    key = [f"{files}share/fonts/", f"{files}lib/", str(steam),
-           *(proton_mtime(steam / "legacycompat" / name) for name in ("steamclient.dll", "steamclient64.dll", "Steam.dll")),
-           f"{files}share/default_pfx/", proton_mtime(proton / "files/share/default_pfx/system.reg")]
-    if stamp != str(int((proton / "files/share/wine/wine.inf").stat().st_mtime)) or info[1:9] != key:
-        raise ValueError("the template prefix was set up by another Proton build or before Steam last updated; "
-                         "refresh it once with: uv run python tools/refresh_template.py")
 
 
 def key_configs(save: str) -> dict[str, bytes]:
@@ -285,8 +216,7 @@ def prepare(name: str, install: Path, dll: Path | None, save: str, cache_file: P
             settings: list[str] = (), replace: list[str] = (), art: Path | None = None) -> Path:
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,79}", name):
         raise ValueError("run name is a short filename of letters, digits, . _ and -")
-    template = WORK / "runtime-tests/_template"
-    check_template(template)
+    template = wine_template.template(WORK)
     files = installed_files(install, cache_file)
     replaced = {}  # an installed file swapped for a working build, as --dll does for d3d9.dll; fixtures.json lists them
     for pair in [*replace, *(art_build(art, files) if art else [])]:
@@ -304,10 +234,7 @@ def prepare(name: str, install: Path, dll: Path | None, save: str, cache_file: P
     stock, root = stock_backup(), WORK / "runtime-tests" / name
     if root.exists():
         raise ValueError(f"exists: {root}")
-    # Proton's lsteamclient loads $HOME/.steam/sdk64/steamclient.so; the harness HOME is run-local.
-    (root / "home/.steam").mkdir(parents=True)
-    for sdk in ("sdk32", "sdk64"):
-        (root / "home/.steam" / sdk).symlink_to((Path.home() / ".steam" / sdk).resolve(strict=True))
+    root.mkdir(parents=True)
     # The game reads the stock files through links into the read-only backup (it only adds files of its own), so a
     # run copies none of its 5.5 GB and only the mod's files are checked.
     game = root / "game"
@@ -328,11 +255,10 @@ def prepare(name: str, install: Path, dll: Path | None, save: str, cache_file: P
     # run writes, here the game link and the save.
     for part in OVERLAID:
         (root / part).mkdir()
-    link = root / "prefix/pfx/drive_c/Games/Musou Orochi Z"
+    link = root / "prefix/drive_c/Games/Musou Orochi Z"
     link.parent.mkdir(parents=True)
     link.symlink_to(game)
-    shutil.copyfile(template / "launch.sh", root / "launch.sh")
-    shutil.copymode(template / "launch.sh", root / "launch.sh")
+    (root / "launch.sh").write_text(wine_template.LAUNCH, encoding="utf-8")
     target = root / SAVE
     target.parent.mkdir(parents=True, exist_ok=True)
     if data is not None:

@@ -357,14 +357,14 @@ def data_header(exe: bytes, edits: list[tuple[int, str, list[tuple[int, bytes, b
 
 
 def compile_dll(output: Path, header: str, defines: tuple[str, ...] = ()) -> None:
-    """Compile with MinGW (Fedora's mingw32-gcc; the release build pins what it builds, packaging/pins.py)."""
+    """Compile with MinGW (i686-w64-mingw32-gcc; the release build pins what it builds, packaging/pins.py)."""
     flags = ["-std=c11", "-O2", "-Wall", "-Werror", "-shared", "-static-libgcc",
              "-fno-asynchronous-unwind-tables", *(f"-D{d}" for d in defines),
              f"-Wl,--no-insert-timestamp,--kill-at,--disable-dynamicbase,--image-base,{DLL_BASE:#x}",
              # gdi32: the borderless bars' black brush; ole32: the master stage's audio-client probe (sound_attach)
              "-o", "d3d9.dll", "english_runtime.c", "-lgdi32", "-lole32"]
     if shutil.which(COMPILER) is None:
-        raise FileNotFoundError(f"{COMPILER} is missing: install Fedora's mingw32-gcc package")
+        raise FileNotFoundError(f"{COMPILER} is missing: install the 32-bit MinGW-w64 compiler")
     with tempfile.TemporaryDirectory() as tmp:
         shutil.copyfile(C_SOURCE, Path(tmp, "english_runtime.c"))
         for header_file in C_SOURCE.parent.glob("*.h"):

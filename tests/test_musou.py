@@ -105,7 +105,7 @@ unsigned int select_clip(unsigned int who, unsigned int act, unsigned char *part
     assert len(seen) == 350
 
 
-@pytest.mark.skipif(os.environ.get("WOZMOD_ART_COMPOSE") != "1", reason="requires the installed art build")
+@pytest.mark.skipif(os.environ.get("WOZMOD_ART_COMPOSE") != "1", reason="set WOZMOD_ART_COMPOSE=1 for the installed art build")
 def test_installed_grips_extend_only_the_animation_directory(tmp_path, built):
     game = Path(os.environ.get("WOZMOD_GAME", ""))
     if not (game / "LINKDATA1.BIN").is_file():

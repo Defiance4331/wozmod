@@ -25,6 +25,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import av_sync
+import video_encoder
 import machine_lock
 import routes
 from checkout import work
@@ -38,7 +39,7 @@ from wozmod.runtime.layout import DEFINES
 TARGET = "musou-orochi-z-pc-jp"
 XENIA = "warriors-orochi-2-x360-usa"  # official X360 menu references, using a disposable emulator
 MAX_KEYS = 100  # keys in one sequence
-GAME_PROCESS = "OROCHI_Z.exe"  # /proc/<pid>/comm of the game under Proton
+GAME_PROCESS = "OROCHI_Z.exe"  # /proc/<pid>/comm of the game under Wine
 ADDRESS_LIMIT = 1 << 32  # the game is 32-bit
 MAX_PEEK, MAX_POKE, MAX_PATTERN, MAX_HITS = 65536, 4096, 256, 64
 FIND_CHUNK = 1 << 24  # bytes read at a time by find
@@ -90,7 +91,7 @@ XINPUT_PADS = {"x360": (0x045E, 0x028E, b"Microsoft X-Box 360 pad"),
                "switch": (0x057E, 0x2009, b"Nintendo Switch Pro Controller"),
                "steam": (0x28DE, 0x11FF, b"Microsoft X-Box 360 pad 0")}
 # PlayStation pads on USB, made through uhid so the kernel's hid-playstation binds them and makes the hidraw node
-# Proton reads, which gives the game the pad's own HID shape as Windows does: (vendor, product, name, report
+# Wine reads, which gives the game the pad's own HID shape as Windows does: (vendor, product, name, report
 # descriptor, the feature reports hid-playstation reads at probe, and where the input report keeps each control).
 # The descriptors declare the real pads' input reports field for field; vendor fields are left opaque.
 DS4_DESCRIPTOR = bytes.fromhex(
@@ -260,7 +261,7 @@ def tap_keys(names: list[str], hold: float, gap: float, settle: float | None = N
                     raise RuntimeError("XTEST key press failed")
                 x11.XFlush(display)
                 down = pumps() if pumps else None
-                pressed = time.clock_gettime(time.CLOCK_MONOTONIC_RAW)
+                pressed = time.monotonic()
                 if os.environ.get("MUSOU_HARNESS_ROOT"):  # the game's performance counter runs on this clock (Wine)
                     with open(Path(os.environ["MUSOU_HARNESS_ROOT"], "evidence/key-presses.tsv"), "a", encoding="utf-8") as log:
                         log.write(f"{pressed:.7f}\t{names[n]}\n")
@@ -573,7 +574,7 @@ SLOW = 0.95  # of the target frame rate: below it a second counts as slow
 
 
 def _shared_shader_cache() -> Path | None:
-    """Shared NVIDIA/DXVK shader cache under work/runtime-tests/_template/shader-cache when the template exists."""
+    """Shared GPU shader cache under work/runtime-tests/_template/shader-cache when the template exists."""
     template = work() / "runtime-tests/_template"
     return template / "shader-cache" if template.is_dir() else None
 
@@ -1191,7 +1192,7 @@ def perform(root: Path, request: dict) -> dict:
         threading.Thread(target=watch_growth, args=(destination,), daemon=True).start()
         return {"path": str(destination), "seconds": seconds}
     elif action == "video":
-        # Gamescope's PipeWire screen stream and the private sink's monitor. NVENC keeps encoding off the CPU the game
+        # Gamescope's PipeWire screen stream and the private sink's monitor. Hardware encoding saves CPU time the game
         # needs; start the run with --video (1080p output) for full speed. Pin BGRx: offered NV12, Gamescope converts
         # each frame on its compositor thread and the game drops to 30 fps. With a --test runtime the picture is put on
         # the game's own clock afterwards (av_sync.py): the screencast reaches GStreamer ~73 ms after the Present.
@@ -1203,6 +1204,8 @@ def perform(root: Path, request: dict) -> dict:
         destination = local_path(root, f"evidence/{name}.mkv")
         if destination.exists():
             raise ValueError(f"video already exists: {destination}")
+        session = json.loads((root / "evidence/session.json").read_text(encoding="utf-8"))
+        pipeline = video_encoder.encoder(*session["output_size"], session["target_fps"])
         log_path, ended = local_path(root, "game/lipav.log"), 0
         try:
             ended = log_path.read_text(errors="replace", encoding="utf-8").count("E probe ended") if log_path.exists() else 0
@@ -1223,7 +1226,7 @@ def perform(root: Path, request: dict) -> dict:
             recorder = subprocess.Popen(
                 ["timeout", "-s", "INT", str(seconds), "gst-launch-1.0", "-e",
                  "pipewiresrc", "target-object=gamescope", "do-timestamp=true", "!", "video/x-raw,format=BGRx", "!",
-                 "queue", "!", "nvh264enc", "bitrate=12000", "!", "h264parse", *tail],
+                 "queue", "!", *pipeline, *tail],
                 stdout=log, stderr=subprocess.STDOUT)
         threading.Thread(target=watch_recording, args=(root, name, seconds), daemon=True).start()
         if probe:
@@ -1233,7 +1236,7 @@ def perform(root: Path, request: dict) -> dict:
             finisher = threading.Thread(target=finish_video, args=(recorder, reader, log_path, ended, destination))
             FINISHING.append(finisher)
             finisher.start()
-        return {"path": str(destination), "seconds": seconds, "clock": "game" if probe else "arrival"}
+        return {"path": str(destination), "seconds": seconds, "clock": "game" if probe else "arrival", "encoder": " ".join(pipeline)}
     elif action not in ("status", "stop"):
         raise ValueError(f"unknown action: {action}")
     return {"action": action}
@@ -1243,7 +1246,7 @@ FINISHING: list[threading.Thread] = []  # videos still being put on the game's c
 
 
 def record_sink(path: Path, seconds: float, reads: list[tuple[int, int]]) -> None:
-    """The private sink's monitor, float32 stereo, with CLOCK_MONOTONIC_RAW (the game's QPC) read at each read's return
+    """The private sink's monitor, float32 stereo, with CLOCK_MONOTONIC (the game's QPC) read at each read's return
     and the bytes so far (av_sync.sink_start); the reads also go to PATH's .json."""
     reader = subprocess.Popen(["parec", "--device=musou_harness.monitor", "--raw", "--format=float32le", "--rate=48000",
                                "--channels=2", "--latency-msec=10"], stdout=subprocess.PIPE, bufsize=0)
@@ -1251,7 +1254,7 @@ def record_sink(path: Path, seconds: float, reads: list[tuple[int, int]]) -> Non
     with path.open("wb") as out:
         while time.monotonic() < end:
             block = os.read(reader.stdout.fileno(), 1 << 16)
-            now = time.clock_gettime_ns(time.CLOCK_MONOTONIC_RAW)
+            now = time.monotonic_ns()
             if not block:
                 break
             out.write(block)
@@ -1278,7 +1281,7 @@ def finish_video(recorder: subprocess.Popen, reader: threading.Thread, log: Path
 
 
 def start_audio(root: Path) -> None:
-    """Keep Proton's audio backend available without host playback."""
+    """Keep Wine's audio backend available without host playback."""
     runtime = os.environ["XDG_RUNTIME_DIR"]
     os.environ["PULSE_SERVER"] = f"unix:{runtime}/pulse/native"
     daemons: dict[str, subprocess.Popen[bytes]] = {}
@@ -1323,6 +1326,13 @@ def serve(root: Path) -> int:
     session_path = root / "evidence/session.json"
     session = json.loads(session_path.read_text(encoding="utf-8")) if session_path.is_file() else {}
     idle, target = session.get("idle_seconds"), session.get("target_fps", 60)
+    # Wine may start the 32-bit game through another process that exits. Keep those
+    # children under this supervisor so Linux's parent-only debugging policy lets
+    # the harness read its own game's test mailbox.
+    pr_set_child_subreaper = 36
+    if ctypes.CDLL(None, use_errno=True).prctl(pr_set_child_subreaper, 1, 0, 0, 0):
+        error = ctypes.get_errno()
+        raise OSError(error, os.strerror(error))
     sampling = threading.Event()
     threading.Thread(target=log_frames, args=(root, sampling), daemon=True).start()
     with (root / "evidence/launcher.log").open("w", encoding="utf-8") as log:
@@ -1367,7 +1377,7 @@ def serve(root: Path) -> int:
                 if request.get("action") == "stop" and response["ok"]:
                     write_json(root / "evidence/game-exit.json", {"stopped": True, "time": time.time()})
                     return 0
-            # The launcher execs Proton, so this is the game's own exit status: the one record that
+            # The launcher execs Wine, so this is the game's own exit status: the one record that
             # tells a crash from a quit, since both end the harness with the same code.
             write_json(root / "evidence/game-exit.json", {"returncode": process.returncode, "time": time.time()})
             return process.returncode
@@ -1381,7 +1391,7 @@ def serve(root: Path) -> int:
                 except subprocess.TimeoutExpired:
                     process.kill()
                     process.wait()
-            # The outer PID namespace removes all remaining Proton/audio children.
+            # The outer PID namespace removes all remaining Wine/audio children.
 
 
 def last_actions(root: Path, count: int = 3) -> list[str]:
@@ -1460,10 +1470,7 @@ def ended(root: Path) -> str | None:
 
 
 SLOTS = machine_lock.SLOTS  # two games at once, machine-wide
-# Each slot's own Steam runtime in the main checkout's template, so two games never share one. A run binds its slot's
-# writable: pressure-vessel hard-links the runtime into its var/, which through an overlay copied 16k files into every
-# run. Make one with cp -a --reflink=always _template/steamrt _template/steamrt-1.
-RUNTIMES = ("steamrt", "steamrt-1")
+
 
 
 def take_slot(holder: str = "", poll: float = 1.0) -> tuple[int, int]:
@@ -1540,12 +1547,8 @@ def raise_audio_priority(root: Path, raised: dict[int, str]) -> None:
 
 
 def launch_in_slot(root: Path, args: argparse.Namespace, game: Path, launcher: Path, slot: int) -> int:
-    steamrt = (work() / "runtime-tests/_template" / RUNTIMES[slot]).resolve()
-    if args.target != XENIA:  # a MOZ run is staged by prepare_run.py; the reference emulator's are not
+    if args.target != XENIA:
         verify_copy(root, game)
-        if not (steamrt / "run").is_file():
-            raise ValueError(f"no Steam runtime for game slot {slot}: cp -a --reflink=always "
-                             f"{steamrt.parent / RUNTIMES[0]} {steamrt}")
     for name in ("tmp", "runtime", "home", "prefix"):
         local_path(root, name).mkdir(mode=0o700, exist_ok=True)
     # Run directories are single-use: never replay stale input after a restart.
@@ -1592,11 +1595,11 @@ def launch_in_slot(root: Path, args: argparse.Namespace, game: Path, launcher: P
         "--unshare-net", "--unshare-ipc", "--ro-bind", "/", "/",
         "--bind", str(root), str(root), "--bind", str(root / "tmp"), "/tmp",
         "--bind", str(root / "runtime"), runtime,
-        *(["--bind", str(steamrt), str(steamrt)] if steamrt.is_dir() else []),
+
         "--dev", "/dev", "--proc", "/proc",
     ]
     if shader_cache:
-        for name in ("nvidia", "dxvk"):
+        for name in ("nvidia", "dxvk", "mesa_shader_cache", "mesa_shader_cache_db", "mesa_shader_cache_sf"):
             shared_sub = shader_cache / name
             shared_sub.mkdir(parents=True, exist_ok=True)
             target_sub = root / "home/cache" / name
@@ -1630,9 +1633,9 @@ def launch_in_slot(root: Path, args: argparse.Namespace, game: Path, launcher: P
         "XDG_RUNTIME_DIR": runtime, "PULSE_SERVER": "unix:/nonexistent",
         "HOME": str(root / "home"), "XDG_CACHE_HOME": str(root / "home/cache"),
         "XDG_CONFIG_HOME": str(root / "home/config"), "XDG_STATE_HOME": str(root / "home/state"),
-        "STEAM_COMPAT_DATA_PATH": str(root / "prefix"), "SLR4": str(steamrt / "run"),
+        "WINEPREFIX": str(root / "prefix"), "WINEARCH": "win64",
         "DXVK_LOG_PATH": str(root / "evidence"), "DXVK_STATE_CACHE_PATH": str(dxvk_cache),
-        "PROTON_USE_XALIA": "0",
+
     }
     for key, value in environment.items():
         command += ["--setenv", key, value]
@@ -2320,7 +2323,7 @@ def route(root: Path, target: str, stage: int | None = None, movie: int | None =
                 if keys is routes.MOVIE_STEP:
                     pick_movie(root, DEFAULT_MOVIE if movie is None else movie, f"{source} -> {destination}", seen)
                     continue
-                if source in routes.PAUSE_SOURCES and isinstance(keys, list) and route_input(root) == "pad":
+                if (source == "boot" or source in routes.PAUSE_SOURCES) and isinstance(keys, list) and route_input(root) == "pad":
                     keys = ["START" if k == "Escape" else k for k in keys]
                 if keys is routes.STORY_STEP:
                     keys = routes.story_keys(stage)[0]

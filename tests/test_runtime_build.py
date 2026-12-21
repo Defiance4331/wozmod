@@ -149,7 +149,7 @@ def stock_builds(tmp_path_factory: pytest.TempPathFactory) -> tuple[bytes, dict[
 
 
 # The tests of what build_dll hands the compiler: it assembles the edits first.
-MINGW = pytest.mark.linux_only("the DLL is assembled with Fedora's MinGW cross tools, on the Linux machine that builds a release")
+MINGW = pytest.mark.linux_only("the DLL is assembled with the MinGW cross tools, on the Linux machine that builds a release")
 
 
 def edit_groups(header: str) -> dict[int, list[tuple[int, bytes, bytes]]]:
