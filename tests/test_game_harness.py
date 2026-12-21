@@ -9,6 +9,7 @@ import importlib.util
 from itertools import pairwise
 import json
 import os
+import socket
 import struct
 import sys
 import threading
@@ -1586,6 +1587,26 @@ def test_switch_and_8bitdo_are_different_xinput_identities():
     """Bug: the two identities share a vendor and product, so a dongle that comes back as the other device is still
     the same DirectInput device and the game never sees it leave."""
     assert harness.XINPUT_PADS["switch"][:2] != harness.XINPUT_PADS["8bitdo"][:2]
+
+
+def test_a_closed_playstation_pad_leaves_the_next_file_unread():
+    """Bug: the pad's thread outlives close(), wakes on the kernel's last event and reads from the reused descriptor
+    number, so the next command run loses its output."""
+    kernel, pad = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+    link = harness.UhidLink(pad.detach(), {5: b"calibration"})
+    kernel.send(struct.pack("<IIB", 9, 1, 5).ljust(harness.UHID_EVENT, b"\0"))  # UHID_GET_REPORT
+    assert b"\x05calibration" in kernel.recv(harness.UHID_EVENT)
+    time.sleep(0.2)  # the thread waits for its next event
+    link.close()
+    reader, writer = os.pipe()  # the lowest free numbers: the pad's own
+    with kernel, open(reader, "rb") as output:
+        with contextlib.suppress(BrokenPipeError):  # nobody listens once the pad has closed
+            kernel.send(struct.pack("<I", 3).ljust(harness.UHID_EVENT, b"\0"))  # UHID_STOP
+        time.sleep(0.2)
+        os.write(writer, b"output of the next command")
+        time.sleep(0.2)
+        os.close(writer)
+        assert output.read() == b"output of the next command"
 
 
 def test_spare_is_a_second_xinput_identity_and_not_a_playstation_pad():

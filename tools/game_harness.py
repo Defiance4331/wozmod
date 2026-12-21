@@ -13,6 +13,7 @@ import math
 import os
 import re
 import resource
+import select
 import shutil
 import signal
 import struct
@@ -411,12 +412,44 @@ class VirtualPad:
 UHID_EVENT = 4376  # sizeof(struct uhid_event): the type, then the largest request, UHID_CREATE2's
 
 
+class UhidLink:
+    """An open uhid descriptor, and the thread that answers the kernel's feature-report requests on it. close() ends
+    the thread before it frees the descriptor: the number goes to the next file opened, which the thread would read."""
+
+    def __init__(self, fd: int, features: dict[int, bytes]) -> None:
+        self.fd, self.features = fd, features
+        self.stop = os.eventfd(0)
+        self.thread = threading.Thread(target=self.answer, daemon=True)
+        self.thread.start()
+
+    def write(self, kind: int, payload: bytes) -> None:
+        os.write(self.fd, struct.pack("<I", kind) + payload.ljust(UHID_EVENT - 4, b"\0"))
+
+    def answer(self) -> None:
+        """Answer GET_REPORT with the pad's feature report and SET_REPORT with success; drop the rest."""
+        while self.stop not in (ready := select.select([self.fd, self.stop], [], [])[0]):
+            event = os.read(ready[0], UHID_EVENT)
+            kind = struct.unpack_from("<I", event)[0]
+            if kind == 9:  # UHID_GET_REPORT: id, report number, type
+                ident, number = struct.unpack_from("<IB", event, 4)
+                data = self.features.get(number)
+                reply = bytes([number]) + data if data is not None else b""
+                self.write(10, struct.pack("<IHH", ident, 0 if reply else 5, len(reply)) + reply)
+            elif kind == 13:  # UHID_SET_REPORT
+                self.write(14, struct.pack("<IH", struct.unpack_from("<I", event, 4)[0], 0))
+
+    def close(self) -> None:
+        os.eventfd_write(self.stop, 1)
+        self.thread.join()
+        os.close(self.stop)
+        os.close(self.fd)
+
+
 class HidPad:
-    """A uhid PlayStation pad (HID_PADS), created outside the sandbox; its hidraw node is bound in. A thread answers
-    the kernel's feature-report requests, which hid-playstation needs to finish binding the pad."""
+    """A uhid PlayStation pad (HID_PADS), created outside the sandbox; its hidraw node is bound in. hid-playstation
+    needs its feature-report requests answered (UhidLink) to finish binding the pad."""
 
     def __init__(self, model: str) -> None:
-        import threading
         self.spec = spec = HID_PADS[model]
         self.report = bytearray(64)
         self.report[0] = 1
@@ -424,13 +457,12 @@ class HidPad:
         self.report[spec["buttons"]] = 8  # hat released
         for offset, value in spec["idle"].items():  # no finger on the touchpad
             self.report[offset] = value
-        self.fd = os.open("/dev/uhid", os.O_RDWR)
+        self.link = UhidLink(os.open("/dev/uhid", os.O_RDWR), spec["features"])
         try:
             known = {p.name for p in Path("/sys/class/hidraw").iterdir()}
             create = struct.pack("<128s64s64sHHIIII", spec["name"], b"harness-pad", b"", len(spec["descriptor"]), 3,
                                  spec["vendor"], spec["product"], 0x100, 0) + spec["descriptor"]
-            self.write(11, create)  # UHID_CREATE2
-            threading.Thread(target=self.answer, daemon=True).start()
+            self.link.write(11, create)  # UHID_CREATE2
             deadline = time.monotonic() + 10
             ids = f"0003:{spec['vendor']:04X}:{spec['product']:04X}."
             while True:
@@ -445,30 +477,11 @@ class HidPad:
             self.node = f"/dev/{nodes[0].name}"
             self.send_report()
         except BaseException:
-            os.close(self.fd)
+            self.link.close()
             raise
 
-    def write(self, kind: int, payload: bytes) -> None:
-        os.write(self.fd, struct.pack("<I", kind) + payload.ljust(UHID_EVENT - 4, b"\0"))
-
-    def answer(self) -> None:
-        """Answer GET_REPORT with the pad's feature report and SET_REPORT with success; drop the rest."""
-        while True:
-            try:
-                event = os.read(self.fd, UHID_EVENT)
-            except OSError:
-                return
-            kind = struct.unpack_from("<I", event)[0]
-            if kind == 9:  # UHID_GET_REPORT: id, report number, type
-                ident, number = struct.unpack_from("<IB", event, 4)
-                data = self.spec["features"].get(number)
-                reply = bytes([number]) + data if data is not None else b""
-                self.write(10, struct.pack("<IHH", ident, 0 if reply else 5, len(reply)) + reply)
-            elif kind == 13:  # UHID_SET_REPORT
-                self.write(14, struct.pack("<IH", struct.unpack_from("<I", event, 4)[0], 0))
-
     def send_report(self) -> None:
-        self.write(12, struct.pack("<H", len(self.report)) + self.report)  # UHID_INPUT2
+        self.link.write(12, struct.pack("<H", len(self.report)) + self.report)  # UHID_INPUT2
 
     def press(self, part: str, down: bool) -> None:
         spec, report = self.spec, self.report
@@ -509,8 +522,8 @@ class HidPad:
         motion.stop()
 
     def close(self) -> None:
-        self.write(1, b"")  # UHID_DESTROY
-        os.close(self.fd)
+        self.link.write(1, b"")  # UHID_DESTROY
+        self.link.close()
 
 
 def pad_names(names: object) -> list[str]:
