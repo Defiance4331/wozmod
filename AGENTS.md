@@ -133,6 +133,23 @@ Hand back a change players see with the `evidence/contact-sheet.html` that
 `git config core.hooksPath tools/githooks`, so the hooks lint each commit and
 gate main.
 
+## Comments
+
+Code explains itself: rename, extract or type away a surprise in our own code,
+and put the reason for a change in its commit message. A comment stays only as:
+
+- a licence header;
+- a docstring or doc comment that states an interface's contract (`///` and
+  `//!` in Rust, `/** */` at file scope in C);
+- a constraint from outside our code (the stock game, Windows, Direct3D, a
+  driver, a compiler, a disc or file format) that carries its proof: an
+  `https://` link, or the address in the stock or donor program;
+- a tool directive: a shebang, `noqa` with its rule code, `fmt`, `type`, `pragma`.
+
+A test names the bug it catches in its name or docstring. The commit hook
+(`tools/check_comments.py`) checks the lines a commit adds or changes in Python,
+C, Rust, Java and shader code. Older comments stay until their code changes.
+
 ## Commits
 
 Write each one as a short public changelog entry. This format overrides any user-level commit rule.
