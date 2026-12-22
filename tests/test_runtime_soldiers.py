@@ -1,6 +1,7 @@
 """Exercise the formation roster and the GPU row planner without a game or a graphics device."""
 
 import ctypes
+import math
 import os
 import shutil
 import subprocess
@@ -29,6 +30,12 @@ typedef unsigned u32;
 #define RWORD(s, off) (*(const u32 *)((s) + (off)))
 #define RP(s, off) (*(u8 **)((u8 *)(s) + (off)))
 #include "soldier_texture.h"
+#include "soldier_view.h"
+int in_view(const float *view_projection, float x, float y, float z) {
+    float sides[4][4];
+    view_sides(view_projection, sides);
+    return figure_in_view(sides, x, y, z);
+}
 
 unsigned tex_variant(unsigned cast_addr, unsigned cast_base, unsigned squad_variant) {
     return soldier_texture_variant(cast_addr, cast_base, squad_variant);
@@ -374,6 +381,17 @@ def test_a_distant_horse_gets_its_own_coat(soldiers):
     """Bug: the coat is read past the first texture instead of from the list, so all but one coat draw black."""
     assert [soldiers.coat(coat, 6) for coat in range(6)] == [0, 1, 2, 3, 4, 5]
     assert soldiers.coat(4, 3) == 0
+
+
+def test_a_soldier_with_only_his_feet_outside_the_picture_is_drawn(soldiers):
+    """Bug: only the ground point under a figure is tested, so a rider at the edge vanishes while he still shows."""
+    across, upright, ahead, reach = 1.05, 1.87, 1000, 800
+    rows = (ctypes.c_float * 16)(across, 0, 0, 0, 0, upright, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0)
+    in_view = lambda x, y: soldiers.in_view(rows, *map(ctypes.c_float, (x, y, ahead)))
+    for scale, spot in (across, lambda past: (past, 0)), (upright, lambda past: (0, past)):
+        for side in 1, -1:
+            shown, hidden = (side * (ahead + past * math.hypot(1, scale)) / scale for past in (reach - 5, reach + 5))
+            assert (in_view(*spot(shown)), in_view(*spot(hidden))) == (1, 0), (scale, side)
 
 
 def _instructions(tokens):

@@ -11,6 +11,7 @@ typedef long(__stdcall *res7)(void *, u32, u32, u32, u32, u32, u32);
 
 #include "soldier_roster.h"
 #include "soldier_texture.h"
+#include "soldier_view.h"
 enum { HORSE_MODEL = 0x92, HORSE_SET = 0x81, PE_BODIES = HORSE_MODEL + 1, WEAPON_BASE = HORSE_MODEL + 6 };
 #define DISTANT_EXCLUDED (SQUAD_NOT_READY & ~SQUAD_ON_FIELD)
 static u8 *member_cast(const u8 *s, unsigned j)
@@ -426,6 +427,8 @@ static void formations(void *dev)
     if (RC(dev, 95, 4)(dev, 0, (u32)m, 4) < 0 || RC(dev, 95, 4)(dev, 18, (u32)fog, 1) < 0) {
         return;
     }
+    float sides[4][4];
+    view_sides(m, sides);
     int width = *(u8 *)0xc25960, height = *(u8 *)0xc25961;
     const u8 *base = RP(0xc25910, 0);
     if (!base)
@@ -480,11 +483,10 @@ static void formations(void *dev)
                     y = *(float *)(actor + 68);
                 else if (spots[j].stood)
                     y = spots[j].y;
-#define PROJ(k) (x * m[4 * k] + y * m[4 * k + 1] + z * m[4 * k + 2] + m[4 * k + 3])
-                float w = PROJ(3), h = PROJ(0), l = PROJ(1);
-                if (!(w > 100 && w < 45000 && h > -1.02f * w && h < 1.02f * w && l > -1.02f * w && l < 1.1f * w))
+                float w = x * m[12] + y * m[13] + z * m[14] + m[15];
+                /* The game drops a character nearer than this too (0x5056E0). */
+                if (!(w >= *(const float *)0x6ce690 && w < 45000) || !figure_in_view(sides, x, y, z))
                     continue;
-#undef PROJ
                 float alpha = 1;
                 if (w > 40000)
                     alpha *= (45000 - w) / 5000;
