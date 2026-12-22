@@ -1,0 +1,74 @@
+# Tests wozmod on real Windows, with no game file: the test suite on each push to main, and a release's Windows zip when
+# started with its tag (packaging/publish_release.py wants that run before it publishes):
+#
+#   gh workflow run windows.yml -f tag=v0.4.0
+#
+# packaging/windows_check.py says what each job checks.
+name: windows
+run-name: ${{ inputs.tag && format('Windows check of {0}', inputs.tag) || 'Windows check' }}
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "The draft release whose Windows zip to check, such as v0.4.0"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  suite:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      # --seed: the tests' fake programs start with the launcher that pip carries
+      - name: Install Python, the packages and the codecs
+        run: |
+          uv venv --seed
+          uv sync --frozen --inexact --extra native
+      - name: Run the test suite
+        run: uv run --frozen --extra native python packaging/windows_check.py suite --out results
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: suite-results
+          path: results
+
+  probe:
+    if: inputs.tag != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: sudo apt-get update && sudo apt-get install -y gcc-mingw-w64-i686
+      - run: uv run --frozen --no-dev python packaging/windows_probe.py probe.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: probe
+          path: probe.exe
+
+  release:
+    needs: probe
+    runs-on: windows-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write  # GitHub shows a draft release only to those who may change it
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - uses: actions/download-artifact@v4
+        with:
+          name: probe
+      - name: Fetch the zip from the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: gh release download $env:TAG --pattern "wozmod-*-windows.zip" --dir release
+      - name: Check the zip
+        run: uv run --frozen --no-dev python packaging/windows_check.py release (Get-Item release/*.zip).FullName probe.exe

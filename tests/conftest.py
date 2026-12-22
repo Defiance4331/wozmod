@@ -142,6 +142,8 @@ def _system_marks(item) -> None:
                 item.add_marker(pytest.mark.skip(reason=f"{label}: {reason}"))
                 item.stash[ELSEWHERE] = True
                 item.user_properties.append(("other_platform", name))
+            else:
+                item.user_properties.append(("only_on", name))  # packaging/windows_check.py: this one ran
 
 
 @pytest.fixture(autouse=True)

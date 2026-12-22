@@ -126,7 +126,7 @@ def test_a_cycle_is_rejected_instead_of_walked_again_or_dropped(tmp_path: Path, 
         disc.files()
 
 
-@pytest.mark.skipif(not os.environ.get("WOZMOD_WO2_X360_ISO"), reason="Donor disc not configured")
+@pytest.mark.skipif(not os.environ.get("WOZMOD_WO2_X360_ISO"), reason="set WOZMOD_WO2_X360_ISO to the disc image")
 def test_real_disc_large_file_size_is_not_truncated_at_signed_boundary() -> None:
     path = Path(os.environ["WOZMOD_WO2_X360_ISO"])
     if not path.is_file():

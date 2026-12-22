@@ -4,6 +4,7 @@ the installer's reading of it back from the DLL (wozmod.runtime.guard_report).""
 from __future__ import annotations
 
 import ctypes
+import importlib.util
 import os
 import re
 import shutil
@@ -21,6 +22,9 @@ from wozmod.runtime.english_runtime import ALWAYS_HOOKS, HOOKS, MOVING_FIX_HOOKS
 from wozmod.runtime.guards import Feature, Guard
 
 REPO = Path(__file__).resolve().parents[1]
+spec = importlib.util.spec_from_file_location("windows_probe", REPO / "packaging/windows_probe.py")
+windows_probe = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(windows_probe)
 ALL_DEFINES = ("ENRT_LOG", "ENRT_BOOTLOG", "ENRT_TEST", "ENRT_MOVING_FIX")
 TEXT = (0x401000, 0x6CB000)  # version 1.00's .text, from its section table
 V101 = (0x4B5E99A7, 0x1194000)  # the 1.01 update's OROCHI_Z.exe: stamp 2010-01-26 07:28:39 UTC, SizeOfImage
@@ -324,7 +328,7 @@ def test_another_mods_edit_names_only_the_feature_whose_code_it_changed(release)
     assert reports == {None: [], 0x5CA36D: ["frame rate"], 0x5C9FD0: ["core"]}
 
 
-# A stand-in for the game: version 1.00's build stamp and image size (patched in below), and an image that reaches past
+# A stand-in for the game: version 1.00's build stamp and image size (stand_in gives it them), and an image that reaches past
 # every address a guard names (zeros, so every guard differs). It loads the DLL as the game does, beside it, then runs
 # the test's own code (0 for success).
 STAND_IN = r"""
@@ -349,14 +353,7 @@ def run_stand_in(dll: bytes, folder: Path, test: str = "return 0;") -> Path:
     (game / "wozmod").mkdir(parents=True, exist_ok=True)
     (game / "d3d9.dll").write_bytes(dll)
     (folder / "game.c").write_text(STAND_IN % test, encoding="utf-8")
-    subprocess.run(["i686-w64-mingw32-gcc", "-O2", "-Wl,--disable-dynamicbase", "-Wl,--image-base,0x400000",
-                    str(folder / "game.c"), "-o", str(folder / "game.exe")], check=True)
-    image = bytearray((folder / "game.exe").read_bytes())
-    nt = struct.unpack_from("<I", image, 0x3C)[0]
-    assert struct.unpack_from("<I", image, nt + 24 + 56)[0] <= guards.V100[1]  # the loader refuses a smaller size
-    struct.pack_into("<I", image, nt + 8, guards.V100[0])
-    struct.pack_into("<I", image, nt + 24 + 56, guards.V100[1])
-    (game / "OROCHI_Z.exe").write_bytes(bytes(image))
+    windows_probe.stand_in(folder / "game.c", game / "OROCHI_Z.exe")
     env = {**os.environ, "WINEPREFIX": str(folder / "prefix"), "WINEDEBUG": "-all",
            "WINEDLLOVERRIDES": "mscoree,mshtml=;d3d9=n,b"}  # ours beside the game, Wine's own in the system folder
     subprocess.run(["wine", str(game / "OROCHI_Z.exe")], cwd=game, env=env, check=True, capture_output=True)

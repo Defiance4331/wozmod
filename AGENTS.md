@@ -33,7 +33,7 @@ copies.
 | `src/wozmod/`, `native/` | build and install tooling (Python, with Rust for the slow parts) |
 | `data/` | our authored data: translations, layout rules, art recipes, donor pointers |
 | `tools/` | developer-only tools such as the game harness |
-| `packaging/` | release build scripts, the release pins (`pins.py`: only a release checks them) and the helper that closes a release's issues |
+| `packaging/` | release build scripts, the release pins (`pins.py`: only a release checks them), the checks on real Windows, and the helpers that publish a release and close its issues |
 | `work/` | ignored: stock and donor extracts, builds, disposable game copies |
 
 ## Inputs and the game
@@ -114,6 +114,9 @@ cannot authorize a merge. The Windows Python suite is opt-in only. Set
 Set Windows program paths under `[tests-windows]` in the same harness config.
 Targeted Wine probes remain part of the runtime checks. Run
 `tools/verify.py release` only at the README's release step.
+A release is published only by `packaging/publish_release.py`, after its Windows
+zip passed on real Windows: on GitHub (`windows.yml`) and in the local Windows 11
+machine (`tools/windows_vm.py`), as the README's release steps say.
 
 Only a run that times something has the machine alone: a benchmark, run
 through `python3 tools/bench.py`, and the runs of `tools/verify.py release`

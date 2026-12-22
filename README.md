@@ -326,8 +326,17 @@ FontForge, Cairo and NumPy, and the proven ffmpeg and voice library live in `wor
    (the folder also keeps earlier releases' zips, which the glob must skip). Run it only now: before step 1 it
    fails on the `d3d9.dll` pin, and before step 2 on the zip scan, which has no zips to read. It takes about 20
    minutes.
-4. `gh release create v<version> --draft build/packaging/wozmod-<version>-*.zip` makes the draft release with
-   both zips.
+4. Push the release commit to main, then make the draft release for that commit, with both zips:
+   `gh release create v<version> --draft --target $(git rev-parse HEAD) build/packaging/wozmod-<version>-*.zip`.
+5. Test the draft's Windows zip on real Windows, in both places. They can run at the same time.
+   - `gh workflow run windows.yml -f tag=v<version>` checks it on GitHub's Windows machines, which hold no game files:
+     the test suite, both programs in the zip, and `d3d9.dll` drawing through Direct3D 9 in a stand-in for the game
+     (`packaging/windows_check.py`).
+   - `uv run python tools/windows_vm.py build/packaging/wozmod-<version>-windows.zip` installs it from the discs in the
+     local Windows 11 virtual machine, plays into a battle, reads the logs and shuts the machine down. It takes about
+     11 minutes. A failed run names the step and keeps its screenshots in `work/winvm/runs/`.
+6. `uv run python packaging/publish_release.py <version>` publishes the draft. It refuses until this exact zip has
+   passed both checks: a zip built again needs both again. Do not use GitHub's Publish button, which checks nothing.
 
 Publishing the draft then closes each issue that a commit since the previous release names on a
 `Reported in #N` line, with a comment that links the release (`.github/workflows/close-issues.yml`).

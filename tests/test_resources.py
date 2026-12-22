@@ -1,6 +1,7 @@
 """Where wozmod finds data/, runtime/ and ffmpeg, in the source tree and in a PyInstaller bundle."""
 
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -36,7 +37,8 @@ def test_ffmpeg_is_the_bundled_one_else_the_one_on_path_else_none(tmp_path, monk
     if on_path:
         fakes["path"] = fake_ffmpeg(tmp_path / "path/ffmpeg", "path")
     monkeypatch.setenv("PATH", str(tmp_path / "path"))
-    assert resources.ffmpeg() == (found and str(fakes[found]))
+    path = resources.ffmpeg()
+    assert (path and Path(path)) == (found and fakes[found])  # as paths: Windows finds a name in any case (ffmpeg.EXE)
     if found:
         assert list(ffmpeg.each([([], b"clip", [])], 1)) == [f"{found}\n".encode()]
 
