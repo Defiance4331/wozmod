@@ -3,6 +3,15 @@
 Every reader of the frame-tie census follows this file. `tools/frame_tie_read.py` builds the packets and merges the
 verdicts into `data/frame_tie/verdicts.tsv`.
 
+## Steps
+
+1. Read your packet once.
+2. Give every candidate a verdict from the table below, opening other functions only where a verdict needs one.
+3. Write both output files once, at the end. You are done when every candidate the packet lists has a verdict, by its
+   own row or its function's.
+
+Keep the whole reading within about 90,000 tokens.
+
 ## What you are judging
 
 wozmod runs Musou Orochi Z's update tick N times a second (up to 240) where the stock game runs it 60 times. The
@@ -44,7 +53,7 @@ A value derived from one of these is scaled to real time, so a step multiplied b
 - any constant an `operand` site points at, any instruction inside a `patch` or `gate` site (the packet lists the
   sites inside each function and the sites that cover a call to it).
 
-Do not open `data/true_rate/` yourself. Ask the tool, which resolves sites to functions:
+Look sites up with the tool, which resolves them to functions:
 `uv run python tools/frame_tie_read.py sites 0xFUNCTION ...` and `... callers 0xFUNCTION`.
 
 ## Verdicts
@@ -103,7 +112,6 @@ runtime library, device state). Every `gameplay` and `ui` row gets a second, ind
   `python3 rd.py ADDR` (a constant's value).
 - `uv run python tools/disasm.py range 0xLO 0xHI` (stock bytes, when the pseudocode is unclear) and
   `... refs 0xADDR`.
-- `uv run python tools/frame_tie_read.py sites|callers` as above.
 
 ## Fences
 
@@ -111,8 +119,6 @@ runtime library, device state). Every `gameplay` and `ui` row gets a second, ind
 - Start no game, no build, no test run, no Ghidra.
 - Judge from the code. Do not read `work/handbacks/`, notes kept outside the repository, `data/true_rate/`, `data/frame_tie/`
   (except this file), the git history or other readers' output: they would stand in for your own reading.
-- Keep within about 90,000 tokens: read your packet once, make hops only where a verdict needs one, and write the
-  output files once at the end.
 
 ## Output
 
@@ -123,7 +129,7 @@ key	verdict	touches	reason	evidence
 ```
 
 - `key`: a candidate's VA as the packet prints it (`0x4433c6`), or `fn:0x443340` for every candidate of that
-  function you give no row of its own. Every candidate needs a verdict one way or the other.
+  function you give no row of its own.
 - `reason`: one short sentence in plain words. `evidence`: the line, site, caller or address that shows it.
 - No tabs inside a field. Name game text by id, never quote it.
 
@@ -131,7 +137,7 @@ Write `work/frame-tie-reading/out/<packet>.names.tsv` with a row for each functi
 and that the packet showed without a name (six columns: `start`, `name`, `area`, `purpose`, `evidence`, `basis`):
 `start` is `0x` and six lowercase hex digits; `name` snake_case, at most 40 characters; `area` one of battle, camp,
 results, text, display, sound, input, menu, movie, save, unknown; `purpose` one plain sentence, at most 140
-characters; `evidence` is the hand-back line your brief names (the first pass used `handback:frame-tie-reading.md:1`); `basis` is `inferred`. Skip functions you could not
+characters; `evidence` is the hand-back line your brief names; `basis` is `inferred`. Skip functions you could not
 make out.
 
 End with a reply of at most 12 lines: counts per verdict, every `frame-tied` and `unsure` key with one line each,

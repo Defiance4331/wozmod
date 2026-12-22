@@ -1,7 +1,7 @@
 # Menu design language
 
 How wozmod lays out every menu, list, card and text box it changes. Each patch that moves or resizes UI follows
-these rules, and each rule names the check that proves it (section 7). Values are logical pixels on the game's
+these rules, and section 6 names the checks. Values are logical pixels on the game's
 1280x720 layout; harness captures are 1.5x that.
 
 The goal is one sentence: **the game looks as if Koei had shipped it in English, and the English reads well.** English
@@ -25,8 +25,7 @@ An explicit decision of the project owner outranks every rule here.
      advance of English text, `MEASURE` in `wozmod.runtime.text_lanes`), so the eye finds the next line's start.
 
    Text wraps at the full lane, not short of it. Example: the strategy cut-in's strip runs the full width of the
-   screen, so its lane runs from the text's start at x 300 to the safe area's edge at 1216; it used to wrap at the
-   battle dialogue box's 720, a width it borrowed.
+   screen, so its lane runs from the text's start at x 300 to the safe area's edge at 1216.
 
    **One-row lines** are the exception. A line read in one glance over the scene (a battle notice, a subtitle, a movie
    caption, the strategy cut-in) has no measure: it keeps to one row up to its art or the safe area, since it has no
@@ -45,8 +44,7 @@ An explicit decision of the project owner outranks every rule here.
 8. **Art behind text shares the text's numbers.** Art drawn behind text (a strip, a plate, a bar) is sized from the
    same x and width as the text, and the ink sits inside the art's solid body with its kind's padding. A geometry
    change goes to the input both draws share, never to the text's quad alone. Example: stock 0x533200 draws a camp
-   hint's strip and the hint from one x and width; the runtime used to move and widen only the hint's quad after the
-   strip was drawn, so the strip kept the Japanese hint's place and its faded left end lay under the first letters.
+   hint's strip and the hint from one x and width, so English changes that x and width.
 
 ## 2. Canvas and safe area
 
@@ -57,7 +55,8 @@ An explicit decision of the project owner outranks every rule here.
 
 Every panel's frame box (the x and width the game draws the frame with, as the harness logs it) stays inside
 the safe area; the stock frame art may draw its own border shadow past that box. Stock full-width art keeps its stock
-place: bars (the help bar strip, the title strip, captions) and full-screen backdrops.
+place: bars (the help bar strip, the title strip, captions) and full-screen backdrops. The Story Z still's text box
+keeps the X360's own full-width bar, x 40..1240.
 
 ## 3. Spacing
 
@@ -93,8 +92,7 @@ centres it on the art drawn behind the text, its full visible rows, within 1 px:
   box): the first row at the box's top inset, so a page reads from the same place each time.
 
 Art that grows with its text (the battle notice bar, the message box) is sized from the rows as they are drawn: the
-text is measured at the pitch it draws at, so a second row gets the same room as the first. Example: the notice bar
-was sized for rows 24 apart while its rows drew 34 apart, so a second row sat 10 px low, on the bar's faded edge.
+text is measured at the pitch it draws at, so a second row gets the same room as the first.
 
 ## 5. Elements
 
@@ -172,37 +170,15 @@ The card obeys the panel rules like any other panel: on its pages the list and t
 Panels slide in from their stock off-screen start. A page that is laid out again (Panels on a page, step 3) keeps
 those starts and changes only the slide travel.
 
-## 6. Rule breaks fixed by the 2026-10-27 relayout
+## 6. Checks
 
-The 2026-10-27 survey of the English build against stock Japanese and the X360 code found these breaks. The relayout
-that followed it (commit b64efcb) applied the After column; `data/checks/layout.toml` checks the result in the game.
-
-| Rule | Screen | Before | After |
-|---|---|---|---|
-| Safe area | Upgrade Skills, officer page | weapon list 831..1337 (57 past the edge) | page laid out again, inside 64..1216 |
-| Safe area | Upgrade Skills, weapon page | Source Weapon card 636..1286 | inside the safe area |
-| Safe area | Weapon pick, Fusion weapons, Attributes | card 627..1277 (3 from the edge) | inside the safe area |
-| Name lane | every weapon list | row grown 128: lane 303 for a widest name of 254 | row grown 91 |
-| Column edges | Upgrade Skills weapon page, Attributes | description box 472 above a 650 card | box as wide as the card |
-| Text inset | officer lists on the three Weapon pages | names 7 in | 10 in |
-| Text inset | weapon rows | 11 in | 10 in |
-| Never cut | Upgrade Skills, officer page | hint line cut at its strip's edge | condensed into the strip |
-| Safe area | weapon card on the discard and pre-battle pages | right edge 15 to 25 from the screen edge | inside the safe area |
-| Safe area | pre-battle officer list | left edge 56 | inside the safe area |
-| Safe area | Story Z still text box | 40..1240 (grown from stock 192..1088) | kept: it is the X360's own full-width bar (40 from each edge) |
-| One rule per kind | upgrade pages vs other weapon lists | icon at +52 vs +46 (frame padding 14 vs 8) | the same row, each frame kind's padding |
-
-## 7. Checks
-
-Every rule above is enforced in the game by `data/checks/layout.toml` and offline by tests. Text lanes: every lane
-the runtime sets lives in `wozmod.runtime.text_lanes`, and `tests/test_text_lanes.py` checks each against its three
-bounds; in the game, `text_within_safe_area` checks drawn text against the safe area. The check kinds are the
-keys of `ASSERTIONS` in `tools/screen_checks.py`; for example `box_within_safe_area` keeps every logged box on the
-screen inside x 64..1216, but the stock full-screen backdrops in `SAFE_AREA_FULL_WIDTH`. Kinds to add with the
-rollout:
-
-- `panel_gap`: side-by-side frames on a page sit 28 apart.
-- A unit test that each name lane (weapon, skill, officer) holds the widest string of its set at cell 24, and that
-  each grown width is the smallest multiple of `u` that does.
+- **In the game:** `data/checks/layout.toml`. The check kinds are the keys of `ASSERTIONS` in `tools/screen_checks.py`.
+  `box_within_safe_area` keeps every logged box inside x 64..1216, except the stock full-width art in
+  `SAFE_AREA_FULL_WIDTH`, and `text_within_safe_area` does the same for drawn text.
+- **Text lanes:** every lane the runtime sets lives in `wozmod.runtime.text_lanes`, and `tests/test_text_lanes.py`
+  checks each against its three bounds.
+- **Panels on a page:** `tests/test_runtime_stock_screens.py` checks the gap, the centring and the shared edges.
+- **Unchecked:** that each name lane still holds the widest string of its set. Measure the set again after changing a
+  weapon, skill or officer name.
 
 A new screen is done when its rows in `layout.toml` pass and its contact sheet has been looked at.

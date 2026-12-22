@@ -7,8 +7,15 @@ the installer builds from their own copies of the game and the donors: Warriors
 Orochi (WO1) on Xbox 360, and Warriors Orochi 2 (WO2) on Xbox 360 and PSP. No
 stock file changes, and an install downloads nothing.
 
-Setup, development commands and the release steps are in the README, under
-"Build from source". Release only by those steps, in order.
+Before you start, read the doc that matches the task:
+
+- Moving, resizing or wrapping anything on screen: `docs/design-language.md`.
+- Adding an ffmpeg option, format or codec, or rebuilding ffmpeg:
+  `packaging/ffmpeg/README.md`.
+- Setting up a machine, recording the game or auditing speech:
+  `docs/linux-development.md`.
+- Installing, previewing an edit or releasing: the README's "Build from source".
+  A release follows its numbered steps in order.
 
 ## Our own work only
 
@@ -33,7 +40,7 @@ the player's copies.
 | Menu art, cinematics | WO2 X360, WO1 X360 |
 | Dialogue voices | WO2 X360, WO1 X360, then WO2 PSP only for lines neither Xbox 360 disc has |
 | Fonts, attack shouts, text | WO1 X360, WO2 X360, WO2 PSP |
-| Layout reference (font size, boxes) | WO2 X360 only, as `docs/design-language.md` applies it |
+| Layout reference (font size, boxes) | WO2 X360 only |
 | Music | stock, except the mix inside donor movies |
 
 Our authored work fills the gaps, including PC-only text such as keyboard and
@@ -110,7 +117,13 @@ Changes:
   Each change is one behaviour. How the work was organised and tested goes in the
   hand-back.
 - End a commit that fully fixes a GitHub issue with `Reported in #17`.
-- Work in a linked git worktree. Uncommitted edits in the main checkout block every
-  other session's landing.
-- To land, squash the branch to one commit on top of main, run
-  `tools/verify.py --commit HEAD`, then `git merge --ff-only` in the main checkout.
+
+## Landing
+
+Work in a linked git worktree: uncommitted edits in the main checkout block
+other landings. When the change is ready:
+
+1. Squash the branch to one commit on top of main.
+2. Run `tools/verify.py --commit HEAD` until it prints `Verified`.
+3. Run `git merge --ff-only BRANCH` in the main checkout. The change has landed
+   when main's newest commit is yours.

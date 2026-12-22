@@ -5,7 +5,7 @@ uses. `packaging/pins.json` pins it by name, SHA-256 and size per system, beside
 checkout's `work/release-assets/` (untracked, outside `tools/cleanup.py`): `packaging/build.py` and
 `packaging/build_windows.sh` take them from there, checked against the pin, and so does the timed install test
 (`tests/test_install_e2e.py`), so its time is a player's. Nothing builds ffmpeg but the procedure below, which runs only
-when the recipe changes (installer decision 56). A checkout's own installs run the `ffmpeg` on `PATH`.
+when the recipe changes. A checkout's own installs run the `ffmpeg` on `PATH`.
 
 A lost program comes back from the latest published release zip that carries it (`_internal/ffmpeg/bin/ffmpeg`, or
 `ffmpeg.exe` for Windows, checked against the pin), else from the procedure below. The installer downloads nothing.
