@@ -112,6 +112,18 @@ static int sweep_clear(const float *from, const float *to, float radius) {
 #include "soldier_slide.h"
 int cell(float position) { return push_coord(position); }
 void move_to(float *to) { walk_slide((float[]){0, 0, 0, 1}, to, 2, contact); }
+/* A leader whose squad marches step a tick along x, through the wall at x=10. */
+float behind_after(int ticks, float step, float radius) {
+    float at[4] = {0, 0, 0, 1}, off[2] = {0, 0}, place = 0;
+    for (int i = 0; i < ticks; i++) {
+        float to[4] = {(place += step) + off[0], 0, off[1], 1};
+        walk_slide(at, to, 2, contact);
+        off[0] = to[0] - place, off[1] = to[2];
+        hold_within(off, off + 1, radius * radius);
+        at[0] = place + off[0], at[2] = off[1];
+    }
+    return place - at[0];
+}
 int bar_nameless(const u8 *cast) { return soldier_bar_is_nameless(cast); }
 int bar_y(int anchor, unsigned h, int depth) {
     float pos[3] = {0, 0, depth};
@@ -153,6 +165,8 @@ unsigned battle(int phase) {
 }
 ''')
     lib.cell.argtypes = [ctypes.c_float]
+    lib.behind_after.argtypes = [ctypes.c_int, ctypes.c_float, ctypes.c_float]
+    lib.behind_after.restype = ctypes.c_float
     lib.vertex_layout.restype = ctypes.POINTER(ctypes.c_uint16 * 4)
     lib.pose.argtypes = [ctypes.c_int] * 3 + [ctypes.c_float, ctypes.c_int]
     lib.base_tint.argtypes = [ctypes.c_uint, ctypes.POINTER(ctypes.c_float), ctypes.c_float,
@@ -444,6 +458,13 @@ def _instructions(tokens):
         length = tokens[at] >> 24 & 15
         yield tokens[at] & 0xFFFF, tokens[at + 1:at + 1 + length]
         at += 1 + length
+
+
+def test_a_wall_holds_a_leader_only_within_his_arrival_radius(soldiers):
+    """Bug: a wall his squad marches through stops the leader for good, and the game spawns the squad where he stands."""
+    assert soldiers.behind_after(4, 1, 5) == 0
+    assert soldiers.behind_after(12, 1, 5) == pytest.approx(4, abs=.1)
+    assert soldiers.behind_after(300, 1, 5) == pytest.approx(5)
 
 
 def test_windows_can_create_the_soldier_shader():

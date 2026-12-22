@@ -50,12 +50,12 @@ static unsigned push_cell(int cx, int cz)
 {
     return ((unsigned)cx * PUSH_SIDE + (unsigned)cz) & (PUSH_HASH - 1);
 }
-/** One squad's share of a tick. Bit j of moving: member j steps on the worker. */
+/** One squad's share of a tick. Bit j of moving: member j steps on the worker. pace is how far the leader went. */
 struct walk_job {
     unsigned squad, first, moving;
     struct facing lead, guard;
     int engaged;
-    float opponent;
+    float opponent, pace;
 };
 struct walk_batch {
     struct walk_job jobs[SQUADS];
@@ -72,7 +72,7 @@ static void advance_walker(struct walk_scratch *scratch, const struct walk_job *
         m->yaw = job->opponent;
     } else
         unit_turn(s, m, &job->lead, &job->guard, dt);
-    step_member(scratch, m, dt, m->body);
+    step_member(scratch, m, dt, m->along ? job->pace : 0, m->body);
     if (m->busy.active && m->state) {
         const u8 *cast = member_cast(s, j);
         pe_busy_finish(&m->busy, PE_BUSY_WALK);
@@ -310,7 +310,8 @@ static void walk_push(struct walk_batch *batch)
             float y = m->before[1] - (float)*(const double *)0x6ce508;
             float from[4] = {m->before[0], y, m->before[2], 1};
             float to[4] = {P->x - P->ox, y, P->z - P->oz, 1};
-            walk_slide(from, to, P->r, (const float *)0xc257e8);
+            if (!m->along)
+                walk_slide(from, to, P->r, (const float *)0xc257e8);
             m->x = to[0], m->z = to[2];
             m->y = ground_at(m->x, m->z);
         } else
@@ -318,8 +319,14 @@ static void walk_push(struct walk_batch *batch)
         if (P->npush)
             m->moved = 1;
         if (P->body) {
-            P->k->pox += m->x + P->ox - P->x0;
-            P->k->poz += m->z + P->oz - P->z0;
+            struct kept *k = P->k;
+            float x = P->x0 - P->ox - k->pox, z = P->z0 - P->oz - k->poz;
+            k->pox = m->x - x, k->poz = m->z - z;
+            if (hold_within(&k->pox, &k->poz, m->radius2)) {
+                m->x = x + k->pox, m->z = z + k->poz;
+                if (!(m->busy.active && m->busy.airborne))
+                    m->y = ground_at(m->x, m->z);
+            }
         }
     }
 }

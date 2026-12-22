@@ -21,3 +21,14 @@ static void walk_slide(const float *from, float *to, float radius, const float *
     if (!sweep_clear(from, to, radius))
         memcpy(to, hit, 3 * sizeof(float));
 }
+
+/** Shortens the offset *x, *z to a radius, given squared. Returns nonzero when it was longer. */
+static int hold_within(float *x, float *z, float radius2)
+{
+    float length2 = *x * *x + *z * *z;
+    if (length2 <= radius2)
+        return 0;
+    float part = __builtin_sqrtf(radius2 / length2);
+    *x *= part, *z *= part;
+    return 1;
+}

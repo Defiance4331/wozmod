@@ -264,11 +264,12 @@ static void formation_upto(unsigned i, unsigned last, struct spot *out)
 
 /** A member of a squad off the field. slot is its formation slot, which a swap changes, not its index. Positions are
     world units, but requested, wpx and wpz are map x, z. state is 0 standing, 1 in a run start, 2 running. L holds the
-    last frame of motions 1 to 5, or -1. pivot is the posed body from the root. frame_off is added to the idle clock. */
+    last frame of motions 1 to 5, or -1. pivot is the posed body from the root. frame_off is added to the idle clock.
+    along: follow_squad has it going straight through walls. */
 struct kept_member {
     unsigned identity;
     float x, y, z, yaw, frame_off;
-    u8 body, state, motion, moved, input, bit2, bit8, arrived;
+    u8 body, state, motion, moved, input, bit2, bit8, along;
     float L[6];
     float start_frame, speed, radius2, mvx, mvz, tx, tz;
     float before[3];
@@ -291,7 +292,7 @@ struct kept_member {
 };
 /** A squad off the field; tick is 0 when it has no record. ax, az is squad+0x30 at the despawn in map x, z, wx, wz the
     same in world units, and pax, paz where the body last saw it. bx, by, bz is where the leader stood, and pox, poz how
-    far push-apart has moved it. */
+    far pushes and walls hold it from there, at most its arrival radius. */
 struct kept {
     u32 tick, leader, troop, n;
     float ax, az, yaw;
@@ -647,22 +648,14 @@ static void swap_member(const u8 *s, struct kept_member *m, unsigned j, float le
     m->slot = swapped_slot(formation_kind(flags, record), m->slot);
 }
 
-/** What the member's think does (0x447E30, 0x44C080): 0 stands, 1 follows the leader, 2 goes to out, map x, z. The
-    thinks that can fight, 0x45AA50 and mode 2's 0x447DA0, are not modelled: the member stands. */
-static int member_rule(const u8 *s, const struct kept_member *m, float out[2])
+/** Where the leader's think sends him (0x447E30, 0x44C080), out in map x, z. Returns 0 when he stands. The thinks that
+    can fight, 0x45AA50 and mode 2's 0x447DA0, are not modelled: he stands. */
+static int leader_goal(const u8 *s, const struct kept_member *m, float out[2])
 {
-    if (RWORD(s, 0x84) & 0x200) {
+    if ((RWORD(s, 0x84) & 0x200) || s[0x78] == 2)
         return 0;
-    }
-    /* These think in 0x447F50, which outside mode 2 clears their inputs. */
-    if ((m->uflags & 0x2000) && !(m->uflags & 0x180)) {
-        return 0;
-    }
-    if (s[0x78] == 2) {
-        return 0;
-    }
     if (!(m->uflags & 0xc5ec) && !(SQUAD_FLAGS(s) & 0x4000000) && s[0x78] <= 1)
-        return 1;
+        return 0;
     const u8 *t = RP(s, 0x18), *f = RP(s, 0x1c);
     const float *p = t ? (const float *)(t + (RWORD(t, 0x80) & 0x20000 ? 0x30 : 0x28))
                      : *(const float *)(s + 0x38) != 0.0f ? (const float *)(s + 0x38)
@@ -671,9 +664,9 @@ static int member_rule(const u8 *s, const struct kept_member *m, float out[2])
     if (!p)
         return 0;
     out[0] = p[0], out[1] = p[1];
-    return 2;
+    return 1;
 }
-/** Whether the member stops because its waypoint lies in an area closed to it (0x447E92, 0x4A79E0). */
+/** Whether the leader stops because his waypoint lies in an area closed to him (0x447E92, 0x4A79E0). */
 static int area_stop(const u8 *s, const struct kept_member *m)
 {
     if (!((SQUAD_FLAGS(s) & 0x4000000) || (m->uflags & 0x180)) || s[0x77] || (SQUAD_FLAGS(s) & 0x800) || s[0x78] == 3)
@@ -781,13 +774,24 @@ static void seed_member(unsigned i, unsigned j, struct kept_member *m, const str
     }
 }
 
+/** Sets m walking toward a world x, z. */
+static void head_for(struct kept_member *m, float x, float z)
+{
+    float direction[4] = {x - m->x, 0, z - m->z, 0}, normalized[4];
+    ((void (*)(float *, float *))0x4130a0)(normalized, direction);
+    m->input = m->path = 1;
+    /* handover passes these to 0x408110, which normalizes them itself. */
+    m->raw_x = direction[0], m->raw_z = direction[2];
+    m->mvx = normalized[0], m->mvz = normalized[2];
+}
+
 /** The path step of a think (0x44C8D0) toward t: sets the route, the waypoint and the move vector. body is the posed
     position. Call it inside a query batch, as the planner writes the game's caches. */
-static void decide_route(struct kept_member *m, const struct spot *t, const float *body, int formation, unsigned now)
+static void decide_route(struct kept_member *m, const struct spot *t, const float *body)
 {
     float p[4] = {m->x, m->y, m->z, 1}, tw[4] = {t->x, t->y, t->z, 1}, g[4] = {t->x, t->y, t->z, 1};
     float pm[2], tm[2];
-    m->input = 0, m->tx = t->x, m->tz = t->z, m->arrived = 0;
+    m->input = 0, m->tx = t->x, m->tz = t->z;
     u8 prior_path = m->path;
     m->path = 0;
     to_map(pm, body), to_map(tm, tw);
@@ -795,7 +799,7 @@ static void decide_route(struct kept_member *m, const struct spot *t, const floa
     memcpy(destination, m->rec, sizeof destination);
     if (invalidated(m->requested, tm, destination))
         m->bit2 = 0;
-    m->refresh |= formation || m->requested[0] != tm[0] || m->requested[1] != tm[1];
+    m->refresh |= m->requested[0] != tm[0] || m->requested[1] != tm[1];
     memcpy(m->requested, tm, sizeof tm);
     if (!on_grid(pm) || !on_grid(tm)) {
         return;
@@ -814,7 +818,6 @@ static void decide_route(struct kept_member *m, const struct spot *t, const floa
     m->refresh = 0;
     if (reached(p, tw, m->radius2)) {
         m->bit2 = 0;
-        m->arrived = 1;
         return;
     }
     if (tm[0] == m->wpx && tm[1] == m->wpz)
@@ -838,14 +841,7 @@ static void decide_route(struct kept_member *m, const struct spot *t, const floa
             }
         }
     }
-    {
-        float direction[4] = {g[0] - p[0], 0, g[2] - p[2], 0}, normalized[4];
-        ((void (*)(float *, float *))0x4130a0)(normalized, direction);
-        m->input = m->path = 1;
-        /* handover passes these to 0x408110, which normalizes them itself. */
-        m->raw_x = direction[0], m->raw_z = direction[2];
-        m->mvx = normalized[0], m->mvz = normalized[2];
-    }
+    head_for(m, g[0], g[2]);
 }
 
 /** Turns m toward goal with the game's 0x407230, on a private actor. fixed: turns in place, not about the body. */
@@ -884,9 +880,9 @@ static void change_origin(struct kept_member *m, int fixed)
     m->moved = 1;
 }
 
-static void displace_member(struct kept_member *m, float dt, float mvx, float mvz)
+static void displace_member(struct kept_member *m, float dt, float pace, float mvx, float mvz)
 {
-    float fs, fc, dx, dz, step = m->speed * dt;
+    float fs, fc, dx, dz, own = m->speed * dt, step = own > pace ? own : pace;
     sin_cos(m->yaw, &fs, &fc);
     /* 0x408660 moves along the facing until that matches the move vector. */
     float dot = mvx * fs + mvz * fc;
@@ -950,7 +946,8 @@ static void unit_turn(const u8 *s, struct kept_member *m, const struct facing *l
     }
     m->ivx = fx, m->ivz = fz, m->c0 |= 0x10;
 }
-static void step_member(struct walk_scratch *scratch, struct kept_member *m, float dt, int fixed)
+/** Steps m by dt, at its own speed or by pace, whichever is farther. fixed: it only turns and animates. */
+static void step_member(struct walk_scratch *scratch, struct kept_member *m, float dt, float pace, int fixed)
 {
     int impulse = !m->input && (m->c0 & 0x30);
     float mvx = impulse ? m->ivx : m->mvx, mvz = impulse ? m->ivz : m->mvz;
@@ -986,14 +983,14 @@ static void step_member(struct walk_scratch *scratch, struct kept_member *m, flo
             change_origin(m, fixed);
             m->state = 2, m->run_frame = 0;
             if (!fixed)
-                displace_member(m, dt, mvx, mvz);
+                displace_member(m, dt, pace, mvx, mvz);
         } else
             turn_member(scratch, m, goal, *(const float *)0x6ce72c, dt, fixed);
         return;
     }
     turn_member(scratch, m, goal, *(const float *)0x6ce558, dt, fixed);
     if (!fixed)
-        displace_member(m, dt, mvx, mvz);
+        displace_member(m, dt, pace, mvx, mvz);
     /* The run loops to frame - (last + 1), or to 0 when a step is longer than the clip (0x40D3A0). */
     if (m->L[5] >= 0) {
         m->run_frame += dt;
@@ -1024,7 +1021,21 @@ static void body_position(unsigned i, const struct kept *k, float *out)
     waypoint kept from before the body moved could lie behind it and turn it backward. */
 static inline void restart_route_at(struct kept_member *m, const float *p)
 {
-    m->wpx = p[0], m->wpz = p[1], m->bit2 = 0, m->bit8 = 0, m->arrived = 0;
+    m->wpx = p[0], m->wpz = p[1], m->bit2 = 0, m->bit8 = 0;
+}
+/** Keeps a follower with his squad: he stands within his arrival radius of his spot t, and past it goes straight there
+    through walls, as the squad's march does, so that the next spawn finds him in his squad's place. */
+static void follow_squad(struct kept_member *m, const struct spot *t)
+{
+    float here[2];
+    to_map(here, (float[]){m->x, m->y, m->z, 1});
+    restart_route_at(m, here);
+    m->tx = t->x, m->tz = t->z;
+    to_map(m->requested, (float[]){t->x, t->y, t->z, 1});
+    m->along = !reached((float[]){m->x, m->y, m->z}, (float[]){t->x, t->y, t->z}, m->radius2);
+    m->input = m->path = m->refresh = m->along;
+    if (m->along)
+        head_for(m, t->x, t->z);
 }
 /** Puts the leader on the squad position, plus its push-apart offset, and sets moved while the march carries it. Its
     own steering only turns it. */

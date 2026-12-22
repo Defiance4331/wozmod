@@ -82,40 +82,30 @@ static void walk_tick(void)
                     m->frame_off = cast ? (bm == 0 ? bf : 0) - idle_frame(now, i, j) : 0;
                 }
             }
-            if (m->body)
+            if (m->body) {
                 step_body(i, k, m, dt, now);
+                float x = m->x - m->before[0], z = m->z - m->before[2];
+                job->pace = __builtin_sqrtf(x * x + z * z);
+            }
             if (think) {
-                float st[2];
-                int rule = member_rule(s, m, st);
-                struct spot t = {0};
-                t.y = m->y;
-                if (rule == 1 && !m->slot)
-                    rule = 0;
-                if (rule == 1) {
+                struct spot t = {.y = m->y};
+                float at[4];
+                m->along = 0;
+                if (!m->body && m->slot) {
                     if (lead_away)
                         swap_member(s, m, j, lead_yaw);
                     const float *aim = follow_target(&tgt_cache[i].follow, s, m->slot);
                     t.x = aim[0], t.z = aim[1];
-                } else if (rule == 2) {
-                    float w[4];
-                    to_world(w, st);
-                    t.x = w[0], t.z = w[2];
-                }
-                if (rule && area_stop(s, m))
-                    rule = 0;
-                /* Every stand clears unit+0x7D: 0x447DA0 with nothing to engage, and 0x447E30's exit at 0x447F24. */
-                if (!rule)
-                    m->input = 0, m->path = 0;
-                else if (rule == 1 && m->arrived && !m->bit2 &&
-                         reached((float[]){m->x, m->y, m->z}, (float[]){t.x, t.y, t.z}, m->radius2)) {
-                    m->input = m->path = m->refresh = m->bit8 = 0;
-                    m->tx = t.x, m->tz = t.z;
-                    to_map(m->requested, (float[]){t.x, t.y, t.z, 1});
-                } else {
+                    follow_squad(m, &t);
+                } else if (m->body && leader_goal(s, m, at) && !area_stop(s, m)) {
                     float body[4];
+                    to_world(at, (float[]){at[0], at[1]});
+                    t.x = at[0], t.z = at[2];
                     posed_position(m, body);
-                    decide_route(m, &t, body, rule == 1, now);
-                }
+                    decide_route(m, &t, body);
+                } else
+                    /* Every stand clears unit+0x7D: 0x447DA0 with nothing to engage, and 0x447E30's exit at 0x447F24. */
+                    m->input = 0, m->path = 0;
             }
             if (m->mounted) {
                 advance_walker(&walkers[0], job, j);
@@ -143,6 +133,21 @@ static const struct spot *squad_spots(unsigned i)
         at[j] = walker_spot(k, j);
     return at;
 }
+/** Puts the member of squad s behind unit u at world, unless a wall holds him there: his cell is closed (0x4AE3A0) and a
+    sweep to him from the game's own spot meets one (0x51FE80, radius 45). He then takes that spot, on his slot round
+    the middle of the squad's last open cell (0x440658, 0x44C210). */
+static void place_in_reach(const u8 *s, u8 *u, float *world)
+{
+    float middle[2] = {s[0x46] * 1000.f + 500.f, s[0x47] * 1000.f + 500.f}, spot[4], map[2];
+    save_query();
+    to_world(spot, middle);
+    ((void (*)(u8 *, float *, float, int))0x44c210)(u, spot, *(const float *)(s + 0x20), 0);
+    float level[4] = {world[0], spot[1], world[2], 1};
+    to_map(map, level);
+    if (!((int (*)(const float *))0x4ae3a0)(map) && !sweep_clear(spot, level, 45.f))
+        memcpy(world, spot, 3 * sizeof *world);
+    restore_query();
+}
 /** Hook at 0x4406DF: after the formation placement, before set_actor_position. */
 static void note_spawn(struct frame *f)
 {
@@ -157,6 +162,7 @@ static void note_spawn(struct frame *f)
     push_ai_eee = a[0xeee];
     if (member) {
         pos[0] = member->x, pos[1] = member->y, pos[2] = member->z;
+        place_in_reach(s, u, pos);
         *(float *)(a + 0x54) = *(float *)(a + 0x18f4) = member->yaw;
         if (member->path)
             u[0x7d] = 1;
