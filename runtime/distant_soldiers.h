@@ -1,5 +1,6 @@
 static int distant_enabled;
 #include "soldier_shader.h"
+#include "soldier_vertex.h"
 #include "soldier_lighting.h"
 #include "soldier_texture.h"
 #include "soldier_hud.h"
@@ -63,10 +64,6 @@ static unsigned motion_index(const u8 *a)
 }
 
 static void *rv, *rp, *rd, *stream;
-struct res_item {
-    float x, y, z, s, c, alpha, padding;
-    float row;
-};
 struct resident {
     void *vb, *ib, *texture;
     u32 vertices, indices, parts;
@@ -304,32 +301,11 @@ static void clear_outfits(void)
 }
 static int res_init(void *dev)
 {
-#define VERTEX(field) 0, __builtin_offsetof(struct pe_vertex, field)
-#define ITEM(field) 1, __builtin_offsetof(struct res_item, field)
-    enum { D3DDECLTYPE_FLOAT2 = 1, D3DDECLTYPE_FLOAT3 = 2, D3DDECLTYPE_FLOAT4 = 3, D3DDECLTYPE_D3DCOLOR = 4,
-           D3DDECLTYPE_UNUSED = 17 };
-    enum { D3DDECLMETHOD_DEFAULT = 0 };
-    enum { D3DDECLUSAGE_POSITION = 0, D3DDECLUSAGE_NORMAL = 3, D3DDECLUSAGE_TEXCOORD = 5, D3DDECLUSAGE_COLOR = 10 };
-    static const struct {
-        u16 stream, off;
-        u8 type, method, usage, id;
-    } elements[] = {{VERTEX(x), D3DDECLTYPE_FLOAT3, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_POSITION, 0},
-                    {VERTEX(u), D3DDECLTYPE_FLOAT2, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD, 0},
-                    {VERTEX(color), D3DDECLTYPE_D3DCOLOR, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_COLOR, 0},
-                    {ITEM(x), D3DDECLTYPE_FLOAT4, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD, 1},
-                    {ITEM(c), D3DDECLTYPE_FLOAT4, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD, 2},
-                    {VERTEX(at), D3DDECLTYPE_FLOAT4, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD, 3},
-                    {VERTEX(normal), D3DDECLTYPE_FLOAT3, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_NORMAL, 0},
-                    {VERTEX(weight), D3DDECLTYPE_FLOAT4, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD, 4},
-                    {VERTEX(dv), D3DDECLTYPE_FLOAT4, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD, 5},
-                    {255, 0, D3DDECLTYPE_UNUSED, 0, 0, 0}};
-#undef VERTEX
-#undef ITEM
     if (!rv && RC(dev, 91, 3)(dev, (u32)rvs, (u32)&rv) < 0)
         return 1;
     if (!rp && RC(dev, 106, 3)(dev, (u32)rps, (u32)&rp) < 0)
         return 2;
-    if (!rd && RC(dev, 86, 3)(dev, (u32)elements, (u32)&rd) < 0)
+    if (!rd && RC(dev, 86, 3)(dev, (u32)soldier_elements, (u32)&rd) < 0)
         return 3;
     if (!stream && R7(dev, 26)(dev, sizeof items, 0x208, 0, 0, (u32)&stream, 0) < 0)
         return 4;

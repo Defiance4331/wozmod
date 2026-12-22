@@ -45,7 +45,7 @@ def tail(vs, pos, nrm):
     vs += op(ADD, dst(R, 0, 7), src(R, 0), src(V, 3))
     vs += op(MOV, dst(R, 0, 8), src(V, 0, W))
     vs += op(M4X4, dst(O, 0), src(R, 0), src(C, 0))
-    vs += op(MOV, dst(O, 1), src(V, 1))
+    vs += op(MOV, dst(O, 1, 3), src(V, 1))
     vs += op(MOV, dst(O, 2, 7), src(V, 2))
     vs += op(MOV, dst(O, 2, 8), src(V, 4, Y))
     vs += op(ADD, dst(O, 3, 7), src(C, 4), src(R, 0) | NEG)
@@ -66,9 +66,8 @@ def evaluated():
         vs += op(
             ADD, dst(R, 10, 1), src(V, 5, sw), src(C, 5, Y)
         )
-        vs += op(
-            ADD, dst(R, 10, 2), src(V, 4, W), src(V, 8, sw)
-        )
+        vs += op(MOV, dst(R, 10, 2), src(V, 8, sw))
+        vs += op(ADD, dst(R, 10, 2), src(R, 10), src(V, 4, W))
         vs += op(MOV, dst(R, 10, 12), src(C, 5, Y))
         for k in range(3):
             vs += op(TEXLDL, dst(R, 4), src(R, 10), src(S, 0))

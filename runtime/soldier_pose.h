@@ -268,11 +268,6 @@ static void pe_skin_row(const struct pe_model *pm, const u8 *inv, float *pose, i
 }
 #pragma GCC pop_options
 
-struct pe_vertex {
-    float x, y, z, u, v;
-    u32 color;
-    float normal[3], at[4], weight[4], dv[4];
-};
 static void *pe_body_texture(u8 *textures, unsigned offset)
 {
     u8 **list = (u8 **)RP(textures, 16);

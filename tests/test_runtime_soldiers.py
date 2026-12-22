@@ -8,6 +8,8 @@ from pathlib import Path
 
 import pytest
 
+from wozmod.runtime import soldier_shader
+
 
 @pytest.fixture(scope="module")
 def soldiers(c_library):
@@ -40,6 +42,8 @@ void tint_surface(float *out, const float *surface, const float *tint) {
 }
 
 typedef unsigned u32;
+#include "soldier_vertex.h"
+const struct soldier_element *vertex_layout(void) { return soldier_elements; }
 #define RWORD(s, off) (*(const u32 *)((s) + (off)))
 static unsigned queries;
 static void place_follower(const u8 *s, unsigned slot, float v[4], float yaw) {
@@ -123,6 +127,7 @@ unsigned battle(int phase) {
 }
 ''')
     lib.cell.argtypes = [ctypes.c_float]
+    lib.vertex_layout.restype = ctypes.POINTER(ctypes.c_uint16 * 4)
     lib.pose.argtypes = [ctypes.c_int] * 3 + [ctypes.c_float, ctypes.c_int]
     lib.base_tint.argtypes = [ctypes.c_uint, ctypes.POINTER(ctypes.c_float), ctypes.c_float,
                               ctypes.POINTER(ctypes.c_float)]
@@ -351,3 +356,42 @@ def test_distant_soldier_texture_variant_matches_stock_rules(soldiers):
     assert [soldiers.tex_offset(v, 3, 10) for v in range(5)] == [0, 3, 6, 0, 0]
     assert soldiers.tex_offset(0xFFFFFFFF, 2, 10) == 0
     assert soldiers.tex_offset(1, 0, 10) == 0
+
+
+def _instructions(tokens):
+    at = 1
+    while tokens[at] != 0xFFFF:
+        length = tokens[at] >> 24 & 15
+        yield tokens[at] & 0xFFFF, tokens[at + 1:at + 1 + length]
+        at += 1 + length
+
+
+def test_windows_can_create_the_soldier_shader():
+    """Bug: Windows refuses the vertex shader and no distant soldier is drawn, while Wine and DXVK, which do not check,
+    draw them all: an instruction that reads two input registers (one read port:
+    https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/dx9-graphics-reference-asm-vs-registers-vs-3-0), or one
+    that writes an output's component its declaration leaves out."""
+    declare, register = 31, lambda token: (token >> 28 & 7 | token >> 8 & 0x18, token & 0x7FF)
+    kind, mask = lambda token: register(token)[0], lambda token: token >> 16 & 15
+    declared, refused = {}, []
+    for number, (code, operands) in enumerate(_instructions(soldier_shader.evaluated())):
+        if code == declare:
+            declared[register(operands[1])] = mask(operands[1])
+            continue
+        target, *sources = operands
+        if len({register(source) for source in sources if kind(source) == soldier_shader.V}) > 1:
+            refused.append((number, "reads two inputs"))
+        if kind(target) == soldier_shader.O and mask(target) & ~declared[register(target)]:
+            refused.append((number, "writes an undeclared component"))
+    assert refused == []
+
+
+def test_windows_can_create_the_soldier_vertex_layout(soldiers):
+    """Bug: Windows refuses a vertex layout that goes back to stream 0 after stream 1, so no distant soldier is drawn;
+    Wine and DXVK accept it."""
+    layout = soldiers.vertex_layout()
+    places = []
+    while layout[len(places)][0] != 0xFF:
+        places.append(tuple(layout[len(places)][:2]))
+    assert len(places) == len(soldier_shader.INPUTS)
+    assert places == sorted(places)
