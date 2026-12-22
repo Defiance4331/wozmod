@@ -220,7 +220,7 @@ class X86Machine:
         if regs:
             self.regs.update(regs)
         self.memory = {} if memory is None else memory
-        self.flags = {"zf": False, "cf": False}
+        self.flags = {"zf": False, "cf": False, "less": False}
 
     def code(self, va: int, size: int = 16) -> bytes:
         if self.code_bytes is not None:
@@ -283,13 +283,28 @@ class X86Machine:
             elif name in ("cmp", "sub", "add"):
                 a, b = self.get(ops[0]), self.get(ops[1])
                 result = a + b if name == "add" else a - b
-                self.flags.update(zf=result & 0xFFFFFFFF == 0, cf=result > 0xFFFFFFFF if name == "add" else b > a)
+                signed_a, signed_b = _signed(a, 8 * ops[0].size), _signed(b, 8 * ops[0].size)
+                self.flags.update(zf=result & 0xFFFFFFFF == 0, cf=result > 0xFFFFFFFF if name == "add" else b > a,
+                                  less=signed_a + signed_b < 0 if name == "add" else signed_a < signed_b)
                 if name != "cmp":
                     self.put(ops[0], result)
             elif name == "and":
                 self.put(ops[0], self.get(ops[0]) & self.get(ops[1]))
             elif name == "test":
-                self.flags.update(zf=self.get(ops[0]) & self.get(ops[1]) == 0, cf=False)
+                result = self.get(ops[0]) & self.get(ops[1])
+                self.flags.update(zf=result == 0, cf=False, less=_signed(result, 8 * ops[0].size) < 0)
+            elif name == "xor":
+                self.put(ops[0], self.get(ops[0]) ^ self.get(ops[1]))
+            elif name == "neg":
+                self.put(ops[0], -self.get(ops[0]) & 0xFFFFFFFF)
+            elif name == "shl":
+                self.put(ops[0], self.get(ops[0]) << (self.get(ops[1]) if len(ops) > 1 else 1) & 0xFFFFFFFF)
+            elif name == "stc":
+                self.flags["cf"] = True
+            elif name == "rcr" and (len(ops) == 1 or self.get(ops[1]) == 1):
+                value = self.get(ops[0]) | self.flags["cf"] << 8 * ops[0].size
+                self.put(ops[0], value >> 1)
+                self.flags["cf"] = bool(value & 1)
             elif name in ("shr", "sar"):
                 bits = ops[0].size * 8
                 value = self.get(ops[0]) if name == "shr" else _signed(self.get(ops[0]), bits)
@@ -306,14 +321,22 @@ class X86Machine:
             elif name == "pop":
                 self.put(ops[0], self.read(self.regs["esp"], 4))
                 self.regs["esp"] += 4
+            elif name == "leave":
+                self.regs["ebp"], self.regs["esp"] = self.read(self.regs["ebp"], 4), self.regs["ebp"] + 4
             elif name == "jmp":
                 eip = ops[0].imm
-            elif name in ("je", "jne", "jbe"):
-                taken = {"je": self.flags["zf"], "jne": not self.flags["zf"], "jbe": self.flags["zf"] or self.flags["cf"]}[name]
+            elif name == "call" and ops[0].type == self.x86.X86_OP_IMM:
+                self.push(eip)
+                self.run(ops[0].imm)
+                eip = self.regs["eip"]
+            elif name in ("je", "jne", "jbe", "jb", "jae", "jl", "jge"):
+                zero, carry, less = self.flags["zf"], self.flags["cf"], self.flags["less"]
+                taken = {"je": zero, "jne": not zero, "jbe": zero or carry, "jb": carry, "jae": not carry, "jl": less,
+                         "jge": not less}[name]
                 eip = self.get(ops[0]) if taken else eip
             elif name == "ret" and stop is None:
                 self.regs["eip"] = self.read(self.regs["esp"], 4)
-                self.regs["esp"] += 4
+                self.regs["esp"] += 4 + (self.get(ops[0]) if ops else 0)
                 return
             elif name != "nop":
                 raise AssertionError(f"{ins.address:#x}: {name} {ins.op_str} is outside this machine")

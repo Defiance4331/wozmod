@@ -1118,6 +1118,34 @@ SYNC_INPUT_AFTER_PRESENT = [
 
 ALLY_ATTACKS = [(0x447D14, b"\x75\x64", b"\xeb\x64")]
 
+# Stock's D3DX hands out a shader constant as minus its address and takes a value with bit 31 clear for a name
+# (0x6B9E05), so a constant above 2 GB reads as a name. A handle is now bit 31 over half the constant's address.
+EAX, ECX, ESI, EDI = 0, 1, 6, 7
+HANDLE_READS = {
+    0x6B9E11: EDI, 0x6BA022: ECX, 0x6BA096: EAX, 0x6BA0E7: EAX, 0x6BA125: EAX, 0x6BA145: EAX, 0x6BA17E: EAX,
+    0x6BA1BC: EDI, 0x6BA20E: ESI, 0x6BA25A: ESI, 0x6BA2A6: ESI, 0x6BA2F2: ESI, 0x6BA33E: ESI, 0x6BA38A: ESI,
+    0x6BA3D6: ESI, 0x6BA421: ESI, 0x6BA46D: ESI, 0x6BA4B8: ESI, 0x6BA504: ESI, 0x6BA550: ESI, 0x6BA59B: ESI,
+    0x6BA5E7: ESI,
+}
+HANDLE_RETURNS = (0x6BA0DF, 0x6BA13D, 0x6BA1A9)
+# With no constant, 0x6BA110, 0x6BA170 and 0x6BA1A7 jump to the pop two bytes into a return, which the new jump covers.
+NO_HANDLE_JUMPS = {0x6BA110: 0xCF, 0x6BA170: 0xCD, 0x6BA1A7: 0x02}
+MAKE_HANDLE = CAVE + 0xC80
+MAKE_HANDLE_CODE = bytes.fromhex("85c0 7403 f9 d1d8 5d c20c00")
+SHADER_HANDLES = [
+    *[(va, bytes([0xF7, 0xD8 + register]), bytes([0xD1, 0xE0 + register])) for va, register in HANDLE_READS.items()],
+    *[(va, bytes.fromhex("f7d8 5d c20c00"), rel32(b"\xe9", va, MAKE_HANDLE) + b"\x90") for va in HANDLE_RETURNS],
+    *[(va, bytes([0xEB, step]), bytes([0xEB, step - 2])) for va, step in NO_HANDLE_JUMPS.items()],
+    (MAKE_HANDLE, b"\xcc" * len(MAKE_HANDLE_CODE), MAKE_HANDLE_CODE),
+]
+
+# 0x5B348B counts a list's lines from its end minus its start, signed. A new stock list ends at 0, which counts as no
+# lines only while the start lies below 2 GB.
+LINE_LIST = [
+    (0x5B9DFB, bytes.fromhex("730a"), bytes.fromhex("eb0a")),
+    (0x5B9E07, bytes.fromhex("896e08"), bytes.fromhex("894608")),
+]
+
 STANDARD_CAMERA = [
     *detour(0x47544C, bytes.fromhex("24f8 6a01 6a00"), CAVE + 0xA40, 0x475452,
             bytes.fromhex("24f8 0c01 6a01 6a00")),

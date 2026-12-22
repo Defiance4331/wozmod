@@ -302,3 +302,70 @@ def test_a_path_cell_list_with_no_cell_ends_empty_like_a_cell_with_no_links() ->
     assert build(bytes(patched), 0) == no_links
     assert build(bytes(patched), cell) == no_links
     assert build(bytes(patched), 0, built=1) == (garbage, 1, True)
+
+
+def _stock_machine(edits: list):
+    from synthetic import X86Machine
+
+    pytest.importorskip("capstone")
+    exe = Path(os.environ.get("WOZMOD_GAME") or "", "OROCHI_Z.exe")
+    if not exe.is_file():
+        pytest.skip("set WOZMOD_GAME to the stock game folder")
+    image = exe.read_bytes()
+    return X86Machine(image, pe.layout(image), edits)
+
+
+CONSTANT_BY_INDEX, CONSTANT_BY_NAME, CONSTANT_ELEMENT = 0x6BA0C2, 0x6BA112, 0x6BA172
+READ_HANDLE = 0x6B9DF8
+CONSTANT_TABLE_METHODS = (0x6B9DF8, 0x6BA62A)
+
+
+def test_a_shader_constant_handle_leads_back_to_its_constant_at_any_address() -> None:
+    """Bugs: the crash at 0x6B9E1C, a constant above 2 GB whose handle reads as a name; a handle that loses a bit of the
+    address; a missing constant that gets a handle, or crashes, instead of 0. Every way a handle is made goes through the
+    game's own code: a constant by its index, a handle passed as a name, and a constant's element."""
+    table, constants, details, out, stack, one_element = 0x20000, 0x21000, 0x22000, 0x23000, 0xFFF00, 1
+
+    def call(function: int, *arguments: int, this: int = 0) -> int:
+        machine.regs.update(ecx=this, esp=stack - 4 * len(arguments) - 4)
+        for i, value in enumerate((0xDEAD0000, *arguments)):
+            machine.write(machine.regs["esp"] + 4 * i, 4, value)
+        machine.run(function)
+        assert (machine.regs["eip"], machine.regs["esp"]) == (0xDEAD0000, stack)
+        return machine.regs["eax"]
+
+    for address in (0x00C01230, 0x7FFFFFFC, 0x80000000, 0x95449034, 0xFFFEFFF0):
+        machine = _stock_machine(runtime_edits.SHADER_HANDLES)
+        machine.write(table + 0x14, 4, constants)
+        machine.write(table + 0x18, 4, 1)
+        machine.write(constants, 4, address)
+        machine.write(address + 0x18, 4, details)
+        machine.write(details + 8, 2, one_element)
+
+        handle = call(CONSTANT_BY_INDEX, table, 0, 0)
+        assert call(READ_HANDLE, handle, out, this=table) == 0
+        assert machine.read(out, 4) == address
+        assert call(CONSTANT_BY_NAME, table, 0, handle) == handle
+        assert call(CONSTANT_ELEMENT, table, handle, 0) == handle
+        assert (call(CONSTANT_BY_INDEX, table, 0, 1), call(CONSTANT_ELEMENT, table, handle, 1)) == (0, 0)
+
+
+def test_every_shader_constant_method_reads_the_new_handles() -> None:
+    """Bug: one of the constant table's methods still negates a handle (a setter left out of the list), so it writes
+    through a wrong address."""
+    machine = _stock_machine(runtime_edits.SHADER_HANDLES)
+    start, end = CONSTANT_TABLE_METHODS
+    assert [hex(i.address) for i in machine.md.disasm(machine.code(start, end - start), start) if i.mnemonic == "neg"] == []
+
+
+def test_a_new_line_list_above_2_gb_holds_no_lines() -> None:
+    """Bug: the crash at 0x5B34B3 in the title's demo battle, a new line list above 2 GB that its reader counts as about
+    50 million lines. The game's own code makes the list and counts it."""
+    machine = _stock_machine(runtime_edits.LINE_LIST)
+    scene, room, first_line = 0x20000, 0x4000, 0x95449000
+    machine.regs.update(eax=first_line, esi=scene + 0x5630, edi=room)
+    machine.run(0x5B9DF1, stop=0x5B9E0A)
+    assert machine.read(scene + 0x5634, 4) == first_line + room
+    machine.regs["ecx"] = scene
+    machine.run(0x5B348B, stop=0x5B34A5)
+    assert machine.regs["eax"] == 0

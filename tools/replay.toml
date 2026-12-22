@@ -21,8 +21,8 @@ entries are taken out."""
 
 [[fix.edit]]
 path = "src/wozmod/runtime/build.py"
-old = "SE_PRECISION, SOUND_3D, STAGE_DUCK"
-new = "SE_PRECISION, STAGE_DUCK"
+old = "SOUND_3D, STAGE_DUCK, STANDARD_CAMERA"
+new = "STAGE_DUCK, STANDARD_CAMERA"
 
 [[fix.edit]]
 path = "src/wozmod/runtime/build.py"
