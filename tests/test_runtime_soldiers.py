@@ -25,6 +25,9 @@ static u8 units[222 * 0xd0];
 typedef unsigned short u16;
 #include "soldier_hud.h"
 #include "soldier_lighting.h"
+typedef unsigned u32;
+#define RWORD(s, off) (*(const u32 *)((s) + (off)))
+#define RP(s, off) (*(u8 **)((u8 *)(s) + (off)))
 #include "soldier_texture.h"
 
 unsigned tex_variant(unsigned cast_addr, unsigned cast_base, unsigned squad_variant) {
@@ -32,6 +35,17 @@ unsigned tex_variant(unsigned cast_addr, unsigned cast_base, unsigned squad_vari
 }
 unsigned tex_offset(unsigned variant, unsigned stride, unsigned tex_count) {
     return soldier_texture_offset(variant, stride, tex_count);
+}
+/* A horse's texture set: +8 the count, +16 the list. */
+int coat(unsigned variant, unsigned count) {
+    static int texture[6];
+    static void *object[6], *list[6], *set[8];
+    for (int i = 0; i < 6; i++)
+        object[i] = texture + i, list[i] = object + i;
+    *(u32 *)((u8 *)set + 8) = count;
+    *(void ***)((u8 *)set + 16) = list;
+    int *found = soldier_texture((u8 *)set, variant, 1);
+    return found ? found - texture : -1;
 }
 
 void base_tint(unsigned flags, const float *zone, float bright, float *out) {
@@ -41,10 +55,8 @@ void tint_surface(float *out, const float *surface, const float *tint) {
     apply_surface_tint(out, surface, tint);
 }
 
-typedef unsigned u32;
 #include "soldier_vertex.h"
 const struct soldier_element *vertex_layout(void) { return soldier_elements; }
-#define RWORD(s, off) (*(const u32 *)((s) + (off)))
 static unsigned queries;
 static void place_follower(const u8 *s, unsigned slot, float v[4], float yaw) {
     queries++;
@@ -356,6 +368,12 @@ def test_distant_soldier_texture_variant_matches_stock_rules(soldiers):
     assert [soldiers.tex_offset(v, 3, 10) for v in range(5)] == [0, 3, 6, 0, 0]
     assert soldiers.tex_offset(0xFFFFFFFF, 2, 10) == 0
     assert soldiers.tex_offset(1, 0, 10) == 0
+
+
+def test_a_distant_horse_gets_its_own_coat(soldiers):
+    """Bug: the coat is read past the first texture instead of from the list, so all but one coat draw black."""
+    assert [soldiers.coat(coat, 6) for coat in range(6)] == [0, 1, 2, 3, 4, 5]
+    assert soldiers.coat(4, 3) == 0
 
 
 def _instructions(tokens):

@@ -268,11 +268,6 @@ static void pe_skin_row(const struct pe_model *pm, const u8 *inv, float *pose, i
 }
 #pragma GCC pop_options
 
-static void *pe_body_texture(u8 *textures, unsigned offset)
-{
-    u8 **list = (u8 **)RP(textures, 16);
-    return list && list[offset] ? RP(list[offset], 0) : 0;
-}
 #pragma GCC push_options
 #pragma GCC target("sse2,fpmath=sse")
 static int pe_mesh(void *dev, int k, struct resident *b)
@@ -290,9 +285,9 @@ static int pe_mesh(void *dev, int k, struct resident *b)
         if (!(pm = pe_model_entries(k)))
             return 30;
     }
-    if (!model || !textures || !RWORD(textures, 8) || (k >= HORSE_MODEL && !RP(textures, 20)))
+    if (!model || !textures || !RWORD(textures, 8) || (weapon && !RP(textures, 20)))
         return 5;
-    b->texture = k < HORSE_MODEL ? pe_body_texture(textures, 0) : RP(RP(textures, 20), 0);
+    b->texture = weapon ? RP(RP(textures, 20), 0) : soldier_texture(textures, 0, 1);
     if (!b->texture)
         return 6;
     u8 *vb = RP(model, 56), *ib = RP(model, 52), *parts = RP(model, 84), *maps = RP(model, 68);

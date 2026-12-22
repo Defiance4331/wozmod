@@ -2,7 +2,6 @@ static int distant_enabled;
 #include "soldier_shader.h"
 #include "soldier_vertex.h"
 #include "soldier_lighting.h"
-#include "soldier_texture.h"
 #include "soldier_hud.h"
 #define RWORD(x, n) (*(u32 *)((u8 *)(x) + (n)))
 #define RP(x, n) (*(u8 **)((u8 *)(x) + (n)))
@@ -11,6 +10,7 @@ typedef long(__stdcall *res7)(void *, u32, u32, u32, u32, u32, u32);
 #define R7(x, i) ((res7)(*(void ***)(x))[i])
 
 #include "soldier_roster.h"
+#include "soldier_texture.h"
 enum { HORSE_MODEL = 0x92, HORSE_SET = 0x81, PE_BODIES = HORSE_MODEL + 1, WEAPON_BASE = HORSE_MODEL + 6 };
 #define DISTANT_EXCLUDED (SQUAD_NOT_READY & ~SQUAD_ON_FIELD)
 static u8 *member_cast(const u8 *s, unsigned j)
@@ -369,19 +369,11 @@ static int render_units(void *dev, float *m)
         if (!b->vb && pe_mesh(dev, k, b))
             continue;
         void *texture = b->texture;
-        if (k < HORSE_MODEL && key >= WEAPON_BASE) {
-            u8 *textures = RP(0x8b6b24, 188 * k);
-            if (!textures || !RWORD(textures, 8))
+        if (k < PE_BODIES) {
+            const u8 *textures = RP(0x8b6b24, 188 * k);
+            unsigned variant = key >= WEAPON_BASE ? key_variant[key] : key - k;
+            if (!textures || !(texture = soldier_texture(textures, variant, RWORD(0x8b6b40, 188 * k))))
                 continue;
-            unsigned off = soldier_texture_offset(key_variant[key], RWORD(0x8b6b40, 188 * k), RWORD(textures, 8));
-            texture = pe_body_texture(textures, off);
-            if (!texture)
-                continue;
-        } else if (k == HORSE_MODEL) {
-            u8 *textures = RP(0x8b6b24, 188 * HORSE_MODEL);
-            unsigned index = key - HORSE_MODEL;
-            /* The game takes the base coat when the texture set is shorter (0x46AEC3). */
-            texture = RP(RP(textures, 20), index < RWORD(textures, 8) ? 4 * index : 0);
         }
         if (RC(dev, 65, 3)(dev, 0, (u32)texture) < 0 || RC(dev, 104, 2)(dev, (u32)b->ib) < 0 ||
             RC(dev, 100, 5)(dev, 0, (u32)b->vb, 0, sizeof(struct pe_vertex)) < 0)

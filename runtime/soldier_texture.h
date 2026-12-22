@@ -19,3 +19,11 @@ static unsigned soldier_texture_offset(unsigned variant, unsigned stride, unsign
         return 0;
     return variant * stride;
 }
+
+/** The first texture of variant in a model's texture set, stride textures a variant, or NULL. */
+static void *soldier_texture(const u8 *textures, unsigned variant, unsigned stride)
+{
+    u8 **list = (u8 **)RP(textures, 16);
+    unsigned offset = soldier_texture_offset(variant, stride, RWORD(textures, 8));
+    return list && list[offset] ? RP(list[offset], 0) : 0;
+}
