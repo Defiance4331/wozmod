@@ -194,10 +194,10 @@ class G1tFile:
 
 @dataclass(frozen=True)
 class TexturePackageItem:
-    """An item and its aligned byte span."""
+    """An item and its aligned byte span. identifier is its record's first word, in game packages offset / 16."""
 
     ordinal: int
-    identifier: int  # the record's first word: the item offset / 16 in game packages
+    identifier: int
     offset: int
     source: bytes = field(repr=False)
     padding: bytes = field(repr=False)
@@ -241,7 +241,7 @@ class TexturePackage:
         changed = parse_g1t(encoded)
         if self.run:
             if len(self.items) == 1 and len(encoded) % G1T_RUN_ALIGNMENT == 0:
-                return parse_texture_package(encoded)  # a run of one G1T with no padding is that G1T alone
+                return parse_texture_package(encoded)
             items, position = [], 0
             for other in self.items:
                 data, parsed = (encoded, changed) if other.ordinal == item_index else (other.source, other.g1t)
@@ -250,8 +250,6 @@ class TexturePackage:
                 position += _align(len(data), G1T_RUN_ALIGNMENT)
             return TexturePackage(head=b"", standalone=False, items=tuple(items), run=True)
         if len(encoded) != len(item.source):
-            # A record's first word is its item's offset in 16-byte units, so every
-            # later record moves with the resized item.
             head, items = bytearray(self.head[: TEXTURE_PACKAGE_HEADER.size]), []
             position = _align(TEXTURE_PACKAGE_HEADER.size + len(self.items) * TEXTURE_PACKAGE_RECORD.size)
             for other in self.items:
@@ -471,7 +469,7 @@ def _encode_dxt_python(pixel_format: int, rgba: bytes, width: int, height: int, 
     if base is None:
         return b"".join(map(encode, _blocks(rgba, width, height)))
     kept = list(_blocks(base.decode_rgba(), base.width, base.height))
-    whole_columns, whole_rows = base.width // 4, base.height // 4  # edge blocks repeat pixels: never copied
+    whole_columns, whole_rows = base.width // 4, base.height // 4
     columns, out, payload = max(1, (base.width + 3) // 4), [], base.payload
     for index, block in enumerate(_blocks(rgba, width, height)):
         row, column = divmod(index, max(1, (width + 3) // 4))
@@ -543,7 +541,6 @@ def _decode_dxt(payload: bytes, width: int, height: int, *, alpha: bool) -> byte
     block_bytes = 16 if alpha else 8
     if len(payload) != max(1, (width + 3) // 4) * max(1, (height + 3) // 4) * block_bytes:
         raise TextureCodecError("DXT payload size does not match its geometry")
-    # Pillow's BC1/BC3 decoder uses the same 565 expansion and integer palette rounding as the encoder here.
     return Image.frombytes("RGBA", (width, height), payload, "bcn", 3 if alpha else 1).tobytes()
 
 
@@ -570,7 +567,6 @@ def _color_endpoints(
     pixels: tuple[tuple[int, int, int, int], ...], *, transparent: bool, visible: int = 128
 ) -> tuple[int, int]:
     opaque = [pixel for pixel in pixels if pixel[3] >= visible] or pixels
-    # The darkest and brightest by channel sum, then by (red, green, blue).
     keys = [(red + green + blue, red, green, blue) for red, green, blue, _alpha in opaque]
     _, *low = min(keys)
     _, *high = max(keys)
@@ -610,7 +606,7 @@ def _baseline_endpoints(
     """The quick endpoints (darkest and brightest pixel) that the search starts from; it never ends worse."""
     transparent = allow_transparency and any(pixel[3] < 128 for pixel in pixels)
     color0, color1 = _color_endpoints(pixels, transparent=transparent)
-    if not allow_transparency:  # DXT5 endpoint candidates include faint pixels.
+    if not allow_transparency:
         lit = _color_endpoints(pixels, transparent=False, visible=1)
         if lit != (color0, color1) and _visible_error(pixels, lit) < _visible_error(pixels, (color0, color1)):
             color0, color1 = lit
@@ -710,7 +706,6 @@ def _encode_color_block(
 ) -> bytes:
     transparent = allow_transparency and any(pixel[3] < 128 for pixel in pixels)
     start = _baseline_endpoints(pixels, allow_transparency=allow_transparency)
-    # What a pixel costs: 1 when only the colour counts (DXT1), else its squared alpha.
     weights: dict[tuple[int, int, int], int] = {}
     for red, green, blue, alpha in pixels:
         weight = (alpha >= 128) if allow_transparency else alpha * alpha
@@ -797,14 +792,13 @@ def _encode_alpha_block(
     nearest: dict[int, int] = {}
     for ordinal, alpha in enumerate(alphas):
         selected = nearest.get(alpha)
-        if selected is None:  # the nearest level, the lowest index on a tie
+        if selected is None:
             distances = [abs(alpha - value) for value in palette]
             selected = nearest[alpha] = distances.index(min(distances))
         indices |= selected << (ordinal * 3)
     return bytes((a0, a1)) + indices.to_bytes(6, "little")
 
 
-# Cache repeated DXT blocks.
 @lru_cache(maxsize=4096)
 def _dxt1_block(block: bytes) -> bytes:
     return _encode_color_block(_pixels(block), allow_transparency=True)

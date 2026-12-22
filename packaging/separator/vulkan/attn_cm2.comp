@@ -1,8 +1,5 @@
 #version 460
-// Flash attention with the softmax in registers, as the CUDA kernel does, through NV cooperative matrix 2 at subgroup
-// scope: row max / sum by coopMatReduceNV (broadcast along the row), element-wise math between matrices of the same type
-// (their elements correspond), the key mask through coopMatPerElementNV (it knows row and column), and P converted
-// from accumulator to A operand. Same interface as attn_cm.comp.
+/** attn_cm.comp, with the same interface, for a device that has VK_NV_cooperative_matrix2. */
 #extension GL_NV_cooperative_matrix2 : require
 #extension GL_KHR_cooperative_matrix : require
 #extension GL_KHR_memory_scope_semantics : require
@@ -11,6 +8,9 @@
 #extension GL_KHR_shader_subgroup_basic : require
 #extension GL_EXT_control_flow_attributes : require
 #extension GL_EXT_spirv_intrinsics : require
+// A driver may round 32-bit floats to 16 bits either way without RoundingModeRTE (4462, capability 4467):
+// https://docs.vulkan.org/spec/latest/appendices/spirvenv.html#spirvenv-precision-operation
+// https://github.khronos.org/SPIRV-Registry/extensions/KHR/SPV_KHR_float_controls.html
 spirv_execution_mode(extensions = ["SPV_KHR_float_controls"], capabilities = [4467], 4462, 16);
 layout(local_size_x = 128) in;
 layout(binding = 0) readonly buffer Q_ { float16_t h[]; } q_;
@@ -22,19 +22,20 @@ layout(push_constant) uniform P { uint q, k, vv, o, gate, S, brow, srow, ldq, ld
 const uint NONE = 0xffffffffu;
 #define FSV 9
 #define SS 68
-// K and V tiles; after the loop the same memory stages the output (4 x 16 x SS floats = 1088 uvec4), so the kernel
-// takes 18 KB of shared memory and several workgroups fit an SM
 shared uvec4 sKV[2 * 64 * FSV];
+#define QUERIES 64
+#define sOut sKV
 #define OBASE(sg) ((sg) * 16 * SS / 4)
+#define every_subgroup_is_done_with_sKV() barrier()
 #define Acc coopmat<float, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator>
 
 float fmax_(const in float a, const in float b) { return max(a, b); }
 float fadd_(const in float a, const in float b) { return a + b; }
-uint g_lim;  // keys at column >= g_lim of this tile are past S
+uint g_lim;
 float mask_(const in uint32_t row, const in uint32_t col, const in float e) { return col < g_lim ? e : -1e30; }
 
 void main() {
-    uint head = gl_WorkGroupID.y & 7u, bt = gl_WorkGroupID.y >> 3, q0 = gl_WorkGroupID.x * 64;
+    uint head = gl_WorkGroupID.y & 7u, bt = gl_WorkGroupID.y >> 3, q0 = gl_WorkGroupID.x * QUERIES;
     uint tid = gl_LocalInvocationID.x, sg = gl_SubgroupID, lane = gl_SubgroupInvocationID;
     uint S = pc.S, base = bt * pc.brow;
     coopmat<float16_t, gl_ScopeSubgroup, 16, 16, gl_MatrixUseA> qa[4];
@@ -43,7 +44,7 @@ void main() {
         coopMatLoad(qa[c], q_.h, pc.q + (base + qrow * pc.srow) * pc.ldq + head * 64 + c * 16, pc.srow * pc.ldq, gl_CooperativeMatrixLayoutRowMajor);
     Acc oacc[4];
     [[unroll]] for (uint j = 0; j < 4; j++) oacc[j] = Acc(0.0);
-    Acc mrow = Acc(-1e30), lrow = Acc(0.0);  // per-row running max and sum, broadcast along each row
+    Acc mrow = Acc(-1e30), lrow = Acc(0.0);
     const float sc = 0.125 * 1.4426950408889634;
     for (uint k0 = 0; k0 < S; k0 += 64) {
         barrier();
@@ -87,10 +88,10 @@ void main() {
             }
         }
     }
-    barrier();  // every subgroup is done with the last K / V tile
+    every_subgroup_is_done_with_sKV();
     [[unroll]] for (uint j = 0; j < 4; j++) {
         for (int i = 0; i < lrow.length(); i++) oacc[j][i] /= lrow[i];
-        coopMatStore(oacc[j], sKV, OBASE(sg) + j * 4, SS / 4, gl_CooperativeMatrixLayoutRowMajor);
+        coopMatStore(oacc[j], sOut, OBASE(sg) + j * 4, SS / 4, gl_CooperativeMatrixLayoutRowMajor);
     }
     subgroupMemoryBarrierShared(); subgroupBarrier();
     uint r = lane >> 1, half_ = lane & 1u, s = qrow + r;
@@ -99,7 +100,7 @@ void main() {
         float fct = pc.gate != NONE ? gate_.f[pc.gate + row * 8 + head] : 1.0;
         uvec4 w[4];
         [[unroll]] for (uint e4 = 0; e4 < 8; e4++) {
-            vec4 t4 = uintBitsToFloat(sKV[OBASE(sg) + r * (SS / 4) + half_ * 8 + e4]) * fct;
+            vec4 t4 = uintBitsToFloat(sOut[OBASE(sg) + r * (SS / 4) + half_ * 8 + e4]) * fct;
             w[e4 >> 1][(e4 & 1u) * 2] = packFloat2x16(f16vec2(t4.x, t4.y)); w[e4 >> 1][(e4 & 1u) * 2 + 1] = packFloat2x16(f16vec2(t4.z, t4.w));
         }
         [[unroll]] for (uint e = 0; e < 4; e++) o_.v[(pc.o + row * pc.ldo + head * 64 + half_ * 32) / 8 + e] = w[e];

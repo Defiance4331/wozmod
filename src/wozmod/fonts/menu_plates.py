@@ -7,6 +7,8 @@ from statistics import median
 
 from PIL import Image, ImageFilter
 
+OFFICER_RIM_RGB = (61, 41, 71)
+
 @dataclass(frozen=True)
 class PlateSpec:
     """One destination and its native donor plate."""

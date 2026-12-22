@@ -10,8 +10,6 @@ from collections.abc import Iterable
 from ctypes import wintypes
 from pathlib import Path
 
-# subprocess.DETACHED_PROCESS. Unlike CREATE_NO_WINDOW it starts no hidden console host, which outlives the program
-# with the program's folder as its own, so that folder cannot be removed.
 DETACHED_PROCESS = 0x00000008
 CREATE_SUSPENDED = 0x00000004
 
@@ -30,7 +28,7 @@ _DACL_SECURITY_INFORMATION = 0x4
 _UNPROTECTED_DACL_SECURITY_INFORMATION = 0x20000000
 _SE_DACL_PROTECTED = 0x1000
 _ACL_REVISION = 2
-_ACL_HEADER = 8  # sizeof(ACL): an access list with no entries of its own
+_ACL_HEADER = 8
 _ERROR_ACCESS_DENIED = 5
 _declare(_advapi32, "GetNamedSecurityInfoW", wintypes.DWORD, wintypes.LPCWSTR, ctypes.c_int, wintypes.DWORD,
          ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p))
@@ -84,7 +82,7 @@ def _reset(path: Path) -> None:
     error = _advapi32.SetNamedSecurityInfoW(str(path), _SE_FILE_OBJECT, _DACL_SECURITY_INFORMATION
                                             | _UNPROTECTED_DACL_SECURITY_INFORMATION, None, None, empty, None)
     if error:
-        raise ctypes.WinError(error)  # 5 (access denied) is a PermissionError
+        raise ctypes.WinError(error)
 
 
 def run_hidden(command: list[str], **options) -> subprocess.CompletedProcess:
@@ -92,6 +90,8 @@ def run_hidden(command: list[str], **options) -> subprocess.CompletedProcess:
 
     The setup window is a windowed program, so Windows gives each console program it starts a console of its own.
     Every caller redirects stdin, stdout and stderr, so the program never needs one.
+    CREATE_NO_WINDOW would give it a hidden console host, which outlives the program and keeps the folder the program
+    ran in from being removed.
     """
     options["creationflags"] = options.get("creationflags", 0) | DETACHED_PROCESS
     return subprocess.run(command, **options)
@@ -151,7 +151,6 @@ class ProcessTree(subprocess.Popen):
             _kernel32.CloseHandle(job)
             raise
         try:
-            # Popen holds the process's handle, so its number cannot name another program meanwhile.
             process = _handle(_kernel32.OpenProcess(_PROCESS_SET_QUOTA | _PROCESS_TERMINATE, False, self.pid))
             try:
                 _succeeded(_kernel32.AssignProcessToJobObject(job, process))
@@ -160,14 +159,14 @@ class ProcessTree(subprocess.Popen):
             _resume(self.pid)
         except BaseException:
             self.kill()
-            self.__exit__(None, None, None)  # its pipes, and wait for its end
+            self.__exit__(None, None, None)
             _kernel32.CloseHandle(job)
             raise
         self._job = job
 
     def kill_tree(self) -> None:
         """Kill the program and everything it started."""
-        _succeeded(_kernel32.TerminateJobObject(self._job, 1))  # 1, the exit code taskkill /F gave
+        _succeeded(_kernel32.TerminateJobObject(self._job, 1))
 
     def close(self) -> None:
         """Let go of the job; kill_tree() cannot be called after this. What still runs keeps running."""
@@ -275,4 +274,4 @@ def release_name() -> str:
 
 def lower_priority() -> None:
     """Nothing: below-normal priority for the voice step made installs on Windows slower (an 8 GiB VM, where the
-    voice step finishes last: median 863 s against 801 s, 5 runs each, work/handbacks/unit-8-d3.md)."""
+    voice step finishes last: median 863 s against 801 s, 5 runs each)."""

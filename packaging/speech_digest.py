@@ -12,7 +12,10 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from wozmod.voices.phones import PHONE_RATE, Listener  # noqa: E402
+from wozmod import native
+from wozmod.voices.phones import Listener
+
+PHONE_RATE = native.module.PHONE_RATE
 
 
 def voice(seed: int, seconds: float = 1.5) -> bytes:

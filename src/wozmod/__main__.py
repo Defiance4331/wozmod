@@ -10,6 +10,7 @@ from wozmod.install import steps
 from wozmod.install import (FILES, IMAGE_FIRST, INPUTS, PROGRAMS, REINSTALL_QUESTION, TOOLS, InstallError, check_input,
                             existing_install, install, install_state, program_status, uninstall)
 from wozmod.progress import Cancelled, Progress, TerminalView, duration
+from wozmod.workers import SEPARATOR_WORKER
 
 
 def interactive() -> bool:
@@ -54,9 +55,7 @@ def ask_path(label: str, offered: str | None, check, keep: tuple[str, ...] = ())
             return Path(answer)
         print(f"  {problem}")
 
-ASKED = ("game", *PROGRAMS, *TOOLS)  # the inputs the terminal asks for when they are missing
-SEPARATOR_WORKER = "--separator-worker"  # voices.separation.WORKER, named here so that only the worker imports the voices
-# Inside the packaged program's resource folder.
+ASKED = ("game", *PROGRAMS, *TOOLS)
 SHIPPED = {"lettering": "lettering.zip", "dll": "d3d9.dll", "speech": "speech", "separator": "dream-voice"}
 
 
@@ -78,7 +77,7 @@ def ask_missing(args: argparse.Namespace) -> None:
     saved = remembered.load_settings()
     for name in ASKED:
         if missing(name, args):
-            if name in TOOLS:  # only the program's own problems ask again: a wrong disc image is named on the image
+            if name in TOOLS:
                 check, label, keep = ((lambda p, n=name: program_status(n, {**program_inputs(args), n: p}).verdict(n)),
                                       f"{INPUTS[name].label} you already have", (IMAGE_FIRST,))
             else:
@@ -191,8 +190,6 @@ def main(argv=None) -> int:
         return 1
 
 
-# How wozmod-setup opens the setup window in the release: it starts this program with only this argument
-# (packaging/setup_launcher.c on Windows, the wozmod-setup script on Linux), so one copy of the code serves both.
 SETUP_WINDOW = "--setup-window"
 
 

@@ -1,14 +1,13 @@
 #version 460
-// The network's small kernels (ports of kernels.cu's rmsnorm, gates, bandsplit, glu), one per define:
-// K_RMSNORM, K_GATES, K_BANDSPLIT, K_GLU. No subgroup size is assumed (NVIDIA 32, AMD 32/64, Intel 8-32): rows are
-// handled one per subgroup with lane-strided loops and subgroupAdd. Offsets: halves for fp16 data, floats for fp32,
-// uints for tables.
+/** One kernel per define: K_RMSNORM, K_GATES, K_BANDSPLIT, K_GLU. Subgroups may have any size but must be full. Offsets
+    count halves for 16-bit data, floats for 32-bit data, uints for tables. No 16-bit device feature is needed. */
 #extension GL_KHR_shader_subgroup_basic : require
 #extension GL_KHR_shader_subgroup_arithmetic : require
 #extension GL_EXT_control_flow_attributes : require
 layout(local_size_x = 256) in;
-// fp16 data is read as uint pairs (unpackHalf2x16) and written rounded to nearest even by f2h: no 16-bit device
-// feature is needed, so the same SPIR-V runs on GPUs without fp16 (Maxwell, Pascal)
+// f2h, not packHalf2x16, whose rounding each driver chooses:
+// https://docs.vulkan.org/spec/latest/appendices/spirvenv.html#spirvenv-precision-operation
+/** The bits of the 16-bit float nearest x, ties to even; x is not a NaN. */
 uint f2h(float x) {
     uint b = floatBitsToUint(x), s = (b >> 16) & 0x8000u; int e = int((b >> 23) & 0xffu) - 127 + 15; uint m = b & 0x7fffffu;
     if (e >= 31) return s | 0x7c00u;
@@ -22,13 +21,14 @@ uint f2h(float x) {
     if (rem > 0x1000u || (rem == 0x1000u && (r & 1u) == 1u)) r++;
     return s | r;
 }
-#define GET2(block, half_off) unpackHalf2x16(block.u[(half_off) >> 1])                       // two halves at an even offset
+/** GET2 and PUT2 take two halves at half_off, which must be even. */
+#define GET2(block, half_off) unpackHalf2x16(block.u[(half_off) >> 1])
 #define GET1(block, half_off) unpackHalf2x16(block.u[(half_off) >> 1])[(half_off) & 1u]
 #define PUT2(block, half_off, pair) { vec2 p_ = (pair); block.u[(half_off) >> 1] = f2h(p_.x) | (f2h(p_.y) << 16); }
 uint row_id() { return gl_WorkGroupID.x * gl_NumSubgroups + gl_SubgroupID; }
 
 #ifdef K_RMSNORM
-// y = x / sqrt(mean(x^2) + eps) * gamma over rows of 384; y may be x
+/** y = x / sqrt(mean(x^2) + eps) * gamma over rows of 384; y may be x. One subgroup per row. */
 layout(binding = 0) readonly buffer X_ { uint u[]; } x_;
 layout(binding = 1) readonly buffer Gamma_ { uint u[]; } gamma_;
 layout(binding = 2) buffer Y_ { uint u[]; } y_;
@@ -52,7 +52,7 @@ void main() {
 #endif
 
 #ifdef K_GATES
-// out[row * 8 + h] = sigmoid(xn[row] . wg[h] + bg[h]), wg fp16 [8][384]
+/** out_[row * 8 + h] = sigmoid(xn[row] . wg[h] + bg[h]), wg [8][384]. One subgroup per row. */
 layout(binding = 0) readonly buffer X_ { uint u[]; } x_;
 layout(binding = 1) readonly buffer W_ { uint u[]; } w_;
 layout(binding = 2) buffer Out_ { float f[]; } out_;
@@ -73,9 +73,9 @@ void main() {
 #endif
 
 #ifdef K_BANDSPLIT
-// band b's features of frame t (u in [edge[b], edge[b+1]) of the (T, 7916) gather, u = 2 j + c: spec[fi[j]][t][c]),
-// RMSNorm'd in fp32 with gamma, written fp16 to out[b][t][0 .. kpad) zero padded. One subgroup per (t, b);
-// grid (ceil(T / subgroups per workgroup), 60).
+/** Band b's features u in [edge[b], edge[b + 1]) of frame t (u = 2 j + c: spec[fi[j]][t][c]), RMSNorm'd with gamma, written
+    to out_[b][t][0 .. kpad) and padded with zeros; kpad and out_ are even. One subgroup per (t, b),
+    grid (ceil(T / subgroups per workgroup), 60). */
 layout(binding = 0) readonly buffer Spec_ { float f[]; } spec_;
 layout(binding = 1) readonly buffer Tables_ { uint u[]; } tables_;
 layout(binding = 2) readonly buffer Gamma_ { float f[]; } gamma_;
@@ -90,7 +90,7 @@ void main() {
     ss = subgroupAdd(ss);
     float inv = inversesqrt(ss / float(n) + pc.eps);
     uint dst = pc.out_ + (b * pc.T + t) * pc.kpad;
-    for (uint i = 2 * lane; i < pc.kpad; i += 2 * L) {  // kpad and dst are even: pairs
+    for (uint i = 2 * lane; i < pc.kpad; i += 2 * L) {
         vec2 y = vec2(0.0);
         [[unroll]] for (uint c = 0; c < 2; c++) if (i + c < n) {
             uint uu = e0 + i + c; y[c] = spec_.f[pc.spec + (tables_.u[pc.fi + (uu >> 1)] * pc.T + t) * 2 + (uu & 1u)] * inv * gamma_.f[pc.gamma + e0 + i + c];
@@ -101,8 +101,8 @@ void main() {
 #endif
 
 #ifdef K_GLU
-// masks[t][mo[b] + j] = h3[t][j] * sigmoid(h3[t][nh + j]) for band b (h3 at ho[b], row stride 2 nh); grid (T, 60).
-// The masks are the 32-bit floats the host hands on, each the 16-bit float nearest the value.
+/** masks[t][mo[b] + j] = h[t][j] * sigmoid(h[t][nh[b] + j]), h = h3 + ho[b] with row stride 2 nh[b]. masks are 32-bit floats,
+    each holding the nearest 16-bit float. grid (T, 60). */
 layout(binding = 0) readonly buffer H_ { uint u[]; } h_;
 layout(binding = 1) readonly buffer Tables_ { uint u[]; } tables_;
 layout(binding = 2) buffer Masks_ { float f[]; } masks_;

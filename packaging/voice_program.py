@@ -46,8 +46,6 @@ def fingerprint(archive, internal: Path, voices: manifest.Manifest) -> str:
                or name.startswith("wozmod.install.")}
     scripts = {name: step_keys.digest(archive.extract(name)) for name in archive.toc if name != "PYZ.pyz"}
 
-    # The gate limits authored data. Hash everything else, including unknown native dependencies,
-    # model files, shaders, the bundled Python runtime, FFmpeg and its in-process encoder.
     excluded = {"d3d9.dll", "lettering.zip", manifest.SHIPPED}
     files = {}
     for path in manifest.files(internal):

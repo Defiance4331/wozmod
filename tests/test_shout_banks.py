@@ -12,7 +12,7 @@ import pytest
 
 from wozmod.formats.shouts import ShoutBankError, moz_se_banks, psp_se_entries, se_entries, se_plan, wo2_se_entries
 
-RATE, SPAN = 4000, 1 << 14  # compare clips as 4 kHz mono, their first 4 s
+RATE, SPAN = 4000, 1 << 14
 
 
 def _decode(job: tuple[str, bytes]) -> list[float]:
@@ -47,10 +47,15 @@ def _same_recording(a, b) -> bool:
                     or not os.environ.get("WOZMOD_DONORS") or not os.environ.get("WOZMOD_GAME"),
                     reason="set WOZMOD_SHOUT_BANKS=1, WOZMOD_DONORS and WOZMOD_GAME, with ffmpeg")
 def test_every_english_shout_bank_plays_its_own_officers_recordings() -> None:
-    # Bug: a MOZ bank is paired with another officer's donor bank: by position onto WO2 X360's repeated banks
-    # (San Zang played Zhao Yun's shouts), a donor gap in the wrong place (every later officer shifted), or the
-    # PSP numbered otherwise than MOZ. The oracle is the recordings: the PSP's Japanese pack holds the stock
-    # takes, and its English pack many of the Xbox 360 takes, each in the bank of PSP officer id + 8.
+    """Bug: a MOZ bank is paired with another officer's donor bank: by position onto WO2 X360's repeated banks
+    (San Zang played Zhao Yun's shouts), a donor gap in the wrong place (every later officer shifted), or the
+    PSP numbered otherwise than MOZ. The oracle is the recordings: the PSP's Japanese pack holds the stock
+    takes, and its English pack many of the Xbox 360 takes, each in the bank of PSP officer id + 8.
+
+    A WO1 X360 and a WO2 X360 bank of one MOZ bank hold one officer's clips (WO1 reuses WO2's bytes). Among the
+    officer banks (MOZ 9-104, PSP 8-103), the PSP Japanese bank with the most stock takes is the MOZ bank's less
+    one, and a PSP English bank sharing three or more takes with a planned Xbox 360 bank is the same one (one or two
+    can be a chance match of short grunts)."""
     from wozmod.formats.shouts import shout_file
     from wozmod.formats.linkdata import moz_entries, ps2_members
     from wozmod.voices.build import PSP_SHOUTS
@@ -69,7 +74,6 @@ def test_every_english_shout_bank_plays_its_own_officers_recordings() -> None:
         offset, size, *_ = banks[disc][bank][j]
         return packs[1][offset:offset + size] if disc == "wo2-psp" else files[disc][offset:offset + size]
 
-    # No two MOZ banks play one donor bank, or the same clips.
     users, plays = {}, {}
     for moz, sources in plan.items():
         for disc, bank in {(disc, bank) for disc, bank, _ in sources}:
@@ -78,7 +82,6 @@ def test_every_english_shout_bank_plays_its_own_officers_recordings() -> None:
     shared = {f"{disc} {bank}": mozs for (disc, bank), mozs in users.items() if len(mozs) > 1}
     same = [mozs for mozs in plays.values() if len(mozs) > 1]
 
-    # Each MOZ bank of a WO1 X360 and a WO2 X360 bank: the two hold one officer's clips (WO1 reuses WO2's bytes).
     disagree = []
     for moz, sources in plan.items():
         pair = {disc: bank for disc, bank, _ in sources if disc != "wo2-psp"}
@@ -88,9 +91,6 @@ def test_every_english_shout_bank_plays_its_own_officers_recordings() -> None:
             if len(one & two) * 2 < len(one):
                 disagree.append(moz)
 
-    # The officer banks (MOZ 9-104, PSP 8-103): the PSP Japanese bank with the most stock takes is the MOZ bank's
-    # less one, and a PSP English bank sharing three or more takes with a planned Xbox 360 bank (one or two can be
-    # a chance match of short grunts) is the same one.
     officers = range(9, 105)
     entries = {moz: len(se_entries(stock[moz][0])) for moz in officers}
     jobs, at = [], {}
@@ -118,7 +118,7 @@ def test_every_english_shout_bank_plays_its_own_officers_recordings() -> None:
             if disc != "wo2-psp":
                 add(("x360", moz, k), *shout_file(disc, clip(disc, bank, j), banks[disc][bank][j][2]))
     spectra = _spectra(jobs)
-    get = lambda key: spectra[at[key]] if key in at else None  # noqa: E731
+    get = lambda key: spectra[at[key]] if key in at else None
 
     def best(key, language: str) -> tuple[int | None, int]:
         counts = {bank: sum(_same_recording(get((*key, k)), get((language, bank, k))) for k in range(entries[key[1]]))
@@ -154,11 +154,11 @@ def _x360_bank(records: list[tuple[int, int, tuple[int, int, int]]]) -> bytes:
 
 
 def test_english_shouts_are_pcm_at_their_donor_volume_and_keep_the_other_stock_fields(tmp_path, monkeypatch) -> None:
-    # Bugs: PCM under the stock entry's IMA ADPCM format fields, which the game decodes as noise; sizes counted in
-    # ADPCM blocks, so every later clip starts in the wrong place; an English shout keeping the stock entry's volume
-    # (byte +34), set for the Japanese recording, which made Dodomeki's shouts 3 dB louder than on the Xbox 360; or a
-    # clip its donor never plays losing the stock volume. MOZ bank 9 (unit 0) takes WO1 X360's two entries, then WO2
-    # X360's entry 2; bank 103 (San Zang, whom neither Xbox 360 disc has) the WO2 PSP's one, which no tone plays.
+    """Bugs: PCM under the stock entry's IMA ADPCM format fields, which the game decodes as noise; sizes counted in
+    ADPCM blocks, so every later clip starts in the wrong place; an English shout keeping the stock entry's volume
+    (byte +34), set for the Japanese recording, which made Dodomeki's shouts 3 dB louder than on the Xbox 360; or a
+    clip its donor never plays losing the stock volume. MOZ bank 9 (unit 0) takes WO1 X360's two entries, then WO2
+    X360's entry 2; bank 103 (San Zang, whom neither Xbox 360 disc has) the WO2 PSP's one, which no tone plays."""
     from wozmod import ffmpeg
     from wozmod.formats.shouts import english_se_bank
 
@@ -172,19 +172,19 @@ def test_english_shouts_are_pcm_at_their_donor_volume_and_keep_the_other_stock_f
         se += headers.get(b, b"")
     seidx = struct.pack(">II", 244, 0) + b"".join(struct.pack(">II", *span) for span in spans)
 
-    clip = lambda name: name.ljust(8, b".")  # noqa: E731  (four 16-bit samples once "decoded")
-    filler = _x360_bank([(0, 2, (100, 100, 100))])  # each bank before the officer's takes 2 BDX bytes
+    clip = lambda name: name.ljust(8, b".")
+    filler = _x360_bank([(0, 2, (100, 100, 100))])
     (tmp_path / "wo1.bdx").write_bytes(bytes(2 * 0x57) + clip(b"one-a") + clip(b"one-b"))
     wo1 = filler * 0x57 + _x360_bank([(0, 8, (100, 100, 63)), (8, 8, (100, 90, 63))])
     (tmp_path / "wo2.bdx").write_bytes(bytes(2 * 0x66) + clip(b"two-a") + clip(b"two-b") + clip(b"two-c"))
     wo2 = filler * 0x66 + _x360_bank([(0, 8, (100, 100, 63)), (8, 8, (100, 100, 63)), (16, 8, (100, 100, 100))])
     ppva = b"PPVA" + struct.pack("<I8xI12x", 0x20 + 16, 0) + struct.pack("<IIIi", 0, 16_000, 8, -1)
-    chunks = b"PPHD" + bytes(28) + ppva  # no PPTN: no tone plays the clip
+    chunks = b"PPHD" + bytes(28) + ppva
     psp_bank = struct.pack("<4I", 2, 16, 16 + len(chunks), 8) + chunks + clip(b"psp-a")
     table = [(0, 0)] * 102 + [(16 + 8 * 103, len(psp_bank))]
     psp = struct.pack("<4I", 0, 16 + 8 * 103 + len(psp_bank), 103, 0x800) + b"".join(struct.pack("<II", *t) for t in table) + psp_bank
 
-    def decoded(jobs, count, workers=None, label="", span=(0.0, 1.0)):  # each clip's own bytes, out of its file
+    def decoded(jobs, count, workers=None, label="", span=(0.0, 1.0)):
         return [data[48:] if before == ["-f", "vag"] else data[data.rindex(b"data") + 8:] for before, data, _ in jobs]
 
     monkeypatch.setattr(ffmpeg, "each", decoded)
@@ -223,8 +223,8 @@ def _shout_fixture(wo2_entries: int = 16):
 
 
 def test_se_banks_pair_by_officer_where_a_donor_repeats_its_officers_banks() -> None:
-    # Bug: pairing MOZ bank n with WO2 X360 bank n - 1 puts San Zang's bank 103 on WO2 102, a repeat of Zhao Yun's
-    # bank 8, so switching to San Zang plays Zhao Yun's shouts. No two MOZ officers may play the same clips.
+    """Bug: pairing MOZ bank n with WO2 X360 bank n - 1 puts San Zang's bank 103 on WO2 102, a repeat of Zhao Yun's
+    bank 8, so switching to San Zang plays Zhao Yun's shouts. No two MOZ officers may play the same clips."""
     stock, donors = _shout_fixture()
     plan = se_plan(stock, donors)
     played = {}
@@ -235,8 +235,8 @@ def test_se_banks_pair_by_officer_where_a_donor_repeats_its_officers_banks() -> 
 
 
 def test_se_bank_whose_officer_bank_has_another_entry_count_stops_the_build() -> None:
-    # Bug: a bank whose officer's donor bank has another entry count is skipped and silently stays Japanese (how
-    # Benkei escaped the wrong pairing), or is filled entry by entry from a bank laid out for other shouts.
+    """Bug: a bank whose officer's donor bank has another entry count is skipped and silently stays Japanese (how
+    Benkei escaped the wrong pairing), or is filled entry by entry from a bank laid out for other shouts."""
     stock, donors = _shout_fixture(wo2_entries=17)
 
     with pytest.raises(ShoutBankError, match="SE bank 14 has 16 entries"):
@@ -244,15 +244,15 @@ def test_se_bank_whose_officer_bank_has_another_entry_count_stops_the_build() ->
 
 
 def test_wo2_se_entries_use_record_words_and_accumulate_unaligned_bank_sizes() -> None:
-    # Bugs: a shifted record word, a dropped volume factor (words 7 to 9 multiply, each in hundredths), or a bank
-    # offset that restarts at each bank.
+    """Bugs: a shifted record word, a dropped volume factor (words 7 to 9 multiply, each in hundredths), or a bank
+    offset that restarts at each bank."""
     banks = wo2_se_entries(_x360_bank([(0, 80, (100, 100, 63)), (80, 100, (100, 90, 63))]) + _x360_bank([(0, 70, (100, 100, 100))]))
     assert banks == [[(0, 80, 48_000, -401), (80, 100, 48_000, -493)], [(180, 70, 48_000, 0)]]
 
 
 def test_psp_se_entries_give_each_clip_the_volume_of_the_tone_that_plays_it() -> None:
-    # Bugs: the padding at the end of the tone chunk read as one more tone (which gave San Zang's unplayed clip 15 a
-    # volume), or a tone's clip counted from 0 instead of the PPVA chunk's first index.
+    """Bugs: the padding at the end of the tone chunk read as one more tone (which gave San Zang's unplayed clip 15 a
+    volume), or a tone's clip counted from 0 instead of the PPVA chunk's first index."""
     first = 2
     tones = [(first, 0x1000), (first + 1, 3200)]
     pptn = b"".join(struct.pack("<i28xI60x", clip, volume) for clip, volume in tones) + struct.pack("<I", first + 2) + bytes(0x2C)

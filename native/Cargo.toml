@@ -24,7 +24,7 @@ num_cpus = "1"
 
 [features]
 # The CUDA engine of the Dream voice separator (src/cuda.rs, which says how to turn it back on). Off: no release and
-# no development build has it, by the owner's decision of 2026-11-21 (Vulkan runs every card at the same speed).
+# no development build has it (Vulkan runs every card at the same speed).
 cuda = []
 
 [build-dependencies]

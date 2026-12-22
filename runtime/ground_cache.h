@@ -21,7 +21,6 @@ struct ground_cache {
     unsigned char source[];
 };
 
-/* Never replay a partial layer, even if the next camera sees the same cells. */
 static int ground_matches(const struct ground_cache *cache, const struct ground_pass *pass,
                           const void *bounds, const void *source, unsigned size)
 {

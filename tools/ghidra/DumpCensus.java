@@ -1,17 +1,19 @@
-// The input of tools/frame_tie.py: Ghidra's functions of OROCHI_Z.exe with their exact bodies, every flow reference
-// out of an instruction, the references that take a function's address, and the instructions no function holds.
-//
-//   analyzeHeadless work/ghidra proj -process OROCHI_Z.exe -noanalysis -readOnly -scriptPath tools/ghidra \
-//       -postScript DumpCensus.java work/ghidra/census.txt
-//
-// Lines (hex addresses, no 0x):
-//   F entry            a function; the B lines after it are its body
-//   B lo hi            one address range of the body, hi inclusive
-//   C site target      a call (computed or direct) from the instruction at site
-//   J site target      a jump from site that leaves the function's body, or lands inside it but not at an instruction
-//                      Ghidra decoded as one (a jump into the middle of an instruction)
-//   T target from      a reference that is not a flow (data, a pointer, an immediate) to a function's entry
-//   U lo hi            instructions outside every function, hi inclusive
+/**
+ * The input of tools/frame_tie.py: Ghidra's functions of OROCHI_Z.exe with their exact bodies, every flow reference
+ * out of an instruction, the references that take a function's address, and the instructions no function holds.
+ *
+ *   analyzeHeadless work/ghidra proj -process OROCHI_Z.exe -noanalysis -readOnly -scriptPath tools/ghidra \
+ *       -postScript DumpCensus.java work/ghidra/census.txt
+ *
+ * Lines (hex addresses, no 0x):
+ *   F entry            a function; the B lines after it are its body
+ *   B lo hi            one address range of the body, hi inclusive
+ *   C site target      a call (computed or direct) from the instruction at site
+ *   J site target      a jump from site that leaves the function's body, or lands inside it but not at an instruction
+ *                      Ghidra decoded as one (a jump into the middle of an instruction)
+ *   T target from      a reference that is not a flow (data, a pointer, an immediate) to a function's entry
+ *   U lo hi            instructions outside every function, hi inclusive
+ */
 import ghidra.app.script.GhidraScript;
 import ghidra.program.model.address.*;
 import ghidra.program.model.listing.*;

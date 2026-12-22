@@ -1,11 +1,3 @@
-/*
- * Single-clip in-memory donor voice transcoder: RIFF WAVE (XMA1, XMA2, ATRAC3plus, PCM)
- * -> 48 kHz mono Ogg Vorbis using pinned libavformat/libavcodec/libswresample + libvorbis/libogg.
- *
- * Threading, batching, and KOVS wrapping live in native/src/lib.rs (wozmod_native).
- * Each call to wozmod_voice_transcode holds no shared mutable state and is safe to run
- * concurrently across worker threads.
- */
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -177,12 +169,10 @@ WOZMOD_EXPORT void wozmod_voice_free(uint8_t *ptr) {
     free(ptr);
 }
 
-/*
- * Transcode one RIFF WAVE clip in memory to 48 kHz mono Ogg Vorbis (serial 0).
- * trim_start / trim_end: optional [start, end) sample range at the input rate (-1 for unset).
- * quality: libvorbis VBR quality (e.g. 0.7f for -q:a 7).
- * Returns 0 on success (caller frees *out_ptr via wozmod_voice_free), negative on failure.
- */
+/** Transcodes one RIFF WAVE clip of 1 or 2 channels to 48 kHz mono Ogg Vorbis. Several threads may call it at once.
+ * Keeps the samples [trim_start, trim_end), at the clip's rate: all when trim_start is -1, to the clip's end when
+ * trim_end is -1. quality is libvorbis's, 0.7 for -q:a 7.
+ * Returns 0 and a buffer to free with wozmod_voice_free, or a negative number. */
 WOZMOD_EXPORT int wozmod_voice_transcode(const uint8_t *riff, size_t riff_len,
                                          int32_t trim_start, int32_t trim_end,
                                          float quality,

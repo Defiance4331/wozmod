@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-if sys.platform == "linux":  # it imports fcntl, so elsewhere it cannot load
+if sys.platform == "linux":
     import verify
 
 REPO = Path(__file__).resolve().parents[1]
@@ -50,9 +50,9 @@ CASES = [
 
 @pytest.mark.linux_only("the hook is a POSIX shell script, which git runs with sh on the contributor's machine")
 def test_commit_msg_hook_accepts_the_changelog_format_and_refuses_the_rest(tmp_path: Path) -> None:
-    # Bug: a regex typo lets a file list, a test count, a private ADR number, quoted Japanese or a 'Fixes #N' that
-    # closes the issue before the release into a public commit message, or the hook starts refusing the format
-    # AGENTS.md documents (including its 'Reported in #N' line).
+    """Bug: a regex typo lets a file list, a test count, a private ADR number, quoted Japanese or a 'Fixes #N' that
+    closes the issue before the release into a public commit message, or the hook starts refusing the format
+    AGENTS.md documents (including its 'Reported in #N' line)."""
     wrong = []
     for name, message, accepted in CASES:
         path = tmp_path / "COMMIT_EDITMSG"
@@ -124,9 +124,9 @@ GATED = pytest.mark.linux_only("the gate is a POSIX shell hook that runs tools/v
 
 @GATED
 def test_upstream_commits_unchanged_trees_and_deleting_main_pass_the_gate(tmp_path):
-    # Bug: a pull of an upstream commit is refused (no local verdict, as no one ran verify on it), also when one fetch
-    # moves main and origin/main together, before origin/main holds it; a re-stamped commit (the post-commit hook
-    # rebuilds HEAD with UTC dates: a new commit, main's tree) is refused; or deleting main fails in the gate.
+    """Bug: a pull of an upstream commit is refused (no local verdict, as no one ran verify on it), also when one fetch
+    moves main and origin/main together, before origin/main holds it; a re-stamped commit (the post-commit hook
+    rebuilds HEAD with UTC dates: a new commit, main's tree) is refused; or deleting main fails in the gate."""
     repo = _gated(tmp_path)
     wrong = []
 

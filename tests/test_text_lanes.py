@@ -13,7 +13,7 @@ TABLE = Path(__file__).resolve().parents[1] / "data" / "text" / "table.json"
 
 
 def test_every_lane_wraps_at_its_full_lane():
-    # Red for a lane past its art, the safe area or the measure, and for one that wraps short of them.
+    """Red for a lane past its art, the safe area or the measure, and for one that wraps short of them."""
     bad = []
     for lane in text_lanes.LANES:
         if lane.width != lane.lane():
@@ -23,8 +23,8 @@ def test_every_lane_wraps_at_its_full_lane():
 
 
 def test_measure_is_75_characters_of_english():
-    # Red when the measure's mean advance no longer matches English text in the game's font: a font whose letters
-    # grew would leave 75 characters wider than MEASURE allows.
+    """Red when the measure's mean advance no longer matches English text in the game's font: a font whose letters
+    grew would leave 75 characters wider than MEASURE allows."""
     rows = json.loads(TABLE.read_text(encoding="utf-8"))["rows"]
     sentences = [re.sub(r"\[..|\]", "", row["en"]).replace("\n", " ") for row in rows
                  if row["source"] == "authored" and isinstance(row.get("en"), str) and len(row["en"].split()) >= 6]

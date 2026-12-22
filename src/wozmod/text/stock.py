@@ -45,7 +45,7 @@ def stock_strings(stock: Path) -> ChainMap:
     for ordinal, data in linkdata2.read(o for o in EVENTS if o in linkdata2).items():
         for index, value in event_lines(data).items():
             add(value)
-            if (voice := event_voice(ordinal, index)) is not None:  # the Z Dream scenes too, as the runtime keys them
+            if (voice := event_voice(ordinal, index)) is not None:
                 add(event_voice_form(value, voice))
                 add(english_voice_form(value, voice))
         for match in EVENT_TEXT.finditer(data):
@@ -59,7 +59,7 @@ def stock_strings(stock: Path) -> ChainMap:
                 add(event_voice_form(value, voice))
                 add(english_voice_form(value, voice))
     for stage, script in moz_scripts(stock / "LINKDATA2").items():
-        for record in script.notices.records:  # every record, also those no command shows (the inventory's are shown)
+        for record in script.notices.records:
             add(record.text_bytes)
         for line, record in enumerate(script.dialog.records):
             add(record.text_bytes)
@@ -70,7 +70,7 @@ def stock_strings(stock: Path) -> ChainMap:
         add(value)
     quote_data = linkdata1[QUOTES[0]]
     for table in quote_tables(quote_data):
-        for line in table:  # every slot, also those no game shows (the inventory lists only the shown ones)
+        for line in table:
             add(line[2:])
             add(quote_text(line))
     return ChainMap(found, exe.strings(stock_key))

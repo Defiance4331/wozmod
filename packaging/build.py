@@ -28,17 +28,16 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "packaging"))
 sys.path.insert(0, str(ROOT / "src"))
-import linux_sdk  # noqa: E402
-import notices  # noqa: E402  the licence notices for the third-party code in the program
-import pins  # noqa: E402  packaging/pins.py: the release pins and where the proven ffmpeg is
-import separator_runtime  # noqa: E402  the pinned wheels
-import windows_imports  # noqa: E402  the DLLs a Windows library needs beside it
+import linux_sdk
+import notices
+import pins
+import separator_runtime
+import windows_imports
 OUT = ROOT / "build/packaging"
 WINDOWS = sys.platform == "win32"
 PLATFORM = "windows" if WINDOWS else "linux"
 EXE = "wozmod.exe" if WINDOWS else "wozmod"
 SETUP = "wozmod-setup.exe" if WINDOWS else "wozmod-setup"
-# Each platform builds in its own folder: Wine cannot delete the symlinks a Linux build leaves.
 BUILD = OUT / PLATFORM
 
 
@@ -111,13 +110,13 @@ def add_separator(source: Path, stage: Path) -> None:
         shutil.copy2(source / name, target / name)
     for pin in pins.pins()["separator"]["files"][PLATFORM]:
         shutil.copy2(source / PLATFORM / pin["file"], target / PLATFORM / pin["file"])
-        if PLATFORM == "windows":  # with the Visual C++ runtime it imports, which no Windows has by itself
+        if PLATFORM == "windows":
             windows_imports.bundle(target / PLATFORM / pin["file"],
                                    separator_runtime.wheel(source, pins.pins()["separator"]["imports"]["windows"]))
     shutil.copy2(ROOT / "packaging/SEPARATOR-NOTICE.txt", stage / "licenses")
-    for licence in sorted((ROOT / "packaging/separator/licenses").iterdir()):  # the network's design
+    for licence in sorted((ROOT / "packaging/separator/licenses").iterdir()):
         shutil.copy2(licence, stage / "licenses")
-    for pin in pins.pins()["separator"]["licenses"][PLATFORM]:  # ONNX Runtime's, and what it needs on Windows
+    for pin in pins.pins()["separator"]["licenses"][PLATFORM]:
         shutil.copy2(source / "licenses" / PLATFORM / pin["file"], stage / "licenses" / pin["file"])
 
 
@@ -229,12 +228,14 @@ def main() -> int:
     stage = BUILD / "stage" / name
     shutil.rmtree(BUILD / "stage", ignore_errors=True)
     shutil.copytree(BUILD / "dist/wozmod", stage, symlinks=True)
-    (stage / "_internal/ffmpeg/bin").mkdir(parents=True)
-    shutil.copy2(ffmpeg, stage / "_internal/ffmpeg/bin" / ("ffmpeg.exe" if WINDOWS else "ffmpeg"))  # resources.ffmpeg()
-    shutil.copy2(voice_encoder, stage / "_internal/ffmpeg/bin"
-                 / ("wozmod_voice.dll" if WINDOWS else "libwozmod_voice.so"))  # resources.voice_encoder()
+    from wozmod import resources
+
+    bundled_ffmpeg = resources.bundled_ffmpeg(stage / "_internal")
+    bundled_ffmpeg.parent.mkdir(parents=True)
+    shutil.copy2(ffmpeg, bundled_ffmpeg)
+    shutil.copy2(voice_encoder, resources.bundled_voice_encoder(stage / "_internal"))
     for file in (args.assets / "d3d9.dll", args.assets / "lettering.zip"):
-        shutil.copy2(file, stage / "_internal")  # players see only the programs and the licences
+        shutil.copy2(file, stage / "_internal")
     shutil.copy2(args.assets / "SDL3.dll", stage / "_internal")
     add_speech_model(args.speech, stage)
     add_setup_launcher(stage)
@@ -242,25 +243,25 @@ def main() -> int:
     (stage / "licenses").mkdir()
     shutil.copy2(args.assets / "SDL3-LICENSE.txt", stage / "licenses")
     shutil.copy2(ROOT / "packaging/FFMPEG-NOTICE.txt", stage / "licenses")
-    for licence in sorted((ROOT / "packaging/ffmpeg/licenses").iterdir()):  # FFmpeg's, libogg's and libvorbis's
+    for licence in sorted((ROOT / "packaging/ffmpeg/licenses").iterdir()):
         shutil.copy2(licence, stage / "licenses")
     shutil.copy2(ROOT / "packaging/POCKETSPHINX-NOTICE.txt", stage / "licenses")
     add_separator(args.separator, stage)
     add_notices(stage)
 
     codecs = list((stage / "_internal").rglob("wozmod_native*"))
-    if not codecs or not (stage / "_internal/ffmpeg").is_dir():
+    if not codecs or not bundled_ffmpeg.is_file():
         raise SystemExit("the packaged program lacks the Rust codecs or ffmpeg")
     internal = stage / "_internal"
     if not WINDOWS:
         if codecs != [internal / module.name] or sha256(codecs[0]) != sha256(module):
             raise SystemExit("PyInstaller did not freeze the Linux release module")
         linux_sdk.check(stage, sdk)
-    for codec in internal.rglob("wozmod_native*.pyd"):  # Windows: what our own library imports, as for ONNX Runtime
+    for codec in internal.rglob("wozmod_native*.pyd"):
         windows_imports.bundle(codec, separator_runtime.wheel(
             args.separator, pins.pins()["separator"]["imports"]["windows"]), also=internal)
     tk_data = all((internal / folder).is_dir() for folder in ("_tcl_data", "_tk_data")) or all(
-        list(internal.glob(f"libt{name}*.zip")) for name in ("cl", "k"))  # Tcl 9 on Windows ships zips
+        list(internal.glob(f"libt{name}*.zip")) for name in ("cl", "k"))
     if not (stage / SETUP).is_file() or not tk_data:
         raise SystemExit("the packaged setup window is missing or lacks the Tcl and Tk files")
     smoke = subprocess.run([stage / EXE, "--help"], capture_output=True, text=True, encoding="utf-8")
@@ -271,7 +272,7 @@ def main() -> int:
     zip_path = OUT / f"{name}.zip"
     with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as bundle:
         for path in sorted(stage.rglob("*")):
-            bundle.write(path, path.relative_to(stage.parent))  # keeps the executable bit
+            bundle.write(path, path.relative_to(stage.parent))
     if WINDOWS and (wrong := windows_imports.missing(zip_path) | windows_imports.differing(zip_path)):
         zip_path.unlink()
         raise SystemExit("the zip's libraries would not all load with its own DLLs (a DLL one imports is not where "

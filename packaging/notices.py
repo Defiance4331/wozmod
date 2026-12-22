@@ -44,20 +44,20 @@ ROOT = Path(__file__).resolve().parents[1]
 NATIVE = ROOT / "native"
 CRATES = "RUST-CRATES-NOTICE.txt"
 RUNTIME = "PYTHON-RUNTIME-NOTICE.txt"
-# The targets the releases build the module for: Linux by uv sync on the build machine, Windows by build_windows.sh.
 TARGETS = {"linux": "x86_64-unknown-linux-gnu", "windows": "x86_64-pc-windows-gnu"}
 LICENCE_FILE = re.compile(r"(?i)^(licen[cs]e|copying|notice)")
 PYTHON_LICENCES = ROOT / "packaging/python/linux"
-OURS = {"wozmod", "wozmod-native"}  # our distributions: under LICENSE
+OURS = {"wozmod", "wozmod-native"}
 RULE = "=" * 100
 
 
 @dataclass
 class Part:
+    """One third-party part of a release. files: its licence files, or (name, text) pairs."""
     name: str
     version: str
     licence: str
-    files: list[Path | tuple[str, str]] = field(default_factory=list)  # licence files, or (name, text)
+    files: list[Path | tuple[str, str]] = field(default_factory=list)
 
 
 def _text(file: Path | tuple[str, str]) -> str:
@@ -75,7 +75,7 @@ def render(intro: list[str], parts: list[Part]) -> str:
     if missing := [" ".join(filter(None, (part.name, part.version))) for part in parts if not part.files]:
         raise SystemExit("these parts of the release carry no licence text, so it cannot ship their notice: "
                          + ", ".join(missing))
-    texts: dict[str, list[str]] = {}  # each different text, with the files that carry it
+    texts: dict[str, list[str]] = {}
     rows = []
     for part in parts:
         labels = []
@@ -91,8 +91,6 @@ def render(intro: list[str], parts: list[Part]) -> str:
         lines += ["", RULE, f"[{number}] from {', '.join(dict.fromkeys(users))}", RULE, "", text.rstrip("\n")]
     return "\n".join(lines) + "\n"
 
-
-# The Rust crates in wozmod_native
 
 def crates_digest(native: Path = NATIVE) -> str:
     """What decides the crates and their features: Cargo.toml and Cargo.lock."""
@@ -248,8 +246,6 @@ def crates_problem(path: Path, system: str) -> str | None:
     return None
 
 
-# What PyInstaller froze into the wozmod program
-
 def frozen(workpath: Path) -> list[tuple[str, str | None, str]]:
     """(name in the program, source file, kind) of everything PyInstaller put in it: the folder beside the program
     (COLLECT), the program's own archive (PKG) and the modules in its PYZ."""
@@ -310,7 +306,6 @@ def system_package(path: Path) -> Part:
         licence = fields["Licenses"]
         files = [Path(line) for line in _query("pacman", "-Qql", owner).splitlines()
                  if "/share/licenses/" in Path(line).as_posix() and Path(line).is_file()]
-        # Arch splits shared SPDX texts from package-specific notices (e.g. the GCC exception).
         for label in re.findall(r"[A-Za-z0-9][A-Za-z0-9.+-]*", licence):
             shared = Path("/usr/share/licenses/spdx") / f"{label}.txt"
             if shared.is_file() and shared not in files:
@@ -371,7 +366,7 @@ def _python_parts(collected: set[Path], system: str) -> list[Part]:
                if not list(dynload.glob(f"{name}.*")) or any(p.name.startswith(f"{name}.") for p in collected)}
     parts = [Part(f"CPython (python-build-standalone {build})", version, " AND ".join(pin["core"]["licences"]),
                   [PYTHON_LICENCES / file for file in pin["core"]["files"]])]
-    for name in sorted(shipped):  # each with the libraries it links, as python-build-standalone gives them
+    for name in sorted(shipped):
         extension = pin["extensions"][name]
         parts.append(Part(f"{name} (CPython module)", "", " AND ".join(extension["licences"]) or "see its licence",
                           [PYTHON_LICENCES / file for file in extension["files"]]))
@@ -381,30 +376,30 @@ def _python_parts(collected: set[Path], system: str) -> list[Part]:
 def runtime_parts(entries: list[tuple[str, str | None, str]], system: str) -> list[Part]:
     """Whose each frozen file is. Stops on a file that is nobody's we know: the release could not name its licence."""
     sys.path.insert(0, str(ROOT / "src"))
-    from wozmod.resources import PACKAGED  # the data the spec freezes in
+    from wozmod.resources import PACKAGED
 
     ours = [ROOT / "src", *(ROOT / name for name in PACKAGED)]
     base, owners = Path(sys.base_prefix).resolve(), _distribution_files()
     python, dists, unknown = set(), {}, []
     for name, source, kind in entries:
-        if kind in ("OPTION", "SYMLINK", "PYZ"):  # settings, links to files listed too, and the PYZ, listed module by module
+        if kind in ("OPTION", "SYMLINK", "PYZ"):
             continue
         path = Path(source).resolve()
         if dist := owners.get(path):
             if dist.metadata["Name"].lower().replace("_", "-") not in OURS:
                 dists[dist.metadata["Name"]] = dist
         elif kind in ("PYMODULE", "PYSOURCE") and name.split(".")[0] in sys.stdlib_module_names:
-            python.add(path)  # compiled into PyInstaller's work folder: struct, which the bootloader needs first
+            python.add(path)
         elif kind == "PYMODULE" and name.startswith("pyimod"):
             dists["pyinstaller"] = importlib.metadata.distribution("pyinstaller")
-        elif kind == "EXECUTABLE":  # the bootloader
+        elif kind == "EXECUTABLE":
             dists["pyinstaller"] = importlib.metadata.distribution("pyinstaller")
-        elif name == "base_library.zip" or _inside(path, base):  # the standard library, and the runtime's own files
+        elif name == "base_library.zip" or _inside(path, base):
             python.add(path)
         elif any(_inside(path, folder) for folder in ours):
-            continue  # our own code and data
+            continue
         elif system == "linux" and path == ROOT / "work/linux-release/wozmod_native.so":
-            continue  # our SDK build, covered by LICENSE and the Rust crates notice
+            continue
         else:
             unknown.append(f"{name} ({source})")
     if unknown:
@@ -438,7 +433,7 @@ def refresh_python(archive: Path) -> None:
     (cpython-<version>+<build>-x86_64-unknown-linux-gnu-pgo+lto-full.tar.zst, from that build's GitHub release):
     the core's and each extension module's, with which modules need which (licences.json). The installed build,
     which uv makes from the same release, keeps only Python's own."""
-    import tarfile  # Python 3.14 reads zstd
+    import tarfile
 
     found = re.fullmatch(r"cpython-([0-9.]+)\+([0-9]+)-x86_64-unknown-linux-gnu-pgo\+lto-full\.tar\.zst", archive.name)
     if not found:
@@ -450,7 +445,7 @@ def refresh_python(archive: Path) -> None:
         extensions = {name: {"licences": variants[0].get("licenses") or [],
                              "files": sorted(f"licenses/{Path(path).name}" for path in variants[0].get("license_paths") or ())}
                       for name, variants in sorted(info["build_info"]["extensions"].items())
-                      if variants[0].get("license_paths")}  # the rest are Python's own code
+                      if variants[0].get("license_paths")}
         core = {"licences": info["licenses"], "files": [f"licenses/{Path(info['license_path']).name}"]}
         shutil.rmtree(PYTHON_LICENCES / "licenses", ignore_errors=True)
         (PYTHON_LICENCES / "licenses").mkdir(parents=True)

@@ -26,8 +26,7 @@ static void pe_clear(void)
     memset(pe_models, 0, sizeof pe_models);
 }
 
-/* The native linked hierarchy (0x41DD7B, 0x62276E) uses horse joint 5
-   as the rider root. Save it with the row even when the rider changes clips. */
+/* A rider's root is joint 5 of its horse (0x41DD7B). */
 static float saddle[PE_H][16] __attribute__((aligned(16)));
 static int upload_poses(void *dev)
 {
@@ -72,7 +71,7 @@ static int upload_poses(void *dev)
         empty_atlas();
     return ok;
 }
-/* Vertex sampler 0 (257) uses point sampling at texel centres. */
+/** Binds the pose texture to vertex sampler 0. Returns nonzero when the device refuses it. */
 static int pe_bind(void *dev)
 {
     static const float c5[4] = {1.f / PE_W, 0, 0, 0};

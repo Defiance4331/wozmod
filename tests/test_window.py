@@ -27,7 +27,7 @@ def config_folder(tmp_path, monkeypatch):
 
 
 def test_the_window_and_the_command_give_the_same_verdict_on_each_input(window, tmp_path, monkeypatch):
-    # Bug: the window re-implements a check, so a file it ticks is refused by the install (or the reverse).
+    """Bug: the window re-implements a check, so a file it ticks is refused by the install (or the reverse)."""
     monkeypatch.setattr(installer.resources, "ffmpeg", lambda: "ffmpeg")
     wrong = tmp_path / "wrong"
     wrong.write_bytes(b"xyz")
@@ -44,15 +44,15 @@ def test_the_window_and_the_command_give_the_same_verdict_on_each_input(window, 
             assert problem, name
             assert f"{installer.INPUTS[name].label}: {problem}" in lines, name
 
-    same_verdicts(installer.RELEASE_FILES)  # the release files are checked first, on their own
-    values["lettering"] = values["dll"] = str(wrong)  # any file: only a release checks them against its pins
+    same_verdicts(installer.RELEASE_FILES)
+    values["lettering"] = values["dll"] = str(wrong)
     values["speech"] = str(speech_model(tmp_path / "speech", monkeypatch))
     values["separator"] = str(separator_model(tmp_path / "separator", monkeypatch))
     same_verdicts(("game", "wo1-x360", "wo2-x360", "wo2-psp"))
 
 
 def test_settings_survive_a_restart_and_a_broken_file_is_ignored():
-    # Bug: the chosen paths are lost, or a half-written settings file stops the window from opening.
+    """Bug: the chosen paths are lost, or a half-written settings file stops the window from opening."""
     remembered.save_settings({"game": "/some/folder"})
     assert remembered.load_settings() == {"game": "/some/folder"}
     remembered.settings_path().write_text("{not json", encoding="utf-8")
@@ -60,8 +60,8 @@ def test_settings_survive_a_restart_and_a_broken_file_is_ignored():
 
 
 def test_paths_v0_1_0_remembered_come_back_under_the_disc_names_used_now():
-    # Bug: v0.1.0 remembered the Warriors Orochi 2 discs and their decrypted files as x360, psp, x360-file and
-    # psp-file; after the rename a returning player finds those four rows empty and has to pick each again.
+    """Bug: v0.1.0 remembered the Warriors Orochi 2 discs and their decrypted files as x360, psp, x360-file and
+    psp-file; after the rename a returning player finds those four rows empty and has to pick each again."""
     remembered.save_settings({"game": "/g", "x360": "/a.iso", "psp": "/b.iso", "x360-file": "/c", "psp-file": "/d"})
     assert remembered.load_settings() == {"game": "/g", "wo2-x360": "/a.iso", "wo2-psp": "/b.iso",
                                           "wo2-x360-file": "/c", "wo2-psp-file": "/d"}
@@ -81,7 +81,7 @@ def screen():
                             pass_fds=(write,), stderr=subprocess.DEVNULL)
     os.close(write)
     with os.fdopen(read, encoding="utf-8") as ready:
-        number = ready.readline().strip()  # Xvfb writes its display number once it accepts clients
+        number = ready.readline().strip()
     try:
         if not number:
             pytest.skip("Xvfb did not start")
@@ -141,7 +141,7 @@ def test_every_input_has_a_command_line_option_a_window_row_and_an_install_key(w
     failures = [f"{name}: the command line hands the install {given['command line'].get(name)}"
                 for name, path in paths.items() if given["command line"].get(name) != path]
     for name, path in paths.items():
-        if name in installer.RELEASE_FILES:  # the window takes the release files from beside itself
+        if name in installer.RELEASE_FILES:
             if name not in given["window"]:
                 failures.append(f"{name}: the window never hands it to the install")
         elif name not in rows:
@@ -180,7 +180,7 @@ def test_every_place_names_each_disc_the_same_way(shown, tmp_path, monkeypatch, 
     monkeypatch.setattr(installer, "check_inputs", lambda *args: [])
 
     def extract_donor(*args, on_bytes, **kwargs):
-        time.sleep(0.11)  # the progress takes at most ten reports a second
+        time.sleep(0.11)
         on_bytes(1, 2)
 
     monkeypatch.setattr(wozmod.donors, "extract_donor", extract_donor)
@@ -219,7 +219,7 @@ def _help(text: str, name: str) -> list[str]:
 
 
 def test_a_fresh_window_cannot_install_and_says_where_the_files_come_from(window, shown):
-    # Bug: Install is clickable with nothing picked, or the own-copies notice is missing.
+    """Bug: Install is clickable with nothing picked, or the own-copies notice is missing."""
     win, root = shown
     assert "disabled" in win.install_button.state() and "disabled" in win.uninstall_button.state()
     assert [w.cget("text") for w in win.frame.winfo_children() if w.winfo_class() == "TLabel"
@@ -228,8 +228,8 @@ def test_a_fresh_window_cannot_install_and_says_where_the_files_come_from(window
 
 
 def test_the_window_shows_the_version(shown):
-    # Bug: the version label is missing, or shows another version than wozmod.version's (which test_install_lifecycle
-    # checks against the release).
+    """Bug: the version label is missing, or shows another version than wozmod.version's (which test_install_lifecycle
+    checks against the release)."""
     from wozmod.version import __version__
     win, root = shown
     labels = [w.cget("text") for w in win.frame.winfo_children() if w.winfo_class() == "TLabel"]
@@ -261,7 +261,7 @@ def test_both_front_ends_show_the_notes_of_an_install(window, shown, tmp_path, m
     (InstallError("Game folder: Not a folder."), "Game folder: Not a folder."),
 ])
 def test_a_finished_run_shows_its_log_and_its_result_in_the_window(window, shown, monkeypatch, outcome, expected):
-    # Bug: worker output never reaches the widgets (nothing posted to the Tk loop), or the failure text is lost.
+    """Bug: worker output never reaches the widgets (nothing posted to the Tk loop), or the failure text is lost."""
     win, root = shown
     calls = {}
 
@@ -282,12 +282,12 @@ def test_a_finished_run_shows_its_log_and_its_result_in_the_window(window, shown
 
 
 @pytest.mark.parametrize("answers, expected", [
-    ([False], None),  # the player declines the confirmation
+    ([False], None),
     ([True, True], True),
     ([True, False], False),
 ])
 def test_uninstall_confirms_first_and_asks_whether_to_keep_the_settings(window, shown, monkeypatch, answers, expected):
-    # Bug: Uninstall runs without asking, or deletes the settings whatever the player answered.
+    """Bug: Uninstall runs without asking, or deletes the settings whatever the player answered."""
     win, root = shown
     seen, replies = {}, iter(answers)
     monkeypatch.setattr(win, "ask_yes", lambda *a, **k: next(replies))
@@ -310,8 +310,8 @@ def test_uninstall_confirms_first_and_asks_whether_to_keep_the_settings(window, 
 ])
 def test_the_main_button_names_what_will_happen_and_reinstall_or_going_back_asks(
         window, shown, monkeypatch, tmp_path, record, label, asks):
-    # Bug: the button says "Install" over an older install (the player cannot tell it is an update), or a
-    # reinstall or a step back to an older version starts without asking.
+    """Bug: the button says "Install" over an older install (the player cannot tell it is an update), or a
+    reinstall or a step back to an older version starts without asking."""
     import json
     win, root = shown
     (tmp_path / "wozmod").mkdir()
@@ -328,12 +328,12 @@ def test_the_main_button_names_what_will_happen_and_reinstall_or_going_back_asks
     assert bool(asked) is asks
     if not asks:
         _wait(root, lambda: not win.busy)
-    assert bool(installed) is (not asks)  # an unanswered question (declined) installs nothing
+    assert bool(installed) is (not asks)
 
 
 def test_the_finished_view_keeps_the_stage_lines_and_shows_the_real_time(window, shown, monkeypatch):
-    # Bug: the details end on a stale "Overall 100%, less than a minute left" and a developer log line, or the
-    # percent is missing next to the time left while the install runs.
+    """Bug: the details end on a stale "Overall 100%, less than a minute left" and a developer log line, or the
+    percent is missing next to the time left while the install runs."""
     win, root = shown
     gate = __import__("threading").Event()
 
@@ -342,7 +342,7 @@ def test_the_finished_view_keeps_the_stage_lines_and_shows_the_real_time(window,
         for key in ("text", "voices", "art"):
             progress.begin(key)
             progress.apply((key, "working", 0.5, (1, 2)))
-        gate.wait(10)  # the test looks at the window while the install is "running"
+        gate.wait(10)
         for key in ("text", "voices", "art"):
             progress.finish(key)
         progress.finish("build")
@@ -364,7 +364,7 @@ def test_the_finished_view_keeps_the_stage_lines_and_shows_the_real_time(window,
 
 
 def test_a_typed_program_path_runs_only_when_finished(window, shown, monkeypatch):
-    # Bug: the window runs whatever executable a half-typed path names, on every keystroke.
+    """Bug: the window runs whatever executable a half-typed path names, on every keystroke."""
     win, root = shown
     ran = []
     monkeypatch.setattr(window, "check_row", lambda name, values: (ran.append(values[name]), (None, "OK"))[1])
@@ -374,7 +374,7 @@ def test_a_typed_program_path_runs_only_when_finished(window, shown, monkeypatch
     for _ in range(40):
         root.update()
         time.sleep(0.01)
-    assert [path for path in ran if path] == []  # (an empty row is looked at: a disc image may cover it)
+    assert [path for path in ran if path] == []
     win.check_program(name)
     _wait(root, lambda: [path for path in ran if path] == ["/usr/bin/py"])
 
@@ -389,13 +389,13 @@ def program_pins(window, monkeypatch):
     real = window.check_row
     monkeypatch.setattr(window, "check_row", lambda name, values: real(name, values) if name in (
         "x360-tool", "wo2-x360-file", "wo1-x360-file") else (None, "OK"))
-    check = installer.check_input  # the disc image check is not under test; the decrypted file check is
+    check = installer.check_input
     monkeypatch.setattr(installer, "check_input", lambda name, path: None if name in installer.DISCS else check(name, path))
     return DECRYPTED, ENCRYPTED, lambda root, name, content: xdvdfs_image(root / "wo2-x360.iso", name, content)
 
 
 def test_advanced_is_collapsed_by_default_and_opens_when_a_value_was_saved(window, shown):
-    # Bug: the section shows at first start (clutter), or stays shut over a saved file the install would use.
+    """Bug: the section shows at first start (clutter), or stays shut over a saved file the install would use."""
     import tkinter
     win, root = shown
     assert not win.advanced_open and not win.advanced_widgets[0].winfo_manager()
@@ -413,8 +413,8 @@ def test_advanced_is_collapsed_by_default_and_opens_when_a_value_was_saved(windo
 
 
 def test_a_good_advanced_file_makes_its_program_row_not_required_and_a_bad_one_does_not(shown, program_pins, tmp_path):
-    # Bug: Install stays disabled although a good decrypted file is given, a file row is itself required
-    # (the other platform uses a program), or a wrong file is accepted.
+    """Bug: Install stays disabled although a good decrypted file is given, a file row is itself required
+    (the other platform uses a program), or a wrong file is accepted."""
     plain, encrypted, xbox_image = program_pins
     win, root = shown
     good, wrong = tmp_path / "plain.pe", tmp_path / "wrong"
@@ -424,7 +424,7 @@ def test_a_good_advanced_file_makes_its_program_row_not_required_and_a_bad_one_d
         win.vars[name].set(str(tmp_path))
     for name in ("wo2-x360", "wo1-x360"):
         win.vars[name].set(str(xbox_image(tmp_path, b"default.xex", encrypted)))
-    win.vars["wo1-x360-file"].set(str(good))  # the program row stays required until both discs are covered
+    win.vars["wo1-x360-file"].set(str(good))
     win.vars["wo2-x360-file"].set(str(wrong))
     _wait(root, lambda: win.status["wo2-x360-file"].cget("text") == installer.WRONG_FILE)
     win.check_program("psp-tool")
@@ -432,12 +432,12 @@ def test_a_good_advanced_file_makes_its_program_row_not_required_and_a_bad_one_d
     assert not win.good["x360-tool"] and "disabled" in win.install_button.state()
     win.vars["wo2-x360-file"].set(str(good))
     _wait(root, lambda: win.status["x360-tool"].cget("text") == "Not needed: using the decrypted file under Advanced")
-    _wait(root, lambda: "disabled" not in win.install_button.state())  # psp-file is empty and not needed
+    _wait(root, lambda: "disabled" not in win.install_button.state())
 
 
 def test_a_red_decrypted_file_row_keeps_install_disabled_and_counts_as_missing(shown, program_pins, tmp_path):
-    # Bug: the decrypted-file rows never count, so a red one beside a ticked program row enables Install, and the
-    # install then refuses the file; or the file row keeps the wording it had before the program was given.
+    """Bug: the decrypted-file rows never count, so a red one beside a ticked program row enables Install, and the
+    install then refuses the file; or the file row keeps the wording it had before the program was given."""
     from test_donors_programs import fake
 
     plain, encrypted, xbox_image = program_pins
@@ -448,7 +448,7 @@ def test_a_red_decrypted_file_row_keeps_install_disabled_and_counts_as_missing(s
         win.vars[name].set(str(tmp_path))
     for name in ("wo2-x360", "wo1-x360"):
         win.vars[name].set(str(xbox_image(tmp_path, b"default.xex", encrypted)))
-    win.vars["wo1-x360-file"].set(str(wrong))  # refused beside the program, which still runs on the other disc
+    win.vars["wo1-x360-file"].set(str(wrong))
     win.vars["x360-tool"].set(str(fake(tmp_path / "xextool", "xextool")))
     win.check_program("x360-tool")
     win.check_program("psp-tool")
@@ -461,8 +461,8 @@ def test_a_red_decrypted_file_row_keeps_install_disabled_and_counts_as_missing(s
 
 
 def test_a_decrypted_file_turns_red_when_its_disc_image_turns_out_to_hold_one(shown, program_pins, tmp_path):
-    # Bug: changing the disc image rechecks only the image and the program rows, so the file row keeps its old tick
-    # though the file is now a second source.
+    """Bug: changing the disc image rechecks only the image and the program rows, so the file row keeps its old tick
+    though the file is now a second source."""
     plain, encrypted, xbox_image = program_pins
     win, root = shown
     (tmp_path / "encrypted").mkdir()
@@ -477,8 +477,8 @@ def test_a_decrypted_file_turns_red_when_its_disc_image_turns_out_to_hold_one(sh
 
 
 def test_the_install_reason_counts_the_rows_still_missing(shown):
-    # Bug: the reason miscounts (off by one, or counts the Advanced file rows the program rows stand in for),
-    # or it stays stale after a row turns good.
+    """Bug: the reason miscounts (off by one, or counts the Advanced file rows the program rows stand in for),
+    or it stays stale after a row turns good."""
     win, root = shown
     assert "Pick the 6 missing items above" in win.reason.cget("text")
     for name in ("game", "wo1-x360", "wo2-x360"):
@@ -494,7 +494,7 @@ def test_the_install_reason_counts_the_rows_still_missing(shown):
 
 
 def test_the_run_controls_are_hidden_until_a_run_starts(window, shown, monkeypatch):
-    # Bug: an empty progress bar, Cancel and "Show details" sit on screen before anything has run.
+    """Bug: an empty progress bar, Cancel and "Show details" sit on screen before anything has run."""
     win, root = shown
     gate = __import__("threading").Event()
     monkeypatch.setattr(window, "install", lambda *a, **k: gate.wait(10))
@@ -504,11 +504,11 @@ def test_the_run_controls_are_hidden_until_a_run_starts(window, shown, monkeypat
     assert win.run_frame.winfo_manager() == "grid" and win.cancel_button.winfo_manager() == "grid"
     gate.set()
     _wait(root, lambda: not win.busy)
-    assert win.run_frame.winfo_manager() == "grid" and not win.cancel_button.winfo_manager()  # result stays
+    assert win.run_frame.winfo_manager() == "grid" and not win.cancel_button.winfo_manager()
 
 
 def test_a_long_path_box_shows_the_end_of_the_path(shown):
-    # Bug: a path longer than the box shows its start, so the player never sees the file name.
+    """Bug: a path longer than the box shows its start, so the player never sees the file name."""
     win, root = shown
     root.deiconify()
     win.vars["wo2-psp"].set("/very/long/" + "folder/" * 30 + "Warriors Orochi 2.iso")
@@ -517,7 +517,7 @@ def test_a_long_path_box_shows_the_end_of_the_path(shown):
 
 
 def test_the_help_link_opens_the_list_of_tested_programs(window, shown, monkeypatch):
-    # Bug: the link opens a wrong or broken address, or a click does nothing.
+    """Bug: the link opens a wrong or broken address, or a click does nothing."""
     win, root = shown
     opened = []
     monkeypatch.setattr(window.webbrowser, "open", opened.append)
@@ -536,12 +536,12 @@ def _edges_in_view(root, widget) -> set[str]:
 
 @pytest.mark.parametrize("how", ["wheel", "tab"])
 def test_every_control_and_message_can_be_brought_into_view_in_a_short_window(window, shown, monkeypatch, how):
-    # Bug: content taller than the window is cut off at the bottom (Install, the error, the version) with no way to reach
-    # it, as on a 768-pixel screen or after the window was resized and then grew (Advanced open, a long error).
+    """Bug: content taller than the window is cut off at the bottom (Install, the error, the version) with no way to reach
+    it, as on a 768-pixel screen or after the window was resized and then grew (Advanced open, a long error)."""
     win, root = shown
     root.deiconify()
     _wait(root, root.winfo_viewable)
-    monkeypatch.setattr(window, "install", lambda *a, **k: 1 / 0)  # a long traceback in the result
+    monkeypatch.setattr(window, "install", lambda *a, **k: 1 / 0)
     win.vars["game"].set("/g")
     win.set_advanced(True)
     win.run("install")
@@ -553,7 +553,7 @@ def test_every_control_and_message_can_be_brought_into_view_in_a_short_window(wi
                    and w.cget("text").startswith("wozmod "))
     targets = {"title": win.frame.winfo_children()[0], "install": win.install_button, "uninstall": win.uninstall_button,
                "result": win.result, "details": win.details, "version": version}
-    if how == "tab":  # the keyboard reaches each control by focus; a label is shown by focusing its neighbour
+    if how == "tab":
         targets = {"install": win.install_button, "uninstall": win.uninstall_button, "details": win.toggle}
     seen, focus = set(), win.frame
     for _ in range(120):
@@ -568,7 +568,7 @@ def test_every_control_and_message_can_be_brought_into_view_in_a_short_window(wi
 
 
 def test_the_scroll_bar_shows_only_while_the_content_does_not_fit(shown):
-    # Bug: a scroll bar that never hides changes the window's look, or one that never shows leaves no way down.
+    """Bug: a scroll bar that never hides changes the window's look, or one that never shows leaves no way down."""
     win, root = shown
     root.deiconify()
     _wait(root, lambda: root.winfo_height() == win.frame.winfo_reqheight())

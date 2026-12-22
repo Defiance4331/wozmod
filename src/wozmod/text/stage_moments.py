@@ -1,23 +1,21 @@
-"""Pair a stock stage script's events with its donor script's by moment (decisions ledger text row 49).
+"""Pair a stock stage script's events with its donor script's by moment.
 
 A moment is a stock event, or a chain of stock events MOZ split from one donor event, matched to the donor event with
 the same trigger, the same gameplay commands, notices and speakers. A stage's lines then pair through their moments:
 the n-th speak of a stock event with the n-th speak of its donor event (script_alignment.stage_join). Order across the
 script never pairs anything: MOZ inserts, drops, moves, splits and copies events, so the script's order drifts (Dream
-stage 48 holds the messenger's success and failure scenes in the other order from WO2 X360's, decisions ledger text
-row 49).
+stage 48 holds the messenger's success and failure scenes in the other order from WO2 X360's).
 
 Same trigger. Each event's conditions are a tree (formats.scripts._event_scripts) whose leaves are tests: a type and
-eight words. Two triggers are alike (score, 0 to 1) leaf for leaf, after these mappings, each needed on a real stage
-(work/handbacks/event-matcher-verify.md, section B):
+eight words. Two triggers are alike (score, 0 to 1) leaf for leaf, after these mappings, each needed on a real stage:
 - A team leaf (type 0x23: word 1 an officer, word 2 whether the officer must be on the player's team) is a constant
-  under a fixed team, and the tree folds (rule 2 below). Without a team it stays a leaf.
+  under a fixed team, and the tree folds (Dream stages 40-67, below). Without a team it stays a leaf.
 - An event reference (type 0x11: word 0 an event, word 1 whether it has run, word 2 whether the game tests it again
   when the event is dequeued) compares through the matching itself, which repeats until it no longer changes. A
   reference to a stock event with no match yet compares by that event's own trigger and commands, two levels deep, or
   is unknown, neither for nor against (Dream stage 60's events 14 and 15 reference 13, MOZ's silent half of WO2's 11).
-- A unit (placement index) in a command or condition word (UNIT_COMMAND_WORDS, UNIT_CONDITION_WORDS) maps through the
-  two placement tables aligned by cast (unit_labels).
+- A unit (placement index) in a command or condition word (UNIT_INDEX_IN_COMMAND, UNIT_INDEX_IN_CONDITION_WORDS) maps
+  through the two placement tables aligned by cast (unit_labels).
 - WO1 X360 numbers condition types 0x0A-0x0E one higher and 0x10-0x23 one lower than MOZ (WO1_TYPES).
 - A condition MOZ adds (a not-run guard, a unit-alive test) costs less than one the donor has and MOZ lacks (Dream
   stage 58, events 33 and 34).
@@ -46,25 +44,50 @@ from collections import Counter, defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass
 from difflib import SequenceMatcher
+from enum import Enum
 
 from wozmod.formats.scripts import AND, NOTICE, OR, RAN, SPEAK, TEAM, Script
 
-# MOZ's condition type for each WO1 X360 one that differs.
 WO1_TYPES = {**{t: t - 1 for t in range(0xA, 0xF)}, **{t: t + 1 for t in range(0x10, 0x24)}}
-# The word that holds a unit (placement index): per command opcode, the word after the opcode's; per condition type
-# (MOZ numbering), the word index. Learned on the stages MOZ renumbers its placements in (40-42, 48, 66).
-UNIT_COMMAND_WORDS = {0x6: 2, 0x7: 2, 0x8: 2, 0x9: 2, 0xA: 1, 0xF: 3, 0x12: 1, 0x13: 2, 0x14: 2, 0x15: 1, 0x25: 2,
-                      0x28: 2, 0x29: 2, 0x2A: 2, 0x2D: 2, 0x2E: 1}
-UNIT_CONDITION_WORDS = {0x6: 0, 0x12: 3, 0x13: 0, 0x14: 1, 0x15: 1, 0x17: 1, 0x18: 1}
-# A score at least this high makes two events (or two triggers) the same; below it they are different.
+UNIT_INDEX_IN_COMMAND = {0x6: 2, 0x7: 2, 0x8: 2, 0x9: 2, 0xA: 1, 0xF: 3, 0x12: 1, 0x13: 2, 0x14: 2, 0x15: 1, 0x25: 2,
+                         0x28: 2, 0x29: 2, 0x2A: 2, 0x2D: 2, 0x2E: 1}
+UNIT_INDEX_IN_CONDITION_WORDS = {0x6: 0, 0x12: 3, 0x13: 0, 0x14: 1, 0x15: 1, 0x17: 1, 0x18: 1}
 ALIKE = 0.6
-# How many times the matching is scored again with the references the last round resolved.
 ROUNDS = 4
 
-# A condition tree: ("leaf", type, words), ("and" | "or", children), TRUE or FALSE. An event reference's word 0 is
-# ("event", index), so comparisons can tell it from a plain word.
-Node = tuple
-TRUE, FALSE = ("true",), ("false",)
+
+class Constant(Enum):
+    TRUE = True
+    FALSE = False
+
+
+TRUE, FALSE = Constant.TRUE, Constant.FALSE
+
+
+@dataclass(frozen=True, slots=True)
+class EventReference:
+    """The event a RAN leaf names, as its word 0: compared through the matching, never as a plain word."""
+
+    index: int
+
+
+@dataclass(frozen=True, slots=True)
+class Leaf:
+    """One test: a condition type and its words."""
+
+    type: int
+    words: tuple[int | EventReference, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class Group:
+    """AND or OR (kind) over children."""
+
+    kind: int
+    children: tuple[Node, ...]
+
+
+Node = Leaf | Group | Constant
 
 
 def condition_tree(conditions: tuple[tuple[int, tuple[int, ...]], ...]) -> Node:
@@ -76,82 +99,83 @@ def condition_tree(conditions: tuple[tuple[int, tuple[int, ...]], ...]) -> Node:
             for _ in range(words[0]):
                 child, j = node(j)
                 children.append(child)
-            return ("and" if kind == AND else "or", children), j
-        return ("leaf", kind, words), i + 1
-    return node(0)[0] if conditions else ("and", [])
+            return Group(kind, tuple(children)), j
+        return Leaf(kind, tuple(words)), i + 1
+    return node(0)[0] if conditions else Group(AND, ())
 
 
-def _folded(kind: str, children: list[Node]) -> Node:
+def _folded(kind: int, children: list[Node]) -> Node:
     """A group of kind over children, flattened, with its constants folded."""
     flat = []
     for child in children:
-        flat += child[1] if child[0] == kind else [child]
-    absorb, unit = (FALSE, TRUE) if kind == "and" else (TRUE, FALSE)
+        flat += child.children if isinstance(child, Group) and child.kind == kind else [child]
+    absorb, unit = (FALSE, TRUE) if kind == AND else (TRUE, FALSE)
     if absorb in flat:
         return absorb
     flat = [child for child in flat if child != unit]
     if not flat:
         return unit
-    return flat[0] if len(flat) == 1 else (kind, tuple(flat))
+    return flat[0] if len(flat) == 1 else Group(kind, tuple(flat))
 
 
 def normal(node: Node, team: Callable[[int], bool] | None, wo1: bool, units: dict[int, int]) -> Node:
     """A raw tree simplified: WO1 types renumbered, unit words relabelled (units), team leaves constant under a team
-    (team gives whether an officer is on it), event references marked, groups flattened and constants folded."""
-    if node[0] == "leaf":
-        kind, words = node[1], node[2]
-        if wo1:
-            kind = WO1_TYPES.get(kind, kind)
-        if kind in UNIT_CONDITION_WORDS and words[UNIT_CONDITION_WORDS[kind]] in units:
-            words = list(words)
-            words[UNIT_CONDITION_WORDS[kind]] = units[words[UNIT_CONDITION_WORDS[kind]]]
-        if kind == TEAM and team is not None:
-            return TRUE if team(words[1]) == bool(words[2]) else FALSE
-        if kind == RAN:
-            return ("leaf", kind, (("event", words[0]), *words[1:]))
-        return ("leaf", kind, tuple(words))
-    return _folded(node[0], [normal(child, team, wo1, units) for child in node[1]])
+    (team gives whether an officer is on it), event references marked (EventReference), groups flattened and constants
+    folded."""
+    if isinstance(node, Group):
+        return _folded(node.kind, [normal(child, team, wo1, units) for child in node.children])
+    kind, words = node.type, node.words
+    if wo1:
+        kind = WO1_TYPES.get(kind, kind)
+    if kind in UNIT_INDEX_IN_CONDITION_WORDS and words[UNIT_INDEX_IN_CONDITION_WORDS[kind]] in units:
+        words = list(words)
+        words[UNIT_INDEX_IN_CONDITION_WORDS[kind]] = units[words[UNIT_INDEX_IN_CONDITION_WORDS[kind]]]
+    if kind == TEAM and team is not None:
+        return TRUE if team(words[1]) == bool(words[2]) else FALSE
+    if kind == RAN:
+        return Leaf(kind, (EventReference(words[0]), *words[1:]))
+    return Leaf(kind, tuple(words))
 
 
 def _refolded(node: Node) -> Node:
-    if node[0] in ("leaf", "true", "false"):
+    if not isinstance(node, Group):
         return node
-    return _folded(node[0], [_refolded(child) for child in node[1]])
+    return _folded(node.kind, [_refolded(child) for child in node.children])
 
 
 def _moment(node: Node) -> Node:
-    """A raw tree with its team tests and its "event k has not run" guards made true: the moment it waits for."""
-    if node[0] == "leaf":
-        return TRUE if node[1] == TEAM or (node[1] == RAN and node[2][1] == 0) else node
-    if node[0] in ("true", "false"):
+    """A normal tree with its team tests and its "event k has not run" guards made true: the moment it waits for."""
+    if isinstance(node, Leaf):
+        return TRUE if node.type == TEAM or (node.type == RAN and node.words[1] == 0) else node
+    if isinstance(node, Constant):
         return node
-    return _folded(node[0], [_moment(child) for child in node[1]])
+    return _folded(node.kind, [_moment(child) for child in node.children])
 
 
-def _leaves(node: Node) -> list[Node]:
-    if node[0] == "leaf":
+def _leaves(node: Node) -> list[Leaf]:
+    if isinstance(node, Leaf):
         return [node]
-    return [] if node[0] in ("true", "false") else [leaf for child in node[1] for leaf in _leaves(child)]
+    return [] if isinstance(node, Constant) else [leaf for child in node.children for leaf in _leaves(child)]
 
 
 def _ran(node: Node) -> int | None:
     """The event a reference leaf names, else None."""
-    return node[2][0][1] if node[0] == "leaf" and node[1] == RAN else None
+    return node.words[0].index if isinstance(node, Leaf) and node.type == RAN else None
 
 
 def _without_ran(node: Node, chain: set[int]) -> Node:
     """node with each "event k has run" for k in chain made true: what is left of a chain piece's gate."""
-    if node[0] == "leaf":
-        return TRUE if _ran(node) in chain and node[2][1] == 1 else node
-    if node[0] in ("true", "false"):
+    if isinstance(node, Leaf):
+        return TRUE if _ran(node) in chain and node.words[1] == 1 else node
+    if isinstance(node, Constant):
         return node
-    children = [_without_ran(child, chain) for child in node[1]]
-    if node[0] == "or" and TRUE in children:
+    children = [_without_ran(child, chain) for child in node.children]
+    if node.kind == OR and TRUE in children:
         return TRUE
     children = [child for child in children if child != TRUE]
     if not children:
         return TRUE
-    return children[0] if len(children) == 1 else (node[0], tuple(children))
+    return children[0] if len(children) == 1 else Group(node.kind, tuple(children))
 
 
 @dataclass
@@ -184,9 +208,9 @@ def events(script: Script, speaker: Callable[[int], object], notice: Callable[[i
                 tokens.append((NOTICE, c[3], c[4]))
                 notices.append(notice(c[1]))
             else:
-                if c[0] in UNIT_COMMAND_WORDS and c[UNIT_COMMAND_WORDS[c[0]]] in units:
+                if c[0] in UNIT_INDEX_IN_COMMAND and c[UNIT_INDEX_IN_COMMAND[c[0]]] in units:
                     c = list(c)
-                    c[UNIT_COMMAND_WORDS[c[0]]] = units[c[UNIT_COMMAND_WORDS[c[0]]]]
+                    c[UNIT_INDEX_IN_COMMAND[c[0]]] = units[c[UNIT_INDEX_IN_COMMAND[c[0]]]]
                 tokens.append(tuple(c))
         found.append(Event(i, cond, tuple(tokens), tuple(speaks), tuple(notices),
                            tuple(t[1] for t in tokens if t[0] == SPEAK), cond != FALSE))
@@ -276,18 +300,16 @@ class StageMoments:
         self.refs = dict(self.best)
         self._solve()
 
-    # Likeness of triggers.
     def _tree(self, a: Node, b: Node, refs: dict[int, int] | None) -> float:
         """Likeness of a stock tree a and a donor tree b in [0, 1]; references compare through refs (None: any)."""
-        if a[0] in ("true", "false") or b[0] in ("true", "false"):
+        if isinstance(a, Constant) or isinstance(b, Constant):
             return 1.0 if a == b else 0.0
-        if a[0] == "leaf" and b[0] == "leaf":
+        if isinstance(a, Leaf) and isinstance(b, Leaf):
             return self._leaf(a, b, refs)
-        kind = a[0] if a[0] != "leaf" else b[0]
-        if a[0] != "leaf" and b[0] != "leaf" and a[0] != b[0]:
-            kind = "and"
-        ours = a[1] if a[0] == kind else (a,)
-        theirs = b[1] if b[0] == kind else (b,)
+        kinds = {node.kind for node in (a, b) if isinstance(node, Group)}
+        kind = kinds.pop() if len(kinds) == 1 else AND
+        ours = a.children if isinstance(a, Group) and a.kind == kind else (a,)
+        theirs = b.children if isinstance(b, Group) and b.kind == kind else (b,)
         used, total = set(), 0.0
         for x in ours:
             best, at = 0.0, None
@@ -297,34 +319,34 @@ class StageMoments:
             if at is not None:
                 used.add(at)
                 total += best
-        if kind == "and":  # a conjunct MOZ adds costs less than a donor conjunct MOZ lacks
+        if kind == AND:
             return total / len(theirs) * 0.8 ** max(0, len(ours) - len(used))
         return total / max(len(ours), len(theirs))
 
-    def _leaf(self, a: Node, b: Node, refs: dict[int, int] | None) -> float:
-        if a[1] != b[1]:
+    def _leaf(self, a: Leaf, b: Leaf, refs: dict[int, int] | None) -> float:
+        if a.type != b.type:
             return 0.0
         same, refs_agree, unknown = 0.0, True, False
-        for x, y in zip(a[2], b[2], strict=True):
-            if not isinstance(x, tuple):
+        for x, y in zip(a.words, b.words, strict=True):
+            if not isinstance(x, EventReference):
                 same += x == y
-            elif refs is not None and x[1] not in refs:
-                deep = self._unmatched_reference(x[1], y[1], refs)
-                if deep is None:  # the referenced stock event has no match (yet): neither for nor against
+            elif refs is not None and x.index not in refs:
+                deep = self._unmatched_reference(x.index, y.index, refs)
+                if deep is None:
                     unknown = True
                     same += 1
                 else:
                     refs_agree &= deep
                     same += deep
             else:
-                good = refs is None or refs.get(x[1]) == y[1]
+                good = refs is None or refs.get(x.index) == y.index
                 refs_agree &= good
                 same += good
         if not refs_agree:
             return 0.0
         if unknown:
-            return 0.5 if same == len(a[2]) else 0.3
-        return 1.0 if same == len(a[2]) else 0.5 + 0.5 * same / len(a[2]) - 0.1
+            return 0.5 if same == len(a.words) else 0.3
+        return 1.0 if same == len(a.words) else 0.5 + 0.5 * same / len(a.words) - 0.1
 
     def _unmatched_reference(self, i: int, j: int, refs: dict[int, int]) -> bool | None:
         """A referenced stock event with no match against the donor's: True when their triggers and commands are
@@ -342,8 +364,8 @@ class StageMoments:
     def _trigger(self, a: Node, b: Node, refs: dict[int, int] | None) -> float:
         """_tree, or for a stock trigger that is an OR (MOZ rejoins its branches), the best of its branches."""
         s = self._tree(a, b, refs)
-        if a[0] == "or":
-            s = max([s] + [self._tree(k, b, refs) for k in a[1]])
+        if isinstance(a, Group) and a.kind == OR:
+            s = max([s] + [self._tree(k, b, refs) for k in a.children])
         return s
 
     def _within(self, piece: Node, whole: Node, refs: dict[int, int] | None) -> float:
@@ -356,17 +378,16 @@ class StageMoments:
     def _inlined(self, cond: Node, refs: dict[int, int], depth: int) -> Node:
         """cond with each "stock event k has run", k live, silent and unmatched, replaced by k's trigger: MOZ moves a
         donor trigger's test into a silent event of its own and gates the speak on it."""
-        if depth == 0 or cond[0] in ("true", "false"):
+        if depth == 0 or isinstance(cond, Constant):
             return cond
-        if cond[0] == "leaf":
+        if isinstance(cond, Leaf):
             k = _ran(cond)
-            if k is not None and cond[2][1] == 1 and k < len(self.stock) and k not in refs \
+            if k is not None and cond.words[1] == 1 and k < len(self.stock) and k not in refs \
                     and self.stock[k].live and not self.stock[k].speakers:
                 return self._inlined(self.stock[k].cond, refs, depth - 1)
             return cond
-        return _refolded((cond[0], tuple(self._inlined(c, refs, depth) for c in cond[1])))
+        return _refolded(Group(cond.kind, tuple(self._inlined(c, refs, depth) for c in cond.children)))
 
-    # The matching.
     def _score(self, refs: dict[int, int] | None) -> None:
         self._depth = 0
         inlined = {m.index: self._inlined(m.cond, refs or {}, 2) for m in self.stock if m.live}
@@ -505,9 +526,9 @@ class StageMoments:
         self.chains = self._chains(self.matches)
 
     def stand_ins(self, paired: set[int]) -> dict[int, int]:
-        """MOZ's fallbacks for a matched scene that the donor's team leaves open, so they play beside it (decisions
-        ledger text row 51): each fallback event to the stock event of the scene. paired holds the stock lines that
-        pair with a donor line (stage_join).
+        """MOZ's fallbacks for a matched scene that the donor's team leaves open, so they play beside it: each
+        fallback event to the stock event of the scene. paired holds the stock lines that pair with a donor line
+        (stage_join).
 
         A fallback speaks only MOZ's own lines (none in paired), matches no donor event, and can run under the team.
         It stands in for a matched stock event (whole, or a chain piece) that tests the team when the two wait for
@@ -523,13 +544,13 @@ class StageMoments:
         moments = [_moment(tree) for tree in raw]
         scenes = set(self.matches) | {i for pieces in self.chains.values() for i, _ in pieces}
         gated = [i for i in sorted(scenes)
-                 if self.stock[i].live and any(leaf[1] == TEAM for leaf in _leaves(raw[i]))]
+                 if self.stock[i].live and any(leaf.type == TEAM for leaf in _leaves(raw[i]))]
         found = {}
         for f in self.stock:
             if not f.live or not f.speaks or f.index in scenes or moments[f.index] == TRUE \
                     or any(line in paired for _, line in f.speaks):
                 continue
-            if any((k := _ran(x)) is not None and x[2][1:3] == (0, 1) and k < f.index and self.stock[k].live
+            if any((k := _ran(x)) is not None and x.words[1:3] == (0, 1) and k < f.index and self.stock[k].live
                    and moments[k] == moments[f.index] for x in _leaves(raw[f.index])):
                 continue
             stood = [i for i in gated if moments[i] == moments[f.index]]

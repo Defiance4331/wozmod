@@ -8,6 +8,7 @@ from typing import Iterable
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps
 
 from wozmod import native
+from wozmod.fonts.menu_plates import OFFICER_RIM_RGB
 
 
 def rgba(texture) -> Image.Image:
@@ -46,7 +47,8 @@ def rows_stretched(image: Image.Image, first: int, last: int, extra: int) -> Ima
     out = Image.new(image.mode, image.size)
     out.paste(image.crop((0, 0, image.width, first)), (0, 0))
     band, size = image.crop((0, first, image.width, last + 1)), (image.width, last + 1 - first + extra)
-    # each channel on its own: Pillow resamples RGBA premultiplied, which blanks the colour of transparent pixels
+    # Pillow resizes RGBA premultiplied, which blanks the colour of transparent pixels:
+    # https://github.com/python-pillow/Pillow/blob/12.3.0/src/PIL/Image.py#L2407-L2410
     out.paste(Image.merge(image.mode, [c.resize(size, Image.Resampling.BILINEAR) for c in band.split()]), (0, first))
     out.paste(image.crop((0, last + 1, image.width, image.height - extra)), (0, last + 1 + extra))
     return out
@@ -441,26 +443,19 @@ def restore_banner_shadow(donor: Image.Image, stock: Image.Image, label: Image.I
     its own title, but its sky is opaque. Recover opacity from the Xbox plate
     and borrow colour only where both titles hide the same detail.
     """
-    box = (152, 48, 333, 109)  # Name area inside the 336x112 frame
+    box = (152, 48, 333, 109)
     alpha = label.getchannel("A").resize((336, 112), Image.Resampling.BOX)
     footprint = alpha.point(lambda a: 255 if a > 8 else 0)
-    footprint.paste(0, (280, 0, 336, 51))  # separate type emblem
-    # The stock title has 36px cells. The longest titles start further left.
+    footprint.paste(0, (280, 0, 336, 51))
     hidden = Image.new("L", alpha.size)
     hidden.paste(255, (158 if cells == 5 else 175, 58, min(333, 190 + 36 * cells), 102))
     hidden = hidden.filter(ImageFilter.GaussianBlur(2))
 
-    # Sample the first exposed texel along each ray. Exclude the frame and
-    # emblem. Inverse square weights favour the closest edge of a silhouette.
     blocked = footprint.filter(ImageFilter.MaxFilter(3))
     blocked.paste(255, (280, 0, 336, 51))
-    # The stock title ends above the bottom edge. Use its exposed last
-    # scanline as a boundary even for a descender reaching the frame.
     blocked.paste(0, (0, 108, 333, 109))
     occluded, pixels = blocked.load(), donor.load()
-    rim = (61, 41, 71, 255)  # Officer rim from render_character_banner
-    # Allow one RGB565 red/blue quantization step per channel before
-    # trusting a colour match more than spatial proximity.
+    rim = (*OFFICER_RIM_RGB, 255)
     noise = len(rim) * 8
     repair = donor.copy()
     dest = repair.load()
@@ -469,9 +464,6 @@ def restore_banner_shadow(donor: Image.Image, stock: Image.Image, label: Image.I
         for x in range(box[0], box[2]):
             if not footprint.getpixel((x, y)):
                 continue
-            # At the intersection of both names, distance alone mixes the
-            # sky and portrait. Prefer samples that would give the observed
-            # donor pixel after compositing the purple rim over them.
             overlap = hidden.getpixel((x, y))
             coverage = alpha.getpixel((x, y)) / 255
             observed = pixels[x, y]
@@ -496,8 +488,6 @@ def restore_banner_shadow(donor: Image.Image, stock: Image.Image, label: Image.I
     detail = stock.copy()
     detail.putalpha(repair.getchannel("A"))
     patch = Image.composite(repair.crop(box), detail.crop(box), hidden.crop(box))
-    # The overlay already includes its soft fringe. Expanding that mask
-    # erases intact detail. Retain fallback lettering inside opaque strokes.
     core = alpha.point(lambda a: 255 if a == 255 else 0).filter(ImageFilter.MinFilter(3))
     edge = ImageChops.subtract(footprint, core)
     result = donor.copy()

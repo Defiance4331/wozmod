@@ -45,9 +45,9 @@ def test_each_held_bank_with_english_loads_again_only_when_held_in_the_other_lan
         has, expected = set(), set()
         for bank in range(BANKS):
             where, has_english, held_english = states[bank % len(states)]
-            if bank == BANKS - 1:  # the last bank reloads under either setting
+            if bank == BANKS - 1:
                 where, has_english, held_english = "held", True, not english
-            channel, slot = divmod(bank, 15)  # a (channel, slot) of its own
+            channel, slot = divmod(bank, 15)
             if where == "no slot":
                 slot = NO_SLOT
             if where == "bad channel":

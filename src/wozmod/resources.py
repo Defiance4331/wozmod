@@ -8,7 +8,6 @@ from pathlib import Path
 
 from wozmod import platform
 
-# The files and folders under root() that the release bundles (packaging/wozmod.spec reads this list).
 PACKAGED = ("data/art", "data/text", "data/movies.json", "data/stock_pieces.json", "data/true_rate", "runtime")
 
 
@@ -18,24 +17,41 @@ def root() -> Path:
     return Path(bundle) if bundle else Path(__file__).resolve().parents[2]
 
 
+def packaged(name: str) -> Path:
+    """A file the release bundles (PACKAGED), or KeyError. Pass its whole path as one string: a step's key covers the
+    bundled files its code names in a string (install.manifest)."""
+    if not any(name == each or name.startswith(each + "/") for each in PACKAGED):
+        raise KeyError(f"{name} is not in resources.PACKAGED")
+    return root() / name
+
+
+def bundled_ffmpeg(bundle: Path) -> Path:
+    """Where a release's root() has its ffmpeg."""
+    return bundle / "ffmpeg/bin" / platform.executable("ffmpeg")
+
+
+def bundled_voice_encoder(bundle: Path) -> Path:
+    """Where a release's root() has its voice encoder library."""
+    return bundled_ffmpeg(bundle).with_name(platform.shared_library("wozmod_voice"))
+
+
 def ffmpeg() -> str | None:
     """The bundled ffmpeg when the release ships one, else the ffmpeg on PATH (None when neither)."""
-    bundled = root() / "ffmpeg/bin" / platform.executable("ffmpeg")
+    bundled = bundled_ffmpeg(root())
     return str(bundled) if bundled.is_file() else shutil.which("ffmpeg")
 
 
 def voice_encoder() -> str | None:
     """The bundled in-process donor voice encoder library beside ffmpeg, else beside the ffmpeg on PATH (None when
     absent)."""
-    name = platform.shared_library("wozmod_voice")
-    bundled = root() / "ffmpeg/bin" / name
+    bundled = bundled_voice_encoder(root())
     if bundled.is_file():
         return str(bundled)
     program = ffmpeg()
     if not program:
         return None
     for folder in (Path(program).parent, Path(program).resolve().parent):
-        candidate = folder / name
+        candidate = folder / bundled.name
         if candidate.is_file():
             return str(candidate)
     return None

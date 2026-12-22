@@ -26,8 +26,7 @@ from wozmod.formats.linkdata import Archive, decoded_member, parse_index
 READ, OPEN = "wozmod.game_files.read", "wozmod.game_files.open"
 EXE, VOICE = "OROCHI_Z.exe", "data/Sound/Voice/Voice.bin"
 ARCHIVES = ("LINKDATA1", "LINKDATA2")
-VOICE_INDEX = 4058  # LINKDATA1: (u32 offset, u32 size) big-endian at 8 + 8 * clip, for each Voice.bin clip
-# A NUL-ended exe string: 1 to 400 bytes between NULs (a longer run is not text a row is keyed by).
+VOICE_INDEX = 4058
 STRING = re.compile(rb"(?<=\0)[^\0]{1,400}(?=\0)")
 
 
@@ -200,6 +199,6 @@ def voices(folder: Path) -> StockVoices:
     """The game folder's Voice.bin clips, found through its own voice index."""
     folder = Path(folder)
     linkdata1 = StockArchive(folder / "LINKDATA1")
-    with linkdata1._stream() as stream:  # the index only locates the clips: it is not a piece
+    with linkdata1._stream() as stream:
         table = decoded_member(b"".join(linkdata1._parts(stream, VOICE_INDEX, True)))
     return StockVoices(table, folder / VOICE)

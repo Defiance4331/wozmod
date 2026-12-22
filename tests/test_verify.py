@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 pytestmark = pytest.mark.linux_only("tools/verify.py locks with fcntl and runs on the Linux machine that drives Wine")
-if sys.platform == "linux":  # it imports fcntl, so elsewhere it cannot load
+if sys.platform == "linux":
     import verify
 
 REPO = Path(__file__).resolve().parents[1]
@@ -32,9 +32,9 @@ def _repository(root: Path, files: dict[str, str]) -> Path:
 
 
 def test_the_tree_name_holds_untracked_files_and_not_ignored_ones(tmp_path):
-    # Bug: the name is the index's tree (a new, untracked test file leaves it unchanged, so the verdict of the tree
-    # without it is reused), or it holds ignored files (every build in work/ renames the tree), or naming the tree
-    # stages the files in the checkout's own index.
+    """Bug: the name is the index's tree (a new, untracked test file leaves it unchanged, so the verdict of the tree
+    without it is reused), or it holds ignored files (every build in work/ renames the tree), or naming the tree
+    stages the files in the checkout's own index."""
     repo = _repository(tmp_path / "repo", {"a.py": "a"})
     clean = verify.tree_id(repo)
     (repo / "ignored").mkdir()
@@ -48,16 +48,16 @@ def test_the_tree_name_holds_untracked_files_and_not_ignored_ones(tmp_path):
 
 
 def test_a_run_a_signal_stopped_is_no_verdict(tmp_path):
-    # Bug: pytest killed mid-run (a stopped replay or verify) returns a negative code, which reads as a failed run, so
-    # the tree is recorded red for no fault of its own and every later call reuses that verdict.
-    killed = ["sh", "-c", "kill -TERM $$", "sh"]  # stands in for the Python that runs pytest
+    """Bug: pytest killed mid-run (a stopped replay or verify) returns a negative code, which reads as a failed run, so
+    the tree is recorded red for no fault of its own and every later call reuses that verdict."""
+    killed = ["sh", "-c", "kill -TERM $$", "sh"]
     with pytest.raises(SystemExit, match="stopped by signal 15; nothing is recorded"):
         verify.pytest(tmp_path, tmp_path / "out", [], dict(os.environ), killed)
 
 
 def test_the_tools_of_an_export_use_the_main_checkouts_work_folder(tmp_path):
-    # Bug: a run on an export (no .git) takes the export's own empty work/ for the machine's, so a check that reads
-    # what the machine keeps there (the ASR transcripts, the caches) fails on every export and passes in a checkout.
+    """Bug: a run on an export (no .git) takes the export's own empty work/ for the machine's, so a check that reads
+    what the machine keeps there (the ASR transcripts, the caches) fails on every export and passes in a checkout."""
     folders = {"export": tmp_path / "main/work/verify/trees/TREE.1", "elsewhere": tmp_path / "copy"}
     found = {}
     for name, folder in folders.items():
@@ -96,14 +96,14 @@ def test_only_exported_voice_checks_get_the_matching_release_encoder(tmp_path):
 
 
 def test_two_runs_that_need_the_same_step_key_at_once_build_it_once(tmp_path):
-    # Bug: two reference runs at once (builds share the machine) build one step key into the same KEY.partial, so the
-    # second deletes the first's half-made build, or one of them fails to rename it into place.
+    """Bug: two reference runs at once (builds share the machine) build one step key into the same KEY.partial, so the
+    second deletes the first's half-made build, or one of them fails to rename it into place."""
     import threading
 
     folder = tmp_path / "tree"
     (folder / "tests").mkdir(parents=True)
     log = tmp_path / "builds.log"
-    (folder / "reference.py").write_text(  # a tree's one-step driver: step, out folder, 0
+    (folder / "reference.py").write_text(
         f"import sys, time\nfrom pathlib import Path\nopen({str(log)!r}, 'a').write('built\\n')\ntime.sleep(0.5)\n"
         "p = Path(sys.argv[2])\n(p / 'out').mkdir()\n(p / 'out/file').write_bytes(b'good')\n"
         "(p / 'trace.jsonl').write_bytes(b'{}')\n(p / 'unread.json').write_bytes(b'{\"stock\":[]}')\n", encoding="utf-8")
@@ -112,7 +112,7 @@ def test_two_runs_that_need_the_same_step_key_at_once_build_it_once(tmp_path):
     def run():
         try:
             found.append(verify.build([sys.executable], folder, "text", "KEY", "TREE", dict(os.environ), tmp_path / "b"))
-        except BaseException as error:  # noqa: BLE001 - a SystemExit too: it is what the race raises
+        except BaseException as error:
             errors.append(error)
 
     threads = [threading.Thread(target=run) for _ in range(2)]
@@ -134,9 +134,9 @@ def test_two_runs_that_need_the_same_step_key_at_once_build_it_once(tmp_path):
 
 
 def test_each_side_builds_against_a_lettering_bundle_rendered_for_its_own_recipe(tmp_path):
-    # Bug: both sides of a change to data/art/lettering.json get the machine's bundle, so the side it was not rendered
-    # for fails its art build (the merge base's "bundle recipe SHA-256 mismatch"), or a matching bundle is rendered
-    # again on every run.
+    """Bug: both sides of a change to data/art/lettering.json get the machine's bundle, so the side it was not rendered
+    for fails its art build (the merge base's "bundle recipe SHA-256 mismatch"), or a matching bundle is rendered
+    again on every run."""
     import json
     import zipfile
 
@@ -146,7 +146,7 @@ def test_each_side_builds_against_a_lettering_bundle_rendered_for_its_own_recipe
         archive.writestr("index.json", json.dumps({"recipe_sha256": hashlib.sha256(b"old recipe").hexdigest()}))
     renders = tmp_path / "renders.log"
     render = [sys.executable, "-c", f"import sys; open({str(renders)!r}, 'a').write(sys.argv[4] + '\\n'); "
-              "open(sys.argv[4], 'w').write('bundle')"]  # argv: -c -m wozmod.art render OUT --text-donors D
+              "open(sys.argv[4], 'w').write('bundle')"]
     env = {"WOZMOD_LETTERING": str(machine), "WOZMOD_DONORS": str(tmp_path)}
     assert verify.side_lettering(repo, repo, render, env) is None
     changed = tmp_path / "changed"

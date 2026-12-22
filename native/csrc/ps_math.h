@@ -1,6 +1,5 @@
-/* Included first in every PocketSphinx file (build.rs): its calls to the C maths library's transcendental functions
- * go to the libm crate (speech.rs), which gives the same bits on every platform, where Linux's and Windows' own
- * functions differ in their last bits. sqrt, floor, ceil and fabs are exact everywhere and stay as they are. */
+/** Include first in every PocketSphinx file: sends its transcendental maths calls to speech.rs, whose results are the
+ * same bits on every platform. sqrt, floor, ceil and fabs are exact everywhere and stay the C library's. */
 #ifndef WOZMOD_PS_MATH_H
 #define WOZMOD_PS_MATH_H
 #include <math.h>

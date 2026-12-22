@@ -3,16 +3,14 @@
 
 #include <windows.h>
 
-#define EXIT_LINE "process exit"  /* the log's last line when the game closes normally */
+#define EXIT_LINE "process exit"
 
-/* A run whose log does not end with EXIT_LINE crashed, or was ended from outside (a freeze closed from Task Manager).
-   Keep its log as `crash`, replacing an older one, before the next run overwrites `log`: a player who starts the
-   game again after a crash still has the log to report. A crash the DLL sees has already written `crash` as it
-   happened (crash_keep_now); this catches the runs that ended where no code of ours could run. */
+/** Call before the log is opened for writing. Moves a log that does not end with EXIT_LINE and its value to crash,
+    replacing an older one: that run crashed or was ended from outside. */
 static inline void keep_crash_log(const WCHAR *log, const WCHAR *crash)
 {
     static const char mark[] = EXIT_LINE;
-    char tail[64];  /* the exit line and its value fit with room to spare */
+    char tail[64];
     DWORD size, got = 0, i, j;
     HANDLE file = CreateFileW(log, GENERIC_READ, FILE_SHARE_READ, 0, OPEN_EXISTING, 0, 0);
     if (file == INVALID_HANDLE_VALUE)
@@ -31,17 +29,14 @@ static inline void keep_crash_log(const WCHAR *log, const WCHAR *crash)
         MoveFileExW(log, crash, MOVEFILE_REPLACE_EXISTING);
 }
 
-/* An unhandled exception's code, place and the code addresses on its stack, written through line before Windows ends
-   the game: what the crash was and which module (OROCHI_Z.exe, d3d9.dll, a driver) it was in, without the player
-   reading it out of Event Viewer. Offsets are from the module's base, so the game's own addresses read as its VAs
-   less 0x400000. Every value prints, 0 included: a read's access code and a null pointer are 0. */
-typedef void (*crash_line_fn)(const char *text, const unsigned int *value);  /* value 0: a line of text only */
+/** Writes one log line: text, then *value unless value is null. */
+typedef void (*crash_line_fn)(const char *text, const unsigned int *value);
 static crash_line_fn crash_line;
 static LPTOP_LEVEL_EXCEPTION_FILTER crash_before;
 static LPTOP_LEVEL_EXCEPTION_FILTER (WINAPI *crash_set_real)(LPTOP_LEVEL_EXCEPTION_FILTER) = SetUnhandledExceptionFilter;
 static WCHAR crash_log_path[MAX_PATH], crash_copy_path[MAX_PATH];
 
-#define CRASH_STACK_DWORDS 1024  /* how far up the stack to look: a few frames of a deep call, not the whole thread */
+#define CRASH_STACK_DWORDS 1024
 #define CRASH_STACK_HITS 16
 
 static void crash_value(const char *text, unsigned int value)
@@ -49,9 +44,8 @@ static void crash_value(const char *text, unsigned int value)
     crash_line(text, &value);
 }
 
-/* "<what> <module>, offset" and the offset, for an address in a loaded module's code; 0 when it is in none. A module
-   outside the game's folder is named with its folder: Windows' own d3d9.dll (system32\d3d9.dll) and the game's
-   (d3d9.dll) share a name. */
+/** Logs "<what><module>, offset" and the offset, for an address in a loaded module's code; returns 0 when it is in
+    none. A module outside the game's folder is named with its folder, since Windows has a d3d9.dll too. */
 static int crash_where(const char *what, const void *at)
 {
     MEMORY_BASIC_INFORMATION page;
@@ -72,7 +66,7 @@ static int crash_where(const char *what, const void *at)
             if (game[i] == '\\' || game[i] == '/')
                 g = i + 1;
     if (name - file != g || CompareStringA(LOCALE_INVARIANT, NORM_IGNORECASE, file, g, game, g) != CSTR_EQUAL)
-        name = folder;  /* not the game's folder: keep the folder's name */
+        name = folder;
     while (*what && n < 60)
         line[n++] = *what++;
     while (*name && n < 140)
@@ -82,9 +76,7 @@ static int crash_where(const char *what, const void *at)
     return 1;
 }
 
-/* 1 when the code before at is a call: E8 rel32, or FF /2 (call through a register or memory, 2 to 7 bytes). A return
-   address passes; a function pointer or text that happens to fall in a module's code (a message's UTF-16 on the
-   stack) does not. Only bytes from the start of at's region are read. */
+/** 1 when at is a return address: the code before it is a call (E8 rel32, or FF /2). Reads only at's memory region. */
 static int crash_after_call(const unsigned char *at)
 {
     MEMORY_BASIC_INFORMATION page;
@@ -110,8 +102,7 @@ static int crash_after_call(const unsigned char *at)
     return 0;
 }
 
-/* The return addresses on the stack from sp up, each once: the callers of whatever failed. A repeat (a return address
-   left in an older frame, the same caller twice) would take the room of a caller further up. */
+/** Logs the return addresses on the stack from sp up, each once. */
 static void crash_stack(const DWORD *sp)
 {
     const DWORD *top = (const DWORD *)((NT_TIB *)NtCurrentTeb())->StackBase;
@@ -126,9 +117,11 @@ static void crash_stack(const DWORD *sp)
     }
 }
 
-/* Copy the log as it stands to the crash log, replacing an older crash's, so the file is whole the moment the run
-   fails rather than at the next start. The log is open for writing with FILE_SHARE_READ, which CopyFile's own open
-   refuses; a second handle that shares writing reads it. The buffer is static: a stack overflow leaves little stack. */
+/** Copies the log as it stands to the crash log, replacing an older one. */
+/* The log is still open for writing, so this open must share writing:
+   https://learn.microsoft.com/en-us/windows/win32/fileio/creating-and-opening-files
+   A stack overflow leaves the filter little stack, so the buffer is static:
+   https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-setthreadstackguarantee */
 static void crash_keep_now(void)
 {
     static LONG busy;
@@ -162,7 +155,6 @@ static LONG WINAPI crash_filter(EXCEPTION_POINTERS *e)
         if (r->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && r->NumberParameters >= 2)
             crash_value("crash: access (0 read, 1 write, 8 run)", (unsigned int)r->ExceptionInformation[0]),
                 crash_value("crash: of address", (unsigned int)r->ExceptionInformation[1]);
-        /* the faulting thread's registers: a bad pointer and the object it came from, at first look */
         crash_value("crash: eax", c->Eax), crash_value("crash: ebx", c->Ebx), crash_value("crash: ecx", c->Ecx);
         crash_value("crash: edx", c->Edx), crash_value("crash: esi", c->Esi), crash_value("crash: edi", c->Edi);
         crash_value("crash: ebp", c->Ebp), crash_value("crash: esp", c->Esp), crash_value("crash: eip", c->Eip);
@@ -172,11 +164,9 @@ static LONG WINAPI crash_filter(EXCEPTION_POINTERS *e)
     return crash_before ? crash_before(e) : EXCEPTION_CONTINUE_SEARCH;
 }
 
-/* In place of the game's SetUnhandledExceptionFilter (its import slot points here). The game's C runtime sets its own
-   filter at start-up, after the DLL's, and that one does not chain: through the plain call it would replace ours and
-   no crash would be logged. A filter the game sets here runs after ours instead. A NULL filter is the C runtime ending
-   the run itself (an invalid parameter, a failed buffer check, abort), with TerminateProcess or _exit next and no
-   exception for crash_filter to see: log where it was called from and keep the log, then pass the call on. */
+/** Takes the place of SetUnhandledExceptionFilter in the game's import table. */
+/* The game's C runtime sets a filter at start-up that does not call the one before it (0x6AEF3A), so it goes after
+   ours. It sets NULL to end the run itself, with no exception to follow (0x69CC19, 0x6A4784, 0x6A6983). */
 static inline LPTOP_LEVEL_EXCEPTION_FILTER WINAPI crash_set_filter(LPTOP_LEVEL_EXCEPTION_FILTER filter)
 {
     LPTOP_LEVEL_EXCEPTION_FILTER was = crash_before;
@@ -192,8 +182,8 @@ static inline LPTOP_LEVEL_EXCEPTION_FILTER WINAPI crash_set_filter(LPTOP_LEVEL_E
     return crash_set_real(0);
 }
 
-/* At load, before the game's own start-up: line writes each line to the log at log_path, which crash_keep_now copies
-   to crash_path. */
+/** Call at load, before the game's start-up. A crash is written through line, which must write to the log at log_path,
+    and that log is then copied to crash_path. */
 static inline void crash_watch(crash_line_fn line, const WCHAR *log_path, const WCHAR *crash_path)
 {
     crash_line = line;

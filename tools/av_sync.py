@@ -3,8 +3,8 @@ reached the run's sink.
 
 Gamescope's screencast reaches GStreamer about 73 ms after the game's Present (composite and transport; its buffers
 carry no time of their own), and `pulsesrc do-timestamp` stamped sound about 6 ms before the sink, so a recording
-stamped on arrival showed the picture about 80 ms late against the sound (work/handbacks/lip-av-offset.md). The
-`--test` runtime's A/V probe (test op 30) paints each Present's number into the top-left corner and logs the QPC when
+stamped on arrival showed the picture about 80 ms late against the sound. The
+`--test` runtime's A/V probe (TEST_OP_AV_PROBE) paints each Present's number into the top-left corner and logs the QPC when
 each Present returns (`P n before after result tick` rows in the game folder's lipav.log); Wine's QPC is CLOCK_MONOTONIC in
 100 ns units. The sound uses the cycle timestamp of each PipeWire monitor buffer.
 """
@@ -18,12 +18,12 @@ import tempfile
 from pathlib import Path
 
 import video_encoder
+from wozmod.runtime.layout import DEFINES
 
-CELL = 8  # px, english_runtime.c AV_CELL
-CELLS = 14  # white, 12 bits low first, black
+CELL, CELLS = DEFINES["AV_CELL"], DEFINES["AV_CELLS"]
 RATE = 48000
-FRAME_BYTES = 8  # float32 stereo
-JUMP = 120  # Presents a recording may skip between two frames (2 s at 60 fps)
+FRAME_BYTES = 8
+JUMP = 120
 
 
 def probe_log(text: str, start_ns: int) -> tuple[dict[int, int], list[int], list[int]]:
@@ -73,12 +73,12 @@ def frame_presents(codes: list[int], presents: dict[int, int]) -> list[int | Non
     bit)."""
     first = min(presents, default=0)
     out: list[int | None] = []
-    last = None  # the recording starts some seconds into the probe: its first frame may be any logged Present
+    last = None
     for code in codes:
         found = None
         if code >= 0:
             base = first if last is None else last
-            n = base + ((code - base) % 4096)  # the first Present at or after `base` with this code
+            n = base + ((code - base) % 4096)
             if n in presents and (last is None or n - last <= JUMP):
                 found = last = n
         out.append(found)

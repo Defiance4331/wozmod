@@ -1,5 +1,3 @@
-/* The extra pass owns a body until the game submits it. Activation
-   borrows the same position and motion regardless of camera visibility. */
 static int distant_enabled;
 #include "soldier_shader.h"
 #include "soldier_lighting.h"
@@ -7,7 +5,7 @@ static int distant_enabled;
 #include "soldier_hud.h"
 #define RWORD(x, n) (*(u32 *)((u8 *)(x) + (n)))
 #define RP(x, n) (*(u8 **)((u8 *)(x) + (n)))
-#define RC(x, i, n) COM(x, (i) * 4, n)
+#define RC(x, i, n) COM(x, i, n)
 typedef long(__stdcall *res7)(void *, u32, u32, u32, u32, u32, u32);
 #define R7(x, i) ((res7)(*(void ***)(x))[i])
 
@@ -23,13 +21,14 @@ static u8 *linked_horse(const u8 *rider)
     u8 *horse = RP(rider, 0x1944);
     return horse && RP(horse, 0x1948) == rider ? horse : NULL;
 }
-#define KINDS (WEAPON_BASE + 580 * 9) /* A weapon mesh can attach to any of nine bones. */
-#define CAP (SQUADS * 13 * 5)         /* At most four weapon parts per pose. A horse uses a pose too. */
+#define WEAPON_MODELS 580
+/** The bones weapon parts attach to (pe_wbone). */
+#define PE_WBONES 9
+#define KINDS (WEAPON_BASE + WEAPON_MODELS * PE_WBONES)
+#define CAP (SQUADS * 13 * 5)
 static u32 last_visible[SQUADS];
 static unsigned figures;
-static u16 pair_ids[9][580], weapon_ids[KINDS], rig_ids[KINDS];
-/* A mesh is shared across all its colours. Allocate draw keys only for
-   combinations seen this battle, including the full byte range of variants. */
+static u16 pair_ids[PE_WBONES][WEAPON_MODELS], weapon_ids[KINDS], rig_ids[KINDS];
 #define DRAW_KEYS (KINDS + HORSE_MODEL * 255)
 static u16 body_keys[HORSE_MODEL][256], key_mesh[DRAW_KEYS];
 static u8 key_variant[DRAW_KEYS];
@@ -47,11 +46,10 @@ static unsigned body_key(unsigned model, u8 variant)
     return *key;
 }
 static unsigned pe_idle_length(unsigned squad, unsigned slot);
-/* Idle phase follows battle time even while the camera looks away. */
+/** The frame of an idle clip of length frames that squad and slot show at game tick now. */
 static float idle_at_length(unsigned now, unsigned squad, unsigned slot, unsigned length)
 {
     unsigned duration = length * tr.rate;
-    /* Stagger slots by 37 and squads by 103 quarter frames, rounded to game ticks. */
     unsigned offset = (37 * slot + 103 * squad) * tr.rate / 240 * 60;
     return (float)(((now % duration) * 60 + offset) % duration) / tr.rate;
 }
@@ -67,7 +65,7 @@ static unsigned motion_index(const u8 *a)
 static void *rv, *rp, *rd, *stream;
 struct res_item {
     float x, y, z, s, c, alpha, padding;
-    float row; /* the pose texture row's v (soldier_pose.h) */
+    float row;
 };
 struct resident {
     void *vb, *ib, *texture;
@@ -80,15 +78,13 @@ struct resident {
 static struct resident bank[KINDS];
 static struct res_item items[CAP];
 static u32 keys[CAP], totals[DRAW_KEYS], offsets[DRAW_KEYS];
-/* A slot belongs to the extra pass only until the native actor is drawn at
-   full opacity. Do not re-create a casualty just because it leaves the list. */
+/** The members of a squad the extra pass draws: bit j of active for member j, bit j + NO_MEMBER for its horse. A bit
+    clears when the game submits that actor. */
 struct owner {
     unsigned leader, troop, active;
     u8 kind[13];
     u8 *actor[13];
 };
-/* Native horse and rider packets arrive separately. Both belong to
-   the rider's binding, including when its formation slot changes. */
 static unsigned member_bits(unsigned j)
 {
     return (1u | (1u << NO_MEMBER)) << j;
@@ -127,7 +123,7 @@ static void scan_live(unsigned now)
         unsigned diff = RWORD(unit, 16) - (unsigned)SQUAD(0), j;
         if (diff >= 136 * SQUADS || diff % 136)
             continue;
-        j = (unsigned)unit_index(unit, diff / 136); /* use the original member number through slot swaps */
+        j = (unsigned)unit_index(unit, diff / 136);
         if (j >= 13)
             continue;
         struct owner *o = owners + diff / 136;
@@ -136,8 +132,6 @@ static void scan_live(unsigned now)
             o->actor[j] = RP(unit, 20);
     }
 }
-/* Slot ownership changes on the first native submission. Only fade the HUD.
-   Never replace a live render packet or redirect a weapon attachment. */
 struct handoff {
     u32 unit, squad, slot, kind, start, entering, identity;
 };
@@ -183,6 +177,7 @@ static void find_pending(unsigned now)
             pending[d / 8704] = k;
     }
 }
+/** The opacity (128 is full) to draw an actor with: full while it takes over from the extra pass, then the game's. */
 static unsigned body_alpha(const u8 *a)
 {
     const u8 *body = a;
@@ -204,12 +199,11 @@ static unsigned body_alpha(const u8 *a)
     }
     if (!same_actor(h, a))
         return body[0xeed];
-    /* Stop suppressing the spawn fade as soon as the body reaches normal
-       opacity. Death and scripted fades still belong to the game. */
     if (a == body && a[0xeed] == 128)
         h->entering = 0;
     return h->entering ? 128 : body[0xeed];
 }
+/** Ends the extra pass's ownership of an actor the game submits. sp is the stack at 0x5B6430's entry. */
 static void submit_actor(u32 *sp)
 {
 
@@ -232,7 +226,7 @@ static void submit_actor(u32 *sp)
     if (known)
         owners[h->squad].active &= ~(1u << (h->slot + (mount ? NO_MEMBER : 0)));
 }
-/* Only the overhead HUD reads this value. Leave native visibility untouched. */
+/** The opacity of an actor's overhead HUD, which fades in after it takes over from the extra pass. */
 static unsigned hud_alpha(const u8 *a)
 {
     unsigned d = (unsigned)a - 0x9de420;
@@ -240,14 +234,11 @@ static unsigned hud_alpha(const u8 *a)
     if (!distant_enabled || d >= 255 * 8704 || d % 8704 || !same_actor(handoffs + d / 8704, a))
         return opacity;
     unsigned elapsed = *(u32 *)0x9d12d4 - handoffs[d / 8704].start;
-    /* Overhead markers fade in over 0.9 seconds at every frame rate. */
     float t = elapsed / (.9f * tr.rate);
     if (t >= 1)
         return opacity;
     return (unsigned)(opacity * t * t * (3 - 2 * t) + .5f);
 }
-/* Use the stage's real character PS. Only accept a resident main body mesh
-   and the character material constant layout. Keep one COM reference. */
 static void *material;
 static float lighting[11][4], eye[4];
 static int lit_this_frame;
@@ -313,13 +304,27 @@ static void clear_outfits(void)
 }
 static int res_init(void *dev)
 {
-    /* pe_vertex and the instance's row: position, uv, colour, instance, normal, entry u, weights, entry line. */
+#define VERTEX(field) 0, __builtin_offsetof(struct pe_vertex, field)
+#define ITEM(field) 1, __builtin_offsetof(struct res_item, field)
+    enum { D3DDECLTYPE_FLOAT2 = 1, D3DDECLTYPE_FLOAT3 = 2, D3DDECLTYPE_FLOAT4 = 3, D3DDECLTYPE_D3DCOLOR = 4,
+           D3DDECLTYPE_UNUSED = 17 };
+    enum { D3DDECLMETHOD_DEFAULT = 0 };
+    enum { D3DDECLUSAGE_POSITION = 0, D3DDECLUSAGE_NORMAL = 3, D3DDECLUSAGE_TEXCOORD = 5, D3DDECLUSAGE_COLOR = 10 };
     static const struct {
         u16 stream, off;
         u8 type, method, usage, id;
-    } elements[] = {{0, 0, 2, 0, 0, 0},  {0, 12, 1, 0, 5, 0},  {0, 20, 4, 0, 10, 0}, {1, 0, 3, 0, 5, 1},
-                    {1, 16, 3, 0, 5, 2}, {0, 36, 3, 0, 5, 3},  {0, 24, 2, 0, 3, 0},  {0, 52, 3, 0, 5, 4},
-                    {0, 68, 3, 0, 5, 5}, {255, 0, 17, 0, 0, 0}};
+    } elements[] = {{VERTEX(x), D3DDECLTYPE_FLOAT3, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_POSITION, 0},
+                    {VERTEX(u), D3DDECLTYPE_FLOAT2, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD, 0},
+                    {VERTEX(color), D3DDECLTYPE_D3DCOLOR, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_COLOR, 0},
+                    {ITEM(x), D3DDECLTYPE_FLOAT4, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD, 1},
+                    {ITEM(c), D3DDECLTYPE_FLOAT4, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD, 2},
+                    {VERTEX(at), D3DDECLTYPE_FLOAT4, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD, 3},
+                    {VERTEX(normal), D3DDECLTYPE_FLOAT3, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_NORMAL, 0},
+                    {VERTEX(weight), D3DDECLTYPE_FLOAT4, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD, 4},
+                    {VERTEX(dv), D3DDECLTYPE_FLOAT4, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD, 5},
+                    {255, 0, D3DDECLTYPE_UNUSED, 0, 0, 0}};
+#undef VERTEX
+#undef ITEM
     if (!rv && RC(dev, 91, 3)(dev, (u32)rvs, (u32)&rv) < 0)
         return 1;
     if (!rp && RC(dev, 106, 3)(dev, (u32)rps, (u32)&rp) < 0)
@@ -348,21 +353,23 @@ static int render_units(void *dev, float *m)
         buf[offsets[keys[i]]++] = items[i];
     }
     RC(stream, 12, 1)(stream);
+    enum { D3DRS_ZENABLE = 7, D3DRS_ZWRITEENABLE = 14, D3DRS_ALPHATESTENABLE = 15, D3DRS_SRCBLEND = 19,
+           D3DRS_DESTBLEND = 20, D3DRS_CULLMODE = 22, D3DRS_ZFUNC = 23, D3DRS_ALPHABLENDENABLE = 27,
+           D3DRS_FOGENABLE = 28, D3DRS_SEPARATEALPHABLENDENABLE = 206 };
+    enum { D3DCMP_LESSEQUAL = 4, D3DCULL_CW = 2, D3DBLEND_SRCALPHA = 5, D3DBLEND_INVSRCALPHA = 6 };
 #define SET(n, x)                                                                                                      \
     if (RC(dev, 57, 3)(dev, n, x) < 0)                                                                                 \
     return 21
-    SET(7, 1);
-    SET(14, 1);
-    SET(23, 4);
-    /* Match the character triangle strips. Their reverse faces have
-       different normals, so drawing both changes the visible lighting. */
-    SET(22, 2);
-    SET(28, 0);
-    SET(15, 0);
-    SET(27, 1);
-    SET(19, 5);
-    SET(20, 6);
-    SET(206, 0);
+    SET(D3DRS_ZENABLE, 1);
+    SET(D3DRS_ZWRITEENABLE, 1);
+    SET(D3DRS_ZFUNC, D3DCMP_LESSEQUAL);
+    SET(D3DRS_CULLMODE, D3DCULL_CW);
+    SET(D3DRS_FOGENABLE, 0);
+    SET(D3DRS_ALPHATESTENABLE, 0);
+    SET(D3DRS_ALPHABLENDENABLE, 1);
+    SET(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
+    SET(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
+    SET(D3DRS_SEPARATEALPHABLENDENABLE, 0);
 #undef SET
     if (RC(dev, 87, 2)(dev, (u32)rd) < 0 || RC(dev, 92, 2)(dev, (u32)rv) < 0 || RC(dev, 107, 2)(dev, (u32)rp) < 0 ||
         RC(dev, 94, 4)(dev, 0, (u32)m, 4) < 0 || RC(dev, 102, 3)(dev, 1, 0x80000001) < 0)
@@ -370,8 +377,6 @@ static int render_units(void *dev, float *m)
     if (pe_bind(dev))
         return 28;
     if (material) {
-        /* Only stage and fog are shared. The sampled character's c7..c9
-           include its own material, buffs and damage flashes. */
         if (RC(dev, 107, 2)(dev, (u32)material) < 0 || RC(dev, 109, 4)(dev, 0, (u32)lighting, 7) < 0 ||
             RC(dev, 109, 4)(dev, 10, (u32)lighting[10], 1) < 0 || RC(dev, 94, 4)(dev, 4, (u32)eye, 1) < 0)
             return 26;
@@ -382,7 +387,7 @@ static int render_units(void *dev, float *m)
         u32 count = totals[key];
         if (!count)
             continue;
-        /* All six coats use the same mesh (draw_character 0x46AE6C). */
+        /* The six coats share one mesh (0x46AE6C). */
         int k = key >= WEAPON_BASE ? key_mesh[key] : key >= HORSE_MODEL ? HORSE_MODEL : key;
         struct resident *b = bank + k;
         if (!b->vb && pe_mesh(dev, k, b))
@@ -399,7 +404,7 @@ static int render_units(void *dev, float *m)
         } else if (k == HORSE_MODEL) {
             u8 *textures = RP(0x8b6b24, 188 * HORSE_MODEL);
             unsigned index = key - HORSE_MODEL;
-            /* Stock selects the base coat when the texture set is shorter (0x46AEC3). */
+            /* The game takes the base coat when the texture set is shorter (0x46AEC3). */
             texture = RP(RP(textures, 20), index < RWORD(textures, 8) ? 4 * index : 0);
         }
         if (RC(dev, 65, 3)(dev, 0, (u32)texture) < 0 || RC(dev, 104, 2)(dev, (u32)b->ib) < 0 ||
@@ -408,7 +413,6 @@ static int render_units(void *dev, float *m)
         if (RC(dev, 102, 3)(dev, 0, 0x40000000 | count) < 0 ||
             RC(dev, 100, 5)(dev, 1, (u32)stream, (offsets[key] - count) * sizeof(*buf), sizeof(*buf)) < 0)
             return 24;
-        /* Keep the individual highlights of each metal or fabric part. */
         for (u32 part = 0; part < b->parts; part++) {
             const struct surface *surface = b->range + part;
             if (!surface->length)
@@ -439,7 +443,7 @@ static int draw_batch(void *dev, float *m)
     RC(dev, 102, 3)(dev, 0, 1);
     RC(dev, 102, 3)(dev, 1, 1);
     if (RC(state, 5, 1)(state) < 0 || err)
-        note("distant soldiers: draw failed", err);
+        note_value("distant soldiers: draw failed", err);
     RC(state, 2, 1)(state);
 
     return !err;
@@ -479,8 +483,6 @@ static void formations(void *dev)
                 remember_squad(i, s);
             if (live && !owners[i].active)
                 continue;
-            /* One rule per member: drawn where its actor is once it has one, and
-               otherwise where the spawn will put it (soldier_transfer.h). */
             const struct spot *spots = live ? NULL : squad_spots(i);
             for (int j = 0; j <= (live ? 12 : s[116]); j++) {
                 float x, z, sn, cs, facing;
@@ -548,7 +550,6 @@ static void formations(void *dev)
                 unsigned k = pm;
                 u8 *horse = actor ? linked_horse(actor) : NULL;
                 int riding = actor ? horse != NULL : spots[j].mounted;
-                /* Reserve both poses before publishing either. Weapons reuse the rider row. */
                 if (pose_count + 1 + riding > FIGURE_LIMIT) {
                     if (!draw_batch(dev, m))
                         return;
@@ -572,13 +573,11 @@ static void formations(void *dev)
                         int moving = spots[j].running;
                         gait = moving ? 7 : 0;
                         motion = moving ? 0x58 : 0x57;
-                        /* A horse has its own clip lengths. The foot run wraps at a
-                           different frame and would restart the gait mid-stride. */
                         float clock = (float)now * 60 / tr.rate;
                         phase = pe_wrap(clock, pe_last_frame(HORSE_SET, gait));
                         frame = pe_wrap(clock, pe_last_frame(ps, motion));
                     }
-                    /* 0x43FE13 selects the mount. 0x4B3800 maps it to a coat. */
+                    /* The mount (0x43FE13) maps to its coat at 0x4B3800. */
                     unsigned selector = horse ? horse[0xf3c] : cast[8];
                     coat = ((const u8 *)0x7925ec)[selector];
                     if (HORSE_MODEL + coat >= WEAPON_BASE)
@@ -615,9 +614,9 @@ static void formations(void *dev)
                 items[figures++] = (struct res_item){x, y, z, sn, cs, alpha, 0, 0};
                 if (!live)
                     owners[i].kind[j] = k;
-                /* The held weapon as draw_character 0x46ACB0 attaches it: weapon chr+0xEF8 =
-                   record+10, or 0x187 when the set is not resident (0x461BC0); each rigid part of the grip row (row 1
-                   while the motion carries 0x2000000) on its own bone, unless the motion's bit 21 + part hides it. */
+                /* The weapon as 0x461760 attaches it: each rigid part of the grip row on its own bone, row 1 while the
+                   motion has 0x2000000. Bit 21 + part of the motion hides a part (0x46ACB0), and 0x187 stands in when
+                   the set is not resident (0x461BC0). */
                 {
                     unsigned weapon = actor                           ? *(u16 *)(actor + 0xef8)
                                       : pe_set_of(cast[7]) != cast[7] ? 0x187
@@ -629,7 +628,8 @@ static void formations(void *dev)
                         for (unsigned part = 0; part < 4; part++) {
                             short id = *(short *)(desc + 2 + 16 * grip + 4 * part);
                             int wb = pe_weapon_slot(desc[4 + 16 * grip + 4 * part]);
-                            if (id < 0 || id >= 580 || !RP(0x8ac960, id * 44) || wb < 0 || (mf & (1u << (21 + part))) ||
+                            if (id < 0 || id >= WEAPON_MODELS || !RP(0x8ac960, id * 44) || wb < 0 ||
+                                (mf & (1u << (21 + part))) ||
                                 (part < 2 && (animated == 3 || animated == part + 1)) ||
                                 pe_local(skel, pe_wbone[wb]) < 0)
                                 continue;
@@ -657,9 +657,8 @@ static void formations(void *dev)
 static int distant_hook(unsigned id, struct frame *f)
 {
     switch (id) {
-    case 181:
-        /* The projected anchor and cast are still on 0x577AC0's stack.
-           EDX holds the actor until stock reuses its slot for opacity. */
+    case HOOK_BAR_OPACITY:
+        /* 0x577AC0 still has the projected anchor and the cast on its stack here, and the actor in edx. */
         if (soldier_bar_is_nameless(*(const u8 *const *)(f->esp + 0x10))) {
             float *y = (float *)(f->esp + 0x20);
             *y = soldier_bar_anchor((int)*y, *(const u32 *)0x7a4578, (const float *)(f->edx + 0xc0),
@@ -667,61 +666,60 @@ static int distant_hook(unsigned id, struct frame *f)
         }
         f->eax = hud_alpha((const u8 *)f->edx);
         return 1;
-    case 182:
-    case 183:
-        f->eax = (f->eax & ~255u) | body_alpha((u8 *)(id == 182 ? f->edi : f->ebx));
+    case HOOK_CHARACTER_OPACITY:
+    case HOOK_ATTACHMENT_OPACITY:
+        f->eax = (f->eax & ~255u) | body_alpha((u8 *)(id == HOOK_CHARACTER_OPACITY ? f->edi : f->ebx));
         return 1;
-    case 184:
-        /* The reused shell packet keeps its initial opacity unless refreshed with the fill. */
+    case HOOK_BAR_SHELL:
+        /* 0x576FC0 writes this packet's fills but not the opacity of its shell. */
         *(u8 *)(f->edi + 0x1b) = *(u8 *)(f->esp + 12);
         break;
-    case 185:
+    case HOOK_MODEL_SUBMIT:
         submit_actor((u32 *)f->esp);
         break;
-    case 186:
+    case HOOK_FORMATION_APPLIED:
         note_spawn(f);
         break;
-    case 187:
-        /* Keep team setup and special anchors on the game's original branch. */
+    case HOOK_SPAWN_ANCHOR:
+        /* 0x440BDF is the ordinary spawn's return address. Units with 0x60 have an anchor of their own (0x440658). */
         if (initializing < SQUADS && !(RWORD(f->esi, 0xbc) & 0x60) && *(u32 *)(f->esp + 0x2c) == 0x440bdf) {
             f->eax = f->ebp + 0x30;
             return 1;
         }
         break;
-    case 188:
+    case HOOK_IDLE_INITIALIZED:
         seed_idle(f);
         break;
-    case 189: {
+    case HOOK_SQUAD_PUBLISHED: {
         if (initializing >= SQUADS)
             break;
-        /* Publish as 434E90 does, preserving the continuous anchor instead of
-           copying a previous waypoint over it for the first live tick. */
+        /* 0x434E90 would also reset the anchor at +0x30 to the last committed point, +0x28. */
         u8 *s = *(u8 **)f->esp;
         RWORD(s, 0x14) = *(u32 *)(f->esp + 4);
         SQUAD_FLAGS(s) |= SQUAD_ON_FIELD;
         retire_squad(s, WALK_SPAWNED);
         return 1;
     }
-    case 190:
+    case HOOK_SQUAD_WARP:
         retire_squad((u8 *)f->esi, WALK_REPLACED);
         break;
-    case 191:
+    case HOOK_BATTLE_RESTORE:
         forget_kept();
         break;
-    case 192:
+    case HOOK_SQUAD_RELEASE:
         note_leave(f);
         break;
-    case 193:
-        /* 0x68 local bytes and four saved registers above the return address. */
+    case HOOK_SQUAD_RESERVED:
+        /* The return address of 0x440850, above its 0x68 bytes of locals and four saved registers. */
         begin_spawn((u8 *)f->ebp, *(u32 *)(f->esp + 0x78));
         break;
-    case 194:
+    case HOOK_ARMY_MOVED:
         walk_tick();
         break;
-    case 195:
+    case HOOK_UNIT_LOCOMOTION:
         handover(f);
         break;
-    case 196:
+    case HOOK_UNIT_RECYCLED:
         release_binding(*(u8 **)(f->esp + 4));
         break;
     }

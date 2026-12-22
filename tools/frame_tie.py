@@ -67,8 +67,6 @@ VERDICTS = {
     "stock-paced": "the oracle saw it run as often a 60 Hz period at 240 as at 60",
     "stack-only": "the oracle saw every write it made land on the stack: no lasting state",
     "unexercised": "it never ran in the oracle's scenarios",
-    # The reading pass over the per-tick rows (tools/frame_tie_read.py, recipe data/frame_tie/reading.md): the note
-    # carries the reason and, in brackets, the evidence.
     "frame-tied": "read: it steps by an unscaled amount once a tick or a drawn frame, and players can see the result",
     "rate-scaled": "read: its step comes from the game's time step or a catalogue site covers it",
     "recomputed": "read: it stores a value computed afresh from current state; running it more often changes nothing",
@@ -80,22 +78,15 @@ VERDICTS = {
 READ = ("frame-tied", "rate-scaled", "recomputed", "no-lasting-effect", "per-event", "pass-through", "off-rate")
 CLASSES = ("covered", "thread-block", "no-way-in", "no-pass", "gated", "idempotent", "constant", "open")
 
-# What the main loop (0x4014F0) runs while the true rate can be on: its scene loop, from the top of a scene's passes
-# (0x401533) to the loop's exit (0x401876), flow followed only inside. The runtime sets the rate at the message pump
-# (tr_pump, hooked at 0x5C9FD0), which each pass reaches from its frame end (0x4010B0 -> sync_frame 0x5D9920), after
-# the record's step (+12), after-step (+16) and draw (+20); the forced switch to scene 9 (0x4017FA) pumps too. From a
-# pump that saw scene 2 or 6 (the battle, an event), the rest of the pass runs at N: when the scene changed, that is
-# the old record's end (+8, +28, +32), the switch on the scene number at 0x40153F with its arms, the copy of the new
-# record (table 0x6CE0C8, 9 dwords a scene) into 0x7C8524, the new record's start (+4, +24), and its first pass up to
-# its own pump. About 25 functions write the scene number 0x7C8518 and the indirect calls reach them, so the switch can
-# read any scene: every record's fields can run at N. The loop reaches them by its calls through the copy, which take
-# every code pointer, the table's among them.
 @dataclass(frozen=True)
 class Roots:
-    loop: tuple[int, int]                 # the main loop's scene loop (flow followed only inside)
-    entries: tuple[int, ...] = ()         # more roots
+    """Where the walk of the code starts: `loop`, [lo, hi) of the main loop's scene loop, with flow followed only inside
+    it; `entries`, further code addresses."""
+    loop: tuple[int, int]
+    entries: tuple[int, ...] = ()
 
 
+# The stock main loop (0x4014F0) runs each scene pass from 0x401533, and 0x401870 jumps back there for the next one.
 GAME = Roots(loop=(0x401533, 0x401876))
 
 TEXT_LO = 0x401000
@@ -103,9 +94,11 @@ TEXT_LO = 0x401000
 
 @dataclass
 class Dump:
-    """census.txt (tools/ghidra/DumpCensus.java)."""
-    bodies: dict[int, list[tuple[int, int]]] = field(default_factory=dict)  # entry: [(lo, hi inclusive)]
-    calls: list[tuple[int, int]] = field(default_factory=list)              # (site, target)
+    """census.txt (tools/ghidra/DumpCensus.java). `bodies`: function entry -> its [(lo, hi inclusive)]; `calls` and
+    `jumps`: (site, target); `taken`: function entry -> the addresses that refer to it; `unowned`: (lo, hi inclusive)
+    of code outside every function."""
+    bodies: dict[int, list[tuple[int, int]]] = field(default_factory=dict)
+    calls: list[tuple[int, int]] = field(default_factory=list)
     jumps: list[tuple[int, int]] = field(default_factory=list)
     taken: dict[int, list[int]] = field(default_factory=lambda: collections.defaultdict(list))
     unowned: list[tuple[int, int]] = field(default_factory=list)
@@ -139,31 +132,34 @@ def parse_dump(text: str) -> Dump:
 
 @dataclass(frozen=True)
 class Insn:
+    """One decoded instruction. Registers are capstone ids. `flow`: the fallthrough and branch target; `call`: a direct
+    call's target; `indirect`: "call" or "jmp" through a register or memory; `table`: (disp, index, scale) of a switch
+    jump; `writes`: each memory operand written, as (base, index, scale, disp, segment); `pointers`: immediates and lea
+    addresses that could be code; `disps`: other memory displacements; `defines`: registers written; `zeroes`: the
+    register it makes constant; `fconst`: an x87 constant load; `ebp_write`: writes ebp, pop ebp and leave excepted."""
     va: int
     size: int
     text: str
-    flow: tuple[int, ...]        # direct successors: fallthrough, branch target
-    call: int | None             # a direct call's target
-    indirect: str | None         # "call" or "jmp" through a register or memory
-    table: tuple[int, int, int] | None  # jmp [index*4 + disp]: (disp, index register, scale)
-    writes: tuple[tuple[int, int, int, int, int], ...]  # memory written: (base, index, scale, disp, segment),
-                                                        # capstone register ids
-    reads_dest: bool             # the written operand is also read (a read-modify-write)
-    constant: bool               # stores an immediate
-    idempotent: bool             # or/and/bts/btr with an immediate
-    pointers: tuple[int, ...]    # immediates (and lea's address) that are not branch targets: possible code pointers
-    disps: tuple[int, ...]       # displacements of memory operands: addresses of data
-    defines: tuple[int, ...]     # registers written (for the constant-in-block test)
-    zeroes: int | None           # a register this makes constant: mov r, imm / xor r, r / sub r, r / or r, -1
-    fconst: bool                 # fldz, fld1 and the other x87 constant loads
-    ebp_frame: bool              # mov ebp, esp
-    ebp_write: bool              # writes ebp otherwise (pop ebp and leave excepted)
+    flow: tuple[int, ...]
+    call: int | None
+    indirect: str | None
+    table: tuple[int, int, int] | None
+    writes: tuple[tuple[int, int, int, int, int], ...]
+    reads_dest: bool
+    constant: bool
+    idempotent: bool
+    pointers: tuple[int, ...]
+    disps: tuple[int, ...]
+    defines: tuple[int, ...]
+    zeroes: int | None
+    fconst: bool
+    ebp_frame: bool
+    ebp_write: bool
 
 
 STRING_WRITES = {"stosb", "stosw", "stosd", "movsb", "movsw", "movsd"}
-# Instructions whose first operand, when in memory, is only read. Any other memory first operand counts as written:
-# capstone 5 marks the x87 stores (fst, fstp, fistp, fnstcw, ...), cmpxchg and the MMX and SSE stores movq, movd,
-# movlps and movhps as reads, so its access flags alone would miss them.
+# capstone 5 reports the x87 stores' memory operand as read, not written:
+# https://github.com/capstone-engine/capstone/issues/3107
 READS_FIRST = {
     "cmp", "test", "bt", "push", "call", "jmp", "mul", "imul", "div", "idiv", "nop", "lea", "bound",
     "fld", "fild", "fbld", "fcom", "fcomp", "fucom", "fucomp", "ficom", "ficomp", "fadd", "fsub", "fsubr", "fmul",
@@ -185,12 +181,14 @@ def _decoder() -> capstone.Cs:
 
 
 def decode_one(md: capstone.Cs, code: bytes, va: int) -> Insn | None:
+    """The instruction at va, or None when code does not decode. A first operand in memory counts as written unless
+    READS_FIRST names the instruction."""
     try:
         i = next(md.disasm(code, va, 1))
     except StopIteration:
         return None
     mnem = i.mnemonic
-    base = mnem.split()[-1]  # "rep stosd" -> "stosd"
+    base = mnem.split()[-1]
     ops = i.operands
     end = va + i.size
     flow: list[int] = []
@@ -255,10 +253,12 @@ def decode_one(md: capstone.Cs, code: bytes, va: int) -> Insn | None:
 
 @dataclass
 class Image:
+    """The exe's sections as loaded. `text_hi`: the end of .text; `data_sections`: (va, raw bytes) of every other
+    section."""
     exe: bytes
     layout: dict
     text_hi: int
-    data_sections: list[tuple[int, bytes]]  # (va, raw bytes) of the other sections
+    data_sections: list[tuple[int, bytes]]
 
     @classmethod
     def load(cls, exe: bytes) -> "Image":
@@ -288,18 +288,24 @@ class Image:
 
 @dataclass
 class Code:
-    """Every decoded instruction, how it was found, and what the decode could not settle."""
+    """Every decoded instruction, how it was found, and what the decode could not settle.
+
+    `origin`: start of a run -> one of ORIGINS; `tables`: site of a switch jump -> its targets; `conflicts`: flow
+    targets inside another instruction; `inside`: how many pointer values fall inside one; `mismatches`: Ghidra ranges
+    whose decode ran past the end; `found`: instructions per origin; `sweep`: those only the linear sweep found;
+    `text_data`: [lo, hi) of tables in .text; `text_pointers`: the .text addresses they hold; `implausible`: pointer
+    values into undecoded bytes at no function start."""
     insns: dict[int, Insn] = field(default_factory=dict)
-    origin: dict[int, str] = field(default_factory=dict)  # start of a run: ghidra, flow, pointer or sweep
-    tables: dict[int, list[int]] = field(default_factory=dict)  # site of a jmp [table]: its targets
-    conflicts: set[int] = field(default_factory=set)   # flow targets that fall inside another instruction
-    inside: int = 0                # code-pointer values that fall inside an instruction (not followed)
-    mismatches: list[tuple[int, int]] = field(default_factory=list)  # Ghidra ranges whose decode ran past the end
-    found: collections.Counter = field(default_factory=collections.Counter)  # instructions by how they were found
-    sweep: set[int] = field(default_factory=set)  # instructions only the linear sweep found
-    text_data: list[tuple[int, int]] = field(default_factory=list)  # .text bytes read as data: tables, by address
-    text_pointers: list[int] = field(default_factory=list)  # the .text addresses those tables hold
-    implausible: set[int] = field(default_factory=set)  # pointer values into undecoded bytes at no function start
+    origin: dict[int, str] = field(default_factory=dict)
+    tables: dict[int, list[int]] = field(default_factory=dict)
+    conflicts: set[int] = field(default_factory=set)
+    inside: int = 0
+    mismatches: list[tuple[int, int]] = field(default_factory=list)
+    found: collections.Counter = field(default_factory=collections.Counter)
+    sweep: set[int] = field(default_factory=set)
+    text_data: list[tuple[int, int]] = field(default_factory=list)
+    text_pointers: list[int] = field(default_factory=list)
+    implausible: set[int] = field(default_factory=set)
 
 
 ORIGINS = ("ghidra", "flow", "pointer", "sweep")
@@ -314,7 +320,7 @@ def decode(image: Image, dump: Dump) -> Code:
     md = _decoder()
     code = Code()
     size = image.text_hi - TEXT_LO
-    owner = array("i", [0]) * size  # 1 + offset of the instruction holding each byte
+    owner = array("i", [0]) * size
     text = image.read(TEXT_LO, size)
 
     def put(va: int, how: str) -> Insn | None:
@@ -457,7 +463,7 @@ def _table(image: Image, code: Code, ins: Insn) -> list[int]:
             bound = int(m.group(3), 0) + 1
             break
         if index in code.insns[prev].defines:
-            break  # the index is computed here: no bound before it applies
+            break
         va = prev
     out = []
     for k in range(bound if bound is not None and bound <= 4096 else 4096):
@@ -493,10 +499,11 @@ class Handlers:
     ends mov eax, FuncInfo; jmp the frame handler, and which the function pushes, or loads into eax for
     __EH_prolog3). Each is a root once the instruction that registers it is
     reached, and no code pointer otherwise. A table counts only when nothing but its registration refers to it, and
-    a stub only when nothing but its function's push or mov eax holds it."""
+    a stub only when nothing but its function's push or mov eax holds it. `registered`: registering instruction -> its
+    roots; `slots`: the tables' dwords that hold code addresses; `operands`: (instruction, stub) registrations."""
     registered: dict[int, list[int]] = field(default_factory=lambda: collections.defaultdict(list))
-    slots: set[int] = field(default_factory=set)                 # the tables' dwords that hold code addresses
-    operands: set[tuple[int, int]] = field(default_factory=set)  # (instruction, stub) registrations
+    slots: set[int] = field(default_factory=set)
+    operands: set[tuple[int, int]] = field(default_factory=set)
     scope_tables: int = 0
     func_infos: int = 0
     stubs: int = 0
@@ -515,9 +522,9 @@ def handlers(image: Image, code: Code) -> Handlers:
                 return ws[(va - lo) // 4]
         return None
 
-    in_data = lambda v: any(lo <= v < lo + 4 * len(ws) for lo, ws in data.items())  # noqa: E731
-    by_value: dict[int, list[int]] = collections.defaultdict(list)  # data address: instructions referring to it
-    held: dict[int, list[int]] = collections.defaultdict(list)      # code address: instructions holding it
+    in_data = lambda v: any(lo <= v < lo + 4 * len(ws) for lo, ws in data.items())
+    by_value: dict[int, list[int]] = collections.defaultdict(list)
+    held: dict[int, list[int]] = collections.defaultdict(list)
     for ins in code.insns.values():
         for v in (*ins.pointers, *ins.disps):
             if in_data(v):
@@ -553,8 +560,8 @@ def handlers(image: Image, code: Code) -> Handlers:
         h.slots |= set(slots)
         for at in refs:
             h.registered[at] += [dword(a) for a in slots]
-            stub = at  # the stub's entry: straight-line code back to what a function registers (a cookie check
-            for _ in range(16):  # may come first)
+            stub = at
+            for _ in range(16):
                 if stub in held or (p := _prev(code, stub)) is None or code.insns[p].flow != (stub,) \
                         or code.insns[p].indirect:
                     break
@@ -618,9 +625,6 @@ def _func_info(dword, table: int, code: Code) -> list[int] | None:
     return slots
 
 
-# The C runtime's initialiser tables, [lo, hi): _cinit (0x6A2593) calls each entry once at startup, before the main
-# loop runs: __initterm_e (0x6A2500) on the C table, and its own loop on the C++ table (the static constructors).
-# Nothing else refers to them (startup_tables() checks it), so their entries are no indirect-call target.
 CINIT = 0x6A2593
 STARTUP_TABLES = ((0x6CDF78, 0x6CDF98), (0x6CC2FC, 0x6CDF74))
 
@@ -647,7 +651,7 @@ def code_pointers(image: Image, code: Code, dump: Dump, h: Handlers) -> dict[int
     table_targets = {t for ts in code.tables.values() for t in ts}
     starts = code.insns
     startup = startup_tables(code, dump)
-    in_startup = lambda a: any(lo <= a < hi for lo, hi in startup)  # noqa: E731
+    in_startup = lambda a: any(lo <= a < hi for lo, hi in startup)
 
     def take(v: int, where: str) -> None:
         if v in starts and v not in found and v not in table_targets:
@@ -674,11 +678,12 @@ def code_pointers(image: Image, code: Code, dump: Dump, h: Handlers) -> dict[int
 @dataclass
 class Gates:
     """Call edges a gate runs on a 60 Hz period only (from a gate site's stock bytes or code), and the calls a patch
-    or a gate's alternative makes every tick."""
+    or a gate's alternative makes every tick. Edges are (site, target); `code_calls`: the calls of a gate's own code, so
+    gated too; `spans`: (lo, hi exclusive, site va) of each site's stock bytes."""
     gated: set[tuple[int, int]] = field(default_factory=set)
     every: list[tuple[int, int]] = field(default_factory=list)
-    code_calls: list[tuple[int, int]] = field(default_factory=list)  # a gate's own code's calls (gated)
-    spans: list[tuple[int, int, int]] = field(default_factory=list)  # (lo, hi exclusive, site va)
+    code_calls: list[tuple[int, int]] = field(default_factory=list)
+    spans: list[tuple[int, int, int]] = field(default_factory=list)
 
 
 def gates(sites: list[true_rate.Site], code: Code) -> Gates:
@@ -756,7 +761,6 @@ class Owners:
         rs = sorted((lo, hi, entry) for entry, body in dump.bodies.items() for lo, hi in body)
         self.lo = [r[0] for r in rs]
         self.ranges = rs
-        # code outside every function: runs of consecutive decoded instructions, keyed by their first
         outside = sorted(va for va in code.insns if self._ghidra(va) is None)
         self.regions: dict[int, int] = {}
         start = prev_end = None
@@ -780,13 +784,15 @@ class Owners:
 
 @dataclass(frozen=True)
 class Candidate:
+    """An instruction the census lists. `fn`: its function's entry, or its region's start outside functions; `write`:
+    the first memory operand written, as Insn.writes gives it."""
     va: int
     fn: int
     in_function: bool
     klass: str
     rmw: bool
     text: str
-    write: tuple[int, int, int, int, int]  # the first memory operand written: (base, index, scale, disp, segment)
+    write: tuple[int, int, int, int, int]
 
 
 @dataclass
@@ -810,7 +816,7 @@ def _block_constant(code: Code, ins: Insn) -> bool:
         if prev is None:
             return False
         p = code.insns[prev]
-        if p.indirect or p.call or len(p.flow) != 1:  # another block, or a call that may change registers
+        if p.indirect or p.call or len(p.flow) != 1:
             return False
         if m.group(1) == "mov":
             if p.zeroes == reg:
@@ -919,8 +925,6 @@ def _unaligned_entries(image: Image, dump: Dump) -> int:
     return n
 
 
-# ---- the ledger
-
 @dataclass(frozen=True)
 class Row:
     key: str
@@ -971,8 +975,6 @@ def to_judge(rows: dict[str, Row]) -> list[str]:
     note). `check` lists them; tools/frame_tie_read.py packets them for readers."""
     return [k for k, r in rows.items() if r.verdict == "per-tick" and not r.note]
 
-
-# ---- inputs
 
 def inputs() -> tuple[bytes, str]:
     found = checkout.inputs()

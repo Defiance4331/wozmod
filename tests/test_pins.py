@@ -55,7 +55,7 @@ def test_a_binary_that_differs_from_the_pin_is_not_used(tmp_path, monkeypatch):
     monkeypatch.setattr(pins, "ROOT", tmp_path)
     assets = _proven(tmp_path)
     assert pins.ffmpeg_problem("linux", assets / "ffmpeg-x-linux") is None
-    (assets / "ffmpeg-x-linux").write_bytes(b"proven ffmpex")  # same size
+    (assets / "ffmpeg-x-linux").write_bytes(b"proven ffmpex")
     assert "is not the program packaging/pins.json pins" in pins.ffmpeg_problem("linux", assets / "ffmpeg-x-linux")
     missing = pins.ffmpeg_problem("linux", assets / "none")
     assert "missing" in missing and "latest published wozmod-*-linux.zip" in missing and "README" in missing
@@ -98,7 +98,7 @@ def test_voice_encoder_pin_checks_bytes_and_packaging_reuses_it(tmp_path, monkey
     monkeypatch.setattr(build.pins, "release_assets", lambda: assets)
     assert build.prepare_voice_encoder() == lib
 
-    lib.write_bytes(b"proven voice encodex")  # same size, different bytes
+    lib.write_bytes(b"proven voice encodex")
     assert "is not the library packaging/pins.json pins" in pins.voice_encoder_problem("linux", lib)
     assert "missing" in pins.voice_encoder_problem("linux", assets / "none")
 

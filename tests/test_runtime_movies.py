@@ -17,7 +17,6 @@ def _extract_credits_c(source: str) -> str:
     start = source.index("static const WCHAR *story_credits_file;")
     end = source.index("\n}\n", source.index("static void movie_path(WCHAR *movie)", start)) + 3
     body = source[start:end]
-    # Replace the three stock OROCHI_Z.exe call targets with test stubs so the real C logic runs under Wine.
     body = body.replace("((void (*)(void))0x514150)()", "stub_stop_bgm()")
     body = body.replace("((void (*)(u32))0x514520)(0x1b)", "stub_play_movie(0x1b)")
     body = body.replace("((void (*)(void))0x5D9920)()", "stub_pump()")
@@ -53,7 +52,7 @@ static WCHAR *path(WCHAR *out, const WCHAR *rel)
     return out;
 }}
 
-static void note(const char *s, u32 v) {{ (void)s; (void)v; }}
+static void note_text(const char *s) {{ (void)s; }}
 static void movie_path(WCHAR *movie);
 
 static void stub_stop_bgm(void) {{ bgm_stops++; }}

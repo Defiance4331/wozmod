@@ -1,61 +1,44 @@
 #ifndef WOZMOD_VOICE_PLAY_H
 #define WOZMOD_VOICE_PLAY_H
 
-/* The game's voice manager ([0xE00404]): two clip buffers of 0x40 bytes from +0xC (take size at +4, voice id at +0x10,
-   flags at +0x1C), and at +0xB0 the buffer a load waits for while that buffer still plays (2 for none), its voice id at
-   +0xB4. A line's clip is loaded while the line before it plays, into the buffer the line before that played: each
-   line's start (0x513720, with the line to play and the line to load next) plays the buffer last loaded, switches
-   buffers and loads the next line's clip into the other. A load sets the buffer's bit 3, and play (0x5D7BF0) starts
-   only such a buffer, doing nothing otherwise. A load that has to wait is made by the voice frame (0x5D8590) once its
-   buffer falls quiet. Every load is a read on the one archive reader, which takes no new read until the last one is
-   reaped.
-
-   Two stock gaps lose a line when the reader is busy, and this file closes both by waiting for it:
-   - A start that finds the reader busy (0x5D9AE0(0) false) does nothing and returns 0. An event speak (0x4A6BC0) then
-     ends the voice of the rest of its sub-scene, and a scene start (0x4B2AA0, 0x4B29B0) leaves the first clip
-     unloaded. So such a start waits, and the voice frame makes it once the reader is free, exactly as the stock start
-     would have run then (its own free check passes). A newer start while one waits takes over its play, as that
-     line's subtitle is already gone, and keeps its load, which its own play needs.
-   - An English line longer than the Japanese timing can keep its buffer from falling quiet until the line after next
-     has begun (stage 93's ending: line 137, then line 139). That line's play then finds nothing loaded and is lost,
-     and its load, made after the line start loaded the next line, finds the reader unreaped and is dropped by it. So
-     at each voice frame's start a waiting load is held back while the reader is busy, as a line start would not load
-     then, and a play that came before its load is made once the load is: a frame after it, as a stock play, which the
-     frame then prepares once read.
-   The voice stop (0x5D82A0: both buffers stopped, at a scene's end among others) ends what still waits to play: had it
-   played on time, the stop would have ended it. */
+/* The game's voice manager ([0xE00404]) has two clip buffers. Its play starts only a loaded one (0x5D7BF0), and a
+   load for a buffer that still plays waits until it is quiet (0x5D8590). A line start plays one buffer and loads the
+   next line into the other, but does nothing while the archive reader is busy (0x513720). */
 #define VOICE_SIZE(m, slot) (*(volatile unsigned int *)((m) + 0xC + 0x40 * (slot) + 4))
 #define VOICE_ID(m, slot) (*(volatile unsigned int *)((m) + 0xC + 0x40 * (slot) + 0x10))
 #define VOICE_FLAGS(m, slot) (*(volatile unsigned int *)((m) + 0xC + 0x40 * (slot) + 0x1C))
 #define VOICE_WAITING(m) (*(volatile unsigned int *)((m) + 0xB0))
 #define VOICE_WAITING_ID(m) (*(volatile unsigned int *)((m) + 0xB4))
 #define VOICE_LOADED 0x8u
-#define VOICE_STARTED 0x4u  /* handed to the sound engine; the voice frame clears it, and the id, once its channel is quiet */
+#define VOICE_STARTED 0x4u
 #define VOICE_NONE 2u
 
-/* A voice start's lines: the one it plays and the one it loads next, each at or above the voice mode's end marker for
-   none (the start compares them signed), and the voice frame it first waited at. */
+/** A line start: the line to play and the line to load next, each at or above the voice mode's end marker for none,
+    and the voice frame it first waited at. */
 struct voice_start {
     unsigned int play, next, since;
 };
 
+/** What waits: a play whose clip is not loaded (slot, its id and arguments), a load held back from this frame
+    (held), and line starts, oldest first (at most one kept for its load, then the newest). slot and held are
+    VOICE_NONE for none, and must start so. */
 struct voice_play {
-    unsigned int slot, id, arg[3];  /* slot VOICE_NONE: nothing kept */
-    unsigned int held, held_id;     /* a waiting load held back from this frame (held VOICE_NONE: none) */
-    struct voice_start wait[2];     /* starts waiting for the reader, oldest first: at most a load, then the newest */
-    unsigned int waits, frame;      /* how many wait; voice frames so far */
+    unsigned int slot, id, arg[3];
+    unsigned int held, held_id;
+    struct voice_start wait[2];
+    unsigned int waits, frame;
 };
 
-/* The stock routines the rule calls, and the runtime log: idle is 0x5D0D20 (reaps a finished read; true when the
-   reader is free), start is 0x513720 as stock (0, and nothing done, while the reader is busy). */
+/** The stock routines, and the runtime log. idle: whether the archive reader is free (0x5D0D20). start: 0, with
+    nothing done, while it is busy (0x513720). */
 struct voice_stock {
     int (*idle)(void);
     int (*start)(unsigned int play, unsigned int next);
     void (*note)(const char *what, const struct voice_start *s, unsigned int frames);
 };
 
-/* At a voice start (0x513720) of play and next, end the voice mode's end marker: start it, or have it wait. The game
-   is told it started either way (0x513720 returns 1). */
+/** Call in place of the game's line start (0x513720), and tell the game it started: it starts, or waits for the
+    reader. end is the voice mode's end marker. */
 static inline void voice_start(struct voice_play *v, unsigned int play, unsigned int next, unsigned int end,
                                const struct voice_stock *stock)
 {
@@ -73,10 +56,9 @@ static inline void voice_start(struct voice_play *v, unsigned int play, unsigned
     v->waits++;
 }
 
-/* The voice id whose play waits on each buffer, or VOICE_NO_ID: the kept play's on its buffer, and a waiting start's
-   line (base + its play) on the buffer it will play. Each start plays the current buffer ([0xC0E594]) and then switches
-   to the other, so the waiting starts, made in turn, play from current alternately. */
 #define VOICE_NO_ID 0xFFFFFFFFu
+/** Fills ids with the voice id whose play waits on each buffer, or VOICE_NO_ID. current is the buffer the next start
+    plays ([0xC0E594]), base the id of line 0, and end the voice mode's end marker. */
 static inline void voice_waits(const struct voice_play *v, unsigned int current, unsigned int base, unsigned int end,
                                unsigned int ids[2])
 {
@@ -89,21 +71,16 @@ static inline void voice_waits(const struct voice_play *v, unsigned int current,
             ids[(current ^ i) & 1] = base + v->wait[i].play;
 }
 
-/* At play on slot: a loaded clip is about to be started, so a started bit it carries belongs to the clip it replaced.
-   The load (0x5D8160) sets the new id and load bits but keeps that bit, and the voice frame (0x5D8590) ends any buffer
-   whose started bit is set while its channel is quiet by clearing the bit and the id. When the new clip's start is put
-   off a frame (its channel still busy, or the reader busy with the next line's load), that check wipes the id of the
-   clip waiting to start; the clip still plays, but the lip clock (lip_clock.h) can no longer find its voice, and the
-   first line of a scene started over a battle voice kept the event clock (work/handbacks/lip-av-offset.md). The bit is
-   the replaced clip's alone until the voice frame starts this one, so it goes here; play itself starts only a loaded
-   buffer, and the loaded bit keeps the voice frame off the buffer until then. */
+/** Call at play on slot. A load keeps the started bit of the clip it replaced (0x5D8160), and the voice frame clears
+    the id of a quiet buffer that has it (0x5D8590). This drops the bit, so the new clip keeps its id. */
 static inline void voice_fresh(unsigned char *m, unsigned int slot)
 {
     if (slot <= 1 && VOICE_FLAGS(m, slot) & VOICE_LOADED)
         VOICE_FLAGS(m, slot) &= ~VOICE_STARTED;
 }
 
-/* At play on slot (arguments arg): keep it when its clip still waits to be loaded, or is held back. */
+/** Call at play on slot, with its three arguments: a play whose clip still waits to be loaded is kept for
+    voice_frame. */
 static inline void voice_keep(struct voice_play *kept, unsigned char *m, unsigned int slot, const unsigned int *arg)
 {
     if (slot <= 1 && !(VOICE_FLAGS(m, slot) & VOICE_LOADED) && (VOICE_WAITING(m) == slot || kept->held == slot)) {
@@ -112,10 +89,8 @@ static inline void voice_keep(struct voice_play *kept, unsigned char *m, unsigne
     }
 }
 
-/* At a voice frame's start: the oldest waiting start is made if the reader is free; then whether the kept play is to be
-   made now. A kept play goes either way once its load no longer waits: a failed load leaves nothing to play, another
-   load another clip. A waiting load held back last frame waits again unless the game has made another wait since, and
-   a start made now holds it back as its own read is under way. */
+/** Call as a voice frame starts. Returns 1 when the caller must make the kept play now, and then set slot to
+    VOICE_NONE. */
 static inline int voice_frame(struct voice_play *kept, unsigned char *m, const struct voice_stock *stock)
 {
     int due = 0;
@@ -140,8 +115,7 @@ static inline int voice_frame(struct voice_play *kept, unsigned char *m, const s
     return due;
 }
 
-/* At the voice stop (0x5D82A0): what waits to play is dropped, as the stop would have ended it. A waiting load stays:
-   the stop leaves the game's own wait in place too. */
+/** Call at the voice stop (0x5D82A0): drops what waits to play. A waiting load stays, as in stock. */
 static inline void voice_stop(struct voice_play *kept, unsigned int end, const struct voice_stock *stock)
 {
     unsigned int i;

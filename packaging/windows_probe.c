@@ -1,26 +1,17 @@
-/* A stand-in for the game on real Windows: loads the d3d9.dll beside it, as the game does, and draws with it.
-
-   packaging/windows_probe.py builds it (32-bit, with version 1.00's build stamp and image size, so the DLL takes it for
-   the game) and packaging/windows_check.py runs it on the GitHub Windows runner as OROCHI_Z.exe beside the release's
-   d3d9.dll. Its code differs from the game's, so wozmod must turn itself off and pass Direct3D through.
-
-   It makes two devices as the game does: the first (flags 0x80) and the one the game keeps (0x84, multithreaded).
-   Windows gives each its own vtable, where Wine and DXVK share one, so a hook put in the first device's alone never
-   runs for the second: the game then froze at its first loading screen, on Windows only. The probe hooks Reset with the
-   runtime's own code (runtime/device_hooks.h) and resets both.
-
-   It prints one line per step and returns 0, or the number of the step that failed. */
+/** A stand-in for the game on real Windows: loads the d3d9.dll beside it, makes two devices as the game does, resets
+    both through the runtime's own hook and draws with them. Prints one line per step and returns 0, or the number of
+    the step that failed. */
 #include <stdio.h>
 #include <windows.h>
 #include <d3d9.h>
 #include "device_hooks.h"
 
 #define SIDE 256
-#define RESET 16  /* IDirect3DDevice9's slot of Reset */
+#define DEVICE9_RESET_SLOT 16
 #define COLOUR 0x00336699
+#define STOCK_ADDRESS_SPAN 0x400000
 
-/* reaches past every stock address the DLL reads to compare the code */
-static volatile unsigned char image[0x400000];
+static volatile unsigned char mapped_stock_addresses[STOCK_ADDRESS_SPAN];
 static struct hooks hooks;
 static int resets;
 
@@ -35,7 +26,7 @@ static int write_slot(void **at, void *value)
 
 static HRESULT WINAPI counted_reset(IDirect3DDevice9 *device, D3DPRESENT_PARAMETERS *how)
 {
-    HRESULT (WINAPI *real)(IDirect3DDevice9 *, D3DPRESENT_PARAMETERS *) = hook_real(&hooks, device, RESET);
+    HRESULT (WINAPI *real)(IDirect3DDevice9 *, D3DPRESENT_PARAMETERS *) = hook_real(&hooks, device, DEVICE9_RESET_SLOT);
     resets++;
     return real ? real(device, how) : E_FAIL;
 }
@@ -57,7 +48,7 @@ static HRESULT make_device(IDirect3D9 *d3d, HWND window, DWORD flags, D3DPRESENT
     return IDirect3D9_CreateDevice(d3d, D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, window, flags, how, device);
 }
 
-/* Clear the back buffer to COLOUR, read a pixel of it back, and present it. */
+/** Clears the back buffer to COLOUR, stores a pixel read back from it in *pixel, and presents it. */
 static HRESULT draw(IDirect3DDevice9 *device, DWORD *pixel)
 {
     IDirect3DSurface9 *back = 0, *copy = 0;
@@ -81,7 +72,8 @@ static HRESULT draw(IDirect3DDevice9 *device, DWORD *pixel)
 
 int main(void)
 {
-    static const DWORD flags[2] = {0x80, 0x84};
+    static const DWORD flags[2] = {D3DCREATE_MIXED_VERTEXPROCESSING,
+                                   D3DCREATE_MIXED_VERTEXPROCESSING | D3DCREATE_MULTITHREADED};
     char ours[MAX_PATH], here[MAX_PATH];
     HMODULE dll;
     IDirect3D9 *(WINAPI *create)(UINT);
@@ -94,8 +86,8 @@ int main(void)
     DWORD pixel = 0;
     int i;
 
-    setvbuf(stdout, 0, _IONBF, 0);  /* a crash keeps the lines before it */
-    image[0] = 1;
+    setvbuf(stdout, 0, _IONBF, 0);
+    mapped_stock_addresses[0] = 1;
     if (!(dll = LoadLibraryA("d3d9.dll")))
         return failed(1, "d3d9.dll did not load", HRESULT_FROM_WIN32(GetLastError()));
     GetModuleFileNameA(dll, ours, MAX_PATH);
@@ -115,7 +107,7 @@ int main(void)
             return failed(5, "a window did not open", HRESULT_FROM_WIN32(GetLastError()));
         if (FAILED(result = make_device(d3d, window[i], flags[i], &how[i], &devices[i])))
             return failed(6, "Direct3D 9 made no device", result);
-        if (!hook_put(&hooks, devices[i], RESET, (void *)counted_reset, write_slot))
+        if (!hook_put(&hooks, devices[i], DEVICE9_RESET_SLOT, (void *)counted_reset, write_slot))
             return failed(7, "Reset could not be hooked", 0);
     }
     printf("the two devices have %s\n", *(void **)devices[0] == *(void **)devices[1] ? "one vtable" : "their own vtables");

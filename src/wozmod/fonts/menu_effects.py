@@ -80,12 +80,13 @@ def composite(fill, colors, rings, glow=None, *, ring_mode="outside"):
 
 @dataclass
 class Label:
+    """A drawn label. fill_profile is the fill's coverage per column, which only buttons set (lettering.fill_edges)."""
     image: Image.Image
     baseline: int
     ink: tuple
     pen: float
     advance: float
-    fill_profile: list = field(default_factory=list)  # the fill's coverage per column (buttons; see lettering.fill_edges)
+    fill_profile: list = field(default_factory=list)
 
     def emit(self, output):
         """Save the image to `output` and print its metrics as JSON: what each raster's command line answers."""
@@ -170,10 +171,12 @@ def path(ctx, cs, x, y, s, sy=None):
 
 
 def coverage(draw, w, h, dilate=0.0, dilate_y=None):
+    """The coverage (0 to 1) of the path draw(ctx) adds to a w x h pixel canvas, grown by dilate pixels (dilate_y
+    vertically when given) whatever transform draw sets."""
     surf = cairo.ImageSurface(cairo.FORMAT_A8, w, h)
     ctx = cairo.Context(surf)
     ctx.set_fill_rule(cairo.FILL_RULE_WINDING)
-    ctx.save()  # draw's transform must not scale the dilation stroke below
+    ctx.save()
     draw(ctx)
     ctx.restore()
     if dilate:

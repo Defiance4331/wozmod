@@ -26,7 +26,7 @@ def test_arms_alternate_and_a_waiting_game_goes_in_between_two_runs(monkeypatch,
     monkeypatch.delenv(machine_lock.HELD, raising=False)
     order = tmp_path / "order"
 
-    game = subprocess.Popen([sys.executable, "-c", (  # a game launch: its own process, in line for the machine
+    game = subprocess.Popen([sys.executable, "-c", (
         "import os, sys, time; from pathlib import Path; "
         f"sys.path.insert(0, {str(Path(machine_lock.__file__).parent)!r}); import machine_lock; "
         f"work = Path({str(tmp_path / 'work')!r}); machine_lock.work = lambda: work; "

@@ -1,4 +1,7 @@
-"""Which voice id the stock game plays for a line, and which record each donor game plays for the same line."""
+"""Which voice id the stock game plays for a line, and which record each donor game plays for the same line.
+
+Each entry of EVENT_VOICES, SELECT_VOICES, PSP_BRIEFING_VOICES and NARRATION_VOICES is a run of ids: (first stock voice,
+first donor record, count)."""
 
 from __future__ import annotations
 
@@ -9,32 +12,21 @@ if TYPE_CHECKING:
     from wozmod.formats.scripts import Script
 
 
-MOZ_VOICE_IDS = 22_665
+STOCK_VOICE_IDS = 22_665
 WO1_STAGES = range(0x48, 0x84)
 WO1_SUFFIX_BASE = 0xC48
-# In the WO1 voice mode a stage line's index from this on plays on WO2_SUFFIX_BASE whatever its flag (0x4F4FBB).
 WO1_SUFFIX_LIMIT = 0x1166
-# The notice clips: a notice (scripts.NOTICE) plays 0xC43 + slot (0x512CA0), slot 0-3 from 0x4F4F80 kind 0, which
-# no caller passes kind 2 (the slot 4 id 0xC47 is never played). Every donor's record there is the stock recording
-# (work/handbacks/trigger-paths.md, correlation 0.97-0.99), so they play the stock take in every voice mode.
+# (first voice, count): notice slot s plays 0xC43 + s (0x512CA0).
 NOTICE_VOICES = (0xC43, 4)
 WO2_STAGES = range(0x28)
 WO2_SUFFIX_BASE = 0x3078
-# The record a donor plays for a story or quote line's @NNNN suffix is NNNN - 1 on its base, by donor.
-# X360: the speak command parses @NNNN and stores NNNN - 1 (WO1 0x821A11F4, WO2 0x821BD5DC), and the player adds the
-# record base below the id limit (WO1 0x82188998: 0x5C1 under 0x1E5A; WO2 0x8219F980: 0x66C under 0x229C). Base plus
-# limit is each disc's voice index count (9,243 and 10,504).
-# WO2 PSP 0x1BE014 plays sound/voice_na.bns member 0x58B + a line's voice index (0x1BE03C), and the index is @NNNN - 1
-# (0x1568C4 stores it at 0x1569A4..0x1569C0): with
-# that base the Japanese bank's take of every Z Dream line has the stock take's length less Z's 0.5 s of padding.
+# A line ending @NNNN plays the donor record base + NNNN - 1 (WO1 0x821889E0, WO2 0x8219F9C8, PSP 0x1BE03C).
 RECORD_BASE = {"wo1-x360": 0x5C1, "wo2-x360": 0x66C, "wo2-psp": 0x58B}
 
 
-# Event lines, by donor: (MOZ voice of line 0, donor record of line 0, lines the donor voices). MOZ plays 0x8F4 +
-# index below 0x1FF in the WO1 voice mode, else 0xAF3 + index below 0x150 (0x513731); WO1 X360 0x821888F0 plays
-# record 0x3BD + index below 0x1FF, WO2 X360 0x8219F8D8 plays 0x576 + index below 0xF1.
+# The stock bases and line limits (0x513731), and each donor's (WO1 X360 0x821888F0, WO2 X360 0x8219F8D8).
 EVENT_VOICES = {"wo1-x360": (0x8F4, 0x3BD, 0x1FF), "wo2-x360": (0xAF3, 0x576, 0xF1)}
-MOZ_EVENT_LINES = {"wo1-x360": 0x1FF, "wo2-x360": 0x150}  # by the donor whose events the voice mode plays
+MOZ_EVENT_LINES = {"wo1-x360": 0x1FF, "wo2-x360": 0x150}
 
 
 def event_voice(ordinal: int, index: int) -> int | None:
@@ -55,27 +47,16 @@ def event_voice(ordinal: int, index: int) -> int | None:
     return EVENT_VOICES[mode][0] + index if index < MOZ_EVENT_LINES[mode] else None
 
 
-# Select voices, by donor: (MOZ voice of the first, donor record of the first, count). MOZ plays select voice =
-# officer id (0x512B20). The X360 lacks officers 94 and 95; the PSP bank holds their voices at 94 and 95 (inferred:
-# its first 76 clips are the stock takes, and 94 and 95 are the stock ones less the padding).
+# An officer's select voice is the officer's id (0x512B20). The Xbox 360 lacks officers 94 and 95.
 SELECT_VOICES = {"wo2-x360": (0, 0, 92), "wo2-psp": (94, 94, 2)}
-# Officers 92 and 93 have select voices of their own in both programs: MOZ 0x512B20 plays 0x5875 and 0x5883 (pushed at
-# 0x512B29, 0x512B3E), and WO2 X360 0x8229C89C plays clip 0x28F4 for 92 and 0x2902 for 93 (0x8229C8A0, 0x8229C8A8).
+# Officers 92 and 93 (0x512B29, 0x512B3E; WO2 X360 0x8229C8A0, 0x8229C8A8).
 WO2_NEW_OFFICER_SELECT_VOICES = {0x5875: 0x28F4, 0x5883: 0x2902}
-# The Z Dream briefings, which only the PSP voices. MOZ stage s from 0x84 plays s + 0x1C0 (0x548C10). WO2 PSP
-# 0x2113F0 plays voice_na.bns member stage + 0x102 from its stage 0x48, + 0x106 below (0x211430 to 0x211458, the
-# stage at 0x126FE64), through 0x1BDF60, which reads the bank table 0x1C0F4C reads for 0x1BE014. Its stages 0x48-0x53
-# are MOZ's 0x84-0x8F (script_alignment.PSP_STAGE_MEMBERS), so voices 580-591 are records 330-341.
+# Stock stages from 0x84 add 0x1C0 (0x548C10); they are the PSP's from 0x48, which add 0x102 (0x211454).
 PSP_BRIEFING_VOICES = (0x84 + 0x1C0, 0x48 + 0x102, 12)
 
 
-# Narration, still events and briefings, by donor: the donor game picks the same page, scene, record or stage as MOZ
-# (text.narration_voices) and plays its own base on the same offset; tests/test_voice_blocks.py joins them item by
-# item. WO1 pages: 0x8226E778(page) = table + 0x50, MOZ's table less 1 from its entry 209 on (MOZ adds a slot there).
-# WO1 camp talk: 0x8228F958(scene) = table + 0x149, MOZ's table. WO2 Z pages: record word 0 + 0x5C (0x822B09E4),
-# and from 92 + 166 the stage briefings, stage + 0x102 (0x8229F6D4), Dream 40-67 included. WO2 Z stills: command
-# word 2 + 0x146 (0x822DC8F4). The run ends at voice 579, the last of those briefings: the Z Dream briefings after it
-# (580-591) are PSP_BRIEFING_VOICES.
+# Pages (0x8226E778), in two runs as the stock game adds a voice between them, and camp talk (0x8228F958); Z pages
+# (0x822B09E4) with the briefings after them (0x8229F6D4), and Z stills (0x822DC8F4).
 NARRATION_VOICES = {"wo1-x360": ((96, 80, 209), (306, 289, 40), (592, 329, 628)),
                     "wo2-x360": ((346, 92, 234), (1220, 326, 1072))}
 

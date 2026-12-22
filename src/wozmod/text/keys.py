@@ -23,5 +23,5 @@ def event_voice_form(text: bytes, voice: int) -> bytes:
 
 def english_voice_form(text: bytes, voice: int) -> bytes:
     """The same line as the English voice looks it up first: the row of the words its English take says, where they
-    differ from the Japanese take's (runtime event_line; decisions ledger, text row 47)."""
+    differ from the Japanese take's (runtime event_line)."""
     return text + b"@E%04d" % voice

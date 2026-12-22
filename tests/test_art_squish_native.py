@@ -48,7 +48,7 @@ def test_stage_strip_name_condenses_only_where_it_overflows_its_own_strip(monkey
     """Strips keep the MOZ layout: a name that fits its 440 strip stays full width even where the X360
     strip is narrower; one that overflows the strip condenses into it."""
     source = Image.new("RGBA", (512, 35))
-    source.paste((240, 240, 240, 255), (0, 5, 200, 25))  # X360 counterpart filling 200 px
+    source.paste((240, 240, 240, 255), (0, 5, 200, 25))
     monkeypatch.setattr(vector, "reference", lambda texture, row: {
         "original": {"donor": "wo2-x360", "ens": [1, 0, 0], "crop": [0, 0, 512, 35]}})
     right = {}

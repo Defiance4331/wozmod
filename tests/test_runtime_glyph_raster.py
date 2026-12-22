@@ -8,7 +8,7 @@ import struct
 import pytest
 
 
-ZONES = (-185, -12, 655, 669, 860, 872, 965)  # desc, base_over, xh, xh_over, cap, cap_over, asc (the face's)
+ZONES = (-185, -12, 655, 669, 860, 872, 965)
 
 
 @pytest.fixture(scope="module")
@@ -74,11 +74,11 @@ def area_coverage(poly, w, h, n=64):
 
 @pytest.mark.slow_first
 def test_coverage_matches_the_covered_area_of_each_pixel(raster):
-    # Catches a wrong area split at a pixel edge or across a sloped edge, which shows as ragged or swollen glyphs.
+    """Catches a wrong area split at a pixel edge or across a sloped edge, which shows as ragged or swollen glyphs."""
     w, h = 12, 10
-    for poly in ([(1.5, 1.0), (1.5, 8.25), (6.75, 8.25), (6.75, 1.0)],          # a stem with part-covered edges
-                 [(2.0, 1.0), (10.6, 8.7), (3.2, 8.7)],                        # sloped sides
-                 [(5.0, 0.5), (9.0, 4.5), (5.0, 8.5), (1.0, 4.5)]):            # a diamond: every slope sign
+    for poly in ([(1.5, 1.0), (1.5, 8.25), (6.75, 8.25), (6.75, 1.0)],
+                 [(2.0, 1.0), (10.6, 8.7), (3.2, 8.7)],
+                 [(5.0, 0.5), (9.0, 4.5), (5.0, 8.5), (1.0, 4.5)]):
         out = (ctypes.c_ubyte * (w * h))()
         raster.polygon(floats([v for p in poly for v in p]), len(poly), w, h, out)
         want = area_coverage(poly, w, h)
@@ -87,9 +87,9 @@ def test_coverage_matches_the_covered_area_of_each_pixel(raster):
 
 
 def test_stems_of_one_width_land_on_whole_pixels_with_one_width_at_every_scale(raster):
-    # Catches the bold "n": the same stem drawn 2 px in one letter and 3 px in another because its sides fall
-    # at different fractions of a pixel. Stems of one width (123 units; the export evens them) placed as in n, b, d.
-    for scale in [0.02 + 0.0025 * i for i in range(17)]:  # 24 px cells at 1x to 3x screens
+    """Catches the bold "n": the same stem drawn 2 px in one letter and 3 px in another because its sides fall at
+    different fractions of a pixel. Stems of one width (123 units; the export evens them) placed as in n, b, d."""
+    for scale in [0.02 + 0.0025 * i for i in range(17)]:
         widths = set()
         for stems, offset in (((76, 199, 576, 699), 37.5), ((78, 201, 626, 749), 12.0), ((51, 174, 601, 724), 61.0)):
             pairs = (ctypes.c_short * 4)(*stems)
@@ -102,12 +102,12 @@ def test_stems_of_one_width_land_on_whole_pixels_with_one_width_at_every_scale(r
 
 
 def test_every_height_lands_on_its_nearest_row_overshoot_included(raster):
-    # Catches the baseline, x-height or cap height left between rows (round letters then read a pixel low, the
-    # raised "iz" in "Seize"), and an overshoot bent away instead of rounded like any other length, which makes
-    # round letters shorter than the font draws them.
+    """Catches the baseline, x-height or cap height left between rows (round letters then read a pixel low, the
+    raised "iz" in "Seize"), and an overshoot bent away instead of rounded like any other length, which makes
+    round letters shorter than the font draws them."""
     zones = (ctypes.c_short * 7)(*ZONES)
     probes = [0, -12, 655, 669, 860, 872]
-    for scale in (0.02, 0.025, 0.03, 0.035, 0.045, 0.06, 0.09):  # 24 px cells at 1x to 4.5x
+    for scale in (0.02, 0.025, 0.03, 0.035, 0.045, 0.06, 0.09):
         out = (ctypes.c_float * len(probes))()
         raster.up(zones, None, 0, ctypes.c_float(scale), floats(probes), len(probes), out)
         xh, cap = round(655 * scale), round(860 * scale)
@@ -115,11 +115,11 @@ def test_every_height_lands_on_its_nearest_row_overshoot_included(raster):
 
 
 def test_a_round_letters_bottom_and_top_strokes_keep_one_thickness(raster):
-    # Catches the thin bottom of s and a: a bottom stroke whose outer edge moves to a row while its inner edge stays,
-    # taking the difference off the stroke, so the bottom reads lighter than the top.
+    """Catches the thin bottom of s and a: a bottom stroke whose outer edge moves to a row while its inner edge
+    stays, taking the difference off the stroke, so the bottom reads lighter than the top."""
     zones = (ctypes.c_short * 7)(*ZONES)
-    s_bars = (ctypes.c_short * 4)(-10, 97, 558, 665)  # the s: bottom and top strokes, 107 units each
-    flat = (ctypes.c_short * 4)(0, 113, 748, 861)     # an E: bottom and top arms on the line and the cap height
+    s_bars = (ctypes.c_short * 4)(-10, 97, 558, 665)
+    flat = (ctypes.c_short * 4)(0, 113, 748, 861)
     for scale in (0.02, 0.025, 0.03, 0.035, 0.045, 0.06, 0.09):
         out = (ctypes.c_float * 4)()
         raster.up(zones, s_bars, 2, ctypes.c_float(scale), floats([-10, 97, 558, 665]), 4, out)
@@ -131,39 +131,39 @@ def test_a_round_letters_bottom_and_top_strokes_keep_one_thickness(raster):
 
 
 def test_softening_spreads_ink_evenly_without_moving_or_losing_it(raster):
-    # Catches a blur that shifts every glyph a pixel one way (an off-by-one in the running neighbours) or thins or
-    # thickens the text (ink lost or gained), which would undo the even weight the softer levels must keep.
+    """Catches a blur that shifts every glyph a pixel one way (an off-by-one in the running neighbours) or thins or
+    thickens the text (ink lost or gained), which would undo the even weight the softer levels must keep."""
     w, h = 9, 7
     for side in (38, 64):
         stem = [255 if x == 4 and 1 <= y <= 5 else 0 for y in range(h) for x in range(w)]
         px = (ctypes.c_ubyte * (w * h))(*stem)
         raster.soften(px, w, h, side)
         rows = [[px[y * w + x] for x in range(w)] for y in range(h)]
-        assert all(r[3] == r[5] > 0 and r[2] == r[6] == 0 for r in rows[2:5]), side  # spread evenly both ways
-        assert abs(sum(px) - sum(stem)) <= len(stem) // 4, side                       # rounding only
+        assert all(r[3] == r[5] > 0 and r[2] == r[6] == 0 for r in rows[2:5]), side
+        assert abs(sum(px) - sum(stem)) <= len(stem) // 4, side
     px = (ctypes.c_ubyte * (w * h))(*stem)
     raster.soften(px, w, h, 0)
     assert list(px) == stem
 
 
 def test_a_step_is_the_games_advance_in_whole_pixels_with_halves_split_both_ways(raster):
-    # Catches steps that round every half the same way, which makes every line that much longer (or shorter) than
-    # the game laid it out: text then runs past its box, or bunches up.
+    """Catches steps that round every half the same way, which makes every line that much longer (or shorter) than
+    the game laid it out: text then runs past its box, or bunches up."""
     raster.step.restype = ctypes.c_int
     f = lambda advance, scale: raster.step(advance, ctypes.c_float(scale))
-    assert [f(a, 1.5) for a in (14, 15, 16, 17, 7, 9)] == [21, 22, 24, 26, 10, 14]  # 22.5 -> 22, 25.5 -> 26
+    assert [f(a, 1.5) for a in (14, 15, 16, 17, 7, 9)] == [21, 22, 24, 26, 10, 14]
     halves = [a for a in range(4, 24) if (a * 1.5) % 1]
-    assert sum(f(a, 1.5) - a * 1.5 for a in halves) == 0  # as many halves round up as down
+    assert sum(f(a, 1.5) - a * 1.5 for a in halves) == 0
 
 
 def test_a_squished_line_is_the_widest_its_steps_fit_in_its_box(raster):
-    # Catches a squish whose whole-pixel steps run past the box (the weapon-attribute line drawn 5 px past it, when
-    # the factor came from the exact width), and one squeezed past what the box needs: the old shrink-by-ratio loop
-    # overshot [14, 15, 14, 14] in 56 px to 53 px of steps, where a factor with 56 px of steps fits.
+    """Catches a squish whose whole-pixel steps run past the box (the weapon-attribute line drawn 5 px past it, when
+    the factor came from the exact width), and one squeezed past what the box needs: the old shrink-by-ratio loop
+    overshot [14, 15, 14, 14] in 56 px to 53 px of steps, where a factor with 56 px of steps fits."""
     raster.fit.restype = ctypes.c_float
     raster.step.restype = ctypes.c_int
     bad = []
-    for advances, box, scale in (([13] * 37, 409, 1.5),  # each exact step 16.58 px: every one rounds up
+    for advances, box, scale in (([13] * 37, 409, 1.5),
                                  ([14, 15, 14, 14], 56, 1.0),
                                  ([8, 11, 8, 11, 11], 47, 1.5),
                                  ([8, 8, 8, 11, 11], 41, 1.5)):
@@ -176,4 +176,4 @@ def test_a_squished_line_is_the_widest_its_steps_fit_in_its_box(raster):
             bad.append((advances, box, scale, factor, steps(factor), steps(wider)))
     assert bad == []
     assert raster.fit((ctypes.c_int * 3)(10, 10, 10), 3, ctypes.c_float(400), ctypes.c_float(1.5),
-                      ctypes.c_float(1.0)) == 1.0  # room to spare: no squish
+                      ctypes.c_float(1.0)) == 1.0

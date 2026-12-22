@@ -7,7 +7,6 @@ from pathlib import Path
 
 from wozmod import platform
 
-# Inputs that v0.1.0 remembered under the names its command line used then, by their names now.
 RENAMED = {"x360": "wo2-x360", "psp": "wo2-psp", "x360-file": "wo2-x360-file", "psp-file": "wo2-psp-file"}
 
 
@@ -33,4 +32,4 @@ def save_settings(values: dict[str, str]) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(values, indent=1), encoding="utf-8")
     except OSError:
-        pass  # a settings file that cannot be written only means the paths are not remembered
+        pass

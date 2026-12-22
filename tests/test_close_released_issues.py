@@ -13,7 +13,6 @@ import pytest
 SCRIPT = Path(__file__).resolve().parents[1] / "packaging/close_released_issues.py"
 URL = "https://example.invalid/releases/tag/v2.0.0"
 
-# A stand-in for gh: answers `gh api repos/R/issues/N` from issues.json, and records `gh issue close` in it.
 FAKE_GH = """\
 import json, sys
 from pathlib import Path
@@ -38,10 +37,12 @@ from synthetic import git_commit as _commit, git_run as _git
 
 @pytest.mark.linux_only("the close-issues workflow runs it on ubuntu-latest, its only caller")
 def test_publishing_closes_each_open_issue_the_release_fixes_once(tmp_path: Path) -> None:
-    # Bug: the commit range starts at the wrong tag (so #5, fixed in v1 and reopened, is closed again, or this
-    # release's issues are missed), a bare mention or a pull request gets closed, one unreadable number stops the
-    # rest, or a rerun comments twice; or publishing a release that is not a version closes the fixes still
-    # waiting for the next version, linking the wrong release.
+    """Bug: the commit range starts at the wrong tag (so #5, fixed in v1 and reopened, is closed again, or this
+    release's issues are missed), a bare mention or a pull request gets closed, one unreadable number stops the
+    rest, or a rerun comments twice; or publishing a release that is not a version closes the fixes still
+    waiting for the next version, linking the wrong release.
+
+    The missing #6 fails the run, so a mistyped number is seen, after the other issues are closed."""
     repo = tmp_path / "repo"
     repo.mkdir()
     _git(repo, "init", "-q", "-b", "main")
@@ -51,14 +52,13 @@ def test_publishing_closes_each_open_issue_the_release_fixes_once(tmp_path: Path
     _commit(repo, "Fix a slowdown\n\nReported in #7, #8, #6")
     _git(repo, "tag", "v2.0.0")
     _commit(repo, "Fix after the release\n\nReported in #10")
-    _git(repo, "tag", "tools")  # another release on the page, published before the next version
+    _git(repo, "tag", "tools")
 
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     (bin_dir / "fake_gh.py").write_text(FAKE_GH, encoding="utf-8")
     (bin_dir / "gh").write_text(f'#!/bin/sh\nexec "{sys.executable}" "{bin_dir / "fake_gh.py"}" "$@"\n', encoding="utf-8")
     (bin_dir / "gh").chmod(0o755)
-    # #6 does not exist; #7 is a pull request; #8 was closed by hand.
     issues = {"3": {"state": "open"}, "4": {"state": "open"}, "5": {"state": "open"},
               "7": {"state": "open", "pull_request": {}}, "8": {"state": "closed"},
               "9": {"state": "open"}, "10": {"state": "open"}}
@@ -74,5 +74,4 @@ def test_publishing_closes_each_open_issue_the_release_fixes_once(tmp_path: Path
     after = json.loads((bin_dir / "issues.json").read_text(encoding="utf-8"))
     closed = {n: issue.get("comments") for n, issue in after.items() if issue["state"] == "closed"}
     assert closed == {"3": [f"Fixed in v2.0.0: {URL}"], "4": [f"Fixed in v2.0.0: {URL}"], "8": None}
-    # The missing #6 fails the run, so a mistyped number is seen, after the other issues are closed.
     assert [run.returncode for run in runs] == [1, 1]

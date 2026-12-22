@@ -38,11 +38,11 @@ def test_a_counter_life_and_steps_add_up_a_game_second():
     ticks reads slow; life lost is counted on the gain side; a word that wraps reads as a jump of 65535."""
     samples = [state(15 * k, {0: {"army": 0, "at": (3.0 * k, 0.0, 4.0 * k), "words": {0x60: (0xFFFE + k) & 0xFFFF}},
                               1: {"life": 100 - 5 * k}}, ko=k) for k in range(5)]
-    got = play.rates(samples)  # four steps of 15 periods: one game second
+    got = play.rates(samples)
     assert got["player/moved"] == pytest.approx(20.0)
     assert got["enemies/life lost"] == 20 and got["enemies/life gained"] == 0
     assert got["battle/KOs"] == 4
-    assert got["unit+0x60/u16"] == 4  # 0xFFFE, 0xFFFF, 0, 1, 2
+    assert got["unit+0x60/u16"] == 4
 
 
 def test_a_unit_freed_and_taken_again_is_not_one_unit_changing():
@@ -67,7 +67,7 @@ def phase(rate: int, cycle: int, changes: list[dict[str, float]]) -> dict:
 
 def record(at60: list[list[float]], high: list[list[float]], rate: int = 240) -> dict:
     """Each cycle's 60 and high-rate phases from outcome x's change in each interval."""
-    to = lambda values: [{"x": v} if v else {} for v in values]  # noqa: E731
+    to = lambda values: [{"x": v} if v else {} for v in values]
     phases = [phase(60, k, to(v)) for k, v in enumerate(at60)] + [phase(rate, k, to(v)) for k, v in enumerate(high)]
     return {"label": "s", "phases": phases}
 
@@ -84,9 +84,9 @@ def test_a_rate_that_differs_over_the_pooled_cycles_is_flagged_and_a_steady_one_
     assert play.judge(record(steady, [[4.0] * 48] * 4))[0][0].ratio == pytest.approx(4)
     assert flagged(record(steady, [[0.25] * 48] * 4)) == ["x"]
     assert flagged(record(steady, [[1.0 + 0.1 * (k % 3) for k in range(48)]] * 4)) == []
-    assert flagged(record(steady[:2], [[4.0] * 48] * 2)) == []  # too few cycles to judge
+    assert flagged(record(steady[:2], [[4.0] * 48] * 2)) == []
     assert flagged(record([[0.0] * 48] * 4, [[0.0] * 48] * 4)) == []
-    assert flagged(record([[0.01] * 48] * 4, [[0.04] * 48] * 4)) == []  # under the floor everywhere
+    assert flagged(record([[0.01] * 48] * 4, [[0.04] * 48] * 4)) == []
 
 
 def test_an_effect_in_some_cycles_only_is_judged_by_its_change_while_it_lasts():
@@ -95,12 +95,12 @@ def test_an_effect_in_some_cycles_only_is_judged_by_its_change_while_it_lasts():
     missed; or one judged by how often it changes is flagged when the battle's chance puts every slide in the phases
     of one rate (the null test, 60 against 60: chr+0xF46 changed in 29 intervals of two "high" phases, none of the
     "60" ones)."""
-    slide = lambda per: [per] * 8 + [0.0] * 40  # noqa: E731 - two seconds of sliding in a 12 s phase
+    slide = lambda per: [per] * 8 + [0.0] * 40
     still = [0.0] * 48
     at60, high = [still, slide(20.0), still, slide(20.0)], [still, still, slide(80.0), slide(80.0)]
     got = play.judge(record(at60, high))[0]
     assert [f.outcome for f in got] == ["x"] and got[0].ratio == pytest.approx(4) and got[0].events == (16, 16)
-    assert not all(sum(h) > 2 * sum(a) for a, h in zip(at60, high, strict=True))  # no gap in every cycle
+    assert not all(sum(h) > 2 * sum(a) for a, h in zip(at60, high, strict=True))
     assert play.judge(record([still] * 4, [slide(20.0), still, still, slide(20.0)]))[0] == []
 
 
@@ -122,7 +122,7 @@ def test_a_swing_from_phase_to_phase_is_not_a_rate():
     at60 = [[v / 4] * 48 for v in (98.07, 90.65, 144.45, 267.71)]
     high = [[v / 4] * 48 for v in (27.73, 91.75, 64.34, 27.68)]
     assert flagged(record(at60, high)) == []
-    high[1] = [80.0 / 4] * 48  # below every 60 phase: now each phase agrees
+    high[1] = [80.0 / 4] * 48
     assert flagged(record(at60, high)) == ["x"]
 
 
@@ -143,12 +143,12 @@ def test_a_record_played_at_60_alone_is_split_into_a_null_test():
     never counted; a battle's drift (winding down phase by phase) is flagged, because one rate always plays first."""
     lo, hi = [1.0] * 48, [4.0] * 48
     phases: list[dict] = []
-    for c, pair in enumerate([(lo, hi), (hi, lo), (lo, hi)]):  # the play's "high" phase second in even cycles
+    for c, pair in enumerate([(lo, hi), (hi, lo), (lo, hi)]):
         phases += [phase(60, c, [{"x": v} for v in values]) for values in pair]
     findings, _ = play.judge({"label": "null", "phases": phases})
-    assert [(f.pooled60, f.pooled_high) for f in findings] == [(4.0, 16.0)]  # a game second
+    assert [(f.pooled60, f.pooled_high) for f in findings] == [(4.0, 16.0)]
     drift = [phase(240 if (k + c) % 2 else 60, c, [{"x": 100 * 0.4 ** (2 * c + k)}] * 48)
-             for c in range(4) for k in range(2)]  # winding down 2.5x a phase, 60 first in even cycles
+             for c in range(4) for k in range(2)]
     assert play.judge({"label": "drift", "phases": drift})[0] == []
 
 
@@ -192,7 +192,7 @@ def test_the_ledger_keeps_readings_and_notes_and_leaves_a_new_per_tick_row_to_ju
     """Bugs: rewriting the ledger from more records drops a reading's verdict (also when the counts now settle the
     row as stock-paced: 11 frame-tied rows of 0x484C30 did) or a left-unjudged row's note; a newly run candidate
     takes another row's note, or is not listed to judge."""
-    site = lambda h60, h_hi: {"h60": h60, "p60": 600, "h_hi": h_hi, "p_hi": 600, "stack": 0, "heap": 1,  # noqa: E731
+    site = lambda h60, h_hi: {"h60": h60, "p60": 600, "h_hi": h_hi, "p_hi": 600, "stack": 0, "heap": 1,
                               "ran": 1, "labels": {"x"}}
     opened = [candidate(0x401000, 0x401000), candidate(0x401005, 0x401000), candidate(0x401010, 0x401000),
               candidate(0x401020, 0x401000), candidate(0x402000, 0x402000)]
@@ -201,7 +201,7 @@ def test_the_ledger_keeps_readings_and_notes_and_leaves_a_new_per_tick_row_to_ju
             "0x401005": frame_tie.Row("0x401005", "per-tick", "", "left unjudged: why"),
             "fn:0x402000": frame_tie.Row("fn:0x402000", "unexercised", "", "")}
     total = {0x401000: site(600, 2400), 0x401005: site(600, 2400), 0x401010: site(600, 2400),
-             0x401020: site(300, 300)}  # read frame-tied, now settled as running as often at both rates
+             0x401020: site(300, 300)}
     lines, counts = frame_tie_oracle.ledger(opened, total, rows)
     got = {line.split("\t")[0]: line.split("\t") for line in lines[3:]}
     assert got["0x401000"][1:4:2] == ["recomputed", "a copy [line 3]"]
@@ -218,20 +218,20 @@ def test_counts_from_the_runtime_as_it_stands_settle_a_row_the_older_runtime_ran
     """Bugs: the older runtime's counts are pooled with the current one's, so a site whose caller a fix now gates
     (4 times a period before, once now) stays per-tick; or a site the current runtime ran a few times, too few to
     settle, is judged on those alone and turns per-tick though the older counts settled it."""
-    site = lambda h60, h_hi: {"h60": h60, "p60": 600, "h_hi": h_hi, "p_hi": 600, "stack": 0, "heap": 1,  # noqa: E731
+    site = lambda h60, h_hi: {"h60": h60, "p60": 600, "h_hi": h_hi, "p_hi": 600, "stack": 0, "heap": 1,
                               "ran": 1, "labels": {"x"}}
-    pooled = lambda *ts: {k: sum(t[k] for t in ts) for k in ("h60", "p60", "h_hi", "p_hi", "stack", "heap", "ran")}  # noqa: E731
+    pooled = lambda *ts: {k: sum(t[k] for t in ts) for k in ("h60", "p60", "h_hi", "p_hi", "stack", "heap", "ran")}
     older, now, few = site(600, 2400), site(600, 600), site(2, 3)
     total = {1: pooled(older, now) | {"labels": {"x"}}, 2: pooled(now, few) | {"labels": {"x"}}}
     got = frame_tie_oracle.prefer_current(total, {1: now, 2: few})
-    assert frame_tie_oracle.classify(total[1])[0] == "per-tick"  # what pooling gives
+    assert frame_tie_oracle.classify(total[1])[0] == "per-tick"
     assert [frame_tie_oracle.classify(got[k])[0] for k in (1, 2)] == ["stock-paced", "stock-paced"]
 
 
 def test_rows_to_judge_go_to_the_packets_strongest_first_with_their_counts():
     """Bugs: a row's band is taken from the wrong side (60 only read as 240 only, a ratio of 3.5 put under 2-3), so
     the packets read the strongest candidates last; or a row written for the packets does not read back."""
-    site = lambda h60, h_hi: {"h60": h60, "p60": 600, "h_hi": h_hi, "p_hi": 600, "stack": 0, "heap": 5,  # noqa: E731
+    site = lambda h60, h_hi: {"h60": h60, "p60": 600, "h_hi": h_hi, "p_hi": 600, "stack": 0, "heap": 5,
                               "ran": 1, "labels": {"b", "a"}, "last": 0x7DDC30}
     counts = {0x401000: (600, 2100), 0x401005: (600, 1500), 0x401010: (600, 900), 0x401020: (9, 0),
               0x402000: (0, 7)}
@@ -275,7 +275,7 @@ def test_a_played_battle_lands_hits_and_keeps_its_clock_at_both_rates(tmp_path, 
     assert kept
     for phase in record["phases"]:
         assert 58 <= phase["timer_per_s"] <= 62, phase["rate"]
-        assert len(phase["samples"]) >= 45  # four a battle second: none lost to the cap the tick stores first
+        assert len(phase["samples"]) >= 45
         assert phase["outcomes"]["enemies/life lost"] > 0, f"no hit landed at {phase['rate']}"
     assert sum(s["ran"] for s in record["sites"]) > 1000
 
@@ -297,7 +297,6 @@ def test_first_submission_of_each_tick_must_survive_even_if_the_frame_count_matc
     phase = {"rate": 240, "start_ns": 20, "end_ns": 60}
     timing = {"probe_first": 1, "present_times_ns": [10, 20, 30, 40, 50, 60],
               "present_ticks": [7, 7, 8, 8, 9, 10], "failed_calls": [], "unread_codes": 0}
-    # Tick 7 began during pre-roll. The second call for tick 8 cannot replace the first.
     assert play.capture_coverage(phase, dict(timing, frame_presents=[1, 3, 5, 6]))["tick_complete"]
     assert not play.capture_coverage(phase, dict(timing, frame_presents=[1, 4, 5, 6]))["tick_complete"]
     timing["present_ticks"] = [7, 7, 8, 8, 10, 11]

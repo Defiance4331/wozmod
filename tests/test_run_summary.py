@@ -30,7 +30,7 @@ def test_the_last_line_names_failed_and_errored_tests_and_a_clean_run_ends_on_it
     """Bugs: `pytest -q | tail -1` shows only the count, so finding the failed test takes a second run; the line
     leaves out errored tests; or a run with nothing failed ends on an empty list instead of its count."""
     shutil.copy(REPO / "tests/conftest.py", tmp_path / "conftest.py")
-    (tmp_path / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")  # not this checkout's six workers
+    (tmp_path / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
     (tmp_path / "test_mixed.py").write_text(TESTS, encoding="utf-8")
     (tmp_path / "test_clean.py").write_text("def test_passes():\n    pass\n", encoding="utf-8")
     env = {k: v for k, v in os.environ.items() if not k.startswith("WOZMOD_")}

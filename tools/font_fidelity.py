@@ -330,7 +330,6 @@ def measure(root, *, ability_only=False):
     groups = defaultdict(list)
     for name, axis in axes.items():
         glyphs = menusans.glyphs(axis)
-        # Hash the emitted paths and bounds, independent of paint and positioning.
         digest = sha256(json.dumps(glyphs, sort_keys=True).encode()).hexdigest()
         groups[digest].append(name)
         if axis.construction == "round":
@@ -369,7 +368,6 @@ def measure(root, *, ability_only=False):
             baseline=geom[2],
             sampled_window=[0, 0, 112, 35],
         )
-        # Supply the in-process candidate at the same seam as a pre-rendered layer.
         with patch.object(lettering, "header", return_value=(label, label.info)):
             placed = vector.native_menu_art(
                 4079,
@@ -390,7 +388,6 @@ def measure(root, *, ability_only=False):
         shift = placement_shifts(target, actual, len(text))
         if shift is not None:
             placements[key] = shift
-        # Reject touching letters instead of assigning the wrong donor box.
         placement = placed.info["native_layout"]["hires_placement"]
         baseline = placement["y"] + label.info["baseline"]
         cuts = spans(target)
@@ -414,7 +411,6 @@ def measure(root, *, ability_only=False):
                 ),
                 1.0,
             )
-            # The standalone and full label can have different top padding.
             origin = baseline - single.info["baseline"]
             placed_errors[location] = placed_phases(errors[location], origin)
             if not any(np.array_equal(observed, other) for _, other in repeats[ch]):
@@ -447,7 +443,6 @@ def search_pen(root):
     style = STYLES["rounded.ability"]
     x, y = style["axes"]["pen"]
     trials = []
-    # A tenth of a gain changes a 2.15–2.45 unit stem by roughly a quarter pixel here.
     for dx, dy in [(0, 0), (-0.1, 0), (0.1, 0), (0, -0.1), (0, 0.1)]:
         pen = (x + dx, y + dy)
         with patch.dict(style["axes"], pen=pen):

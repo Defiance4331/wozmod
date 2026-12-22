@@ -57,11 +57,12 @@ def clock(c_library):
 
 @pytest.mark.parametrize("rate", RATES)
 def test_sixty_periods_a_second_spread_evenly(clock, rate):
+    """Oracle: any run of k ticks holds k * 60 / N periods, to within one."""
     clock.set_rate(rate)
     marks = [clock.tick() for _ in range(rate * 3)]
     assert sum(marks) == 180
     assert clock.step() == pytest.approx(60 / rate)
-    for start in range(0, rate * 2, 7):  # any run of k ticks holds k * 60 / N periods, to within one
+    for start in range(0, rate * 2, 7):
         for k in (1, 2, 5, rate // 3):
             assert abs(sum(marks[start:start + k]) - k * 60 / rate) < 1.0 + 1e-9
 
@@ -96,13 +97,13 @@ def test_a_frame_count_steps_sixty_times_a_second_whatever_the_passes(clock, rat
     pass_steps = fader_steps = count = 0
     while seconds < 3.0:
         dt = jitter[count % len(jitter)] / passes
-        drawn = clock.frame(dt)  # the pump, at the end of a pass
+        drawn = clock.frame(dt)
         pass_steps += drawn
-        fader_steps += drawn  # the next pass's frame end
+        fader_steps += drawn
         debt += dt * rate if presents else 0
         ticks = 0 if debt < 0.5 else max(1, int(debt))
         debt -= ticks
-        fader_steps += sum(clock.skipped() for _ in range(ticks - 1))  # its catch-up's stand-ins
+        fader_steps += sum(clock.skipped() for _ in range(ticks - 1))
         seconds += dt
         count += 1
     periods = int(seconds * 60)
@@ -267,12 +268,12 @@ def test_every_press_read_a_tick_reaches_sees_the_presses_kept(stock_code):
                    and 0x401000 + k + 5 + struct.unpack_from("<i", text, k + 1)[0] == PRESS_READ
                    and 0x401000 + k in ran)
     sites = {s.va for s in true_rate.load() if "{press_due}" in s.code}
-    assert len(reads) >= 4  # the commands (three) and the radar
+    assert len(reads) >= 4
     assert [hex(va) for va in reads if va not in sites] == []
     assert 0x4B014A not in sites
 
 
-PRESS_READ = 0x5ADC60  # the press edges of a player's pad (cdecl: player): the refresh's +0x10 at 0xC87F60 + 0xF0 p
+PRESS_READ = 0x5ADC60
 
 
 def test_the_catalogues_symbols_are_the_runtimes():
@@ -293,15 +294,15 @@ def _disasm(code: bytes, at: int):
 
 
 def test_a_gate_runs_its_code_on_a_sixty_hertz_tick_and_its_alternative_otherwise(clock):
-    code = bytes([true_rate.TR_BYTES, 7, 0x66, 0xFF, 0x88, 0x02, 0x0F, 0x00, 0x00, true_rate.TR_END])  # dec word [eax+0xf02]
-    alt = bytes([true_rate.TR_BYTES, 8, 0x66, 0x83, 0x80, 0x02, 0x0F, 0x00, 0x00, 0x00, true_rate.TR_END])  # add word [eax+0xf02], 0
+    code = bytes([true_rate.TR_BYTES, 7, 0x66, 0xFF, 0x88, 0x02, 0x0F, 0x00, 0x00, true_rate.TR_END])
+    alt = bytes([true_rate.TR_BYTES, 8, 0x66, 0x83, 0x80, 0x02, 0x0F, 0x00, 0x00, 0x00, true_rate.TR_END])
     sym = (ctypes.c_uint * 3)(0x10000000, 0x10000010, 0x10000020)
     out = (ctypes.c_ubyte * 64)()
     n = clock.gate(out, 0x20000000, code, alt, 0x40DE33, sym, 3)
     listing = _disasm(bytes(out[:n]), 0x20000000)
     assert [m for _, m, _ in listing] == ["cmp", "je", "dec", "jmp", "add", "jmp"]
     assert listing[0][2] == "byte ptr [0x10000010], 0"
-    assert int(listing[1][2], 16) == listing[4][0]  # je lands on the alternative
+    assert int(listing[1][2], 16) == listing[4][0]
     assert int(listing[3][2], 16) == int(listing[5][2], 16) == 0x40DE33
 
 
@@ -340,7 +341,6 @@ def test_catalogue_code_assembles_without_stray_branches():
                     chunk = stream[i + 2:i + 2 + stream[i + 1]]
                     for insn in md.disasm(chunk, 0):
                         if (insn.mnemonic == "call" or insn.mnemonic.startswith("j")) and insn.op_str[:1].isdigit():
-                            # a relative branch: only within the same assembled piece
                             assert int(insn.op_str, 0) <= len(chunk), (
                                 f"{s.va:#x}: relative branch out of literal code")
                     i += 2 + stream[i + 1]
@@ -385,16 +385,15 @@ def test_each_rewritten_span_is_whole_instructions_that_nothing_jumps_into():
     data = exe.read_bytes()
     layout = pe.layout(data)
     md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_32)
-    md.skipdata = True  # data between functions decodes as .byte and the sweep goes on
+    md.skipdata = True
     start = pe.file_offset(layout, 0x401000)
-    # One linear sweep of .text: each direct jump's, branch's or call's target, with the branches that go there.
     targets = {}
     for address, _, mnemonic, operand in md.disasm_lite(data[start:start + 0x2CB000], 0x401000):
         if (mnemonic.startswith(("j", "loop")) or mnemonic == "call") and operand.startswith("0x"):
             targets.setdefault(int(operand, 16), []).append(address)
     ordered = sorted(targets)
     spans = [s for s in true_rate.load() if s.kind != "operand"]
-    assert spans and len(ordered) > 10_000  # the sweep decoded the code, not a stretch of data
+    assert spans and len(ordered) > 10_000
     for s in spans:
         at = pe.file_offset(layout, s.va)
         ends = [address + size for address, size, *_ in md.disasm_lite(data[at:at + len(s.stock) + 15], s.va)]
@@ -419,11 +418,9 @@ def test_catalogue_sites_stay_clear_of_the_runtimes_hooks_and_edits():
             assert s.va + len(s.stock) <= lo or hi <= s.va, f"site {s.va:#x} overlaps {lo:#x}"
 
 
-# The hooks whose routine is one step of game time, each a tick of the clock (runtime/english_runtime.c, case 115).
-# Hook 127 ticks for battle scene state 6 only on a pass whose battle runs no tick, so it is not one of them.
 CLOCK_STEPS = (115, 116, 117, 124, 125, 126)
 STATE_6_PASS = 127
-SCENE_PASS = (0x4B0600, 0x4B0855)  # the battle scene's pass: one state's step a call (switch at 0x4B061F)
+SCENE_PASS = (0x4B0600, 0x4B0855)
 
 
 def _code_graph(image: bytes):
@@ -457,7 +454,7 @@ def _code_graph(image: bytes):
                     break
             else:
                 if here:
-                    next_.append(address + size)  # the window ran out mid-block
+                    next_.append(address + size)
             blocks[va] = here, next_
         return blocks[va]
 
@@ -504,7 +501,7 @@ def test_every_step_the_battle_scene_takes_by_the_frame_float_ticks_the_clock(st
         image[at:at + SCENE_PASS[1] - SCENE_PASS[0]], SCENE_PASS[0]))
     calls = [(code[k + 1][0] + code[k + 1][1], int(code[k + 1][3], 16)) for k in range(len(code) - 1)
              if code[k][2:] == ("fstp", "dword ptr [esp]") and code[k + 1][2] == "call"]
-    assert len(calls) == 7  # the battle (states 0, 1 and 6), the states 2, 4, 6, 7 and 8
+    assert len(calls) == 7
     frozen = [hex(routine) for after, routine in calls
               if not (steps & reach(routine) or hooks[STATE_6_PASS] in reach(after))]
     assert frozen == []
@@ -521,18 +518,17 @@ def test_no_step_that_ticks_the_clock_runs_inside_another(stock_code):
             if inner != outer and inner in runs[outer]] == []
 
 
-CHARACTER_STEP = 0x412280  # the character step's entry (character.toml): it runs its input 0x40FEE0 (call at 0x412472)
-# Counters the scan below finds that need no site, each with why it keeps its meaning at any rate.
+CHARACTER_STEP = 0x412280
 SAFE_COUNTERS = {
     0x42F6E3: "0x42F6B0's result buffer length +0x500: an entry found is stored at it while it is under 0x13F slots",
     0x576427: "0x5763F0's ring index +0x1C926 wraps at its 10 slots: it counts the entries queued, not ticks",
 }
 _UNIT_FIELD = re.compile(r"(?:byte|word|dword) ptr \[(?!esp)(e[a-z]{2}(?: \+ e[a-z]{2}(?:\*[248])?)?)"
-                         r"(?: \+ (0x[0-9a-f]+|\d+))?\]")  # off a pointer register: not a local, not a global
+                         r"(?: \+ (0x[0-9a-f]+|\d+))?\]")
 _FAMILY = {name: family for family, names in (("a", "eax ax al ah"), ("b", "ebx bx bl bh"), ("c", "ecx cx cl ch"),
                                                 ("d", "edx dx dl dh"), ("si", "esi si"), ("di", "edi di"),
                                                 ("bp", "ebp bp")) for name in names.split()}
-_WINDOW = 8  # instructions before and after a count's add in which its compare is looked for
+_WINDOW = 8
 
 
 def _unit_field(operand: str):
@@ -545,7 +541,7 @@ def _counts(run: list[tuple[int, int, str, str]]):
     a unit field +1 in memory (add [field], 1 or inc [field]: 0x4433C6, 0x468534) or through a register (load it, +1,
     store it back: 0x467D49, 0x46346D, 0x4BC66E) that the run compares, within _WINDOW instructions either side, with
     an immediate or a register just set to one (0x4433D8 compares with eax, set to 80 at 0x4433C1)."""
-    adds, held = [], {}  # held: register family -> (field, VA of its +1 or None) for a register holding a field
+    adds, held = [], {}
     for k, (va, _, mnemonic, operands) in enumerate(run):
         parts = [part.strip() for part in operands.split(",")] if operands else []
         target, family = (_unit_field(parts[0]), _FAMILY.get(parts[0])) if parts else (None, None)
@@ -562,7 +558,7 @@ def _counts(run: list[tuple[int, int, str, str]]):
         elif family and mnemonic not in ("cmp", "test", "push"):
             held.pop(family, None)
     for va, store, field, k in adds:
-        value = {}  # register family -> "count" (holds the field) or "constant" (set to an immediate)
+        value = {}
 
         def side(operand: str) -> str | None:
             if _unit_field(operand) == field:
@@ -589,7 +585,8 @@ def test_every_count_the_character_step_compares_with_a_constant_steps_once_a_pe
     """Bug: a count the character step (0x412280, from its input 0x40FEE0 on) adds 1 to a unit field each call and
     compares with a fixed period has no true-rate site, so at N ticks a second it fires N/60 times as often: the
     burning area count unit+0xCC at 0x4433C6 took life four times as fast at 240 (issue 20). Each such count must be a
-    catalogue site (its add, its store or its compare inside one), or be in SAFE_COUNTERS with why it needs none."""
+    catalogue site (its add, its store or its compare inside one), or be in SAFE_COUNTERS with why it needs none. The
+    scan itself must find issue 20's count, site or not."""
     import capstone
     from wozmod.formats import pe
     reach, image, _ = stock_code
@@ -603,7 +600,7 @@ def test_every_count_the_character_step_compares_with_a_constant_steps_once_a_pe
         runs[-1].append(instruction)
     sites = [range(site.va, site.va + len(site.stock)) for site in true_rate.load()]
     found = [count for run in runs for count in _counts(run)]
-    assert 0x4433C6 in {add for (add, _, _), _ in found}  # the scan sees issue 20's count, site or not
+    assert 0x4433C6 in {add for (add, _, _), _ in found}
     ungated = [f"{add:#x} [{field[0]} + {field[1]:#x}] compared at {compare:#x}" for (add, store, compare), field in found
                if add not in SAFE_COUNTERS and not any(at in span for span in sites for at in (add, store, compare))]
     assert ungated == [], "\n".join(ungated)

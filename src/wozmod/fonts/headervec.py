@@ -69,7 +69,6 @@ BEARINGS = {
     "V": (-1.83, -1.58), "W": (-0.72, -0.72), "Y": (-1.56, 0.69), "Z": (3.05, 3.05),
 }
 SPACE = 16.7
-# Keyed by word_key(word), the word's SHA-256, so the official word is not stored.
 SETS = {
     "1879f84bfc3e6acfcf1608ef2b4b2ac54830532e82631d6fa04275119a771b9a": (0.0, 30.26, 66.26, 110.07),
     "ae75b2880b5b5e401de30cd4b3fbbdcb8a4248f0c0018da2135cf7779a0974d5": (0.0, 46.82, 76.01, 111.82, 144.62, 179.98),
@@ -879,7 +878,6 @@ BACKGROUND_PARAMS = {
         0.20625, -0.37126, -0.138, 0.125, -0.212, 0.22001, -0.14708, 0.08427, -0.13601, 0.00887,
         0.31875, -0.087)),
 }
-# Keyed by word_key(word), the word's SHA-256, so the official word is not stored.
 ROW_PARAMS = {"222a857ddb780ba0422608f9245352d4d247acdbe8922c542b015ac7c9d6a56c": SCENARIO_PARAMS, "586f188b0eddc1210dd8493be2723edfc810de36ac3c68fcdc1a5ef0e76a2528": BACKGROUND_PARAMS}
 
 

@@ -15,10 +15,6 @@ from PIL import Image
 
 ENTRY, ITEM = 4104, 0
 STOCK_WIDTH = 266
-# The widest English name of the 79 camp-talk speakers (the speaker byte of each 16-byte line record in the 56 scene
-# blocks of LINKDATA1 4105) at the stock name cell, 24: officer 72. The release DLL is built from the stock game
-# alone, so it cannot compose names (they need the donors); tests/test_camp_plate.py recomputes this from the names
-# and fails, naming the speaker, when a translation makes another name longer.
 LONGEST_NAME = 258
 
 

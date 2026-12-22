@@ -1,37 +1,38 @@
 #ifndef WOZMOD_GLYPH_RASTER_H
 #define WOZMOD_GLYPH_RASTER_H
 
-/* Glyphs drawn from their outlines at the exact size on screen. Before filling, the outline is
-   bent so its stems and its heights land on whole pixels: each stem's left side on a pixel edge and its width a
-   whole number of pixels, the baseline, x-height and cap height on pixel rows, and every other height rounded to
-   whole pixels. Then the outline is filled with exact area coverage. Pure (no libc), so the runtime and the tests both include it.
-   Font units: 1200 to the game's 24-unit cell, y up from the baseline. */
+/** Draws glyphs from their outlines at the exact size on screen, bent so stems and heights land on whole pixels. Font
+    units are 1200 to the game's 24-unit cell, y up from the baseline. */
 
 #define GR_KNOTS 16
 
-/* A piecewise-linear bend of one axis: font units in, pixels out, `scale` px per unit beyond the knots. */
+/** A piecewise-linear map of one axis from font units to pixels, scale px per unit beyond the knots. */
 struct gr_warp {
     int n;
     float from[GR_KNOTS], to[GR_KNOTS], scale;
 };
 
-/* Heights in font units (see wozmod.fonts.glyph_outlines.ZONES). */
+/** Heights in font units, as wozmod.fonts.glyph_outlines.ZONES names them. */
 struct gr_zones {
     short desc, base_over, xh, xh_over, cap, cap_over, asc;
 };
 
-/* wozmod/glyphs.bin's outline blob (wozmod.fonts.glyph_outlines.encode). */
+/** The outline blob in wozmod/glyphs.bin (wozmod.fonts.glyph_outlines.encode), which must outlive this. base is font
+    units from the cell's top down to the baseline. */
 struct gr_font {
     const unsigned char *blob;
-    unsigned int size, base, count;  /* base: font units from the cell top down to the baseline */
+    unsigned int size, base, count;
     struct gr_zones zones;
 };
 
+/** A glyph's outline, pointing into the font's blob, in font units. offset runs from the cell's left to the outline's
+    origin. stem holds left, right pairs, bar bottom, top pairs, point x, y pairs, and end each contour's cumulative
+    point count. */
 struct gr_outline {
-    short offset;  /* font units from the cell's left to the outline's origin */
+    short offset;
     unsigned int stems, bars, contours, points;
-    const short *stem, *bar, *point;  /* left, right pairs; bottom, top pairs; x, y pairs */
-    const unsigned short *end;  /* cumulative point count of each contour */
+    const short *stem, *bar, *point;
+    const unsigned short *end;
 };
 
 static inline unsigned int gr_u16(const unsigned char *p)
@@ -55,7 +56,8 @@ static inline int gr_open(struct gr_font *f, const unsigned char *blob, unsigned
     return 26 + 14 * f->count <= size;
 }
 
-/* The outline of glyph `number` (0 = the first Latin cell); 0 when the font has none or it runs past the blob. */
+/** Finds the outline of glyph number (0 is the first Latin cell). Returns 0 when the font has none or it runs past the
+    blob. */
 static inline int gr_outline(const struct gr_font *f, unsigned int number, struct gr_outline *o)
 {
     unsigned int i, at;
@@ -110,8 +112,8 @@ static inline void gr_knot(struct gr_warp *w, float from, float to)
         w->from[w->n] = from, w->to[w->n] = to, w->n++;
 }
 
-/* Across: x in font units (plus the glyph's offset in its cell) to px right of the pen. stems: left, right
-   pairs in font units, left to right. A stem keeps at least one pixel and a pixel of gap to the one before. */
+/** The map from x in font units, with the glyph's offset in its cell added, to px right of the pen. stems holds count
+    left, right pairs in font units, left to right. */
 static inline struct gr_warp gr_across(const short *stems, int count, float offset, float scale)
 {
     struct gr_warp w = {0, {0}, {0}, scale};
@@ -129,11 +131,8 @@ static inline struct gr_warp gr_across(const short *stems, int count, float offs
     return w;
 }
 
-/* Up: y in font units to px above the baseline, for a glyph with these horizontal bars (bottom, top pairs).
-   The baseline, x-height and cap height land on whole rows, and a round letter's overshoot past them rounds to
-   whole rows like any other length (none at small sizes, where it is under half a pixel). A bar on one of those
-   lines is placed against it whole; any other bar (e's crossbar) starts on its nearest row. Each bar is a whole
-   number of pixels thick. The rest of the outline stretches between. */
+/** The map from y in font units to px above the baseline, for a glyph with count horizontal bars (bottom, top pairs).
+    The baseline, x-height and cap height land on whole rows. */
 static inline struct gr_warp gr_up(const struct gr_zones *z, const short *bars, int count, float scale)
 {
     struct gr_warp w = {0, {0}, {0}, scale};
@@ -161,7 +160,6 @@ static inline struct gr_warp gr_up(const struct gr_zones *z, const short *bars, 
     }
     from[n] = z->desc, to[n++] = (float)gr_round(z->desc * scale);
     from[n] = z->asc, to[n++] = (float)gr_round(z->asc * scale);
-    /* Heights no bar holds: the line and its overshoot zone, as for a glyph without bars there. */
     if (!on_base) {
         from[n] = z->base_over, to[n++] = -(float)gr_round(-z->base_over * scale);
         from[n] = 0, to[n++] = 0;
@@ -174,7 +172,7 @@ static inline struct gr_warp gr_up(const struct gr_zones *z, const short *bars, 
         from[n] = z->cap, to[n++] = cap;
         from[n] = z->cap_over, to[n++] = cap + (float)gr_round((z->cap_over - z->cap) * scale);
     }
-    for (i = 1; i < n; i++)  /* by height */
+    for (i = 1; i < n; i++)
         for (j = i; j > 0 && from[j - 1] > from[j]; j--) {
             float f = from[j], t = to[j];
             from[j] = from[j - 1], to[j] = to[j - 1], from[j - 1] = f, to[j - 1] = t;
@@ -184,8 +182,8 @@ static inline struct gr_warp gr_up(const struct gr_zones *z, const short *bars, 
     return w;
 }
 
-/* Signed area of the line from (x0, y0) to (x1, y1) into acc, rows of `stride` cells (at least w + 2), h rows;
-   rows outside 0..h are clipped. Filled with gr_fill. */
+/** Adds the signed area of the line from (x0, y0) to (x1, y1) to acc: h rows of stride floats, stride at least the
+    glyph's width + 2. Rows outside 0 to h are clipped; x must not pass the width. gr_fill makes the coverage. */
 static inline void gr_line(float *acc, int stride, int h, float x0, float y0, float x1, float y1)
 {
     float dir, dxdy, x, t;
@@ -242,7 +240,7 @@ static inline void gr_line(float *acc, int stride, int h, float x0, float y0, fl
     }
 }
 
-/* Coverage 0..255 of each pixel from the accumulated areas (nonzero fill of non-overlapping contours). */
+/** Each pixel's coverage, 0 to 255, from the areas gr_line summed. The contours must not overlap. */
 static inline void gr_fill(const float *acc, int stride, int w, int h, unsigned char *out, int out_stride)
 {
     int x, y;
@@ -257,9 +255,8 @@ static inline void gr_fill(const float *acc, int stride, int w, int h, unsigned 
     }
 }
 
-/* A letter's step to the next, in whole screen px: the game's own advance (whole layout px) at this scale, a half
-   rounded to the even neighbour, so the same letter at the same size always steps the same and halves round both
-   ways along a line, which keeps its length. */
+/** A letter's step to the next in whole screen px, for an advance in layout px at scale screen px per layout px. A half
+    rounds to the even neighbour, so a line keeps its length. */
 static inline int gr_step(int advance, float scale)
 {
     float v = advance * scale;
@@ -268,7 +265,7 @@ static inline int gr_step(int advance, float scale)
     return f > 0.5f ? i + 1 : f < 0.5f ? i : i + (i & 1);
 }
 
-/* The screen px a line of these advances steps through at `scale` (gr_step per letter). */
+/** The screen px a line of these advances steps through at scale (gr_step per letter). */
 static inline int gr_steps(const int *advance, int count, float scale)
 {
     int i, px = 0;
@@ -277,11 +274,8 @@ static inline int gr_steps(const int *advance, int count, float scale)
     return px;
 }
 
-/* The largest squish factor, at most `factor`, at which a line of these advances (whole layout px, spaces included)
-   fits `box` layout px when every letter steps by gr_step at `scale` screen px per layout px. The steps round, so a
-   line can come out wider than its exact width: the fit is on the steps the renderer draws, not on the exact width.
-   The steps only grow with the factor, so halving the range between a factor that fits (0) and one that does not
-   finds the largest, to a float's step within 32 halvings. */
+/** The largest squish factor, at most factor, at which a line of these advances (layout px, spaces included) fits box
+    layout px when every letter steps by gr_step at scale screen px per layout px. */
 static inline float gr_fit(const int *advance, int count, float box, float scale, float factor)
 {
     float room = box * scale, lo = 0, hi = factor, mid;
@@ -300,9 +294,8 @@ static inline float gr_fit(const int *advance, int count, float box, float scale
     return lo;
 }
 
-/* Softening of a drawn glyph, the same for every glyph so stems, baseline and spacing stay even: each pixel takes
-   `side` (0..256 of 256) of its ink from each of its four neighbours' share, a tent blur across then down.
-   0 leaves it sharp. The ink a glyph holds is kept (a pixel of padding round the glyph takes what spreads out). */
+/** Blurs a glyph in place, across then down: each pass gives side/256 of a pixel's ink to each neighbour. 0 leaves it
+    sharp. The glyph needs a pixel of padding all round for the ink that spreads out. */
 static inline void gr_soften(unsigned char *px, int w, int h, int stride, int side)
 {
     int x, y, a, b, c;

@@ -19,7 +19,7 @@ import pytest
 np = pytest.importorskip("numpy")
 native = pytest.importorskip("wozmod_native")
 
-from wozmod.voices.dream_movies import (  # noqa: E402
+from wozmod.voices.dream_movies import (
     LIMIT, RATE, SEARCH, DreamMovieError, encode_under_full_scale, offset, peak, placed,
 )
 
@@ -30,35 +30,35 @@ def _f32(values) -> bytes:
 
 @pytest.mark.parametrize("delay", [2632, -1500])
 def test_the_offset_is_how_far_the_psp_track_trails_the_stock_audio(delay):
-    # Bug: the sign is flipped (the English track moves the wrong way, 110 ms off the lips), or the lag is counted
-    # from the start of the searched stretch instead of the stretch the stock audio is compared with (off by
-    # SEARCH samples).
+    """Bug: the sign is flipped (the English track moves the wrong way, 110 ms off the lips), or the lag is counted
+    from the start of the searched stretch instead of the stretch the stock audio is compared with (off by
+    SEARCH samples)."""
     rng = np.random.default_rng(200)
     stock = rng.standard_normal(15 * RATE) * 0.2
     psp = np.concatenate([np.zeros(delay), stock])[:len(stock)] if delay > 0 else stock[-delay:]
-    psp = 0.9 * psp + 0.01 * rng.standard_normal(len(psp))  # another encode of the same mix
+    psp = 0.9 * psp + 0.01 * rng.standard_normal(len(psp))
     assert offset(_f32(stock), _f32(psp), "movie200") == delay
 
 
 @pytest.mark.parametrize("damage", ["weak", "moved"])
 def test_one_stretch_that_matches_weakly_or_elsewhere_stops_the_build(damage):
-    # Bug: only the best or the average stretch is held to MATCH, or the stretches' offsets are not compared, so a
-    # PSP track that is another scene in part, or cut differently, builds a movie whose English leaves the lips.
+    """Bug: only the best or the average stretch is held to MATCH, or the stretches' offsets are not compared, so a
+    PSP track that is another scene in part, or cut differently, builds a movie whose English leaves the lips."""
     rng = np.random.default_rng(201)
     stock, delay = rng.standard_normal(60 * RATE), 2632
     psp = np.concatenate([np.zeros(delay), stock])[:len(stock)]
-    last = slice(len(stock) - 12 * RATE, len(stock))  # holds the last stretch, and only it
+    last = slice(len(stock) - 12 * RATE, len(stock))
     if damage == "weak":
-        psp[last] = 0.3 * psp[last] + rng.standard_normal(12 * RATE)  # still clearly at the same offset
+        psp[last] = 0.3 * psp[last] + rng.standard_normal(12 * RATE)
     else:
-        psp[last] = np.concatenate([np.zeros(delay + 100), stock])[last]  # 100 samples later from here
+        psp[last] = np.concatenate([np.zeros(delay + 100), stock])[last]
     with pytest.raises(DreamMovieError, match="movie201"):
         offset(_f32(stock), _f32(psp), "movie201")
 
 
 def test_the_track_moves_by_whole_stereo_samples_and_is_cut_to_the_stock_length():
-    # Bug: the lag is applied in bytes or in mono samples, so the channels swap or the track moves half as far; or the
-    # padding is left off a short track.
+    """Bug: the lag is applied in bytes or in mono samples, so the channels swap or the track moves half as far; or the
+    padding is left off a short track."""
     left = np.arange(1, 11) / 10
     track = _f32(np.stack([left, -left], axis=1).ravel())
 
@@ -73,9 +73,10 @@ def test_the_track_moves_by_whole_stereo_samples_and_is_cut_to_the_stock_length(
 @pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs ffmpeg")
 @pytest.mark.parametrize("over", [1.12, 0.8])
 def test_the_encoded_track_peaks_at_the_largest_16_bit_sample_and_no_lower(tmp_path, over):
-    # Bug: a fixed margin comes back (the English plays up to 1 dB quieter than it needs, as the -1 dBFS trim did),
-    # the gain comes from the track before the WMA encode (whose overshoot then cuts samples at 16 bits), or a track
-    # under full scale is turned up or down.
+    """Bug: a fixed margin comes back (the English plays up to 1 dB quieter than it needs, as the -1 dBFS trim did),
+    the gain comes from the track before the WMA encode (whose overshoot then cuts samples at 16 bits), or a track
+    under full scale is turned up or down. A peak may fall 0.3 dB short of the limit: the encoder's scatter on loud
+    noise."""
     subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=64x36:rate=25:duration=2",
                     "-c:v", "wmv2", "-f", "asf", str(tmp_path / "stock.wmv")], check=True)
     rng = np.random.default_rng(202)
@@ -86,13 +87,11 @@ def test_the_encoded_track_peaks_at_the_largest_16_bit_sample_and_no_lower(tmp_p
 
     found = peak(tmp_path / "movie.wmv")
     if over > 1:
-        # Within the encoder's scatter on loud noise (about 1 %), well above the old fixed -1 dBFS.
         assert LIMIT * 10 ** (-0.3 / 20) < found <= LIMIT and gain < 1, (found, gain)
     else:
         assert gain == 1 and found < 0.9, (found, gain)
 
 
-# Slow: the real movie.
 
 SLOW = pytest.mark.skipif(
     os.environ.get("WOZMOD_AUDIO") != "1" or not os.environ.get("WOZMOD_GAME") or not os.environ.get("WOZMOD_DONORS")
@@ -133,9 +132,10 @@ def _video_start(path: Path) -> float:
 
 @SLOW
 def test_the_built_movie200_keeps_the_stock_lip_sync(tmp_path, built):
-    # Bug: the English track is moved the wrong way, by the lag in 44.1 kHz samples (4.5 ms short), or not at all,
-    # or the video is shifted against the audio when the two are joined; the substreams are swapped, so the movie
-    # plays the Japanese track again.
+    """Bug: the English track is moved the wrong way, by the lag in 44.1 kHz samples (4.5 ms short), or not at all, or
+    the video is shifted against the audio when the two are joined; the substreams are swapped, so the movie plays the
+    Japanese track again. Oracles: the stock and built audio's shared music bed moves as far as the video start does,
+    and the built audio matches the PSP English substream, not the Japanese (0.9996 against 0.84)."""
     from wozmod.formats.pmf import audio_tracks
     from wozmod.voices.dream_movies import DREAM_MOVIES, ENGLISH, JAPANESE
 
@@ -143,18 +143,14 @@ def test_the_built_movie200_keeps_the_stock_lip_sync(tmp_path, built):
     pmf = (psp / DREAM_MOVIES["movie200"]).read_bytes()
     movie = built("voices", tmp_path / "voices") / "out/wozmod/movie/voice/movie200.wmv"
 
-    # Where the stock audio's shared music bed sits in the built audio, against where each file's video starts.
     stock, english = _mono(movies / "movie200.wmv"), _mono(movie)
     reference = stock[5 * RATE:len(stock) - 5 * RATE]
     lag, peak, _ = native.xcorr_lag(reference.tobytes(), english[5 * RATE - SEARCH:len(stock) - 5 * RATE + SEARCH].tobytes())
     moved = (lag - SEARCH) / RATE
-    # The muxer moves both streams later by the WMA encoder's lead-in, so the audio stays with the frames.
     expected = _video_start(movie) - _video_start(movies / "movie200.wmv")
     assert abs(moved - expected) <= 0.001, (moved, expected)
     assert peak > 0.3
 
-    # The English, not the Japanese, substream: the built audio is the PSP English decode, which shares only the
-    # music bed with the Japanese (measured 0.9996 against 0.84 here).
     tracks = audio_tracks(pmf)
     for number in (ENGLISH, JAPANESE):
         (tmp_path / f"{number}.wav").write_bytes(tracks[number])
@@ -166,8 +162,8 @@ def test_the_built_movie200_keeps_the_stock_lip_sync(tmp_path, built):
 
 @SLOW
 def test_the_other_dream_movies_psp_track_does_not_line_up_with_movie200(tmp_path):
-    # Bug: the pairing check passes a wrong track (MEV_202 is movie201's scene), so movie200 would get another
-    # scene's English.
+    """Bug: the pairing check passes a wrong track (MEV_202 is movie201's scene), so movie200 would get another
+    scene's English."""
     from wozmod.formats.pmf import audio_tracks
     from wozmod.voices.dream_movies import DREAM_MOVIES, JAPANESE
 
@@ -178,9 +174,9 @@ def test_the_other_dream_movies_psp_track_does_not_line_up_with_movie200(tmp_pat
 
 
 def test_turning_down_ends_at_the_loudest_passing_gain_in_few_encodes_however_the_encoder_rounds_the_peak():
-    # Bug: the turn-down steps by the overshoot alone, assuming the decoded peak follows the gain; an encoder that
-    # moves the peak in coarser steps leaves a file barely over the limit for dozens of encodes (one Dream take took
-    # 347), or the search keeps a failing encode, or turns a file that passed at gain 1 down.
+    """Bug: the turn-down steps by the overshoot alone, assuming the decoded peak follows the gain; an encoder that
+    moves the peak in coarser steps leaves a file barely over the limit for dozens of encodes (one Dream take took
+    347), or the search keeps a failing encode, or turns a file that passed at gain 1 down."""
     from wozmod.voices.dream_movies import RESOLUTION_DB, under_full_scale
 
     def decoded_peak(level: float, gain: float) -> float:

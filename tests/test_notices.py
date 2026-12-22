@@ -13,7 +13,7 @@ import pytest
 REPO = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("notices", REPO / "packaging/notices.py")
 notices = importlib.util.module_from_spec(spec)
-sys.modules[spec.name] = notices  # its dataclass looks itself up there
+sys.modules[spec.name] = notices
 spec.loader.exec_module(notices)
 
 def _metadata(tmp_path: Path, crates: dict[str, dict[str, str]]) -> dict:

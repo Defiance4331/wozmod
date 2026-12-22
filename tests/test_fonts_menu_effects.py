@@ -53,8 +53,6 @@ def test_letters_without_a_fitted_row_are_spaced_by_their_bearings_and_a_fitted_
         g = {"A": (None, None, (10.0, 16.0)), "B": (None, None, (20.0, 30.0))}
         print(json.dumps([ink_layout("AB A", face, g), ink_layout("AB", face, g, [0.0, 7.5])]))
     """)
-    # A: ink 0..6; B after A's right 2 and B's left 3: 11..21; space 5, then B's right 6 and A's left 1: ink 33.
-    # Each letter sits at its first bearing (1) + ink - span start; the advance ends at the last ink + width + right.
     assert placed == [[[["A", -9.0], ["B", -8.0], ["A", 24.0]], 42.0],
                       [[["A", -9.0], ["B", -11.5]], 1.0 + 7.5 + 10.0 + 6.0]]
 
@@ -67,5 +65,4 @@ def test_a_pen_tracks_after_every_character_and_sets_a_row_s_own_space(_run):
         g = {"A": (None, (10.0, 0.0, 16.0, 0.0))}
         print(json.dumps([pen_layout("A A", face, g, 0.5, 3.0), pen_layout("A A", face, g)]))
     """)
-    # A: left 1, ink 6, right 2 = 9 wide. Tracked: 9 + 0.5 + 3 space + 0.5 = 13; untracked: 9 + 5 = 14.
     assert placed == [[[["A", -9.0], ["A", 4.0]], 22.0], [[["A", -9.0], ["A", 5.0]], 23.0]]

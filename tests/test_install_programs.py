@@ -34,7 +34,7 @@ def pin_synthetic_programs(monkeypatch) -> None:
 @pytest.fixture(autouse=True)
 def pins(monkeypatch):
     pin_synthetic_programs(monkeypatch)
-    check = installer.check_input  # only the decrypted-file check is under test: every other input passes
+    check = installer.check_input
     monkeypatch.setattr(installer, "check_input", lambda name, path: check(name, path) if name in installer.FILE_PROGRAMS else None)
 
 
@@ -47,20 +47,20 @@ def _runs(tool: Path) -> int:
 
 
 def test_the_programs_output_is_what_the_text_build_reads_and_the_program_runs_once(tmp_path):
-    # Bug: the file lands under the wrong name, one Xbox 360 disc's program is never made, the program runs
-    # again for the check, the window and the build (minutes lost on each), or its padding is installed with it; or
-    # it is written only where a disc member was extracted first (an update that rebuilds only the art).
+    """Bug: the file lands under the wrong name, one Xbox 360 disc's program is never made, the program runs
+    again for the check, the window and the build (minutes lost on each), or its padding is installed with it; or
+    it is written only where a disc member was extracted first (an update that rebuilds only the art)."""
     image = _xbox_image(tmp_path, b"default.xex", ENCRYPTED)
     tool = fake(tmp_path / "xextool", "xextool", zeros=32_768, body=COUNT)
 
-    assert decrypt_with_tool("wo2-x360", tool, image) == DECRYPTED  # the window's check
-    assert decrypt_with_tool("wo2-x360", tool, image) == DECRYPTED  # the install's check
-    with pytest.raises(InstallError):  # no PSP program given: nothing is placed
+    assert decrypt_with_tool("wo2-x360", tool, image) == DECRYPTED
+    assert decrypt_with_tool("wo2-x360", tool, image) == DECRYPTED
+    with pytest.raises(InstallError):
         installer._place_programs({"x360-tool": tool, "wo2-x360": image, "wo1-x360": image, "psp-tool": None, "wo2-psp": None},
                                   tmp_path / "donors")
     assert (tmp_path / "donors/wo2-x360/default.pe").read_bytes() == DECRYPTED
     assert (tmp_path / "donors/wo1-x360/default.pe").read_bytes() == DECRYPTED
-    assert _runs(tool) == 2  # once for each Xbox 360 disc
+    assert _runs(tool) == 2
 
 
 @pytest.mark.parametrize("name, content, expected", [
@@ -69,7 +69,7 @@ def test_the_programs_output_is_what_the_text_build_reads_and_the_program_runs_o
     (b"other.xex", ENCRYPTED, "default.xex on the disc image is not the supported file."),
 ])
 def test_only_the_pinned_encrypted_file_from_the_image_is_given_to_the_program(tmp_path, name, content, expected):
-    # Bug: the program is run on a same-size or already decrypted file, or on the wrong member.
+    """Bug: the program is run on a same-size or already decrypted file, or on the wrong member."""
     tool = fake(tmp_path / "tool", "xex2ool")
     found = decrypt_with_tool("wo2-x360", tool, _xbox_image(tmp_path, name, content))
     assert found == DECRYPTED if expected is None else found == expected
@@ -77,7 +77,7 @@ def test_only_the_pinned_encrypted_file_from_the_image_is_given_to_the_program(t
 
 @pytest.mark.parametrize("extra, accepted", [(65_536, True), (65_537, False)])
 def test_the_tail_limit_after_the_program_is_exactly_64_kib(extra, accepted):
-    # Bug: the limit is off by one, or any file of the right length passes without the prefix hash.
+    """Bug: the limit is off by one, or any file of the right length passes without the prefix hash."""
     identity = donors.DISCS["wo2-x360"].program.plain
     assert (donors.trim_program(DECRYPTED + bytes(extra), identity) == DECRYPTED) is accepted
     assert donors.trim_program(b"E" + DECRYPTED[1:] + bytes(10), identity) is None
@@ -86,8 +86,8 @@ def test_the_tail_limit_after_the_program_is_exactly_64_kib(extra, accepted):
 @pytest.mark.parametrize("disc, image, pin", [("wo2-x360", "WOZMOD_WO2_X360_ISO", "WO2_X360_PROGRAM"),
                                               ("wo1-x360", "WOZMOD_WO1_X360_ISO", "WO1_X360_PROGRAM")])
 def test_a_real_program_makes_the_pinned_xbox_360_file(monkeypatch, disc, image, pin):
-    # Bug: a profile that works on the fakes has the wrong arguments for the real program, or a disc's pin
-    # is not what the real program makes from it (every install of that disc would fail).
+    """Bug: a profile that works on the fakes has the wrong arguments for the real program, or a disc's pin
+    is not what the real program makes from it (every install of that disc would fail)."""
     if not (os.environ.get(image) and os.environ.get("WOZMOD_X360_TOOL")):
         pytest.skip(f"set {image} and WOZMOD_X360_TOOL")
     monkeypatch.undo()
@@ -97,8 +97,8 @@ def test_a_real_program_makes_the_pinned_xbox_360_file(monkeypatch, disc, image,
 
 
 def test_the_check_and_the_build_asking_at_once_run_the_program_once(tmp_path):
-    # Bug: the input check (on its own thread) and the build both miss the kept result and run the
-    # player's program twice at the same time.
+    """Bug: the input check (on its own thread) and the build both miss the kept result and run the
+    player's program twice at the same time."""
     from concurrent.futures import ThreadPoolExecutor
 
     runs = tmp_path / "runs"
@@ -122,15 +122,15 @@ def _decrypted_file(tmp_path: Path, tail: bytes = b"") -> Path:
 
 
 def test_a_decrypted_file_is_accepted_with_its_tail_and_never_run(tmp_path):
-    # Bug: the "file" is handed to the program route (an executable script runs), or its padding is installed.
-    script = tmp_path / "plain.pe"  # executable and wrong to run: it is also the decrypted content
+    """Bug: the "file" is handed to the program route (an executable script runs), or its padding is installed."""
+    script = tmp_path / "plain.pe"
     script.write_bytes(DECRYPTED + bytes(32_768))
     script.chmod(0o755)
     assert installer.resolve_program("wo2-x360", {"wo2-x360-file": script, "wo2-x360": None}) == ("wo2-x360-file", DECRYPTED)
 
 
 def test_a_decrypted_file_beside_the_program_is_refused_and_nothing_runs(tmp_path):
-    # Bug: both are given and one silently wins, or the program runs (minutes lost) before the refusal.
+    """Bug: both are given and one silently wins, or the program runs (minutes lost) before the refusal."""
     marker = _marker_tool(tmp_path)
     inputs = {"wo2-x360": _xbox_image(tmp_path, b"default.xex", ENCRYPTED), "x360-tool": marker,
               "wo2-x360-file": _decrypted_file(tmp_path)}

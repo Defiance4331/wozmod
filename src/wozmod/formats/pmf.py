@@ -13,16 +13,15 @@ import struct
 
 from wozmod.formats.audio import ATRAC3PLUS_DECODER_DELAY, ATRAC3PLUS_GUID
 
-HEADER = 2048  # the PSMF header; the program stream starts after it
+HEADER = 2048
 FRAME_HEADER = 8
-FRAME_SAMPLES = 2048  # per channel, in every ATRAC3plus frame
-# The samples (at the track's rate) ffmpeg's decode of a track puts out before the movie's first: the encoder's
-# lead-in, which a PSP clip's fact chunk declares as 2048 and a PMF does not declare, then the decoder's delay.
-# Measured: MEV_201's Japanese track decodes 2632 samples at 48 kHz, 2418 at its 44.1 kHz, behind stock movie200
-# (voices/dream_movies.py finds that offset every install).
-START_PADDING = 2048 + ATRAC3PLUS_DECODER_DELAY
-_RATES = (32_000, 44_100, 48_000, 88_200, 96_000)  # by bits 13-15 of the frame word (ffmpeg's ff_oma_srate_tab)
-_LAYOUTS = {1: (1, 0x4), 2: (2, 0x3)}  # bits 10-12 -> (channels, WAVE channel mask): mono, stereo
+FRAME_SAMPLES = 2048
+UNDECLARED_ENCODER_LEAD_IN = 2048
+START_PADDING = UNDECLARED_ENCODER_LEAD_IN + ATRAC3PLUS_DECODER_DELAY
+# Both are indexed by the frame word's own codes, bits 13 to 15 and 10 to 12:
+# https://github.com/FFmpeg/FFmpeg/blob/master/libavformat/omadec.c
+_RATES = (32_000, 44_100, 48_000, 88_200, 96_000)
+_LAYOUTS = {1: (1, 0x4), 2: (2, 0x3)}
 _PACK, _SYSTEM, _END, _PRIVATE_1 = 0xBA, 0xBB, 0xB9, 0xBD
 
 
@@ -70,7 +69,7 @@ def substreams(pmf: bytes) -> dict[int, bytes]:
             if payload + 4 > end:
                 raise PmfError(f"the private stream packet at {where:#x} has no substream header")
             joined.setdefault(stream[payload], bytearray()).extend(stream[payload + 4:end])
-        at = end  # the system header, padding, video and private stream 2 are skipped whole
+        at = end
     return {number: bytes(data) for number, data in sorted(joined.items())}
 
 

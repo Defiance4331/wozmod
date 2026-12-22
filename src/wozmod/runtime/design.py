@@ -5,17 +5,15 @@ art build imports, and runtime_edits changes far more often than these sizes."""
 
 from __future__ import annotations
 
-SAFE_LEFT, SAFE_RIGHT = 64, 1216  # the safe area's x range on the 1280 layout
+SAFE_LEFT, SAFE_RIGHT = 64, 1216
 SPACING_UNIT = 7
-TRAILING_GAP = 2 * SPACING_UNIT  # a name lane's end to the next element in its row
-TEXT_INSET = 10  # a plate's left edge to the name drawn on it
+TRAILING_GAP = 2 * SPACING_UNIT
+TEXT_INSET = 10
 
-# An attribute cell is [unit][label art][unit][two level digits][unit] for the widest label (4079.89, whose art is
-# ATTRIBUTE_QUAD_MINIMUM's widest in wozmod.art.vector) and a two-digit level. One painter draws it (0x591810).
-WIDEST_ATTRIBUTE_LABEL = 92  # 4079.89's quad
-LEVEL_DIGIT = 18  # the level's digit sprite 4079.78, as 0x591810 draws it
-ATTRIBUTE_LABEL_X = SPACING_UNIT  # in the cell
+WIDEST_ATTRIBUTE_LABEL = 92
+LEVEL_DIGIT = 18  # 0x591A96 pushes it
+ATTRIBUTE_LABEL_X = SPACING_UNIT
 ATTRIBUTE_CELL = ATTRIBUTE_LABEL_X + WIDEST_ATTRIBUTE_LABEL + SPACING_UNIT + 2 * LEVEL_DIGIT + SPACING_UNIT
 ATTRIBUTE_STEP = ATTRIBUTE_CELL + SPACING_UNIT
-LEVEL_ONES_X = ATTRIBUTE_CELL - SPACING_UNIT - LEVEL_DIGIT  # right-aligned: the ones digit ends a unit in
+LEVEL_ONES_X = ATTRIBUTE_CELL - SPACING_UNIT - LEVEL_DIGIT
 LEVEL_TENS_X = LEVEL_ONES_X - LEVEL_DIGIT

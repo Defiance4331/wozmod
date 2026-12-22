@@ -1,9 +1,7 @@
 #ifndef WOZMOD_DEVICE_HOOKS_H
 #define WOZMOD_DEVICE_HOOKS_H
 
-/* COM method hooks kept per vtable. Native d3d9 gives devices made with different behaviour flags their own vtables:
-   on Windows 10 the game's first device (0x80) and the one it keeps (0x84, multithreaded) differ, where DXVK and Wine
-   share one. So every object's vtable is hooked, each once, and each call goes on to its own vtable's original. */
+/** COM method hooks, kept per vtable. Objects of one interface can have different vtables, so hook every object. */
 #define HOOK_VTABLES 16
 #define HOOK_SLOTS 120
 
@@ -26,15 +24,15 @@ static inline struct hooked_vtable *hook_vtable(struct hooks *h, void **vtable)
     return 0;
 }
 
-/* The original of a hooked slot in the object's own vtable. */
+/** The original of a hooked slot in the object's own vtable, or 0. */
 static inline void *hook_real(struct hooks *h, const void *object, unsigned int slot)
 {
     struct hooked_vtable *e = hook_vtable(h, *(void **const *)object);
     return e ? e->real[slot] : 0;
 }
 
-/* Put fn in the slot of the object's vtable, keeping that vtable's original; a slot already holding fn keeps the
-   original it had. write stores a pointer into the (read-only) vtable. 0 when it could not be hooked. */
+/** Puts fn in the slot of the object's vtable and keeps the original; a slot that already holds fn keeps the original
+    it had. write stores a pointer in the read-only vtable and returns 0 on failure. Returns 0 when not hooked. */
 static inline int hook_put(struct hooks *h, void *object, unsigned int slot, void *fn, int (*write)(void **at, void *value))
 {
     void **vtable = *(void ***)object;

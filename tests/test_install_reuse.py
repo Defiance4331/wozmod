@@ -42,7 +42,7 @@ def _fake_art(game, donors, lettering, staging, out, jobs):
     (out / "wozmod/hires/hires.bin").write_bytes(b"art from " + Path(lettering).read_bytes())
 
 
-def _ran(game, step):  # beside the game folder: a step may read only the game files its stock pieces are in
+def _ran(game, step):
     with open(game.parent / "runs.txt", "a", encoding="utf-8") as runs:
         runs.write(step + "\n")
 
@@ -76,7 +76,7 @@ def setup(tmp_path, monkeypatch):
     monkeypatch.setattr(remembered, "settings_path", lambda: tmp_path / "config/settings.json")
     for name, fake in (("_text_table", _fake_text), ("_voice_banks", _fake_voices), ("_menu_art", _fake_art)):
         monkeypatch.setattr(installer, name, fake)
-    movie_keys = step_keys.movie_keys  # the real ones, from the movies above
+    movie_keys = step_keys.movie_keys
     keys = fake_step_keys(monkeypatch)
     monkeypatch.setattr(step_keys, "movie_keys", movie_keys)
     return game, inputs, seen, keys
@@ -117,7 +117,7 @@ def test_a_reinstall_with_the_same_keys_builds_reads_and_moves_nothing(setup):
 
 def test_a_changed_key_builds_only_its_step_from_only_the_disc_files_it_reads(setup):
     """Bug: one changed step rebuilds the others, reads the disc files of steps it keeps, decrypts the programs for a
-    step that does not read them, or checks the game folder as if every step were rebuilt (row 31)."""
+    step that does not read them, or checks the game folder as if every step were rebuilt."""
     game, inputs, seen, keys = setup
     _install(game, inputs, seen)
     wrong = []
@@ -253,8 +253,8 @@ def _art_noting_the_build_folder(game, donors, lettering, staging, out, jobs):
 
 
 def test_an_update_stops_only_for_changed_pieces_the_steps_it_rebuilds_read(tmp_path):
-    """Bug: an update that keeps the menu art still stops for an entry another mod changed that only the art reads
-    (row 31), or the note about it is lost; or one that rebuilds the art lets it through."""
+    """Bug: an update that keeps the menu art still stops for an entry another mod changed that only the art reads,
+    or the note about it is lost; or one that rebuilds the art lets it through."""
     record = stock_game(tmp_path, linkdata1={2: b"another mod's art " * 300})
     verdict = installer.stock.check_game(tmp_path, record)
     assert verdict.problem(("text", "voices")) is None
@@ -293,7 +293,9 @@ def test_a_recorded_movie_hash_cannot_override_the_donor_pin(setup):
 
 
 def test_an_older_install_keeps_identical_outputs_across_source_changes(setup):
-    """The first upgrade to an output-aware release must work with a format 2 record already on disk."""
+    """The first upgrade to an output-aware release must work with a format 2 record already on disk.
+    Identical bytes under a different name are a different set of files, and a matching build key does not overrule
+    an output mismatch."""
     game, inputs, seen, keys = setup
     _install(game, inputs, seen)
     before = _installed(game)
@@ -307,11 +309,9 @@ def test_an_older_install_keeps_identical_outputs_across_source_changes(setup):
     assert seen == {"reads": [], "programs": [], "rebuilt": [()]}
     assert _installed(game) == before
 
-    # Identical bytes under a different name are a different set of files.
     keys["art"]["output"] = step_keys.output_key({}, {"wozmod/new.bin": record["files"]["wozmod/hires/hires.bin"]})
     assert installer.planned_rebuild(game) == ("art",)
     assert _install(game, inputs, seen) == ["art"]
-    # Even a matching build key cannot overrule an exact output mismatch.
     assert installer.planned_rebuild(game) == ("art",)
     assert _install(game, inputs, seen) == ["art"]
 

@@ -43,8 +43,8 @@ def test_zero_allocation_row_does_not_shift_later_linkdata_members() -> None:
 
 @pytest.mark.parametrize("appended", [1, 2048, 2048 * 40 + 7])
 def test_bytes_past_the_last_entry_leave_every_entry_where_it_was(appended) -> None:
-    # Bug: a BIN longer than its index (another mod's tool left bytes past the last entry) is refused, or its record
-    # table runs on into the member-size trailer, or stops a record short.
+    """Bug: a BIN longer than its index (another mod's tool left bytes past the last entry) is refused, or its record
+    table runs on into the member-size trailer, or stops a record short."""
     fixture, data = _index_fixture()
     assert linkdata.parse_index(fixture, len(data) + appended).entries == linkdata.parse_index(fixture, len(data)).entries
 
@@ -81,12 +81,12 @@ def test_lzp2_encoder_preserves_baseline_token_choice_and_alignment() -> None:
 
 
 def test_lzp2_encoder_takes_the_longest_reference_then_the_nearest() -> None:
-    # Bug: the nearest 3-byte source taken although an older one matches longer, or the oldest of two
-    # equally long sources taken (both decode, but the parse is no longer the baseline's).
+    """Bug: the nearest 3-byte source taken although an older one matches longer, or the oldest of two
+    equally long sources taken (both decode, but the parse is no longer the baseline's)."""
     data = b"abcdeQ" + b"abcdeR" + b"abcS" + b"abcde"
-    stream = (b"\x06abcdeQ" + b"\x90\x05"  # literals, then 5 bytes from 6 back
-              + b"\x01R" + b"\x80\x05"      # "abc" from 6 back
-              + b"\x01S" + b"\x90\x09"      # "abcde": at 10 back (also at 16), not the 3-byte "abc" at 4 back
+    stream = (b"\x06abcdeQ" + b"\x90\x05"
+              + b"\x01R" + b"\x80\x05"
+              + b"\x01S" + b"\x90\x09"
               + b"\0")
     stream += bytes(-len(stream) % 16)
     assert linkdata.encode_lzp2(data) == struct.pack("<4s4sII", b"LZP2", b"\x5c\x8f\x82\x3f", len(data), len(stream)) + stream
@@ -106,8 +106,8 @@ def _filler(size: int) -> bytes:
     ids=["longer-source-2049-back", "only-source-2048-back", "only-source-2049-back"],
 )
 def test_lzp2_back_reference_reaches_exactly_the_2048_byte_window(data: bytes, tail: list[bytes]) -> None:
-    # Bug: an off-by-one window drops the farthest legal source, takes one 2049 bytes back (its distance
-    # overflows the 11-bit field), or cuts a literal run where the only source is out of the window.
+    """Bug: an off-by-one window drops the farthest legal source, takes one 2049 bytes back (its distance
+    overflows the 11-bit field), or cuts a literal run where the only source is out of the window."""
     encoded = linkdata.encode_lzp2(data)
     assert linkdata.parse_lzp2(encoded).decoded == data
     stream, at, tokens = encoded[16:], 0, []
@@ -223,8 +223,8 @@ def test_ps2_extent_past_archive_cannot_return_truncated_donor_bytes(tmp_path: P
 
 
 def test_sector_exact_sizes_take_one_sector_and_do_not_shift_later_entries() -> None:
-    # Bug: a size that is an exact multiple of 2048 (or 1 byte) rounds to the wrong sector count, so the
-    # entry or member after it reads from the wrong offset.
+    """Bug: a size that is an exact multiple of 2048 (or 1 byte) rounds to the wrong sector count, so the
+    entry or member after it reads from the wrong offset."""
     records = ((2048, 0, 0), (1, 0, 0), (2047, 0, 0), (7, 10240, 0))
     index = b"".join(struct.pack("<III", *row) for row in records) + struct.pack("<5I", 2048, 1, 2047, 2049, 0)
     parsed = linkdata.parse_index(index, 16384)
@@ -241,7 +241,7 @@ def test_sector_exact_sizes_take_one_sector_and_do_not_shift_later_entries() -> 
 
 
 def test_wo1_compressed_entry_is_decoded_with_the_wo1_signature(tmp_path: Path) -> None:
-    # Bug: a compressed donor entry comes back as raw LZP2 bytes, or is checked against the MoZ signature.
+    """Bug: a compressed donor entry comes back as raw LZP2 bytes, or is checked against the MoZ signature."""
     packed = struct.pack("<4s4sII", b"LZP2", linkdata.WO1_LZP2_SIGNATURE, 3, 16) + b"\x03abc\0" + bytes(11)
     index = struct.pack(">4sIII8I", b"SM4L", 2, 2, 0, 0, 1, 3, 0, 1, 1, len(packed), 0)
     lnk, idx = tmp_path / "donor.lnk", tmp_path / "donor.idx"
@@ -253,14 +253,14 @@ def test_wo1_compressed_entry_is_decoded_with_the_wo1_signature(tmp_path: Path) 
 
 @pytest.mark.parametrize("kind", range(4))
 def test_wo2_member_with_two_control_words_and_two_long_matches_decodes_every_byte(kind: int) -> None:
-    # Bug: the second control word, a match's length bits (above bit 10 + kind, in the token's high byte) or
-    # its offset is read wrongly, or a member that ends on the last control bit is called truncated.
+    """Bug: the second control word, a match's length bits (above bit 10 + kind, in the token's high byte) or
+    its offset is read wrongly, or a member that ends on the last control bit is called truncated."""
     literals = bytes(range(126))
     bits = 10 + kind
-    first = ((1 << 60) - 1) << 4 | 0b0111            # 60 literals, match A, 3 literals
-    second = (1 << 64) - 1 - (1 << 62)               # 1 literal, match B, 62 literals
-    match_a = 11 | (5 - 3) << bits                   # out[10:15] (ring slot n + 1 holds out[n])
-    match_b = 67 | (6 - 3) << bits                   # out[66:69], overlapping into itself
+    first = ((1 << 60) - 1) << 4 | 0b0111
+    second = (1 << 64) - 1 - (1 << 62)
+    match_a = 11 | (5 - 3) << bits
+    match_b = 67 | (6 - 3) << bits
     packed = (struct.pack("<4I", kind, 137, 32, 36) + first.to_bytes(8, "little") + second.to_bytes(8, "little")
               + struct.pack("<2H", match_a, match_b) + literals)
     expected = (literals[:60] + literals[10:15] + literals[60:64] + literals[61:64] * 2 + literals[64:])
@@ -269,8 +269,8 @@ def test_wo2_member_with_two_control_words_and_two_long_matches_decodes_every_by
 
 
 def test_archive_unpacks_either_signature_joins_stock_parts_and_keeps_the_order_asked(tmp_path: Path) -> None:
-    # Bug: an ENS entry packed under the other LZP2 signature (as wo2-x360 entries 35-74 are) raises, a stock
-    # entry's second part is read from the first part's sector, or entries come back in index order.
+    """Bug: an ENS entry packed under the other LZP2 signature (as wo2-x360 entries 35-74 are) raises, a stock
+    entry's second part is read from the first part's sector, or entries come back in index order."""
     x360, wo1 = b"x360 packed " * 40, b"wo1 packed " * 40
     packed = linkdata.encode_lzp2(wo1)
     ens = write_ens(tmp_path, {0: b"raw", 1: packed[:4] + linkdata.WO1_LZP2_SIGNATURE + packed[8:],
@@ -282,12 +282,12 @@ def test_archive_unpacks_either_signature_joins_stock_parts_and_keeps_the_order_
 
 
 def test_ps2_table_longer_than_a_sector_cannot_be_read_as_a_member(tmp_path: Path) -> None:
-    # Bug: a member pointing inside a member table that runs past sector 0 returns the table's own bytes, or
-    # the member one past the last is read from beyond the table.
+    """Bug: a member pointing inside a member table that runs past sector 0 returns the table's own bytes, or
+    the member one past the last is read from beyond the table."""
     path = tmp_path / "archive.fns"
     blob = bytearray(4099)
     struct.pack_into("<4I", blob, 0, 0x33B59, 300, 2048, 0)
-    struct.pack_into("<4I", blob, 16, 2, 3, 1, 3)    # member 0 at sector 2, member 1 at sector 1 (the table)
+    struct.pack_into("<4I", blob, 16, 2, 3, 1, 3)
     blob[4096:4099] = b"ok!"
     path.write_bytes(blob)
 

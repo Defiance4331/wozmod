@@ -14,7 +14,8 @@ import pytest
 from PIL import Image
 
 from wozmod.formats import pe
-from wozmod.runtime import design, layout, runtime_edits, text_boxes
+from wozmod.runtime import design, latin_font, layout, runtime_edits, text_boxes
+from wozmod.runtime.text_table import decode_english
 
 
 @pytest.fixture(scope="module")
@@ -47,8 +48,7 @@ def test_weapon_name_starts_after_the_moz_thumbnail_and_ends_before_the_skill_sq
     wider than the room before the (moved) skill squares runs names into them."""
     assert code(0x5950D8, 2) == bytes.fromhex("8d47") and code(0x595135, 3) == bytes.fromhex("8dbc39")
     name_x = struct.unpack("<b", code(0x5950D8 + 2, 1, True))[0]
-    squares = struct.unpack("<i", code(0x595135 + 3, 4, True))[0]  # the MOZ row moves them right
-    # Thumbnail x and row x in each list that draws one (camp weapons, gallery weapons, fusion), and its width.
+    squares = struct.unpack("<i", code(0x595135 + 3, 4, True))[0]
     for thumb, row, width, opcodes in [(0x529745, 0x595240, 0x52977C, ("8d6f", "83c6")),
                                        (0x5543C0, 0x5543CB, 0x55443C, ("8d56", "8d5e")),
                                        (0x5844A3, 0x584442, 0x58449F, ("83c2", "83c5"))]:
@@ -56,6 +56,23 @@ def test_weapon_name_starts_after_the_moz_thumbnail_and_ends_before_the_skill_sq
         end = code(thumb + 2, 1)[0] - code(row + 2, 1)[0] + code(width + 1, 1)[0]
         assert name_x >= end, f"name at row+{name_x} under the thumbnail ending at row+{end}"
     assert name_x + layout.single_line_sites()[0x5950EC] <= squares
+
+
+@pytest.mark.skipif(not (os.environ.get("WOZMOD_TEXT_ROOM") and os.environ.get("WOZMOD_GAME")
+                         and os.environ.get("WOZMOD_DONORS")),
+                    reason="set WOZMOD_TEXT_ROOM=1, WOZMOD_GAME and WOZMOD_DONORS (about 5 s)")
+def test_the_weapon_row_is_sized_for_the_widest_weapon_name() -> None:
+    """Bug: a translation or a new font advance makes a weapon's name wider than WIDEST_WEAPON_NAME, and it runs into
+    the skill squares."""
+    from wozmod.text.build import PART_TABLES, resolved_text
+    from wozmod.text.resolver import DonorResolver
+
+    _, _, (parts, _) = resolved_text(Path(os.environ["WOZMOD_GAME"]), DonorResolver(Path(os.environ["WOZMOD_DONORS"])),
+                                     Path("data/text"))
+    slots = [(table, index) for table, _, count, _ in PART_TABLES for index in range(count)]
+    widest = max((latin_font.width(decode_english(name)), index)
+                 for (table, index), name in zip(slots, parts, strict=True) if table == "weapons")
+    assert widest[0] == runtime_edits.WIDEST_WEAPON_NAME, f"weapon {widest[1]}'s name is {widest[0]} px wide"
 
 
 @pytest.fixture(scope="module")
@@ -92,9 +109,6 @@ def test_every_list_that_draws_the_weapon_row_grows_with_it(code, calls) -> None
     assert drawn_from == set(runtime_edits.WEAPON_LIST_ORIGINS)
 
 
-# Pages that set a list beside a weapon card: (list x, list width, column x: the card and any info box stacked with it,
-# column width), each a site and the offset of its 32-bit value in the instruction; and the (rest, travel) sites of the
-# column's slides from x 0x500. INFO_WIDTH: the info boxes' width, pushed in their detours' caves (runtime_edits).
 CARD_PAGE_SITES = {
     "discard": ((0x5846B9, 2), (0x584368, 1), [(0x5846EF, 2)], (0x59858F, 1), []),
     "weapon pick": ((0x5298EC, 4), (0x5951E6, 1), [(0x529A90, 1)], (0x53375B, 1), [(0x529A90, 0x529A71)]),
@@ -107,12 +121,9 @@ CARD_PAGE_SITES = {
     "fusion transfer": ((0x52F9A2, 1), (0x52E5CD, 1), [(0x52FC5A, 1), (0x52FA59, 1)], (0x52D077, 1),
                         [(0x52FA59, 0x52FA3A), (0x52FB5B, 0x52FB6A)]),
     "fusion confirm": ((0x52ED9C, 4), (0x5951E6, 1), [(0x52EEFC, 1)], (0x52D077, 1), []),
-    # the pre-battle officer page (0x598B70): the card column (rows over the card), then the portrait column
     "pre-battle officer page": ((0x598DF0, 1), (0x598E01, 1), [(0x5988C8, 1)], (0x5988DA, 1), [(0x5988C8, 0x5988A7)]),
 }
 INFO_WIDTH = [runtime_edits.CAVE + 0x540 + 11, runtime_edits.CAVE + 0x560 + 11]
-# The attributes page draws its card over the weapon pick's at one absolute x, so its group is not centred; the
-# fusion card keeps one x on every fusion step (docs/design-language.md, Panels on a page, step 5).
 SHARED_CARD = {"attributes": "weapon pick", "fusion transfer": "fusion weapons", "fusion confirm": "fusion weapons"}
 
 
@@ -140,7 +151,7 @@ def test_card_pages_set_list_and_card_column_a_panel_gap_apart_centred_in_the_sa
                 bad.append((page, "slide", hex(rest), 0x500 - value((travel, 2)), value((rest, 1))))
     bad += [(page, "card moves between steps", columns[page], columns[other])
             for page, other in SHARED_CARD.items() if columns[page] != columns[other]]
-    rows = value((0x598BBD, 1))  # the officer page's rows: the name x; plate at -0x60, first row y at the lea's disp
+    rows = value((0x598BBD, 1))
     if rows - 0x60 != value((0x598DF0, 1)) or rows + struct.unpack("<b", code(0x598BD7, 1, True))[0] != 131:
         bad.append(("pre-battle officer page", "rows", rows - 0x60, value((0x598DF0, 1))))
     portrait = (0x5845FC, 2)
@@ -150,11 +161,11 @@ def test_card_pages_set_list_and_card_column_a_panel_gap_apart_centred_in_the_sa
 
 
 LENGTHS = {0x6A: 2, 0x68: 5, 0x6B: 3, 0x69: 6, 0x99: 1, 0x83: 3, 0x81: 6, 0xB9: 5, 0x8D: 4, **dict.fromkeys(range(0x50, 0x58), 1)}
-# (0x8D only in its lea r, [r + r + disp8] form, the one the walked runs use)
 
 
 def edited_run(code, va: int, n: int) -> list[bytes]:
-    """The first n instructions the edited exe runs from va, through a detour's jump into the cave and back."""
+    """The first n instructions the edited exe runs from va, through a detour's jump into the cave and back.
+    Of the lea forms, only lea r, [r + r + disp8] is read."""
     run = []
     while len(run) < n:
         op = code(va, 1, True)[0]
@@ -173,13 +184,12 @@ def immediate(ins: bytes) -> int:
             0x83: lambda: struct.unpack("<b", ins[2:3])[0], 0x81: lambda: struct.unpack("<i", ins[2:6])[0]}[ins[0]]()
 
 
-# Parts drawn at an absolute x on a fusion step, at a fixed offset from that step's card: (site, stock card x).
 FUSION_CARD_PARTS = {
-    0x52D604: 0x273, 0x52D5CD: 0x273,  # 0x52D0D0's second card at rest, and where mode 5 moves it from
-    0x52EEFC: 0x273, 0x52EF14: 0x273, 0x52EF88: 0x273,  # 0x52ECC0: card, fusion overlay, heading tab
-    0x52ED42: 0x273, 0x52ED32: 0x273,  # and the dialog under the card, at rest and its slide's end
-    0x52FC5A: 0x274, 0x52FC69: 0x274, 0x52FCD9: 0x274,  # 0x52F940: card, fusion overlay, heading tab
-    0x52FA59: 0x274, 0x52FB5B: 0x274,  # and the info box under it and the count box on its left edge
+    0x52D604: 0x273, 0x52D5CD: 0x273,
+    0x52EEFC: 0x273, 0x52EF14: 0x273, 0x52EF88: 0x273,
+    0x52ED42: 0x273, 0x52ED32: 0x273,
+    0x52FC5A: 0x274, 0x52FC69: 0x274, 0x52FCD9: 0x274,
+    0x52FA59: 0x274, 0x52FB5B: 0x274,
 }
 
 
@@ -192,10 +202,10 @@ def test_fusion_steps_draw_every_part_of_the_card_where_the_one_fusion_card_is(c
     card = value(0x52D4E8)
     wrong = [f"{va:#x} at card {value(va) - card:+}, stock {value(va, edited=False) - stock:+}"
              for va, stock in FUSION_CARD_PARTS.items() if value(va) - card != value(va, edited=False) - stock]
-    thumbnail = value(0x529052) - value(0x529012)  # the weapon pick's thumbnail and card
+    thumbnail = value(0x529052) - value(0x529012)
     wrong += [f"thumbnail {va:#x} at card {value(va) - card:+}" for va in (0x52EF51, 0x52FCA2) if value(va) - card != thumbnail]
     width = value(0x53375B)
-    if value(0x52D555) + 21 != card + width // 2:  # the 42 px page arrow between the two cards, on their centre
+    if value(0x52D555) + 21 != card + width // 2:
         wrong.append(f"page arrow centre {value(0x52D555) + 21}, card centre {card + width // 2}")
     step, grid = edited_run(code, 0x52CCA5, 2)
     card_step = immediate(edited_run(code, 0x595528, 1)[0])
@@ -204,7 +214,7 @@ def test_fusion_steps_draw_every_part_of_the_card_where_the_one_fusion_card_is(c
         wrong.append(f"grid cursor steps {immediate(step)} from card {immediate(grid) - card:+}")
     tag_step = immediate(edited_run(code, 0x5954B9, 3)[2])
     _, tag_w, _, tag_x, tag_y = edited_run(code, 0x52CD02, 5)
-    card_y = 0xDD  # 0x52F940's card at rest (stock lerp 0x95 -> 0xDD), which the cursor frames
+    card_y = 0xDD
     expected = (tag_step, layout.DEFINES["TAG_WIDTH"], immediate(edited_run(code, 0x59549D, 1)[0]),
                 struct.unpack("<b", code(0x5954AC, 1, True))[0])
     got = (immediate(edited_run(code, 0x52CCF2, 1)[0]), immediate(tag_w), immediate(tag_x) - card,
@@ -221,7 +231,6 @@ def test_attribute_grids_step_past_the_filled_cell_and_draw_empty_slots_as_wide(
     assert code(0x591844, 10) == bytes.fromhex("6a04 6880000000 50 6a62")
     cell = immediate(edited_run(code, 0x591844, 4)[3])
     wrong = []
-    # grid, its column step's imul, and the push ... 0x1C, width that starts its empty slot's call to 0x5916B0
     for grid, step_at, slot_at in [("weapon card", 0x595528, 0x59556B), ("upgrade skills", 0x526C51, 0x526C98)]:
         assert code(step_at, 3) == bytes.fromhex("6bc969") and code(slot_at, 4) == bytes.fromhex("6a1c6a62")
         step, slot = immediate(edited_run(code, step_at, 1)[0]), immediate(edited_run(code, slot_at, 2)[1])
@@ -230,8 +239,8 @@ def test_attribute_grids_step_past_the_filled_cell_and_draw_empty_slots_as_wide(
     assert not wrong
 
 
-FETCH_PLATE, FETCH_REMAPPED, REMAP = 0x58C940, 0x58E180, 0x718B60  # a texture by item, or by index into REMAP
-CARD_CELL, FUSION_CELL, WASH = 0x591810, 0x52C900, 0x52C3E0  # the painters that fetch a cell's plate
+FETCH_PLATE, FETCH_REMAPPED, REMAP = 0x58C940, 0x58E180, 0x718B60
+CARD_CELL, FUSION_CELL, WASH = 0x591810, 0x52C900, 0x52C3E0
 
 
 def test_every_filled_attribute_cell_is_painted_once_at_the_cell_width(game, code) -> None:
@@ -241,8 +250,8 @@ def test_every_filled_attribute_cell_is_painted_once_at_the_cell_width(game, cod
     green plate is drawn wide from 98 px of art; fusion's slot is drawn on the grey plate, not its own green one."""
     stock = (game / "OROCHI_Z.exe").read_bytes()
     where = pe.layout(stock)
-    remap = lambda index: struct.unpack_from("<i", stock, pe.file_offset(where, REMAP + 4 * index))[0]  # noqa: E731
-    plates, calls = {}, {}  # every fetch of a cell plate (4079.98-100) in the stock code, and every call
+    remap = lambda index: struct.unpack_from("<i", stock, pe.file_offset(where, REMAP + 4 * index))[0]
+    plates, calls = {}, {}
     for va, raw in disasm.code_sections(stock, where):
         for m in re.finditer(rb"\x6a(.)\xe8(.{4})", raw, re.S):
             target = va + m.end() + struct.unpack("<i", m.group(2))[0]
@@ -251,9 +260,8 @@ def test_every_filled_attribute_cell_is_painted_once_at_the_cell_width(game, cod
                 plates[va + m.start()] = item
         for m in re.finditer(rb"\xe8(.{4})", raw, re.S):
             calls.setdefault(va + m.end() + struct.unpack("<i", m.group(1))[0], []).append(va + m.start())
-    # each in its painter (0x591810, 0x52C900, 0x52C3E0); a fetch outside them is a painter this test does not hold
     assert sorted(plates) == [0x52C4C5, 0x52CAB9, 0x5919DB], {hex(k): v for k, v in plates.items()}
-    green = plates[0x52CAB9]  # the plate stock fusion draws an assigned slot on
+    green = plates[0x52CAB9]
     cell, wrong = immediate(edited_run(code, 0x591844, 4)[3]), []
 
     md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_32)
@@ -272,14 +280,14 @@ def test_every_filled_attribute_cell_is_painted_once_at_the_cell_width(game, cod
     fetch = [(i.mnemonic, i.op_str) for i in md.disasm(code(cave, 24, True), cave)][:6]
     if fetch[0] != ("movzx", f"eax, byte ptr [{runtime_edits.CELL_PLATE:#x}]") or fetch[3] != ("mov", "al, 0x62"):
         wrong.append(f"0x591810 does not fetch CELL_PLATE, else 98: {fetch}")
-    for call in calls[WASH]:  # the 9-slice wash: its width pushed after its height, 0x1C, a few bytes before
+    for call in calls[WASH]:
         height = call - 13
         assert code(height, 4) == bytes.fromhex("6a1c6a62"), hex(call)
         if (width := immediate(edited_run(code, height, 2)[1])) != cell:
             wrong.append(f"the wash called at {call:#x} is {width} wide, not the {cell} px cell")
     widened = {e["item"]: d["splice"]["width"] for e in json.loads(Path("data/art/menu_textures.json").read_text(encoding="utf-8"))[
         "textures"] if e["entry"] == 4079 for d in e.get("draw", []) if "splice" in d}
-    for item in (plates[0x5919DB], green):  # the plates drawn as one stretched quad (the wash is a 9-slice)
+    for item in (plates[0x5919DB], green):
         width = widened.get(item)
         if (getattr(design, width) if isinstance(width, str) else width) != cell:
             wrong.append(f"the cell plate 4079.{item} is widened to {width}, not the {cell} px cell")
@@ -292,22 +300,21 @@ def test_skill_tag_rows_step_one_tag_and_stay_on_the_weapon_card(code) -> None:
     at the stock 77 px step overlaps the wider tags or misses the card's own tags under it; a tag too wide for three
     runs off the 650-wide card; a plate, outline or drawer at another width leaves a gap or a sliver."""
     tag = layout.DEFINES["TAG_WIDTH"]
-    # each row's step: the n-th instruction run from a stock instruction boundary before it
     steps = {"card": (0x5954B9, 2), "fusion overlay": (0x52EA97, 0), "fusion overlay, weapon B": (0x52EBC1, 1),
              "upgrade tag row": (0x529150, 0), "upgrade chosen tag": (0x5291EB, 0)}
     step = {row: immediate(edited_run(code, va, n + 1)[n]) for row, (va, n) in steps.items()}
-    ends = {struct.unpack("<i", code(va + 2, 4, True))[0] for va in (0x529156, 0x5291F4)}  # cmp edi, end of row
-    outline = immediate(edited_run(code, 0x52913C, 2)[1])  # the frame on the chosen slot
+    ends = {struct.unpack("<i", code(va + 2, 4, True))[0] for va in (0x529156, 0x5291F4)}
+    outline = immediate(edited_run(code, 0x52913C, 2)[1])
     cell, column = immediate(edited_run(code, 0x591844, 4)[3]), immediate(edited_run(code, 0x595528, 1)[0])
-    grid_x = struct.unpack("<b", edited_run(code, 0x595528, 2)[1][3:4])[0]  # lea ecx, [ecx + edx + x]
-    grid_right = grid_x + 3 * column + cell  # the card's attribute grid, from the card's left edge
-    tag_x = immediate(edited_run(code, 0x59549D, 1)[0])  # add ebp, x: the card's first tag
+    grid_x = struct.unpack("<b", edited_run(code, 0x595528, 2)[1][3:4])[0]
+    grid_right = grid_x + 3 * column + cell
+    tag_x = immediate(edited_run(code, 0x59549D, 1)[0])
     plates = {e["item"]: e["plate"]["width"] for e in json.loads(Path("data/art/menu_textures.json").read_text(encoding="utf-8"))[
         "textures"] if e["entry"] == 4079 and e.get("item") in (198, 213)}
     wrong = [f"{row} steps {s}, not past the {tag} px tag" for row, s in step.items() if s <= tag]
     if len(set(step.values())) != 1:
         wrong.append(f"the rows step differently: {step}")
-    starts = {struct.unpack("<i", code(va + 1, 4, True))[0] for va in (0x5290EA, 0x5291CC)}  # mov edi, first tag
+    starts = {struct.unpack("<i", code(va + 1, 4, True))[0] for va in (0x5290EA, 0x5291CC)}
     if len(starts) != 1 or ends != {next(iter(starts)) + 3 * step["card"]}:
         wrong.append(f"the upgrade rows end at {sorted(ends)}, not after three steps of {step['card']}")
     if tag_x + 2 * step["card"] + tag > grid_right:
@@ -332,10 +339,10 @@ def test_page_origins_do_not_leave_a_glyph_callback_counting_from_the_stock_line
         for reset in re.finditer(rb"\x81\x7f\x0c(.{4})", body, re.S):
             line_x = struct.unpack("<i", reset[1])[0]
             checked += 1
-            if line_x != row[3]:
+            if line_x != row.x:
                 patched = code(callback, len(body), True)
                 assert b"\x8d\x4c\x8a\x02" not in patched, (
-                    f"page {site:#x} at x {row[3]} keeps the per-glyph offset its callback resets at x {line_x}")
+                    f"page {site:#x} at x {row.x} keeps the per-glyph offset its callback resets at x {line_x}")
     assert checked >= 1
 
 
@@ -347,7 +354,6 @@ def test_z_still_name_lane_fits_the_plate_dark_box_the_stock_centres_on(game: Pa
     plate_y = struct.unpack("<I", code(0x59A2DE + 1, 4))[0]
     name_y = struct.unpack("<I", code(0x59A3D5 + 1, 4))[0]
     cell = code(0x59A38E + 6, 1)[0]
-    # (plate x, name centre, item) for the right plate drawn first and the left one.
     sides = [(struct.unpack("<I", code(0x59A164 + 4, 4))[0], struct.unpack("<I", code(0x59A1C6 + 1, 4))[0], 1),
              (struct.unpack("<I", code(0x59A1F1 + 4, 4))[0], struct.unpack("<I", code(0x59A253 + 1, 4))[0], 0)]
     assert (plate_y, name_y, cell, sides[0][:2], sides[1][:2]) == (440, 454, 28, (762, 994), (112, 285))
@@ -403,20 +409,19 @@ def test_each_caption_line_keeps_its_own_centred_x(code) -> None:
     assert code(0x56A2B1, 1) == b"\xe8"
     layout_at = 0x56A2B6 + struct.unpack("<i", code(0x56A2B2, 4))[0]
     stock = code(layout_at, 0xC0)
-    stock = stock[:stock.index(bytes.fromhex("83c410c3")) + 4]  # add esp,0x10; ret
-    store = stock.index(bytes.fromhex("8946f8"))  # x[k] = (1280 - width[k]) / 2, in the line loop
+    stock = stock[:stock.index(bytes.fromhex("83c410c3")) + 4]
+    store = stock.index(bytes.fromhex("8946f8"))
     tail = stock[store + 3:]
-    assert bytes.fromhex("3bc8 7c02 8bc8") in tail  # then the stock takes the smaller x ...
+    assert bytes.fromhex("3bc8 7c02 8bc8") in tail
     patched = code(layout_at + store + 3, len(tail), True)
-    # ... and must not write it back over either line's x
     assert bytes.fromhex("890e") not in patched and bytes.fromhex("890a") not in patched
 
 
 def test_right_speaker_window_box_and_text_share_one_right_edge(code) -> None:
     """Window 1 with the speaker on the right: the text x (set-text, edge - width) moved to the X360 edge but the
     box (0x54E950, edge - width - 14) stayed at the stock 1141, so each line started ~110 px left of the box."""
-    assert code(0x54E89B, 1) == b"\xba" and code(0x54E8A0, 2) == bytes.fromhex("2bd3")  # edx = edge - width
-    assert code(0x54E98C, 1) == b"\xb8" and code(0x54E991, 4) == bytes.fromhex("2b44242c")  # eax = edge - width
+    assert code(0x54E89B, 1) == b"\xba" and code(0x54E8A0, 2) == bytes.fromhex("2bd3")
+    assert code(0x54E98C, 1) == b"\xb8" and code(0x54E991, 4) == bytes.fromhex("2b44242c")
     stock = (code(0x54E89C, 4), code(0x54E98D, 4))
     assert stock[0] == stock[1]
     assert code(0x54E89C, 4, True) == code(0x54E98D, 4, True)

@@ -10,6 +10,7 @@ import numpy as np
 from PIL import Image
 
 from . import ff_core as fc
+from .menu_plates import OFFICER_RIM_RGB
 
 
 def _convolve_2d_small(arr: np.ndarray, kernel: np.ndarray) -> np.ndarray:
@@ -19,7 +20,6 @@ def _convolve_2d_small(arr: np.ndarray, kernel: np.ndarray) -> np.ndarray:
     padded = np.pad(arr.astype(np.float32), ((ry, ry), (rx, rx)), mode="constant")
     h, w = arr.shape
     out = np.zeros((h, w), dtype=np.float32)
-    # Flip kernel for true convolution (same as scipy.ndimage.convolve)
     kf = kernel[::-1, ::-1]
     for dy in range(kh):
         for dx in range(kw):
@@ -28,10 +28,6 @@ def _convolve_2d_small(arr: np.ndarray, kernel: np.ndarray) -> np.ndarray:
                 out += weight * padded[dy : dy + h, dx : dx + w]
     return out
 
-
-# ---------------------------------------------------------------------------
-# 1. ActionVec (`4079.175`, `4079.176`, `4079.177`, `4081.42`)
-# ---------------------------------------------------------------------------
 
 def render_actionvec(asset: str, text: str, scale: int = 3) -> Image.Image:
     data = fc.load_outline_data("actionvec")
@@ -86,10 +82,6 @@ def render_actionvec(asset: str, text: str, scale: int = 3) -> Image.Image:
     return Image.fromarray(np.clip(np.rint(rgba), 0, 255).astype(np.uint8), "RGBA")
 
 
-# ---------------------------------------------------------------------------
-# 2. Calligraphic Digits (`4079.31` Combo Gold, `4079.30` KO Violet)
-# ---------------------------------------------------------------------------
-
 def _paint_ps_glow(cov: np.ndarray, sdf: np.ndarray, p: list[float], scale: int = 3) -> Image.Image:
     fr, fg, fb, fa, rr, rg, rb, r_rim, r_soft, hr, hg, hb, h_dil, h_sig, h_lo, h_hi, h_pow = p
     s_soft = max(0.5 / scale, r_soft)
@@ -130,10 +122,6 @@ def render_callig_digits(asset: str, text: str, scale: int = 3) -> Image.Image:
         canvas.paste(cell, (idx * cw * scale, 0))
     return canvas
 
-
-# ---------------------------------------------------------------------------
-# 3. Calligraphic HUD Labels (`4081.1-5`, `4079.32`, `4079.101`, `4060.29`)
-# ---------------------------------------------------------------------------
 
 def render_callig_label(asset: str, text: str, scale: int = 3) -> Image.Image:
     data = fc.load_outline_data("callig_labels")
@@ -200,10 +188,6 @@ def render_callig_label(asset: str, text: str, scale: int = 3) -> Image.Image:
     out.paste(img, (x0 * scale, y0 * scale))
     return out
 
-
-# ---------------------------------------------------------------------------
-# 4. Unified Stage Italic Serif (`4076.0-136` + `4110-4250`)
-# ---------------------------------------------------------------------------
 
 def _typeset_stage_serif(data: dict, text: str, profile_name: str, w: int, h: int) -> dict:
     """Fallback kerning-table typesetter if an entry has no calibrated layout."""
@@ -283,10 +267,6 @@ def render_stage_serif(asset: str, text: str, scale: int = 3, *, profile: str | 
     pm = np.concatenate([pm_rgb, a[:, :, None] * 255.0], axis=2)
     return fc.straight_rgba(pm, fallback_rgb=rim_rgb)
 
-
-# ---------------------------------------------------------------------------
-# 5. Callout Roman Serif & Gold/Difficulty Banners (`4086-4092`, `4665`, `4064.7`, `4080.1/2`, `4085.154`)
-# ---------------------------------------------------------------------------
 
 def render_callout_serif(asset: str, text: str, scale: int = 3) -> Image.Image:
     data = fc.load_outline_data("callout_serif")
@@ -408,10 +388,6 @@ def render_callout_serif(asset: str, text: str, scale: int = 3) -> Image.Image:
     rgb = glow * (a * (1.0 - rim))[:, :, None] + rc * (rim - f)[:, :, None] + fill * (f * fa)[:, :, None]
     return fc.straight_rgba(np.concatenate([rgb, alpha[:, :, None] * 255.0], axis=2))
 
-
-# ---------------------------------------------------------------------------
-# 6. Pickups, VS Player Bars & Bold HUD Badges (`4079.143-148`, `4098.12`, `4099.12-14`, `4082.9-10`, `4080.37/42/43`, `4064.6`)
-# ---------------------------------------------------------------------------
 
 def _pick_blur(a: np.ndarray, s: float, scale: int = 3) -> np.ndarray:
     return fc.gaussian_blur(a, s * scale) if s > 0.06 else a
@@ -597,12 +573,7 @@ def render_pickup_bar_hud(asset: str, text: str, scale: int = 3) -> Image.Image:
     return out
 
 
-# ---------------------------------------------------------------------------
-# 7. HUD Gothic Digits (`4079.52/53/78`, `4060.28`, `4080.50-52`, `4081.6`, `4085.166`)
-# ---------------------------------------------------------------------------
-
 def _hud_apply_grid(ch: str, raw_contours: list, item: dict) -> list:
-    # Pack on-curve & off-curve points, snap unique x/y anchors, rebuild handles identically to hud.py
     s = []
     pts = []
     for c in raw_contours:
@@ -655,7 +626,6 @@ def _hud_smooth_glow(a: np.ndarray, scale: int = 3) -> np.ndarray:
     if cap <= 0.0:
         return t
     for _ in range(4):
-        # Nearest-border Gaussian blur (sigma=0.82)
         rad = 4
         x = np.arange(-rad, rad + 1, dtype=np.float32)
         k = np.exp(-0.5 * (x / 0.82) ** 2)
@@ -755,10 +725,6 @@ def render_hud_gothic(asset: str, scale: int = 3) -> Image.Image:
     return Image.fromarray(np.clip(np.rint(rgba), 0, 255).astype(np.uint8), "RGBA")
 
 
-# ---------------------------------------------------------------------------
-# 8. Pure-Text Stock Badges (`4077.29`, `4074.7/8`, `4094.11-13`, `4085.1`, `4079.180`, `4085.2`)
-# ---------------------------------------------------------------------------
-
 def render_stock_badge(asset: str, text: str, scale: int = 3) -> Image.Image:
     data = fc.load_outline_data("stock_badges")
     key = "4085.1" if asset == "4079.180" else asset
@@ -799,7 +765,6 @@ def render_stock_badge(asset: str, text: str, scale: int = 3) -> Image.Image:
         g = np.frombuffer(surf.get_data(), np.uint8).reshape(bh, stride)[:, :bw].astype(np.float32) / 255.0
         c = np.maximum(c, g)
 
-    # Anti-aliased multi-isocontour signed EDT (matching coats.py)
     d_parts = []
     for thresh in (0.1, 0.3, 0.5, 0.7, 0.9):
         bm = c >= thresh
@@ -855,10 +820,6 @@ def render_stock_badge(asset: str, text: str, scale: int = 3) -> Image.Image:
     out.paste(img, (x0 * scale, y0 * scale))
     return out
 
-
-# ---------------------------------------------------------------------------
-# 9. Simple Geometric Badges & PC Keycaps (`4079.149-150`, `4079.46-48`, `4079.00-16`)
-# ---------------------------------------------------------------------------
 
 def _sb_octagon(l: float, t: float, r: float, b: float, k: float) -> list[tuple[float, float]]:
     return [(l + k, t), (r - k, t), (r, t + k), (r, b - k), (r - k, b), (l + k, b), (l, b - k), (l, t + k)]
@@ -984,6 +945,7 @@ def _sb_unit(ps: list) -> list:
 
 
 def render_simple_badge(asset: str, text: str, scale: int = 3) -> Image.Image:
+    """A badge or keycap with its lettering, or for a pad badge the lettering alone: the caller adds the pad icon."""
     data = fc.load_outline_data("simple_badges")
     spec = data["assets"][asset]
     item = int(asset.split(".")[1])
@@ -1075,17 +1037,12 @@ def render_simple_badge(asset: str, text: str, scale: int = 3) -> Image.Image:
         pm = np.dstack([B @ np.asarray(colors, dtype=np.float32), alpha * 255.0])
         return fc.straight_rgba(pm)
 
-    # Pad text layer only (caller composites over stock pad icon pixels on the right/left)
     r_s, s_s, g_s = style
     a = np.maximum(f, np.clip(fc.gaussian_blur(_sb_mask(wh, ps, scale, stroke=r_s), s_s * scale) * g_s, 0.0, 1.0))
     B = np.stack([a - f, f], axis=-1)
     pm = np.dstack([B @ np.asarray(colors, dtype=np.float32), a * 255.0])
     return fc.straight_rgba(pm)
 
-
-# ---------------------------------------------------------------------------
-# 10. Kingdom Emblems & VS Mode Titles (`4061.0-7`, `4077.10-14`, `4100.0-3`)
-# ---------------------------------------------------------------------------
 
 def render_emblem_vs(asset: str, text: str, scale: int = 3) -> Image.Image:
     data = fc.load_outline_data("emblems_vs")
@@ -1157,10 +1114,6 @@ def render_emblem_vs(asset: str, text: str, scale: int = 3) -> Image.Image:
     return out
 
 
-# ---------------------------------------------------------------------------
-# 11. MenuSans FF (Stage Select strips + ALL 69 Wave 2 MenuSans items)
-# ---------------------------------------------------------------------------
-
 def _menusans_spread(ink: np.ndarray, halo_spec: dict | None) -> np.ndarray:
     if not halo_spec:
         return ink
@@ -1216,7 +1169,6 @@ def _scenario_line(line: dict, width: int, height: int) -> dict:
     layout = dict(line, baseline=top + 27, clip=[0, top, width, top + 35], sy=0.96, shear=0.12)
     if profile.startswith("w2.chap."):
         layout.pop("baselines", None)
-        # Shared advances for the prefix and a fixed start for the number.
         prefix = [2, 18, 30.5, 43.5, 55, 64.5, 77.5]
         digits = [93.5, 104] if len(line["origins"]) == 9 else [93.5]
         layout.update(sx=0.85, origins=prefix + digits)
@@ -1273,7 +1225,6 @@ def render_menusans_ff(asset: str, text: str, scale: int = 3, *,
                 ctx.restore()
                 ctx.fill()
 
-        # Render each glyph filled into the A8 surface
         surf = cairo.ImageSurface(cairo.FORMAT_A8, sw, sh)
         ctx = cairo.Context(surf)
         ctx.set_tolerance(0.025)
@@ -1308,16 +1259,11 @@ def render_menusans_ff(asset: str, text: str, scale: int = 3, *,
                 rim_c = np.where(z[:, :, None] < st["outer_transition"], np.asarray(st["outer"], dtype=np.float32), rim_c)
             rgb = rgb + rim_c * (z - u)[:, :, None]
         patch = np.dstack([rgb, z * 255.0])[p_px:-p_px, p_px:-p_px]
-        # Alpha-over onto `out` in case multiple lines share a texture
         dst = out[y0 * scale : y1 * scale, x0 * scale : x1 * scale]
         out[y0 * scale : y1 * scale, x0 * scale : x1 * scale] = dst * (1.0 - patch[:, :, 3:4] / 255.0) + patch
 
     return fc.straight_rgba(out)
 
-
-# ---------------------------------------------------------------------------
-# 12. Character Banners & Dream Cards (`4063.0-95`, `4095.0-95`, Design D)
-# ---------------------------------------------------------------------------
 
 _CB_BADGE_CACHE: dict[tuple[str, int], np.ndarray] = {}
 
@@ -1465,7 +1411,7 @@ def render_character_banner(asset: str, text: str, scale: int = 3) -> Image.Imag
     ax, ay, aX, aY = area
     wt = float(np.mean([r["weight"] for r in rs]))
     two = len(rs) > 1
-    rim_rgb = np.array([10.0, 8.0, 36.0] if d else [61.0, 41.0, 71.0], dtype=np.float32)
+    rim_rgb = np.array([10.0, 8.0, 36.0] if d else OFFICER_RIM_RGB, dtype=np.float32)
     rim_rgba = np.array([*rim_rgb, 255.0], dtype=np.float32)
 
     if d:
@@ -1532,10 +1478,6 @@ def render_character_banner(asset: str, text: str, scale: int = 3) -> Image.Imag
 
     return fc.straight_rgba(layer)
 
-
-# ---------------------------------------------------------------------------
-# Unified dispatch
-# ---------------------------------------------------------------------------
 
 def render_request(request: dict) -> tuple[Image.Image, dict]:
     """Render one FontForge batch request and return `(RGBA Image, metrics dict)`."""

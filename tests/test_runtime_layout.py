@@ -18,8 +18,8 @@ static const int single_line[][2] = {{0xD0, 9}, /* ignored */ {0xE0, 5}};
 
 
 def test_sites_holds_every_lane_and_single_line():
-    # Red when sites() drops a lane kind (the screen checks would then find no width for its draws) or a single-line
-    # row while parsing.
+    """Red when sites() drops a lane kind (the screen checks would then find no width for its draws) or a single-line
+    row while parsing."""
     found = layout.sites(SOURCE)
     tabled = [row for row in text_lanes.LANES if row.kind in ("boxed", "described")]
     assert {site: found.get(site, (None,))[0] for row in tabled for site in row.sites} == {
@@ -76,6 +76,31 @@ static const u8 bytes_[4] = {0x0f, 0xb6, 5, SITE};
             layout.c_array("rows", source.replace("{0xab,\n     12, 0}", broken))
     with pytest.raises(ValueError, match="bytes_ does not have 4"):
         layout.c_array("bytes_", source.replace("5, SITE", "5"))
+
+
+def test_c_struct_lays_members_out_as_the_32_bit_dll_does() -> None:
+    """Bug: a pointer takes the host's 8 bytes, the padding before a word, an array's size from its define or a second
+    name in one declaration is lost, so a tool writes the wrong word of a running game; or a member the reader cannot
+    size is skipped."""
+    source = """
+#define SLOTS 2
+struct row { u8 kind; u32 value; };
+static struct {
+    char magic[16];
+    volatile u32 command, state;  /* u32 ignored; */
+    u8 flag, bytes[SLOTS];
+    struct row *rows;
+    u32 size;
+} block = {"MAGIC"};
+"""
+    size, members = layout.c_struct("block", source)
+    assert {name: member.offset for name, member in members.items()} == {
+        "magic": 0, "command": 16, "state": 20, "flag": 24, "bytes": 25, "rows": 28, "size": 32}
+    assert (size, members["bytes"].read(bytes(range(40)), 1)) == (36, [26, 27])
+    assert layout.c_struct("row", source.replace("u8 kind; u32 value;", "u32 value; u8 kind;")).size == 8
+    for unreadable in ("u64 rows;", "u32 rows[OTHER];", "struct row rows;"):
+        with pytest.raises(ValueError, match="block"):
+            layout.c_struct("block", source.replace("struct row *rows;", unreadable))
 
 
 def test_vs_conditions_line_stays_on_one_line_ending_where_the_rules_box_ends() -> None:

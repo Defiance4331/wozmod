@@ -18,8 +18,6 @@ import pytest
 
 from wozmod.voices.events import SUBTITLE_PAD, audible_end, retime_event
 
-# ---------------------------------------------------------------------------------------------------------------
-# A replica of the runner.
 
 WIDTH = {0: "B", 1: "H", 2: "I", 3: "B", 4: "H", 5: "I", 6: "f", 7: "I", 8: "I"}
 
@@ -32,7 +30,7 @@ def chain(data: bytes, base: int, order: str = "<") -> list[tuple[int, int, tupl
             return out
         types, start, sizes = data[at + 7:at + 7 + n], data[at + 7 + n], data[at + 8 + n:at + 8 + 2 * n]
         values, p = [], at + 7 + start
-        for t, size in zip(types, sizes, strict=True):  # the type says the width (a gate gives its float size 0)
+        for t, size in zip(types, sizes, strict=True):
             values.append(struct.unpack_from(order + WIDTH.get(t, "H"), data, p)[0])
             p += size
         out.append((kind, sub, tuple(values), at))
@@ -93,9 +91,6 @@ def only_links_changed(stock: bytes, served: bytes) -> bool:
     return len(served) >= len(stock) and changed <= links(stock) | links(served)
 
 
-# ---------------------------------------------------------------------------------------------------------------
-# Synthetic event files.
-
 def record(kind: int, sub: int, *fields: tuple[int, str, object]) -> bytes:
     n = len(fields)
     head = 8 + 2 * n
@@ -140,7 +135,7 @@ def scene_file(scenes: list[list[bytes | tuple]]) -> bytes:
     return bytes(out)
 
 
-A, B = b"\x82\xa0" * 4, b"\x82\xa2" * 4  # kana: what a stock line holds
+A, B = b"\x82\xa0" * 4, b"\x82\xa2" * 4
 
 
 def target(start: int, seconds: float) -> int:
@@ -155,7 +150,7 @@ def test_each_window_ends_at_its_english_clip_and_never_blanks_the_next_line():
     stock = scene_file([[gate(0), record(0, 1, (6, "f", 1200.0)), gate(10), ("speak", 1, A, 0), record(9, 0),
                          gate(400), record(5, 1), gate(450), ("speak", 2, B, 0), gate(500), record(5, 1),
                          gate(700), ("speak", 3, A, 0), gate(730), record(5, 1), gate(760), ("speak", 4, B, 0), record(9, 1)]])
-    holds = {1: 2.0, 2: 3.5, 3: 4.0}  # line 4 has no English clip: it keeps its stock window
+    holds = {1: 2.0, 2: 3.5, 3: 4.0}
     windows = run(retime_event(stock, holds)[0])[0][1]
     assert windows == {1: (10, target(10, 2.0)), 2: (450, target(450, 3.5)), 3: (700, 760), 4: run(stock)[0][1][4]}
 
@@ -258,8 +253,8 @@ def test_the_audible_end_is_the_last_frame_within_30_db_of_the_clips_own_peak():
     floor, so a quiet clip reads as silent. Oracle: hand-built 16 kHz clips; every failing clip is reported."""
     rate, frame = 16_000, 160
     voice = [int(12_000 * math.sin(i / 7)) for i in range(int(1.234 * rate))]
-    breath = [int(120 * math.sin(i / 3)) for i in range(int(0.4 * rate))]  # -40 dB below the voice
-    loud, quiet = struct.pack("<h", 20000), struct.pack("<h", 20000 // 40)  # quiet is -32 dB of the peak
+    breath = [int(120 * math.sin(i / 3)) for i in range(int(0.4 * rate))]
+    loud, quiet = struct.pack("<h", 20000), struct.pack("<h", 20000 // 40)
     clips = {
         "voice, breath, silent tail": (array("h", voice + breath + [0] * int(0.8 * rate)).tobytes(), 1.24),
         "-32 dB tail": (loud * frame * 50 + quiet * frame * 30 + bytes(2 * frame * 20), 0.5),
@@ -269,9 +264,6 @@ def test_the_audible_end_is_the_last_frame_within_30_db_of_the_clips_own_peak():
              if (end := audible_end(pcm, rate)) != pytest.approx(expected, abs=0.005)}
     assert wrong == {}
 
-
-# ---------------------------------------------------------------------------------------------------------------
-# The real game.
 
 REAL = pytest.mark.skipif(
     not (os.environ.get("WOZMOD_EVENT_TIMING") == "1" and os.environ.get("WOZMOD_GAME")
@@ -334,7 +326,7 @@ def timing_failures(stock: dict[int, bytes], served: dict[int, bytes], clips: di
     event, sub-scene and line."""
     from wozmod.voices.events import clip_pcm, donor_files, donor_windows, retime_event, scenes
 
-    bases = {o: 0xAF3 if o < 245 else 0x8F4 for o in stock}  # the voice of line 0: WO2 events, then WO1 events
+    bases = {o: 0xAF3 if o < 245 else 0x8F4 for o in stock}
     spoken = {bases[o] + index for o, data in stock.items() for _, windows in run(data) for index in windows}
     audible = {v: audible_end(p) for v, p in clip_pcm({v: clips[v] for v in spoken if v in clips}).items()}
     runs, parsed = donor_runs(donors), {(s, e): scenes(d, ">") for s, files in donors.items() for e, d in files.items()}
@@ -381,9 +373,9 @@ def test_every_english_voiced_event_line_ends_with_its_clip(tmp_path, built):
     line 149). Runs the voice stage as the installer does and reports every failing line by event, sub-scene and
     line index."""
     from wozmod.donors import DonorsFolder
-    from wozmod.formats.linkdata import archive
+    from wozmod.formats.linkdata import LINKDATA2_FIRST, archive
     from wozmod.text.script_alignment import EVENTS, donor_event_entries, wo2_x360
-    from wozmod.voices.events import EVENT_KEY, FOLDER
+    from wozmod.voices.events import FOLDER
 
     banks = built("voices", tmp_path) / "out/wozmod"
     raw = (banks / "voice/Voice.bin").read_bytes()
@@ -393,7 +385,7 @@ def test_every_english_voiced_event_line_ends_with_its_clip(tmp_path, built):
         if size:
             clips[i] = raw[offset:offset + size]
     stock = archive(Path(os.environ["WOZMOD_GAME"]) / "LINKDATA2").read([o for r, _, _ in EVENTS for o in r])
-    served = {o: (p.read_bytes() if (p := banks / FOLDER / f"{EVENT_KEY + o}.bin").exists() else data)
+    served = {o: (p.read_bytes() if (p := banks / FOLDER / f"{LINKDATA2_FIRST + o}.bin").exists() else data)
               for o, data in stock.items()}
     folders = DonorsFolder(Path(os.environ["WOZMOD_DONORS"]))
     donors = {"wo1-x360": archive(folders.folder("wo1-x360") / "linkdata_ens").read(donor_event_entries("wo1-x360")),

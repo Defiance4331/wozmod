@@ -36,9 +36,9 @@ import time
 from pathlib import Path
 
 import frame_tie
+from wozmod.runtime import layout
 
 RUNS = frame_tie.checkout.work() / "runtime-tests"
-# Instructions measured beside the candidates, known stepped every tick or once a 60 Hz period at a high rate.
 REFERENCES = {
     0x4433C6: "burning-area count unit+0xCC (issue 20): every character step unfixed (--skip 0x4433C6)",
     0x464879: "Musou gauge spend 0x464830 (the drain), a catalogue gate since f2bef63: every character update in a "
@@ -47,8 +47,10 @@ REFERENCES = {
     0x412280: "character step entry, a catalogue patch: every tick",
 }
 REG = {"eax": 0, "ecx": 1, "edx": 2, "ebx": 3, "esp": 4, "ebp": 5, "esi": 6, "edi": 7}
-SITE = struct.Struct("<12I8B15sB")  # struct rate_site
-SITE_FIELDS = ("va", "at", "w60", "w_hi", "p60", "p_hi", "h60", "h_hi", "stack", "heap", "last", "disp")
+PROBE_H = layout.C_SOURCE.with_name("true_rate_probe.h").read_text(encoding="utf-8")
+PROBE = layout.defines(PROBE_H)
+RATE_SITE = layout.c_struct("rate_site", PROBE_H)
+RATES_COUNTS = ("windows", "periods", "rotating", "armings", "skipped")
 
 
 def run_root(run: str) -> Path:
@@ -67,14 +69,34 @@ def game_pid(root: Path) -> int:
     raise SystemExit(f"no game for {root}")
 
 
+class Block:
+    """A block of the runtime in the running game. block["state"] reads or sets a u32 field by its name in the C
+    struct; an array field reads as a list and cannot be set."""
+
+    def __init__(self, fd: int, at: int, block: layout.CStruct):
+        self.fd, self.at, self.members = fd, at, block.members
+
+    def __getitem__(self, name: str) -> int | list[int]:
+        offset, code = self.members[name]
+        return layout.CMember(0, code).read(os.pread(self.fd, struct.calcsize(code), self.at + offset))
+
+    def __setitem__(self, name: str, value: int) -> None:
+        offset, code = self.members[name]
+        os.pwrite(self.fd, struct.pack(code, value), self.at + offset)
+
+
 class Game:
     def __init__(self, run: str | None, pid: int | None = None):
         self.root = run_root(run) if run else None
         self.pid = pid or game_pid(self.root)
         self.fd = os.open(f"/proc/{self.pid}/mem", os.O_RDWR)
-        self.rates = self.find(b"ENRT-RATES-BLK\0\0")
-        self.true_rate = self.find(b"ENRT-TRUE-RATE\0\0")
-        self.stats = self.find(b"ENRT-HFR-STATS\0\0")
+        self.rates = self.block(b"ENRT-RATES-BLK\0\0", "rates", PROBE_H)
+        self.true_rate = self.block(b"ENRT-TRUE-RATE\0\0", "true_rate", layout.SOURCE)
+        self.stats = self.block(b"ENRT-HFR-STATS\0\0", "hfr_stats", layout.SOURCE)
+
+    def block(self, magic: bytes, name: str, source: str) -> Block:
+        """The block with this magic, laid out as the variable name in the C source."""
+        return Block(self.fd, self.find(magic), layout.c_struct(name, source))
 
     def find(self, magic: bytes) -> int:
         with open(f"/proc/{self.pid}/maps", encoding="ascii") as maps:
@@ -89,19 +111,16 @@ class Game:
     def u32(self, at: int) -> int:
         return struct.unpack("<I", os.pread(self.fd, 4, at))[0]
 
-    def put(self, at: int, value: int) -> None:
-        os.pwrite(self.fd, struct.pack("<I", value), at)
-
     def clock(self) -> dict:
-        return {"t": time.monotonic(), "ticks": self.u32(self.true_rate + 28), "periods": self.u32(self.true_rate + 32),
-                "presents": self.u32(self.stats + 28), "applied": self.u32(self.true_rate + 24)}
+        return {"t": time.monotonic(), "ticks": self.true_rate["ticks"], "periods": self.true_rate["periods"],
+                "presents": self.stats["presents"], "applied": self.true_rate["applied"]}
 
     def set_rate(self, rate: int) -> None:
-        self.put(self.true_rate + 16, rate)
+        self.true_rate["rate"] = rate
         end = time.monotonic() + 5
-        while self.u32(self.true_rate + 24) != rate:
+        while self.true_rate["applied"] != rate:
             if time.monotonic() > end:
-                raise SystemExit(f"the game did not take rate {rate} (applied {self.u32(self.true_rate + 24)}): "
+                raise SystemExit(f"the game did not take rate {rate} (applied {self.true_rate['applied']}): "
                                  "not in a battle or an event?")
             time.sleep(0.05)
 
@@ -115,7 +134,7 @@ def site_records(candidates: list[frame_tie.Candidate], extra: dict[int, str], i
         i = REG.get(md.reg_name(index), 8) if index else 8
         unreadable = (base and b == 8) or (index and i == 8)
         if unreadable or (segment and md.reg_name(segment) in ("fs", "gs")):
-            b = 9  # a register or segment the probe cannot read back: no address
+            b = 9
         rows[c.va] = (b, i, scale or 1, disp)
     for va in extra:
         rows.setdefault(va, (9, 8, 1, 0))
@@ -128,12 +147,18 @@ def site_records(candidates: list[frame_tie.Candidate], extra: dict[int, str], i
     return bytes(out)
 
 
+def starts_like_a_function(c: frame_tie.Candidate, image: frame_tie.Image) -> bool:
+    """Whether c's function starts on 16 bytes after int3 padding. Bytes that no call reaches may be data otherwise, and
+    an int3 there would change what the game reads."""
+    return c.fn % 16 == 0 and image.read(c.fn - 1, 1) == b"\xcc"
+
+
 def arm(args) -> int:
     g = Game(args.run)
-    if g.u32(g.rates + 20) == 1:
+    if g.rates["state"] == PROBE["PROBE_RUNNING"]:
         raise SystemExit("the oracle is already armed in this run: stop it first")
-    g.put(g.rates + 16, 0)
-    g.put(g.rates + 20, 0)  # stopped (2) or failed (3): it starts again
+    g.rates["command"] = 0
+    g.rates["state"] = PROBE["PROBE_IDLE"]
     result = frame_tie.load_census(frame_tie.CACHE)
     image = frame_tie.Image.load(frame_tie.inputs()[0])
     if args.only:
@@ -142,36 +167,38 @@ def arm(args) -> int:
         extra = {v: "" for v in wanted}
     else:
         classes = set(args.classes.split(","))
-        # code only the sweep found is armed only in runs that start a function the usual way (on 16 bytes after
-        # int3 padding): elsewhere it may be data, and an int3 in data changes what the game reads
         cands = [c for c in result.candidates if c.klass in classes
-                 and (c.klass != "no-way-in" or (c.fn % 16 == 0 and image.read(c.fn - 1, 1) == b"\xcc"))]
+                 and (c.klass != "no-way-in" or starts_like_a_function(c, image))]
         extra = REFERENCES
     (g.root / "game" / "wozmod" / "rates.bin").write_bytes(site_records(cands, extra, image))
-    g.put(g.rates + 28, args.per_window)
-    g.put(g.rates + 16, 1)
+    g.rates["per_window"] = args.per_window
+    g.rates["command"] = PROBE["PROBE_START"]
     end = time.monotonic() + 10
-    while g.u32(g.rates + 20) not in (1, 3):
+    while g.rates["state"] not in (PROBE["PROBE_RUNNING"], PROBE["PROBE_FAILED"]):
         if time.monotonic() > end:
             raise SystemExit("the game never read rates.bin (the command runs at the message pump)")
         time.sleep(0.1)
-    state = g.u32(g.rates + 20)
-    print(f"state {state} sites {g.u32(g.rates + 24)} per window {g.u32(g.rates + 28)}")
-    return 0 if state == 1 else 1
+    state = g.rates["state"]
+    print(f"state {state} sites {g.rates['count']} per window {g.rates['per_window']}")
+    return 0 if state == PROBE["PROBE_RUNNING"] else 1
+
+
+def site_row(raw: bytes, at: int) -> dict:
+    """The counts of the struct rate_site at at in raw, as a record holds them: windows (w), periods (p) and hits (h)
+    at 60 and above it."""
+    s = {name: member.read(raw, at) for name, member in RATE_SITE.members.items()}
+    (w60, w_hi), (p60, p_hi), (h60, h_hi) = s["windows"], s["periods"], s["hits"]
+    return {"va": s["va"], "at": s["at"], "w60": w60, "w_hi": w_hi, "p60": p60, "p_hi": p_hi, "h60": h60, "h_hi": h_hi,
+            "stack": s["stack"], "heap": s["heap"], "last": s["last"], "disp": s["disp"], "state": s["state"],
+            "ran": s["ran"]}
 
 
 def snapshot(g: Game) -> list[dict]:
-    count, base, size = g.u32(g.rates + 24), g.u32(g.rates + 64), g.u32(g.rates + 68)
-    if size != SITE.size:
-        raise SystemExit(f"struct rate_site is {size} bytes in the game, {SITE.size} here")
-    raw = os.pread(g.fd, count * size, base)
-    out = []
-    for k in range(count):
-        v = SITE.unpack_from(raw, k * size)
-        rec = dict(zip(SITE_FIELDS, v[:12], strict=True))
-        rec["state"], rec["ran"] = v[17], v[19]
-        out.append(rec)
-    return out
+    count, size = g.rates["count"], g.rates["size"]
+    if size != RATE_SITE.size:
+        raise SystemExit(f"struct rate_site is {size} bytes in the game, {RATE_SITE.size} here")
+    raw = os.pread(g.fd, count * size, g.rates["site"])
+    return [site_row(raw, k * size) for k in range(count)]
 
 
 def skip_range(text: str) -> tuple[int, int]:
@@ -186,12 +213,12 @@ def skip_range(text: str) -> tuple[int, int]:
 
 def sample(args) -> int:
     g = Game(args.run)
-    if g.u32(g.rates + 20) != 1:
+    if g.rates["state"] != PROBE["PROBE_RUNNING"]:
         raise SystemExit("the oracle is not armed: run arm first")
     if args.skip:
         lo, hi = skip_range(args.skip)
         g.set_rate(60)
-        g.put(g.true_rate + 36, lo), g.put(g.true_rate + 40, hi)
+        g.true_rate["skip_lo"], g.true_rate["skip_hi"] = lo, hi
     phases = []
     if args.drive != "idle":
         total = args.cycles * 2 * (args.seconds + 1.5) + 5
@@ -200,12 +227,12 @@ def sample(args) -> int:
     for _ in range(args.cycles):
         for rate in (60, args.rate):
             g.set_rate(rate)
-            time.sleep(0.5)  # let the first windows settle
+            time.sleep(0.5)
             a = g.clock()
-            w0 = [g.u32(g.rates + 32), g.u32(g.rates + 36)]
+            w0 = g.rates["windows"]
             time.sleep(args.seconds)
             b = g.clock()
-            w1 = [g.u32(g.rates + 32), g.u32(g.rates + 36)]
+            w1 = g.rates["windows"]
             dt = b["t"] - a["t"]
             phases.append({"rate": rate, "seconds": round(dt, 3),
                            "ticks_per_s": round((b["ticks"] - a["ticks"]) / dt, 2) if rate != 60 else None,
@@ -215,12 +242,9 @@ def sample(args) -> int:
             print(json.dumps(phases[-1]))
     g.set_rate(60)
     if args.skip:
-        g.put(g.true_rate + 36, 0), g.put(g.true_rate + 40, 0)
+        g.true_rate["skip_lo"], g.true_rate["skip_hi"] = 0, 0
     record = {"label": args.label or args.drive, "run": str(g.root.name), "drive": args.drive, "phases": phases,
-              "windows": [g.u32(g.rates + 32), g.u32(g.rates + 36)],
-              "periods": [g.u32(g.rates + 40), g.u32(g.rates + 44)],
-              "rotating": g.u32(g.rates + 48), "armings": g.u32(g.rates + 56), "skipped": g.u32(g.rates + 60),
-              "sites": snapshot(g)}
+              **{name: g.rates[name] for name in RATES_COUNTS}, "sites": snapshot(g)}
     Path(args.out).write_text(json.dumps(record), encoding="utf-8")
     ran = sum(s["ran"] for s in record["sites"])
     print(f"sites {len(record['sites'])} ran {ran} rotating {record['rotating']} skipped {record['skipped']}")
@@ -230,35 +254,34 @@ def sample(args) -> int:
     return 0
 
 
-# The player's unit view (unit table 0x7DDCB0, 0xD0 a unit; the player is unit 0 in the runs here): life max +0,
-# life +2 (issue 20's watch), Musou max +6, Musou +8 (set_unit_gauge_clamped 0x45F3B0).
-LIFE_MAX, LIFE, MUSOU_MAX, MUSOU = 0x7DDCB0, 0x7DDCB2, 0x7DDCB6, 0x7DDCB8
+LIFE, MUSOU_MAX, MUSOU = 0x7DDCB2, 0x7DDCB6, 0x7DDCB8
+TRUE_MUSOU_LIFE = 49  # the stock game starts a True Musou at life under 50 (0x42FEE2)
 DRIVES = {
     "idle": "nothing",
     "fight": "attacks in turn: normal, normal, charge, special (j j i o)",
     "musou": "the Musou gauge held full, Musou pressed (l)",
-    "true-musou": "the Musou gauge held full and life at a tenth, Musou pressed (send keep without life first)",
+    "true-musou": "the Musou gauge held full and life under 50, Musou pressed (send keep without life first)",
     "horse": "mount, then ride forward and attack (w held, j)",
     "items": "attacks and walking in a square (j, w a s d)",
     "event": "the stage's event sub-scene --scene played again whenever none plays (an event ticks as scene 6)",
 }
-SCENE_STATE, SCENE_BUSY = 0x801AA8, 0x8038000  # requested, fading out, playing, fading back (runtime SCENE_BUSY)
+SCENE_STATE, SCENE_BUSY = 0x801AA8, 0x8038000
 
 
 def drive(g: Game, mode: str, until: float, scene: int = 0) -> None:
     """Act in the battle until the monotonic time until: the harness's keys, and the gauges poked every 0.1 s."""
     harness = [sys.executable, str(frame_tie.REPO / "tools" / "game_harness.py")]
-    key = lambda *k, hold=None: subprocess.run(  # noqa: E731
+    key = lambda *k, hold=None: subprocess.run(
         harness + ["key", *k, "--root", str(g.root)] + (["--hold", str(hold)] if hold else []), capture_output=True)
-    word = lambda at: struct.unpack("<H", os.pread(g.fd, 2, at))[0]  # noqa: E731
-    put = lambda at, v: os.pwrite(g.fd, struct.pack("<H", v), at)  # noqa: E731
+    word = lambda at: struct.unpack("<H", os.pread(g.fd, 2, at))[0]
+    put = lambda at, v: os.pwrite(g.fd, struct.pack("<H", v), at)
 
     def gauges():
         while time.monotonic() < until:
             if mode in ("musou", "true-musou"):
                 put(MUSOU, word(MUSOU_MAX))
             if mode == "true-musou":
-                put(LIFE, max(word(LIFE_MAX) // 10, 1))
+                put(LIFE, TRUE_MUSOU_LIFE)
             time.sleep(0.1)
 
     threading.Thread(target=gauges, daemon=True).start()
@@ -293,14 +316,12 @@ def rate_line(s: dict) -> str:
 
 def stop(args) -> int:
     g = Game(args.run)
-    g.put(g.rates + 16, 2)
+    g.rates["command"] = PROBE["PROBE_STOP"]
     time.sleep(0.5)
-    g.put(g.rates + 16, 0)
-    print("state", g.u32(g.rates + 20))
+    g.rates["command"] = 0
+    print("state", g.rates["state"])
     return 0
 
-
-# ---- verdicts
 
 def combine(records: list[dict]) -> dict[int, dict]:
     """Each site's counts summed over the records (each record is one arm's cumulative counts)."""
@@ -313,7 +334,7 @@ def combine(records: list[dict]) -> dict[int, dict]:
             t.setdefault("labels", set())
             if s["ran"]:
                 t["labels"].add(rec["label"])
-                t["last"] = s.get("last", 0)  # the last address it wrote, in the last record that ran it
+                t["last"] = s.get("last", 0)
     return total
 
 
@@ -367,11 +388,9 @@ def ledger(opened: list[frame_tie.Candidate], total: dict[int, dict], rows: dict
     for c in opened:
         t = total.get(c.va)
         v, ev = classify(t) if t else ("unexercised", "not armed")
-        old = frame_tie.verdict(c, rows)  # its own row, or its function's fn: row
+        old = frame_tie.verdict(c, rows)
         if old and old.verdict in frame_tie.READ:
-            v = old.verdict  # read code outranks a count: a row read per-event or frame-tied stays so when more
-            # play shows it running as often a period at both rates (it ran too rarely to settle before), and a
-            # reading of code no record ran stays while none runs it
+            v = old.verdict
         if old and old.verdict == v:
             notes[c.va] = old.note
             if old.key.startswith("fn:"):
@@ -383,7 +402,7 @@ def ledger(opened: list[frame_tie.Candidate], total: dict[int, dict], rows: dict
         by_fn[c.fn].append(c)
     for fn in sorted(by_fn):
         cs = by_fn[fn]
-        if all(c.va in whole for c in cs):  # one reading of the whole function, kept
+        if all(c.va in whole for c in cs):
             old = whole[cs[0].va]
             lines.append(f"{old.key}\t{old.verdict}\t{old.evidence}\t{old.note}")
             continue

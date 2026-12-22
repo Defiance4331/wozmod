@@ -26,9 +26,6 @@ RECIPE_VERSION = 2
 TEXT_SOURCES = (build.REPO / "data/art/menu_textures.json",
                 build.REPO / "data/art/menu_visuals.json",
                 build.REPO / "data/art/hires_extra.json")
-# Everything that decides a drawn layer's pixels and metrics besides its request: the code and face sources the font
-# Python runs (its imports never leave these), that Python and its drawing libraries, and the system libraries under
-# them (loaded executable mappings). A layer cache keyed on less serves layers an older renderer drew.
 RENDERER_SOURCES = ("src/wozmod/fonts", "src/wozmod/art/lettering.py", "src/wozmod/runtime/latin_font.py",
                     "src/wozmod/platform")
 FONT_SETUP = """import sys, cairo, fontforge, numpy, PIL, hashlib
@@ -61,7 +58,6 @@ def _strings(value):
 def _text_index() -> dict[str, str]:
     loaded = [(path, words.load(path)) for path in TEXT_SOURCES]
     values = [data for _, data in loaded]
-    # the words the build's own tables letter, wherever the art build keeps them
     values.extend(value for module in (build, faces, vector, hires_extra) for name, value in vars(module).items()
                   if name.isupper())
     by_name = {path.name: data for path, data in loaded}
@@ -69,7 +65,6 @@ def _text_index() -> dict[str, str]:
         values.append(list(hires_extra.wo1_card_texts(by_name["menu_textures.json"], by_name["hires_extra.json"]).values()))
     if "hires_extra.json" in by_name:
         values.append(hires_extra.ff_joined_texts(by_name["hires_extra.json"]))
-    # single printable ASCII glyphs used by fixed-cell digit/counter strips
     values.append([chr(code) for code in range(32, 127)])
     return {hashlib.sha256(text.encode("utf-8")).hexdigest(): text
             for value in values for text in _strings(value)}
@@ -221,7 +216,7 @@ def renderer_key(python: str) -> str:
             digest.update(repr((each.relative_to(build.REPO).as_posix(),
                                 hashlib.sha256(each.read_bytes()).hexdigest())).encode())
     setup = platform.run_hidden([python, "-c", FONT_SETUP], capture_output=True, text=True, encoding="utf-8", check=True)
-    digest.update(repr((setup.stdout, PIL.__version__)).encode())  # Pillow here reads the drawn PNGs
+    digest.update(repr((setup.stdout, PIL.__version__)).encode())
     return digest.hexdigest()
 
 

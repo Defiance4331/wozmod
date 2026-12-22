@@ -15,7 +15,7 @@ from wozmod.art.bundle import MetricsOnly, read_bundle
 
 
 renderer = importlib.import_module("wozmod.art.render")
-RASTER = sorted(vector.RASTERS)[0]  # any raster the sheets letter with: the producer is a stand-in
+RASTER = sorted(vector.RASTERS)[0]
 
 
 def _digest(text):
@@ -38,8 +38,8 @@ def _recipe(tmp_path, monkeypatch):
 
 
 def test_render_cannot_drop_recipe_key_text_or_squish_with_raw_ink_instead_of_measured_fill(tmp_path, monkeypatch, letters):
-    # Also: the release bundle ships pixels compose only measures, or the full-width
-    # oracle bundle drops them.
+    """Bug: a recipe key, text or squish is dropped, or a squish takes raw ink instead of the measured fill; the release
+    bundle ships pixels compose only measures, or the full-width oracle bundle drops them."""
     recipe, identity, request, document = _recipe(tmp_path, monkeypatch)
     plain = {"kind": "squish", "base": identity, "width": 3, "fill": None}
     document["requests"][lettering.key(plain)] = plain
@@ -56,7 +56,7 @@ def test_render_cannot_drop_recipe_key_text_or_squish_with_raw_ink_instead_of_me
             "pen": 1, "advance": 8, "size": [8, 2], "_lettering": identity, "counterpart": "BETA",
         }
 
-    letters(synthetic, native=lambda requests: [], outlines=lambda folder: b"outlines")  # no FontForge here
+    letters(synthetic, native=lambda requests: [], outlines=lambda folder: b"outlines")
     path = tmp_path / "letters.zip"
     result = renderer.render(path, jobs=2)
     layers, outlines = read_bundle(path, hashlib.sha256(recipe.read_bytes()).hexdigest())
@@ -114,8 +114,8 @@ def test_render_cannot_ship_a_changed_or_unresolvable_recipe(tmp_path, monkeypat
 
 
 def test_recipe_from_trace_cannot_keep_raw_label_text_or_change_a_request(tmp_path, monkeypatch):
-    # Bug: the traced label text is written verbatim into the tracked recipe, or the
-    # encoded request no longer decodes to the request the build asked for.
+    """Bug: the traced label text is written verbatim into the tracked recipe, or the
+    encoded request no longer decodes to the request the build asked for."""
     source = tmp_path / "text.json"
     source.write_text(json.dumps({"rows": ["QUIT GAME", "RESUME"]}), encoding="utf-8")
     monkeypatch.setattr(renderer, "TEXT_SOURCES", (source,))
@@ -136,8 +136,8 @@ def test_recipe_from_trace_cannot_keep_raw_label_text_or_change_a_request(tmp_pa
 
 
 def test_traced_build_cannot_ship_a_full_width_label_it_draws_without_pixels(tmp_path, monkeypatch, letters):
-    # Bug: a label drawn at full width is recorded as measured only (compose then fails),
-    # or reading a base inside its squish keeps that base's pixels in the release bundle.
+    """Bug: a label drawn at full width is recorded as measured only (compose then fails),
+    or reading a base inside its squish keeps that base's pixels in the release bundle."""
     source = tmp_path / "text.json"
     source.write_text(json.dumps(["FITS", "OVERFLOWS"]), encoding="utf-8")
     monkeypatch.setattr(renderer, "TEXT_SOURCES", (source,))
@@ -207,7 +207,7 @@ def test_a_render_from_a_partial_layer_cache_ships_the_bundle_a_full_render_does
     expected = (tmp_path / "uncached.zip").read_bytes()
     runs = {}
     for name in ("cold", "warm", "partial"):
-        if name == "partial":  # the first header and the middle native label, and the outlines
+        if name == "partial":
             for request in (plain[0], plain[3]):
                 (cache / "renderer" / f"{lettering.key(request)}.json").unlink()
             (cache / "renderer" / renderer.LayerCache.OUTLINES).unlink()
@@ -245,7 +245,6 @@ def test_everything_the_font_python_imports_is_in_the_layer_cache_key(font_pytho
     """Bug: a font module imports a module outside RENDERER_SOURCES, so an edit to that module leaves cached layers
     drawn by the old code."""
     python = font_python
-    # every font module but menu_references, which the art build reads donor textures with and the font Python never runs
     fonts = sorted(p.stem for p in (build.REPO / "src/wozmod/fonts").glob("*.py")
                    if p.stem not in {"__init__", "menu_references"})
     script = ("import importlib, sys\n"

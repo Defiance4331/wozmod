@@ -11,7 +11,6 @@ from .menu_effects import Label, canvas, coverage, ink_layout, outline_table, rg
 from .word_key import word_key
 
 
-# texts picks a face per drawn word, keyed by word_key(word), the word's SHA-256, so the official word is not stored.
 _VALUE_TEXTS = {
     "5fbdda1b8c72e849493a8534652682ed35b5bde51896cd1f457278883b0c5cf4": "LIGHT",
     "b43e72eed0488d784f1e3092b48320e2355e9d6313f7ac401542018eec20d8a3": "LIGHT",
@@ -80,7 +79,7 @@ def render(text, scale=1.0, hscale=1.0, look="value_dim", ref=None):
     w, h, baseline, ox, ink, draw, _ = canvas(placed, g, V.CAP, s, hscale=hscale, pad_x=m, pad_y=m, asc=asc, desc=desc)
     pre, alpha = np.zeros((h, w, 3)), np.zeros((h, w))
     for r, rgb, a in [*L["rings"], (0.0, L["fill"], 1.0)]:
-        c = coverage(draw, w, h, max((r + L["grow"]) * s, 0.0)) * a  # a negative grow leaves the plain fill
+        c = coverage(draw, w, h, max((r + L["grow"]) * s, 0.0)) * a
         pre = c[..., None] * np.array(rgb, float) + (1 - c[..., None]) * pre
         alpha = c + (1 - c) * alpha
     return Label(rgba_image(pre, alpha), baseline, ink, ox, advance * sx)

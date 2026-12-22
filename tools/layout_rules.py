@@ -28,11 +28,11 @@ from screen_checks import LAYOUT_W, TEXT_H, LINE_PITCH, drawn_texts
 from wozmod.runtime.english_runtime import DLL_BASE
 
 LAYOUT_H = 720
-EDGE = 1  # layout px of slack for an element sitting on its box's edge
-CENTRED = 1.5  # stock offset that counts as centred
-TOL = 3  # layout px of drift allowed in our frame
-HUG_SLACK = 12  # extra gap after the text a resized box may keep
-BACKDROP = 0.5  # a box covering more of the screen than this is a backdrop, never a parent
+EDGE = 1
+CENTRED = 1.5
+TOL = 3
+HUG_SLACK = 12
+BACKDROP = 0.5
 
 
 def _rect(x, y, w, h):
@@ -125,7 +125,6 @@ def check(frame: dict, relations: list[dict], img=None, allow: set[tuple[str, st
         elif rel["rule"] == "place":
             s = rel["rect"]
             if (s[2] - s[0], s[3] - s[1]) != (r[2] - r[0], r[3] - r[1]):
-                # inside a box, the anchor is to the box: a plate sized to its label moves with it
                 sb, b = (rel["box_rect"], els.get(rel["box"])) if "box" in rel else ((0, 0, 0, 0), (0, 0, 0, 0))
                 if b is None:
                     continue
@@ -149,7 +148,7 @@ def check(frame: dict, relations: list[dict], img=None, allow: set[tuple[str, st
                 axis = 0 if rel["axis"] == "x" else 1
                 if abs(off := _centre(r, axis) - _centre(b, axis)) > TOL:
                     bad.append({**rel, "offset": off})
-            elif rel["rule"] == "hug" and abs((b[2] - b[0]) - rel["box_width"]) > EDGE:  # the box follows its text
+            elif rel["rule"] == "hug" and abs((b[2] - b[0]) - rel["box_width"]) > EDGE:
                 if (gap := b[2] - r[2]) > rel["gap"] + HUG_SLACK:
                     bad.append({**rel, "gap_ours": gap, "gap_stock": rel["gap"]})
     return bad

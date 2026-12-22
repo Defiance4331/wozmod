@@ -55,8 +55,6 @@ def run_steps(inputs, scratch: Path, mode: str | None = None, trace: Path | None
     return out
 
 
-# ---------------------------------------------------------------- from reads to pieces
-
 def _sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
@@ -92,7 +90,7 @@ def _merged(spans) -> list[tuple[int, int, set[str]]]:
 def served_pieces(outs: list[Path]) -> tuple[dict[str, set[int]], set[int]]:
     """The LINKDATA entries and Voice.bin clips the build's output (in one folder or in a folder per step) serves
     wozmod's own in place of."""
-    from wozmod.formats.voice_ids import MOZ_VOICE_IDS
+    from wozmod.formats.voice_ids import STOCK_VOICE_IDS
     from wozmod.formats.linkdata import LINKDATA2_FIRST
 
     entries: dict[str, set[int]] = {"LINKDATA1": set(), "LINKDATA2": set()}
@@ -104,8 +102,7 @@ def served_pieces(outs: list[Path]) -> tuple[dict[str, set[int]], set[int]]:
             else:
                 entries["LINKDATA2"].add(key - LINKDATA2_FIRST)
     bank, = (path.read_bytes() for out in outs if (path := out / "wozmod/voice/Voice.bin").is_file())
-    # Ids past the stock range are a stage line's own slot (runtime/voice_slots.h): they stand in for no stock clip.
-    count = min(struct.unpack_from("<I", bank)[0], MOZ_VOICE_IDS)
+    count = min(struct.unpack_from("<I", bank)[0], STOCK_VOICE_IDS)
     clips = {clip for clip in range(count) if struct.unpack_from("<II", bank, 4 + 8 * clip)[1]}
     return entries, clips
 
@@ -115,8 +112,8 @@ def pieces_document(game: Path, records: list[dict], outs: list[Path]) -> dict:
     from wozmod.formats import pe
     from wozmod.install.stock import ARCHIVES, EXE, NEEDED, STEPS, VOICE, decoded_parts
 
-    spans: dict[str, list[tuple[int, int, str]]] = {}  # file -> (start, end, step)
-    entries: dict[str, dict[int, tuple[set[str], set[str]]]] = {name: {} for name in ARCHIVES}  # -> (steps, forms)
+    spans: dict[str, list[tuple[int, int, str]]] = {}
+    entries: dict[str, dict[int, tuple[set[str], set[str]]]] = {name: {} for name in ARCHIVES}
     voices: dict[int, set[str]] = {}
     for record in records:
         if record["kind"] != "stock":
@@ -134,7 +131,7 @@ def pieces_document(game: Path, records: list[dict], outs: list[Path]) -> dict:
     exe = (game / EXE).read_bytes()
     document = {"format": 1, "about": ABOUT, "stamp": list(pe.build_stamp(exe[:0x1000])),
                 "recorded_from": {name: _file_pin(game / name) for name in NEEDED}, "pieces": {}}
-    order = lambda steps: " ".join(s for s in STEPS if s in steps)  # noqa: E731
+    order = lambda steps: " ".join(s for s in STEPS if s in steps)
     document["pieces"][EXE] = [[start, end - start, _sha(exe[start:end]), order(steps)]
                                for start, end, steps in _merged(spans.get(EXE, ()))]
     served, served_clips = served_pieces(outs)

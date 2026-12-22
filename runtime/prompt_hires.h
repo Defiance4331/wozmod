@@ -1,12 +1,12 @@
 #ifndef WOZMOD_PROMPT_HIRES_H
 #define WOZMOD_PROMPT_HIRES_H
 
-/* prompts-<family>-hires.bin (wozmod.art.build.prompt_hires): u32 magic "PHR1", slot count, scale count, the scales,
-   the slots, each slot's width in stock texels (every slot is 32 tall); then scale by scale, slot by slot, BGRA rows.
-   Where slot's copy at scale starts in data, its width in texels in *w; 0 when the file has none or is cut short. */
+/** prompts-<family>-hires.bin: u32 magic "PHR1", slot count, scale count, the scales, the slots, each slot's width
+    in stock texels (every slot is 32 tall); then, scale by scale and slot by slot, BGRA rows. */
 #define PROMPT_HIRES_MAGIC 0x31524850u
-#define PROMPT_HIRES_MOST 256 /* slots, and scales, a file may hold */
+#define PROMPT_HIRES_MOST 256
 
+/** The offset in data of slot's copy at scale, its width in texels in *w; 0 when the file has none or is cut short. */
 static inline unsigned int prompt_hires_find(const unsigned char *data, unsigned int size, unsigned int slot,
                                              unsigned int scale, unsigned int *w)
 {
@@ -30,7 +30,7 @@ static inline unsigned int prompt_hires_find(const unsigned char *data, unsigned
     return 0;
 }
 
-/* 1 when data is whole: its header, then every slot's rows at every scale it lists, and nothing after them. */
+/** 1 when data holds its header, every slot's rows at every scale it lists, and nothing after them. */
 static inline int prompt_hires_whole(const unsigned char *data, unsigned int size)
 {
     const unsigned int *head = (const unsigned int *)data;

@@ -12,11 +12,9 @@ import pytest
 
 REPO = Path(__file__).resolve().parents[1]
 TEST = "import os, pytest\n\ndef test_needs_inputs():\n    pytest.skip(os.environ['REASON'])\n"
-# A test of another system: its system mark skips it here (tests/conftest.py SYSTEM_MARKS).
 ELSEWHERE = "real_windows" if sys.platform == "linux" else "linux_only"
 OTHER_SYSTEM = f"import pytest\n\n@pytest.mark.{ELSEWHERE}('another system')\ndef test_needs_inputs():\n    pass\n"
 
-# name, strict, harness.toml [tests] value (None: no config), switches set, skip reason (None: OTHER_SYSTEM), exit code
 CASES = [
     ("a slow test left off", True, ".", {}, "set WOZMOD_FLAG=1", 0),
     ("a skip although every switch it names is set", True, ".", {"WOZMOD_FLAG": "1"},
@@ -33,9 +31,9 @@ CASES = [
 
 @pytest.mark.slow_first
 def test_required_inputs_turn_unexpected_skips_into_failures(tmp_path: Path) -> None:
-    # Bug: a linked worktree (or a push from one) finds no work/harness.toml, so every test that reads the game
-    # or the donors skips, and tools/verify.py still reports a pass; or a strict run refuses a slow test left off,
-    # or a test its system mark skips here (every real_windows test failed every strict Linux run).
+    """Bug: a linked worktree (or a push from one) finds no work/harness.toml, so every test that reads the game
+    or the donors skips, and tools/verify.py still reports a pass; or a strict run refuses a slow test left off,
+    or a test its system mark skips here (every real_windows test failed every strict Linux run)."""
     from concurrent.futures import ThreadPoolExecutor
 
     def check(index: int) -> str | None:
@@ -44,8 +42,7 @@ def test_required_inputs_turn_unexpected_skips_into_failures(tmp_path: Path) -> 
         folder.mkdir()
         shutil.copy(REPO / "tests/conftest.py", folder / "conftest.py")
         (folder / "test_case.py").write_text(TEST if reason is not None else OTHER_SYSTEM, encoding="utf-8")
-        # A config of its own: else pytest takes this checkout's (tmp_path is inside it), and
-        # walks folders outside the case's, such as the temporary folders other tests are making and removing.
+        # Without its own ini, pytest takes this checkout's: https://docs.pytest.org/en/stable/reference/customize.html#finding-the-rootdir
         (folder / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
         config = folder / "harness.toml"
         if value is not None:
@@ -61,13 +58,13 @@ def test_required_inputs_turn_unexpected_skips_into_failures(tmp_path: Path) -> 
             return f"{name}: exit {run.returncode}, expected {code}\n{run.stdout[-400:]}{run.stderr[-400:]}"
         return None
 
-    with ThreadPoolExecutor(len(CASES)) as pool:  # each case is its own pytest process
+    with ThreadPoolExecutor(len(CASES)) as pool:
         assert [found for found in pool.map(check, range(len(CASES))) if found] == []
 
 
 def test_the_test_setup_loads_without_posix_only_modules():
-    # Bug: tests/conftest.py imports a POSIX-only module (fcntl, resource), so pytest cannot start on Windows and
-    # packaging/build_windows.sh cannot check the Windows codecs.
+    """Bug: tests/conftest.py imports a POSIX-only module (fcntl, resource), so pytest cannot start on Windows and
+    packaging/build_windows.sh cannot check the Windows codecs."""
     script = (
         "import importlib.abc, runpy, sys\n"
         "class Deny(importlib.abc.MetaPathFinder):\n"

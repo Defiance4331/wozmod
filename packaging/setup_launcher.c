@@ -1,26 +1,16 @@
-/* wozmod-setup.exe: opens the setup window by starting the wozmod.exe beside it as `wozmod.exe --setup-window`.
-
-   wozmod.exe is a console program, so Command Prompt waits for it and it can ask questions. Started from Explorer it
-   would open a console window; this launcher is a windowed program that starts it with CREATE_NO_WINDOW instead: its
-   console exists but is hidden, so no window flashes, and the build workers it starts share that hidden console.
-
-   It stays running until wozmod.exe exits, and exits with its exit code. wozmod.exe writes to a temporary file
-   rather than the hidden console. When it fails to start, or exits with an error, its last output goes into a
-   message box, as the windowed PyInstaller program before this one showed an unhandled error.
-
-   packaging/build_windows.sh builds it with MinGW, with PyInstaller's windowed icon and manifest, as before. */
+/** wozmod-setup.exe: runs the wozmod.exe beside it as `wozmod.exe --setup-window`, without a console window, and exits
+ * with its exit code. When wozmod.exe fails, the end of its output is shown in a message box. */
 #include <windows.h>
 #include <wchar.h>
 
 #define TITLE L"wozmod setup"
-#define SHOWN 4000  /* the last bytes of the output a message box shows */
+#define SHOWN 4000
 
 static void tell(const wchar_t *text)
 {
     MessageBoxW(NULL, text, TITLE, MB_ICONERROR | MB_OK);
 }
 
-/* The end of what wozmod.exe wrote (UTF-8), after `opening`, in a message box. */
 static void show_output(HANDLE output, const wchar_t *opening)
 {
     static char bytes[SHOWN + 1];
@@ -51,7 +41,6 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR arguments, int
     wcscpy(name + 1, L"wozmod.exe");
     swprintf(line, sizeof line / sizeof line[0], L"\"%ls\" --setup-window", program);
 
-    /* Its output: a temporary file that Windows deletes once both programs have closed it. */
     SECURITY_ATTRIBUTES inherit = {sizeof inherit, NULL, TRUE};
     HANDLE output = INVALID_HANDLE_VALUE;
     if (GetTempPathW(MAX_PATH + 1, folder) && GetTempFileNameW(folder, L"woz", 0, log))

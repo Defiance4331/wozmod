@@ -44,7 +44,6 @@ def test_packed_bank_reads_back_every_rows_fields_flags_and_blocks():
     import random
 
     rng = random.Random(7)
-    # wide rows force a second shelf, tall ones a second sheet; a banded row checks the column layout
     shapes = [(1000, 32, 32, 0), (1000, 32, 32, 0), (300, 64, 64, 0), (1000, 1000, 56, 0), (1000, 1000, 56, 0),
               (128, 32, 32, 0), (256, 672, 42, 0), (512, 1596, 42, 19)]
     rows = []
@@ -56,7 +55,7 @@ def test_packed_bank_reads_back_every_rows_fields_flags_and_blocks():
         rows.append(HiresRow(4000 + n, n, w, h, band, per_col, blocks, overlay=n == 2, right_grow=n == 5,
                              minimum=n * 1000))
     blob = bank(rows)
-    assert struct.unpack_from("<I", blob, 12)[0] > len(HIRES_PACKINGS)  # the shapes need a second sheet
+    assert struct.unpack_from("<I", blob, 12)[0] > len(HIRES_PACKINGS)
     back = read_hires_bank(blob)
     assert len(back) == len(rows)
     failures = [(row.entry, field) for row, got in zip(rows, back, strict=True) for field in row.__dataclass_fields__
@@ -69,14 +68,14 @@ def test_bank_is_written_a_sheet_at_a_time_not_built_whole_beside_the_blocks():
     blocks, so writing the release's 240 MB hires.bin holds several times that and sets the art step's peak."""
     import tracemalloc
 
-    class Sink(io.RawIOBase):  # counts what is written and keeps none of it
+    class Sink(io.RawIOBase):
         size = 0
 
         def write(self, data) -> int:
             self.size += len(data)
             return len(data)
 
-    rows = [blank_row(n, 680, 680, 680) for n in range(8)]  # 2040 texels a side at 3x: four to a 4096 sheet
+    rows = [blank_row(n, 680, 680, 680) for n in range(8)]
     given = sum(len(level) for row in rows for packing in row.blocks for level in packing)
     sink = Sink()
     tracemalloc.start()
@@ -85,8 +84,8 @@ def test_bank_is_written_a_sheet_at_a_time_not_built_whole_beside_the_blocks():
         held = tracemalloc.get_traced_memory()[1]
     finally:
         tracemalloc.stop()
-    assert 0 < sink.size < given  # compressed sheets shrink sharply below raw block bytes
-    assert held < given / 2, (held, given)  # one 16 MiB sheet level at a time
+    assert 0 < sink.size < given
+    assert held < given / 2, (held, given)
 
 
 def test_bank_takes_the_blocks_of_a_row_whose_height_is_not_whole_bands():
@@ -101,7 +100,6 @@ def test_bank_takes_the_blocks_of_a_row_whose_height_is_not_whole_bands():
 
 def test_packed_bank_refuses_levels_of_the_wrong_size_and_rows_past_the_uv_cap():
     """Blocks of another size would be spliced over a neighbour; a row past 4095 texels cannot be addressed."""
-    # 8x8 stock texels: 24x24 at 3x, then 12x12; 16x16 at 2x
     with pytest.raises(HiresError, match="levels of"):
         bank([HiresRow(13, 5, 8, 8, 8, 0, [[bytes(24 * 24), bytes(16 * 16)], [bytes(16 * 16)]])])
     with pytest.raises(HiresError, match="levels of"):
@@ -114,8 +112,8 @@ def test_bank_writer_refuses_each_bank_the_runtime_refuses_whole_and_takes_one_a
     """Bug: the build writes a bank the runtime refuses whole (too many rows, packings or sheets; a packing's scale or
     levels, or a sheet's side, out of bounds), so players silently get no hi-res lettering at all; or a check is off
     by one and stops a build the runtime would take."""
-    two = lambda: [blank_row(1), blank_row(2)]  # 2 rows, one sheet per packing
-    cases = [  # condition, module values, rows, refused
+    two = lambda: [blank_row(1), blank_row(2)]
+    cases = [
         ("rows at HIRES_MAX", {"HIRES_MAX": 2}, two, False),
         ("rows past HIRES_MAX", {"HIRES_MAX": 1}, two, True),
         ("packings at HIRES_BANKS", {"HIRES_BANKS": 2}, two, False),
@@ -130,10 +128,10 @@ def test_bank_writer_refuses_each_bank_the_runtime_refuses_whole_and_takes_one_a
         ("levels at HIRES_LEVELS", {"HIRES_PACKINGS": ((3, hires.HIRES_LEVELS),)}, two, False),
         ("levels over HIRES_LEVELS", {"HIRES_PACKINGS": ((3, hires.HIRES_LEVELS + 1),)}, two, True),
         ("no levels", {"HIRES_PACKINGS": ((3, 0),)}, two, True),
-        ("sheet side at its minimum", {}, lambda: [blank_row(1, 3, 3, 3)], False),  # 4 or 6 texels: 8-texel sheets
-        ("sheet side under its minimum", {}, lambda: [blank_row(1, 1, 1, 1)], True),  # 2x: 4 texels, a 4-texel sheet
-        ("sheet side at its maximum", {}, lambda: [blank_row(1, 1360)], False),  # 3x: 4080 texels, a 4096 sheet
-        ("sheet side over its maximum", {"UV_CAP": 8191}, lambda: [blank_row(1, 1366)], True),  # 3x: 4098 texels
+        ("sheet side at its minimum", {}, lambda: [blank_row(1, 3, 3, 3)], False),
+        ("sheet side under its minimum", {}, lambda: [blank_row(1, 1, 1, 1)], True),
+        ("sheet side at its maximum", {}, lambda: [blank_row(1, 1360)], False),
+        ("sheet side over its maximum", {"UV_CAP": 8191}, lambda: [blank_row(1, 1366)], True),
     ]
     failures = []
     for condition, values, rows, refused in cases:
@@ -145,7 +143,7 @@ def test_bank_writer_refuses_each_bank_the_runtime_refuses_whole_and_takes_one_a
                 got = "written"
             except HiresError:
                 got = "refused"
-            except Exception as error:  # a crash is a failing row too, not the end of the table
+            except Exception as error:
                 got = repr(error)
         if got != ("refused" if refused else "written"):
             failures.append((condition, got))
@@ -165,9 +163,8 @@ def test_cropped_row_round_trips_and_refuses_out_of_bounds_or_banded_crop():
     blob = bank([row])
     back = read_hires_bank(blob)
     assert back == [row]
-    assert len(blob) < 64 * 32 * 15  # tight crop + deflate stays far below raw full-texture size
+    assert len(blob) < 64 * 32 * 15
 
-    # 4096-tall stock sheets (e.g. sound-test 4069.25) tile into cropped sub-rects whose 3x extent stays <= 4095
     tall = HiresRow(4069, 25, 1024, 4096, 42, 0, row.blocks, crop=(10, 4000, 32, 20))
     assert read_hires_bank(bank([tall])) == [tall]
 
@@ -192,7 +189,6 @@ def test_identical_blocks_deduplicate_to_shared_sheet_origin():
     ]
     blob = bank(rows)
     assert read_hires_bank(blob) == rows
-    # Inspect raw HRS4 row table: all three rows must point to the exact same (sheet, x, y).
     origins = {struct.unpack_from("<9I", blob, 16 + i * 36)[5:7] for i in range(3)}
     assert len(origins) == 1, f"expected shared origin, got {origins}"
 
@@ -218,10 +214,9 @@ def test_served_entry_and_key_reads_embedded_g1t_at_offset(tmp_path):
     from wozmod.art.hires_extra import _served_entry_and_key
     from wozmod.formats.textures import G1T_HEADER, G1T_TEXTURE_HEADER, PIXEL_FORMAT_BGRA8
 
-    # Build a minimal valid 4x4 BGRA8 G1T with a known +4 key, embedded after 64 padding bytes.
     key = 0xCAFEBABE
     table_off = G1T_HEADER.size + 4
-    tex_hdr = G1T_TEXTURE_HEADER.pack(1 << 4, PIXEL_FORMAT_BGRA8, 0x22, 0)  # 2^2 x 2^2 = 4x4
+    tex_hdr = G1T_TEXTURE_HEADER.pack(1 << 4, PIXEL_FORMAT_BGRA8, 0x22, 0)
     pixels = bytes([10, 20, 30, 255] * 16)
     body = struct.pack("<I", 4) + tex_hdr + pixels
     g1t_size = table_off + len(body)

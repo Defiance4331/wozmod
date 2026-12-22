@@ -19,7 +19,6 @@ def _text_mode(call: ast.Call) -> bool:
     modes += [k.value.value for k in call.keywords if k.arg == "mode" and isinstance(k.value, ast.Constant)]
     if isinstance(name, ast.Name) and name.id == "open":
         return not any("b" in m for m in modes)
-    # Image.open(path) and friends take no mode string; only Path.open("r") style calls do.
     return isinstance(name, ast.Attribute) and name.attr == "open" and bool(modes) and not any("b" in m for m in modes)
 
 
@@ -33,7 +32,7 @@ def missing_encodings() -> list[str]:
 
 
 def test_text_files_name_their_encoding() -> None:
-    # Bug: without encoding= Windows reads and writes in its locale's code page (cp1252, or cp932 on a Japanese
-    # Windows), so JSON or C source with non-ASCII text (or a log line) crashes the install there while it passes on
-    # Linux, or a program's output parses differently and the same step key holds other bytes on that machine.
+    """Bug: without encoding= Windows reads and writes in its locale's code page (cp1252, or cp932 on a Japanese
+    Windows), so JSON or C source with non-ASCII text (or a log line) crashes the install there while it passes on
+    Linux, or a program's output parses differently and the same step key holds other bytes on that machine."""
     assert missing_encodings() == []

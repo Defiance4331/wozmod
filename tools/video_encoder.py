@@ -3,8 +3,6 @@ import os
 import subprocess
 from functools import cache
 
-# Above 120 Hz run conversion and encoding concurrently and limit reference frames.
-# Probe both variants because VA drivers differ in their controls.
 FAST_VA = ("vapostproc ! video/x-raw(memory:VAMemory),format=NV12 ! queue ! "
            "vah264enc bitrate=12000 target-usage=7 ref-frames=1")
 ENCODERS = (

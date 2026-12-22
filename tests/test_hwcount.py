@@ -53,7 +53,7 @@ def test_values_come_from_the_register_the_stack_or_memory():
 
     assert Expr("ebx").value(regs, stack, read) == 0x2000
     assert Expr("esp", 8).value(regs, stack, read) == 3
-    assert Expr("esp", 16).value(regs, stack, read) is None  # past the copied stack
+    assert Expr("esp", 16).value(regs, stack, read) is None
     assert Expr("ebx", 8).value(regs, stack, read) == 0xABCD
     assert Expr("ebx", 12).value(regs, stack, read) is None
 
@@ -74,7 +74,7 @@ def test_the_perf_attribute_holds_the_breakpoint_and_the_sample_layout():
 
 
 def sample_record(regs: list[int], stack: bytes | None) -> bytes:
-    body = struct.pack("<Q", 2) + b"".join(struct.pack("<Q", r) for r in regs)  # abi 32
+    body = struct.pack("<Q", 2) + b"".join(struct.pack("<Q", r) for r in regs)
     if stack is not None:
         body += struct.pack("<Q", len(stack)) + stack + struct.pack("<Q", len(stack) - 8)
     return struct.pack("<IHH", hwcount.RECORD_SAMPLE, 0, 8 + len(body)) + body
@@ -107,7 +107,7 @@ def test_a_window_at_a_high_rate_counts_a_period_from_the_clock():
     w = Window(4.0, {t: 960, u: 10}, clock(240, 0xFFFF_FFF0, 1000, 500), clock(240, 944, 1960, 740),
                {u: collections.Counter({1: 8})}, {u: 2})
     s = w.summary()
-    assert (s["presents_per_s"], s["ticks_per_s"], s["periods_per_s"]) == (240, 240, 60)  # presents wrapped
+    assert (s["presents_per_s"], s["ticks_per_s"], s["periods_per_s"]) == (240, 240, 60)
     assert s["vas"]["0x412280"]["per_period"] == 4.0
     assert s["vas"]["0x64fcfb=esi"] == {"runs": 10, "per_s": 2.5, "per_period": 0.0417, "sampled": 8, "lost": 2}
 
@@ -118,10 +118,10 @@ def test_a_window_without_a_clock_counts_a_second_only():
 
 
 @pytest.mark.parametrize("argv", [
-    ["--pid", "1", "0x1", "0x2", "0x3", "0x4", "0x5"],  # five VAs
+    ["--pid", "1", "0x1", "0x2", "0x3", "0x4", "0x5"],
     ["--pid", "1", "0x1", "0x1"],
     ["--pid", "1", "zz"],
-    ["0x1"],  # no game named
+    ["0x1"],
 ])
 def test_bad_arguments_stop_before_touching_a_game(argv, capsys):
     with pytest.raises(SystemExit) as e:

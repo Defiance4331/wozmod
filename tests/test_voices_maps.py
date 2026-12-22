@@ -71,12 +71,12 @@ def test_story_maps_do_not_claim_a_suffix_missing_from_the_paired_donor():
 
 
 def test_story_voice_follows_the_command_pair_not_the_shared_suffix():
-    # Bugs: the voice joins by shared suffix, so where the donor files the two sentences of one beat under each
-    # other's suffix the line plays its neighbour's sentence (WO1 stage 81 line 10, and stage 107 lines 31 and 32 when
-    # a subtitle row moved the clip); a line whose counterpart reuses another suffix gets no clip at all (WO1 stage 82
-    # line 11, decisions ledger text row 22). Lines 0 to 18 share their suffixes 1 to 19. Line 19 (@0500, person 19)
-    # and line 20 (@0501, person 20) are spoken where the donor speaks @0501 and @0500; line 21 (@0585) where the donor
-    # speaks @2631. Expected by hand: id is suffix less one on 0xC48, record suffix less one on 1473.
+    """Bugs: the voice joins by shared suffix, so where the donor files the two sentences of one beat under each
+    other's suffix the line plays its neighbour's sentence (WO1 stage 81 line 10, and stage 107 lines 31 and 32 when
+    a subtitle row moved the clip); a line whose counterpart reuses another suffix gets no clip at all (WO1 stage 82
+    line 11). Lines 0 to 18 share their suffixes 1 to 19. Line 19 (@0500, person 19)
+    and line 20 (@0501, person 20) are spoken where the donor speaks @0501 and @0500; line 21 (@0585) where the donor
+    speaks @2631. Expected by hand: id is suffix less one on 0xC48, record suffix less one on 1473."""
     shared = [(b"00Fixture@%04d" % n, n) for n in range(1, 20)]
     stock = _spoken(*shared, (b"00S19@0500", 19), (b"00S20@0501", 20), (b"00S21@0585", 21))
     donor = _spoken(*shared, (b"00d19@0501", 19), (b"00d20@0500", 20), (b"00d21@2631", 21))
@@ -86,13 +86,13 @@ def test_story_voice_follows_the_command_pair_not_the_shared_suffix():
 
 
 def test_lines_that_share_a_voice_id_and_disagree_keep_its_record_and_are_listed():
-    # Bugs: one id spoken by two lines whose counterparts are different donor lines plays whichever line came last
-    # (WO2 story stage 1 lines 11 and 12 share @0066; the donor files line 12 under @0067); a story line takes the id
-    # from the Dream line it borrowed the number from (story @3649 in stage 38, the Dream line's own counterpart is
-    # another suffix); the line that cannot be voiced is not listed for a slot of its own (decisions ledger text row
-    # 23). Stage 0 lines 0 to 39 share suffixes 1 to 40 with the donor; lines 40 and 41 (persons 41, 42) speak @0066,
-    # the donor's lines @0066 and @0067; line 42 (person 43) speaks @3649, the donor's @2762. Dream stage 40 line 0
-    # (person 50) speaks @3649 too; its donor line is @3491. Expected by hand from the bases.
+    """Bugs: one id spoken by two lines whose counterparts are different donor lines plays whichever line came last
+    (WO2 story stage 1 lines 11 and 12 share @0066; the donor files line 12 under @0067); a story line takes the id
+    from the Dream line it borrowed the number from (story @3649 in stage 38, the Dream line's own counterpart is
+    another suffix); the line that cannot be voiced is not listed for a slot of its own.
+    Stage 0 lines 0 to 39 share suffixes 1 to 40 with the donor; lines 40 and 41 (persons 41, 42) speak @0066,
+    the donor's lines @0066 and @0067; line 42 (person 43) speaks @3649, the donor's @2762. Dream stage 40 line 0
+    (person 50) speaks @3649 too; its donor line is @3491. Expected by hand from the bases."""
     stock, donor = _dreams()
     shared = [(b"00Fixture@%04d" % n, n) for n in range(1, 41)]
     stock[0] = _spoken(*shared, (b"00S40@0066", 41), (b"00S41@0066", 42), (b"00S42@3649", 43))
@@ -105,12 +105,12 @@ def test_lines_that_share_a_voice_id_and_disagree_keep_its_record_and_are_listed
 
 
 def test_each_line_a_shared_id_cannot_voice_gets_a_slot_that_plays_its_trigger_take():
-    # Bugs: a slot numbered inside the stock ids, so its take replaces another line's; two lines given one slot; a
-    # slot that plays the shared id's record (the partner's take) instead of the line's own trigger record; a slot
-    # that lists another line's stock id, so the runtime swaps the wrong speak (decisions ledger text row 23).
-    # Stage 0 lines 40 and 41 speak @0066, line 42 speaks @3649 like Dream stage 40 line 0 (the shapes of the test
-    # above). Expected by hand: slots from 22665 in (stage, line) order; ids are suffix less one on 0x3078, records
-    # suffix less one on 1644.
+    """Bugs: a slot numbered inside the stock ids, so its take replaces another line's; two lines given one slot; a
+    slot that plays the shared id's record (the partner's take) instead of the line's own trigger record; a slot
+    that lists another line's stock id, so the runtime swaps the wrong speak.
+    Stage 0 lines 40 and 41 speak @0066, line 42 speaks @3649 like Dream stage 40 line 0 (the shapes of the test
+    above). Expected by hand: slots from 22665 in (stage, line) order; ids are suffix less one on 0x3078, records
+    suffix less one on 1644."""
     stock, donor = _dreams()
     shared = [(b"00Fixture@%04d" % n, n) for n in range(1, 41)]
     stock[0] = _spoken(*shared, (b"00S40@0066", 41), (b"00S41@0066", 42), (b"00S42@3649", 43))
@@ -125,9 +125,9 @@ def test_each_line_a_shared_id_cannot_voice_gets_a_slot_that_plays_its_trigger_t
 
 
 def test_wo1_quote_slot_keeps_its_record_when_the_english_differs():
-    # Bug: a WO1 X360 quote slot is voiced only where its words are the Xbox 360 line's, so a slot whose WO2 clip is
-    # missing or a placeholder loses the WO1 take that would play there. Ids by hand: suffix less one on 0x3078,
-    # WO1 record suffix less one on 1473.
+    """Bug: a WO1 X360 quote slot is voiced only where its words are the Xbox 360 line's, so a slot whose WO2 clip is
+    missing or a placeholder loses the WO1 take that would play there. Ids by hand: suffix less one on 0x3078,
+    WO1 record suffix less one on 1473."""
     stock, donor = _dreams()
     ours = [b"00S1@8000", b"00S2@8001", b"00S3@8002"]
     one = [b"00Fixture A@0007", b"00Fixture B@0008", b"00Fixture C@0009"]
@@ -137,9 +137,9 @@ def test_wo1_quote_slot_keeps_its_record_when_the_english_differs():
 
 
 def test_a_copied_quote_plays_the_take_of_the_line_it_copies():
-    # Bugs: a quote that shares only its words with a voiced one (another officer's recording) borrows that take, so
-    # one officer speaks in another's voice; a copy of two identical lines takes the other slot's take; a copy that a
-    # donor voices itself loses its own take. Ids by hand: suffix less one on 0x3078 (12408).
+    """Bugs: a quote that shares only its words with a voiced one (another officer's recording) borrows that take, so
+    one officer speaks in another's voice; a copy of two identical lines takes the other slot's take; a copy that a
+    donor voices itself loses its own take. Ids by hand: suffix less one on 0x3078 (12408)."""
     from wozmod.voices.maps import quote_copies, with_copies
 
     formats = [[], []]
@@ -155,10 +155,10 @@ def test_a_copied_quote_plays_the_take_of_the_line_it_copies():
 
 
 def test_a_dream_line_takes_the_take_its_speak_commands_counterpart_speaks():
-    # Bug: Dream lines pair with donor lines by place in the table, so the line stock Dream stage 40 inserts (suffix
-    # 101, spoken by a person the donor lacks) takes the next donor line's take, and every later line slides one take
-    # on. Ids by hand: suffix less one on 0x3078, record suffix less one on 1644. Stages 41 and 42 show persons 0 and
-    # 1 in both games, so the person map learns them there.
+    """Bug: Dream lines pair with donor lines by place in the table, so the line stock Dream stage 40 inserts (suffix
+    101, spoken by a person the donor lacks) takes the next donor line's take, and every later line slides one take
+    on. Ids by hand: suffix less one on 0x3078, record suffix less one on 1644. Stages 41 and 42 show persons 0 and
+    1 in both games, so the person map learns them there."""
     stock, donor = _dreams()
     stock[41], stock[42], donor[2837], donor[2838] = _script(200, 201), _script(300, 301), _script(20, 21), _script(30, 31)
     stock[40] = _speaks(tuple(Line(b"00Fixture@%04d" % n, True) for n in (100, 101, 102)), [0, 0, 0])
@@ -179,30 +179,29 @@ def test_dream_slot_cannot_replace_a_story_clip_with_a_different_suffix():
 
 
 def test_dialogue_maps_do_not_drop_fixed_event_select_or_narration_runs():
+    """Oracle for the second map: WO2 X360 0x8219F8D8 voices event lines below 0xF1."""
     stock, donor = _dreams()
     one, two = dialogue_voice_maps(stock, _joins(stock, wo2=donor), [], [])
     expected_one = {2292 + i: 957 + i for i in range(511)}
     expected_one |= {96 + i: 80 + i for i in range(209)}
     expected_one |= {306 + i: 289 + i for i in range(40)}
     expected_one |= {592 + i: 329 + i for i in range(628)}
-    expected_two = {2803 + i: 1398 + i for i in range(241)}  # WO2 X360 0x8219F8D8 voices event lines below 0xF1
+    expected_two = {2803 + i: 1398 + i for i in range(241)}
     expected_two |= {i: i for i in range(92)} | {0x5875: 0x28F4, 0x5883: 0x2902}
     expected_two |= {346 + i: 92 + i for i in range(234)}
     expected_two |= {1220 + i: 326 + i for i in range(1072)}
     assert (one, two) == (expected_one, expected_two)
 
 
-# The PSP's fixed block for the Z Dream briefings: MOZ stages 0x84-0x8F play 0x1C0 + stage, the PSP its stages
-# 0x48-0x53 on 0x102 + stage (tests/test_voice_blocks.py joins them against both programs).
 Z_DREAM_BRIEFINGS = {580 + i: 330 + i for i in range(12)}
 
 
 def test_psp_map_joins_z_dream_lines_through_their_speak_commands_voiced_quote_slots_and_new_officers():
-    # Bugs: the PSP clip base is off by one; a Z Dream line pairs with a PSP line by place, so the line stock stage
-    # 139 inserts (suffix 101, spoken by person 9, whom the PSP lacks) takes the next PSP line's take and the line
-    # after it slides one take on; a quote slot the PSP voices by an SV code (which plays nothing) is taken for a
-    # clip; Benkei and Sanzang's select voices are dropped. Stages 132 and 133 show persons 0 and 1 in both games, so
-    # the person map learns them there. Ids by hand: suffix less one on 0x3078, PSP record suffix less one on 1419.
+    """Bugs: the PSP clip base is off by one; a Z Dream line pairs with a PSP line by place, so the line stock stage
+    139 inserts (suffix 101, spoken by person 9, whom the PSP lacks) takes the next PSP line's take and the line
+    after it slides one take on; a quote slot the PSP voices by an SV code (which plays nothing) is taken for a
+    clip; Benkei and Sanzang's select voices are dropped. Stages 132 and 133 show persons 0 and 1 in both games, so
+    the person map learns them there. Ids by hand: suffix less one on 0x3078, PSP record suffix less one on 1419."""
     stock = {132: _script(200, 201), 133: _script(300, 301)}
     psp = {132: _script(20, 21), 133: _script(30, 31), 139: _script(7, 8)}
     stock[139] = replace(_script(100, 101, 102), events=(((0x26, 0, 0, 0, 0, 0, 0, 0),), ((0x26, 9, 1, 0, 0, 0, 0, 0),),
@@ -215,10 +214,10 @@ def test_psp_map_joins_z_dream_lines_through_their_speak_commands_voiced_quote_s
 
 
 def test_a_flagged_line_keys_the_other_banks_id_and_leaves_the_unflagged_one_free():
-    # Bug: a Dream or Z Dream slot keys its line's id from the stage's bank alone, ignoring the speak command's flag
-    # (which picks the other bank). Stock stage 143 line 7 is flagged and plays 0xC48 + 4447; stage 66 line 42 has
-    # the same suffix, no flag and no donor take, and plays 0x3078 + 4447: the flag-blind slot gave stage 143's PSP
-    # clip to that id, so the English bank played another line over stage 66's subtitle. Ids by hand from the bases.
+    """Bug: a Dream or Z Dream slot keys its line's id from the stage's bank alone, ignoring the speak command's flag
+    (which picks the other bank). Stock stage 143 line 7 is flagged and plays 0xC48 + 4447; stage 66 line 42 has
+    the same suffix, no flag and no donor take, and plays 0x3078 + 4447: the flag-blind slot gave stage 143's PSP
+    clip to that id, so the English bank played another line over stage 66's subtitle. Ids by hand from the bases."""
     def spoken(*lines):
         return _speaks(tuple(Line(value, True) for value, _ in lines), [flag for _, flag in lines])
 
@@ -248,15 +247,13 @@ INPUTS = pytest.mark.skipif(not (os.environ.get("WOZMOD_GAME") and os.environ.ge
 @INPUTS
 @pytest.mark.slow_first
 def test_stock_lines_play_the_take_their_trigger_plays(stock_maps):
-    # Bugs: WO1 stage 82 line 11 (voice 3728) left Japanese because its counterpart reuses another suffix; stage 107
-    # lines 31 and 32 (5562, 5563) swapped by their subtitle rows; stage 81 line 10 (3663) on its neighbour's shared
-    # suffix; Dream stage 60 line 54 (16439), spoken only by the scene teams without Ling Tong play, takes WO2 X360
-    # line 27's take from line 27 (16412), spoken where WO2's team hears line 27; Dream stage 48's success and
-    # failure lines (15669, 15670 and 15672, 15673) each play the other scene's takes, paired by order; Dream 60.47
-    # plays a donor line no donor command speaks. Oracle: the trigger audit's records for the story lines
-    # (work/handbacks/trigger-audit.md), the event matcher's moments for the Dream ones (an independent prototype,
-    # work/handbacks/event-matcher-verify.md, section C, and its stage 48 and 60 runs in game; decisions ledger text
-    # row 49); record = suffix less one plus the disc base.
+    """Bugs: WO1 stage 82 line 11 (voice 3728) left Japanese because its counterpart reuses another suffix; stage 107
+    lines 31 and 32 (5562, 5563) swapped by their subtitle rows; stage 81 line 10 (3663) on its neighbour's shared
+    suffix; Dream stage 60 line 54 (16439), spoken only by the scene teams without Ling Tong play, takes WO2 X360
+    line 27's take from line 27 (16412), spoken where WO2's team hears line 27; Dream stage 48's success and
+    failure lines (15669, 15670 and 15672, 15673) each play the other scene's takes, paired by order; Dream 60.47
+    plays a donor line no donor command speaks. Oracle: the donor trigger records for the story lines, the event matcher's
+    moments for the Dream ones (an independent prototype, and its stage 48 and 60 runs in game); record = suffix less one plus the disc base."""
     one, two = stock_maps.wo1, stock_maps.wo2
     assert {i: one.get(i) for i in (3728, 5562, 5563, 3663)} == {3728: 4103, 5562: 3891, 5563: 3892, 3663: 1991}
     assert (two.get(16412), 16439 in two, 16439 in one) == (5430, False, False)
@@ -266,10 +263,10 @@ def test_stock_lines_play_the_take_their_trigger_plays(stock_maps):
 
 @INPUTS
 def test_a_stock_take_line_plays_japanese_and_its_partner_keeps_the_shared_english(stock_maps):
-    # Bugs: Dream 50.69 plays the English take of story line 27.59, with which it shares voice id 14277 (its slot
-    # dropped, or given the shared id's record); or the exception reaches 27.59 itself, which loses its English; or
-    # 50.69 keeps that take's subtitle under its Japanese voice. Oracle: decisions ledger text row 50, and the WO2 X360
-    # record 27.59's own moment speaks (ENS 130 line 59, record 3513).
+    """Bugs: Dream 50.69 plays the English take of story line 27.59, with which it shares voice id 14277 (its slot
+    dropped, or given the shared id's record); or the exception reaches 27.59 itself, which loses its English; or
+    50.69 keeps that take's subtitle under its Japanese voice. Oracle: the WO2 X360
+    record 27.59's own moment speaks (ENS 130 line 59, record 3513)."""
     import hashlib
 
     from wozmod.text.contexts import lookup_keys
@@ -286,10 +283,9 @@ def test_a_stock_take_line_plays_japanese_and_its_partner_keeps_the_shared_engli
 
 @INPUTS
 def test_lines_that_share_a_voice_id_with_another_trigger_stay_listed(stock_maps):
-    # Bugs: a change moves a shared id's clip onto the line that borrowed it, so its owner hears the other sentence;
-    # a new shared id appears whose lines want different takes, and one of them silently hears the other's.
-    # Oracle: the eight lines the trigger audit found (decisions ledger text row 23; under row 49 each line record
-    # still plays its own moment's take).
+    """Bugs: a change moves a shared id's clip onto the line that borrowed it, so its owner hears the other sentence;
+    a new shared id appears whose lines want different takes, and one of them silently hears the other's.
+    Oracle: the eight lines the trigger audit found; each line record still plays its own moment's take."""
     triggers, one, two = stock_maps.triggers, stock_maps.wo1, stock_maps.wo2
     assert set(lines_apart(triggers, one, two)) == {(1, 12), (113, 8), (28, 14), (38, 82), (96, 84), (96, 85),
                                                     (101, 63), (110, 66)}
@@ -297,18 +293,18 @@ def test_lines_that_share_a_voice_id_with_another_trigger_stay_listed(stock_maps
 
 @INPUTS
 def test_each_line_of_a_shared_voice_id_plays_its_own_trigger_take_and_shows_its_line(stock_maps):
-    # Bugs: a slotted line plays its partner's take (the slot keeps the shared id's record) or another line's slot;
-    # the partner loses its take to the slot; a line's own row points at the partner's donor line, so it reads one
-    # sentence and hears another; the partner's shared row moved to the slotted line's donor line. Oracle: the
-    # trigger records of decisions ledger text row 23 (work/handbacks/trigger-maps-impl.md), and for every line the
-    # @NNNN suffix of the donor line its subtitle row points at, which names the take the donor plays with that line.
+    """Bugs: a slotted line plays its partner's take (the slot keeps the shared id's record) or another line's slot;
+    the partner loses its take to the slot; a line's own row points at the partner's donor line, so it reads one
+    sentence and hears another; the partner's shared row moved to the slotted line's donor line. Oracle: the
+    donor trigger records, and for every line the
+    @NNNN suffix of the donor line its subtitle row points at, which names the take the donor plays with that line."""
     import hashlib
 
     from wozmod.text.contexts import lookup_keys
 
     one, two, moz, joins, slots = stock_maps.wo1, stock_maps.wo2, stock_maps.moz, stock_maps.joins, stock_maps.slots
     triggers = stock_maps.triggers
-    slots = {line: s for line, s in slots.items() if s.record is not None}  # a stock take's slot: the test above
+    slots = {line: s for line, s in slots.items() if s.record is not None}
     assert {line: (s.source, s.record) for line, s in slots.items()} == {
         (1, 12): ("wo2-x360", 1710), (28, 14): ("wo2-x360", 3578), (38, 82): ("wo2-x360", 4405),
         (96, 84): ("wo1-x360", 7361), (96, 85): ("wo1-x360", 7397), (101, 63): ("wo1-x360", 8375),
@@ -337,12 +333,11 @@ def test_each_line_of_a_shared_voice_id_plays_its_own_trigger_take_and_shows_its
 @INPUTS
 @pytest.mark.slow_first
 def test_the_english_voice_closes_exactly_the_two_fallbacks_wo2s_team_leaves_open(stock_maps):
-    # Bugs: a stand-in derived for an event it must not touch (a guarded fallback such as Dream 44.3, 55.6 or 64.25, a
-    # scene for an officer outside WO2's team, a MOZ extra such as 49.41, or a restructured donor event whose lines play
-    # English), or one of the two missed, so 66.41 still plays after 66.10-12. Or a guard that cannot close its
-    # stand-in, which leaves the queue first (a lower index, or a higher kind: 0x4EEE60 queues by kind, then index).
-    # Oracle: the list the owner reviewed (decisions ledger text row 51), from the matcher prototype's detector and
-    # the in-game runs of work/handbacks/stage66-event-timing.md and fallbacks-48-58-game.md.
+    """Bugs: a stand-in derived for an event it must not touch (a guarded fallback such as Dream 44.3, 55.6 or 64.25, a
+    scene for an officer outside WO2's team, a MOZ extra such as 49.41, or a restructured donor event whose lines play
+    English), or one of the two missed, so 66.41 still plays after 66.10-12. Or a guard that cannot close its
+    stand-in, which leaves the queue first (a lower index, or a higher kind: 0x4EEE60 queues by kind, then index).
+    Oracle: the list the owner reviewed, from the matcher prototype's detector and runs in game."""
     import struct
 
     from wozmod import game_files
@@ -359,8 +354,8 @@ def test_the_english_voice_closes_exactly_the_two_fallbacks_wo2s_team_leaves_ope
 
 
 def test_a_quote_slot_voice_drops_ambiguous_ids_and_unsuffixed_slots_without_shifting() -> None:
-    # Bug: a stock quote whose slots name two donor records keeps one of them (a neighbour's take), or an unsuffixed
-    # slot shifts every later record by one.
+    """Bug: a stock quote whose slots name two donor records keeps one of them (a neighbour's take), or an unsuffixed
+    slot shifts every later record by one."""
     tables = [([b"a@100", b"b", b"c@102"], [b"d@7", b"e@8", b"f@9"]), ([b"g@100", b"h@103"], [b"i@11", b"j@12"])]
 
     quotes = {i: r for i, r in psp_voice_map({}, {}, tables).items() if i >= 0x3078}
@@ -368,8 +363,8 @@ def test_a_quote_slot_voice_drops_ambiguous_ids_and_unsuffixed_slots_without_shi
 
 
 def test_a_voice_run_keeps_its_last_id() -> None:
-    # Bug: a run of ids mapped by count (the PSP select voices and Z Dream briefings) drops its last id, which then
-    # keeps its stock take.
+    """Bug: a run of ids mapped by count (the PSP select voices and Z Dream briefings) drops its last id, which then
+    keeps its stock take."""
     mapping = psp_voice_map({}, {}, [])
     for base, record, count in (SELECT_VOICES["wo2-psp"], PSP_BRIEFING_VOICES):
         assert (mapping.get(base + count - 1), base + count in mapping) == (record + count - 1, False)

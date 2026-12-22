@@ -1,29 +1,26 @@
 #define PE_ENTRIES 256
-/* One texel per matrix column. Three lines hold all 256 entries.
-   Weapons share their wearer's pose. Each batch fits even with unique poses. */
 #define PE_LINE ((PE_ENTRIES + 2) / 3)
 #define PE_W (3 * PE_LINE)
 #define PE_H 16384
 #define FIGURE_LIMIT (SQUADS * 13)
 _Static_assert(FIGURE_LIMIT * 3 <= PE_H, "pose texture must fit every member");
-/* Cache only frames that were actually drawn. The set of reachable fractional
-   frames depends on the monitor rate. Baking them all up front overflows the
-   texture at rates such as 144 Hz. Resolve a whole draw before uploading so
-   replacing a full cache can never invalidate an earlier figure in that draw. */
+/** A pose to draw. riding: the request before it poses this rider's horse. */
 struct pose_request {
     unsigned model, set, clip, lines;
     const u8 *entry;
     float frame;
-    unsigned riding; /* The preceding request poses this rider's horse. */
+    unsigned riding;
 };
 static struct pose_request requests[FIGURE_LIMIT];
 static unsigned pose_count;
 static float pose_v[FIGURE_LIMIT];
+/** A pose in the atlas. parent is the row of its horse's pose + 1, or 0 for a pose with a root of its own. */
 struct pose_slot {
     struct pose_request pose;
-    unsigned row, parent; /* saddle row + 1, zero for an independent pose */
+    unsigned row, parent;
 };
-static struct pose_slot atlas[2 * PE_H]; /* one or more rows per pose, at most half full */
+static struct pose_slot atlas[2 * PE_H];
+_Static_assert(sizeof atlas / sizeof *atlas > PE_H, "place_poses must reach an empty slot");
 static unsigned atlas_rows;
 static struct pose_slot *missing[FIGURE_LIMIT];
 static unsigned missing_count;
@@ -39,11 +36,9 @@ static int place_poses(void)
     missing_count = 0;
     for (unsigned i = 0; i < pose_count; ++i) {
         struct pose_request p = requests[i];
-        /* Rows remain stable for the life of this atlas. Rebuild links on rollover. */
         unsigned parent = p.riding ? (unsigned)(pose_v[i - 1] * PE_H) + 1 : 0;
         unsigned bits;
         memcpy(&bits, &p.frame, sizeof bits);
-        /* Multiplicative hash into the upper 15 bits, one slot per half row. */
         unsigned key =
             ((bits ^ (bits >> 16) ^ (p.clip >> 4) ^ p.model ^ parent) * 2654435761u) >> (32 - __builtin_ctz(2 * PE_H));
         struct pose_slot *slot = atlas + key;
@@ -68,14 +63,13 @@ static int place_poses(void)
     return 1;
 }
 
-/* Return the first row to upload. A full cache is replaced as a unit. */
+/** Gives every request its row, in pose_v, and returns the first row to upload. A full atlas starts over from row 0. */
 static unsigned plan_rows(void)
 {
     unsigned first = atlas_rows;
     if (place_poses())
         return first;
     empty_atlas();
-    /* Even at maximum palette size each figure fits in three rows. */
     place_poses();
     return 0;
 }

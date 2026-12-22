@@ -19,6 +19,8 @@ from wozmod.formats.linkdata import archive
 
 
 def corrections(original, fitted, rest, duration, grids):
+    """Bone -> its corrected axes. Adds to grids each new list of curve ends: -(i + 1) for end i of the original's
+    sorted distinct ends, any other end as a fraction of duration times musou.SCALE."""
     knots = sorted({end for curves in original.values() for _, ends in curves for end in ends})
     references = {
         (tuple(values), ends): bone * 10 + axis
@@ -38,8 +40,6 @@ def corrections(original, fitted, rest, duration, grids):
             if ref is not None:
                 changes.append(ref)
                 continue
-            # Negative numbers refer to the original knot list. Positive
-            # numbers give normalized times introduced by the fit.
             grid = [-knots.index(t) - 1 if t in knots else round(t / duration * musou.SCALE) for t in ends]
             if grid not in grids:
                 grids.append(grid)
@@ -71,7 +71,6 @@ def recipe(game, previews, slot):
     for tier, target, attachments in choices:
         preview = (previews / f"{slot}-{tier}.bin").read_bytes()
         fitted = musou.tracks(musou.clip_data(preview, first))
-        # An unused socket can contain an experimental track in a preview.
         for socket in (37, 39):
             if socket in original and not any(s == socket for _, s in attachments):
                 fitted[socket] = original[socket]

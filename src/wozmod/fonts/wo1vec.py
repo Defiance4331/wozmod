@@ -26,10 +26,6 @@ SV, SH = 2.6, 2.2
 CSV, CSH = 2.65, 2.25
 LSV, LSH = 2.45, 2.15
 WPEN = (2.1, 1.95)
-# Round letters' top and bottom stroke centres. Their outer edges overshoot the cap height, x-height and baseline
-# by OVER_C / OVER_L, a normal optical overshoot. The official bitmap's round bottoms fill the row its flat
-# letters only part-cover (its baseline falls 0.3 into a row), which traced as a 0.7 overshoot that drew round
-# letters a pixel low.
 OVER_C, OVER_L = 0.25, 0.2
 CT, CB = T - OVER_C + CSH / 2, B + OVER_C - CSH / 2
 LT, LB = XT - OVER_L + LSH / 2, B + OVER_L - LSH / 2

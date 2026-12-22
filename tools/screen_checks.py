@@ -34,8 +34,8 @@ from wozmod.runtime.latin_font import width as _table_width
 from wozmod.runtime.runtime_edits import SAFE_LEFT, SAFE_RIGHT
 
 LAYOUT_W, LAYOUT_H = 1280, 720
-TEXT_H = 28  # one glyph row, layout px
-LINE_PITCH = 36  # baseline step of a wrapped line, layout px
+TEXT_H = 28
+LINE_PITCH = 36
 CJK = re.compile(r"[\u3000-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uff00-\uffef]")
 
 
@@ -53,8 +53,6 @@ class Row:
     numbers: dict[str, Any]
     capture: str | None
 
-
-# ---- selectors -------------------------------------------------------------
 
 def select_texts(screen: dict, caller: str | None = None, match: str | None = None,
                  x: int | None = None, y: int | None = None) -> list[dict]:
@@ -117,8 +115,6 @@ def _empty(what: str, allow_empty: bool) -> Check:
     return Check(allow_empty, {"matched": 0, "selector": what})
 
 
-# ---- image helpers ---------------------------------------------------------
-
 def _scale(img: Image.Image) -> float:
     return img.width / LAYOUT_W
 
@@ -178,8 +174,6 @@ def drawn_texts(texts: list[dict], img: Image.Image | None, delta: int = 60, gap
         out.append({**t, "width": width, "reported_width": t["width"]})
     return out
 
-
-# ---- assertions ------------------------------------------------------------
 
 def text_clear_of_quad(screen: dict, text: dict | None, quad: str, allow_empty: bool = False, *,
                        img: Image.Image | None = None) -> Check:
@@ -286,7 +280,6 @@ def quad_within_box(screen: dict, quad: str, box: str, caller: str | None = None
                                "outside": outside})
 
 
-# docs/design-language.md, section 4: a list's names start this far inside their plates.
 TEXT_INSET = 10
 
 
@@ -312,7 +305,6 @@ def text_inset(screen: dict, text: dict | None = None, box: str = "", inset: int
     return Check(not off, {"texts": len(ts), "inset": inset, "insets": sorted(set(insets), key=str), "off": off})
 
 
-# Stock full-width art that keeps its stock place (docs/design-language.md, section 2): box caller -> what it is.
 SAFE_AREA_FULL_WIDTH = {
     "0x58d319": "the camp menus' full-screen backdrop (0x58D270), 1280 x 720",
     "0x537919": "the pre-battle menu's full-screen backdrop (0x5378E0), left half 640 x 720",
@@ -434,7 +426,7 @@ def text_has_ink(screen: dict, img: Image.Image, text: dict | None, delta: int =
     return Check(all(c >= min_pixels for c in counts), {"ink_pixels": counts, "min_pixels": min_pixels})
 
 
-_SIDES = {  # side -> (inside point, outside point) of edge pixel `e` at position `p` along it
+_SIDES = {
     "right": lambda r, p, k: ((r[2] - 1, p), (r[2] - 1 + k, p)),
     "left": lambda r, p, k: ((r[0], p), (r[0] - k, p)),
     "bottom": lambda r, p, k: ((p, r[3] - 1), (p, r[3] - 1 + k)),
@@ -516,7 +508,7 @@ def ink_within_strip(screen: dict, img: Image.Image, quad: str = "4060.*", strip
     for b in strips:
         hint = next((q for q in hints if b["x"] <= q["x"] + q["width"] / 2 <= b["x"] + b["width"]), hints[0])
         visible = (b["x"] - left_fade, b["x"] + b["width"] + right_fade)
-        margin = 80  # look this far past the strip both ways, so ink run off it is still measured
+        margin = 80
         x0, y0, x1, y1 = _cap((visible[0] - margin, hint["y"], visible[1] + margin, hint["y"] + hint["height"]), sc, img)
         span = _ink_span(g, x0, x1, y0, y1, round((hint["x"] + hint["width"] / 2) * sc), dark, round(gap * sc))
         if span is None:
@@ -582,7 +574,7 @@ def stock_layout(screen: dict, img: Image.Image, stock: str, allow: list[list[st
     """The layout relations learned from the stock game's screen `stock` (tools/layout_rules.py) still hold.
     `allow` lists [rule, element] pairs we changed on purpose."""
     import json
-    import layout_rules  # imports this module, so not at the top
+    import layout_rules
 
     relations = json.loads(Path(structure).read_text(encoding="utf-8")).get(stock) if Path(structure).is_file() else None
     if not relations:
@@ -591,15 +583,9 @@ def stock_layout(screen: dict, img: Image.Image, stock: str, allow: list[list[st
     return Check(not broken, {"stock": stock, "relations": len(relations), "broken": broken})
 
 
-# ---- glyph form: stems and baseline of drawn text ---------------------------
-# A text line's ink, as coverage 0..1 against its own background, then measured the way a reader sees it: the
-# vertical stems through a band low in the letters (under the crossbars, above the bottom bars), each as the
-# columns inked in every row of the band; and each letter's bottom edge. A part-covered last row counts by its
-# coverage, so a letter one pixel low reads as one pixel low whatever the phase.
-
-STEM_BAND = (0.72, 0.9)  # of the way from the top of the tallest letters to the baseline
-STEM_RISE = 0.45  # a stem runs straight from here (inside the x-height) down through the band
-INK_CONTRAST = 60  # luminance between ink and background below which a line is not measured
+STEM_BAND = (0.72, 0.9)
+STEM_RISE = 0.45
+INK_CONTRAST = 60
 
 
 def _line_coverage(g: "_Gray", x0: int, y0: int, x1: int, y1: int) -> list[list[float]] | None:
@@ -608,7 +594,7 @@ def _line_coverage(g: "_Gray", x0: int, y0: int, x1: int, y1: int) -> list[list[
     if not px:
         return None
     bg, lo, hi = px[len(px) // 2], px[len(px) // 100], px[-1 - len(px) // 100]
-    fg = hi if hi - bg >= bg - lo else lo  # light text on a dark plate, or dark on light
+    fg = hi if hi - bg >= bg - lo else lo
     if abs(fg - bg) < INK_CONTRAST:
         return None
     return [[min(1.0, max(0.0, (v - bg) / (fg - bg))) for v in row] for row in box]
@@ -636,7 +622,7 @@ def _text_lines(screen: dict, img: Image.Image, text: dict | None):
             if not cov or not line.strip():
                 continue
             counts = [sum(v >= 0.6 for v in row) for row in cov]
-            body = [i for i, c in enumerate(counts) if c >= 0.3 * max(counts)]  # descenders, accents: thin rows
+            body = [i for i, c in enumerate(counts) if c >= 0.3 * max(counts)]
             if len(body) >= 4:
                 yield t, n, cov, body[0], body[-1] + 1
 
@@ -662,7 +648,7 @@ def _stems(cov: list[list[float]], top: int, base: int) -> list[int]:
             while r < len(row) - 1 and row[r + 1] >= 0.5:
                 r += 1
             lefts.append(l), rights.append(r)
-        if max(lefts) == min(lefts) and max(rights) == min(rights):  # one straight stroke down from mid-letter
+        if max(lefts) == min(lefts) and max(rights) == min(rights):
             out.append(sum(v >= 0.6 for v in col[a:b]))
     return out
 
@@ -677,12 +663,18 @@ def text_stems_even(screen: dict, img: Image.Image, text: dict | None, jump: flo
         if len(stems) < 3:
             continue
         usual = sorted(stems)[len(stems) // 2]
-        stems = [w for w in stems if w <= 1.8 * usual]  # two touching stems, a bar met edge-on
+        stems = [w for w in stems if w <= 1.8 * usual]
         odd = [w for w in stems if abs(w - usual) >= 1 and abs(w - usual) > jump * usual]
         lines.append({"at": (t["x"], t["y"]), "line": n, "usual": usual, "stems": len(stems), "odd": odd})
     if not lines:
         return _empty("lines=0", allow_empty)
     return Check(not any(l["odd"] for l in lines), {"jump": jump, "lines": lines})
+
+
+def letter_rows(cov: list[list[float]], top: int, base: int, hang: float) -> list[list[float]]:
+    """The rows of a line's coverage that its letters can ink, down to one past the deepest letter judged (`hang` px
+    below the baseline). A plate's border above or below them would join every letter into one run."""
+    return cov[max(0, top - (base - top) // 2): base - int(-hang) + 1]
 
 
 def text_on_one_line(screen: dict, img: Image.Image, text: dict | None, level: float = 1.0, hang: float = 2.5,
@@ -693,12 +685,11 @@ def text_on_one_line(screen: dict, img: Image.Image, text: dict | None, level: f
     lines = []
     for t, n, cov, top, base in _text_lines(screen, img, text):
         h, feet = base - top, []
-        # the letters' own rows: a plate's border above or below the text would join every letter into one run
-        cov = cov[max(0, top - h // 2): base - int(-hang) + 1]  # a row past the deepest letter judged
+        cov = letter_rows(cov, top, base, hang)
         for a, b in _runs([max(row[x] for row in cov) >= 0.2 for x in range(len(cov[0]))]):
             prof = [max(row[a:b]) for row in cov]
             full = [i for i, v in enumerate(prof) if v >= 0.95]
-            if not full or full[-1] - full[0] + 1 < 0.4 * h or prof[-1] >= 0.2:  # too small, or hangs past `hang`
+            if not full or full[-1] - full[0] + 1 < 0.4 * h or prof[-1] >= 0.2:
                 continue
             last = full[-1]
             feet.append(last + 1 + (prof[last + 1] if last + 1 < len(prof) else 0.0))
@@ -712,6 +703,12 @@ def text_on_one_line(screen: dict, img: Image.Image, text: dict | None, level: f
     return Check(not any(l["off"] for l in lines), {"level": level, "lines": lines})
 
 
+def note_values(log: str, text: str) -> list[int]:
+    """The value of each runtime.log line whose text matches the pattern `text`. The runtime prints no number for a
+    value of 0."""
+    return [int(v or "0", 16) for v in re.findall(rf"^{text}(?: 0x([0-9a-f]+))?\r?$", log, re.M)]
+
+
 def device_matches_mode(log: str, settings: str) -> Check:
     """Every D3D device the game made or reset is windowed unless settings.ini says fullscreen (a log build's
     runtime.log). Borderless once reached the game's display setup as mode 2, which it reads as full screen."""
@@ -719,15 +716,13 @@ def device_matches_mode(log: str, settings: str) -> Check:
     if not mode:
         return Check(False, {"error": "settings.ini names no display mode"})
     want = int(mode.group(1).lower() != "fullscreen")
-    # note() leaves out a zero value
-    got = [int(v or "0", 16) for v in re.findall(r"^display: (?:device|reset) windowed(?: 0x([0-9a-f]+))?\r?$",
-                                                    log, re.M)]
+    got = note_values(log, "display: (?:device|reset) windowed")
     return Check(bool(got) and all(g == want for g in got), {"mode": mode.group(1), "want": want, "windowed": got})
 
 
 def lips_follow_voice(log: str, settings: str) -> Check:
     """Voiced event lines' mouths kept time with their voices through a stall in each (a --test build's runtime.log,
-    with op 16 set): at least one line stalled, and no line's mouths ended off its voice (lip_clock.h's report)."""
+    with TEST_OP_LIP_STALL set): at least one line stalled, and no line's mouths ended off its voice (lip_clock.h's report)."""
     stalled = re.findall(r"^lip test: stalled the game 1 s into voice id 0x([0-9a-f]+)\r?$", log, re.M)
     off = re.findall(r"^lips off their voice: (.*?)\r?$", log, re.M)
     return Check(bool(stalled) and not off, {"stalled": stalled, "off": off})
@@ -738,7 +733,6 @@ def route_capture(screen: dict, img: Image.Image) -> Check:
     return Check(True, {"size": list(img.size)})
 
 
-# kind -> (function, needs the capture)
 ASSERTIONS: dict[str, tuple[Callable[..., Check], bool]] = {
     "route_capture": (route_capture, True),
     "text_clear_of_quad": (text_clear_of_quad, False),
@@ -765,17 +759,13 @@ ASSERTIONS: dict[str, tuple[Callable[..., Check], bool]] = {
     "device_matches_mode": (device_matches_mode, False),
     "lips_follow_voice": (lips_follow_voice, False),
 }
-RUN_FILES = {"device_matches_mode", "lips_follow_voice"}  # read the run's runtime.log and settings.ini, not the screen
-# read the screen's `listen` recording and settings.ini (tools/voice_checks.py), loaded only when a spec uses one
+RUN_FILES = {"device_matches_mode", "lips_follow_voice"}
 HEARD = {"lines_in_english", "movie_voice"}
-# take the capture as `img=`
 INK_WIDTH = {"text_clear_of_quad", "text_clear_of_text", "text_within_edge", "text_within_box", "text_box",
              "text_within_safe_area"}
 SCREEN_KEYS = {"name", "route", "fixture", "battle", "movie", "script", "spawn", "keys", "notice", "wait", "lip_test", "listen",
-               "assert", "crop"}  # crop: [x0, y0, x1, y1] layout px, the region an A/B contact sheet shows
+               "assert", "crop"}
 
-
-# ---- spec and runner -------------------------------------------------------
 
 def load_spec(path: Path, only: list[str] | None = None) -> list[dict]:
     """Read a check file and reject unknown keys or assertion kinds before any run."""
@@ -833,7 +823,6 @@ def load_spec(path: Path, only: list[str] | None = None) -> list[dict]:
             if a["kind"] == "text_box" and a.get("box") not in text_boxes.BOXES:
                 raise ValueError(f"screen {sc['name']!r}: unknown text box {a.get('box')!r}")
             for sel in (a.get("text"), a.get("other")):
-                # callers inside our DLL move with every build; a spec must name stock code or a position
                 if isinstance(sel, dict) and int(sel.get("caller", "0"), 16) >= DLL_BASE:
                     raise ValueError(f"screen {sc['name']!r}: caller {sel['caller']} is inside the runtime DLL; "
                                      "select by a stock caller or by x/y")
@@ -846,24 +835,24 @@ def run_spec(screens: list[dict], driver, seen: dict | None = None) -> list[Row]
     Driver: route(name, fixture=None, battle=None, script=None[, movie]), lip_test(stall, event_clock=False),
     listen(seconds, scene=None, stock=False) -> dict (voice_checks reads it), keys(names),
     notice(text),
-    wait(cond: dict) -> bool, screen() -> dict, capture() -> path, spawn(count) -> dict (the harness's spawn reply)."""
+    wait(cond: dict) -> bool, screen() -> dict, capture() -> path, spawn(count) -> dict (the harness's spawn reply).
+    lip_test comes before route, because the scenes on the way stall in each voiced line; listen, spawn, keys and the
+    notices follow it. Each notice of a list is sent once `wait` holds for the one before."""
     rows: list[Row] = []
     for sc in screens:
         name = sc["name"]
         try:
-            if sc.get("lip_test"):  # op 16, before the route: the scenes on the way stall in each voiced line
+            if sc.get("lip_test"):
                 driver.lip_test(**sc["lip_test"])
             driver.route(sc["route"], fixture=sc.get("fixture"), battle=sc.get("battle"), script=sc.get("script"),
                          **({"movie": sc["movie"]} if "movie" in sc else {}))
-            heard = driver.listen(**sc["listen"]) if sc.get("listen") else None  # the game's audio, captions polled
-            if sc.get("spawn"):  # enemy troops around the player; the row passes when that many more stand near
+            heard = driver.listen(**sc["listen"]) if sc.get("listen") else None
+            if sc.get("spawn"):
                 got = driver.spawn(sc["spawn"])
                 rows.append(Row(name, "spawn", got["spawned"] >= got["asked"]
                                 and got["near_after"] - got["near_before"] >= got["asked"], got, None))
-            if sc.get("keys"):  # pressed after the route, from wherever the screen's cursor was left
+            if sc.get("keys"):
                 driver.keys(sc["keys"])
-            # A battle notice of the check's own text, drawn as the game draws its notices. A list shows them in turn,
-            # each one after the screen's wait finds the one before it on screen, while its window is still up.
             notices = [sc["notice"]] if isinstance(sc.get("notice"), str) else sc.get("notice", [])
             for n, text in enumerate(notices):
                 if n and sc.get("wait") and not driver.wait(dict(sc["wait"])):
@@ -876,7 +865,7 @@ def run_spec(screens: list[dict], driver, seen: dict | None = None) -> list[Row]
             if any(a["kind"] not in HEARD and (ASSERTIONS[a["kind"]][1] or a["kind"] in INK_WIDTH)
                    for a in sc.get("assert", [])):
                 png = str(driver.capture())
-        except Exception as e:  # a failed route must not hide the other screens
+        except Exception as e:
             rows.append(Row(name, "reach", False, {"error": f"{type(e).__name__}: {e}"}, None))
             continue
         img = layout_area(Image.open(png).convert("RGB")) if png else None
@@ -903,14 +892,14 @@ def judge(sc: dict, data: dict, png: str | None, img: Image.Image | None,
             try:
                 c = getattr(voice_checks, a["kind"])(heard, settings.read_text(encoding="utf-8") if settings.is_file() else "",
                                                      **params)
-            except Exception as e:  # one screen's failed analysis must not hide the others
+            except Exception as e:
                 c = Check(False, {"error": f"{type(e).__name__}: {e}"})
             rows.append(Row(name, a["kind"], c.ok, c.numbers, None))
             continue
         fn, needs_img = ASSERTIONS[a["kind"]]
         if a["kind"] in RUN_FILES:
             files = Path(root) / "game/wozmod"
-            settings = files / "settings.ini"  # absent with the installed defaults: no --setting staged it
+            settings = files / "settings.ini"
             c = fn((files / "runtime.log").read_text(errors="replace", encoding="utf-8"),
                    settings.read_text(encoding="utf-8") if settings.is_file() else "", **params)
         else:

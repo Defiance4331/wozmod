@@ -17,7 +17,6 @@ from . import lettering, words
 from .hires import HIRES_KEY_ENTRY, HIRES_SCALE, tight_crop
 from .imaging import fitted, greyed, ink, recoloured, rgba
 
-# Wave 1: 12 standalone buttonvec rows textures already authored in menu_textures.json
 WAVE1_BUTTON_ROWS: tuple[tuple[int, int], ...] = (
     *((4079, item) for item in range(214, 219)),
     (4098, 13),
@@ -25,15 +24,12 @@ WAVE1_BUTTON_ROWS: tuple[tuple[int, int], ...] = (
     (4094, 9), (4094, 10),
 )
 
-# Only the pad icon has a separate, unlettered button layer.
 WAVE1_BUTTON_OVERLAYS = frozenset({(4069, 13)})
 
-# Wave 1: Sound Test sheets and sound-face badge
 WAVE1_SOUND_SHEETS: tuple[int, ...] = (23, 24, 25)
 WAVE1_SOUND_BADGE: tuple[int, int] = (4081, 7)
 LOCKED_TRACK_LABEL = "???"
 
-# Wave 1: Stage-name & treasure strips (4060.47-76 + aliases, 4094.1, and 4074/4077/4085/4108 137-stage strips)
 WAVE1_TREASURE_RANGE = range(47, 77)
 WAVE1_DREAM_STAGES: tuple[int, int] = (4094, 1)
 WAVE1_STAGE_STRIP_ENTRIES: frozenset[int] = frozenset({4074, 4077, 4085, 4108})
@@ -42,7 +38,6 @@ _ROOTS_ENTRIES: frozenset[int] = frozenset({
     4080, 4081, 4082, 4085, 4094, 4095, 4098, 4099,
 })
 
-# Maximum tile height in stock texels so tile_h * HIRES_SCALE <= 4032 <= UV_CAP (4095)
 _MAX_TILE_H = 1344
 EXTRA_SPECS = resources.root() / "data/art/hires_extra.json"
 _CALLIG_DIGITS_TEXT = "0123456789"
@@ -223,7 +218,6 @@ def wave1_hires_sheets(entries: Path, mapping: dict, donors: dict, squeeze: bool
     pkg_cache: dict = {}
     edit_by_key = {(e["entry"], e.get("item")): e for e in mapping.get("textures", [])}
 
-    # 1. Wave 1A: 12 standalone buttonvec rows textures
     for entry, item in WAVE1_BUTTON_ROWS:
         edit = edit_by_key.get((entry, item))
         served = _served_item(pkg_cache, entries, entry, item) if edit is not None else None
@@ -234,7 +228,6 @@ def wave1_hires_sheets(entries: Path, mapping: dict, donors: dict, squeeze: bool
         art = recoloured(art, edit, scale=HIRES_SCALE)
         yield from _emit_cropped(entry, item, art, served.width, served.height)
 
-    # 2. Wave 1B: pad icon with a button label
     for entry, item in sorted(WAVE1_BUTTON_OVERLAYS):
         edit = edit_by_key.get((entry, item))
         served = _served_item(pkg_cache, entries, entry, item) if edit is not None else None
@@ -243,7 +236,6 @@ def wave1_hires_sheets(entries: Path, mapping: dict, donors: dict, squeeze: bool
         art = _button_draw_overlay(edit, served)
         yield from _emit_cropped(entry, item, art, served.width, served.height, overlay=True)
 
-    # Collect Wave 1 native requests (sound.sound, treasure strips, Dream stages)
     batch_reqs: list[tuple[str, str | None, str]] = []
 
     sound_rows_by_item = {}
@@ -283,7 +275,6 @@ def wave1_hires_sheets(entries: Path, mapping: dict, donors: dict, squeeze: bool
 
     labels_3x = _batch_native_3x(batch_reqs)
 
-    # 3. Wave 1C: Sound Test sheets (4069.23, 24, 25) + 4081.7 / 4085.167 badge
     for item, rows in sound_rows_by_item.items():
         served = _served_item(pkg_cache, entries, 4069, item)
         art = Image.new("RGBA", (served.width * HIRES_SCALE, served.height * HIRES_SCALE))
@@ -314,7 +305,6 @@ def wave1_hires_sheets(entries: Path, mapping: dict, donors: dict, squeeze: bool
             if _served_item(pkg_cache, entries, target_e, target_i) is not None:
                 yield from _emit_cropped(target_e, target_i, art, badge_served.width, badge_served.height)
 
-    # 4. Wave 1D: Treasure strips (4060.47-76 + aliases)
     for edit in treasure_edits:
         item = edit["item"]
         served = _served_item(pkg_cache, entries, 4060, item)
@@ -330,7 +320,6 @@ def wave1_hires_sheets(entries: Path, mapping: dict, donors: dict, squeeze: bool
             if _served_item(pkg_cache, entries, target_e, target_i) is not None:
                 yield from _emit_cropped(target_e, target_i, art, served.width, served.height)
 
-    # 5. Wave 1E: Dream Mode 40-stage list (4094.1, 512x4096 -> 2 crop tiles)
     if dream_served is not None:
         art = Image.new("RGBA", (dream_served.width * HIRES_SCALE, dream_served.height * HIRES_SCALE))
         for spec in dream_edit.get("draw", []):
@@ -342,8 +331,6 @@ def wave1_hires_sheets(entries: Path, mapping: dict, donors: dict, squeeze: bool
         art = recoloured(art, dream_edit, scale=HIRES_SCALE)
         yield from _emit_tiled(4094, 1, art, dream_served.width, dream_served.height, band_h=56)
 
-    # 6. Wave 1F: 137 x 4 = 548 Stage Name strips (4074, 4077, 4085, and 4108 via HIRES_KEY_ENTRY)
-    # Rendered with our FontForge MenuSans master (`menusans_ff`, 1.23% DXT5 mean)!
     stages = mapping.get("stage_names", {})
     stage_names = [_resolve_text(n) for n in stages.get("names", [])]
     active_strips = [
@@ -492,7 +479,6 @@ def wave3_hires_sheets(entries: Path, mapping: dict) -> Iterator[tuple]:
     ff_ext = words.resolved(raw_all.get("ff_extra", {}))
     ff_reqs: list[dict] = []
 
-    # 1. Giant callouts (4086-4092, 4665) via FontForge `callout_serif`
     callout_jobs: list[tuple[int, int, int, dict]] = []
     for c in w3.get("callouts", []):
         found = _served_entry_and_key(pkg_cache, entries, c["entry"], c["item"], g1t_at=c.get("g1t_at"))
@@ -512,7 +498,6 @@ def wave3_hires_sheets(entries: Path, mapping: dict) -> Iterator[tuple]:
         callout_jobs.append((g1t_key, sw, sh, req))
         ff_reqs.append(req)
 
-    # 2. 4064.7 TYPE 0-9 + 4080.1/2 VICTORY/DEFEAT + 4085.154 EASY/NORMAL/HARD/CHAOS
     banner_jobs: list[tuple[list[tuple[int, int]], int, int, dict]] = []
     tg = w3.get("type_gold")
     tg_served = _served_item(pkg_cache, entries, tg["entry"], tg["item"]) if tg else None
@@ -541,7 +526,6 @@ def wave3_hires_sheets(entries: Path, mapping: dict) -> Iterator[tuple]:
         banner_jobs.append((targets, served.width, served.height, req))
         ff_reqs.append(req)
 
-    # 3. 140 Chapter & Stage cards (4110-4250) + 137 Pre-battle Stage Titles (4076.0-136) via `stage_serif`
     by_wo1 = {tuple(r["wo1-x360"]): _resolve_text(r["texts"][0])
               for r in mapping.get("faces", {}).get("card", {}).get("rows", []) if "wo1-x360" in r}
     wo1_extra = wo1_card_texts(mapping, {"wave3": w3})
@@ -581,7 +565,6 @@ def wave3_hires_sheets(entries: Path, mapping: dict) -> Iterator[tuple]:
         serif_key_jobs.append((g1t_key, served.width, served.height, req))
         ff_reqs.append(req)
 
-    # 137 pre-battle stage titles (4076.0-136, matched by live G1T +4 key via HIRES_KEY_ENTRY)
     stage_names = [_resolve_text(n) for n in mapping.get("stage_names", {}).get("names", [])]
     if (entries / "4076.bin").exists():
         for k, text in enumerate(stage_names):
@@ -679,12 +662,10 @@ def wave4_hires_sheets(entries: Path, mapping: dict) -> Iterator[tuple]:
     raw_w4a = raw_all.get("wave4a", [])
     ff_reqs: list[dict] = []
 
-    # Collect all Wave 4A FontForge jobs
     root_jobs: list[tuple[list[tuple[int, int]], int, int, dict, bool, dict]] = []
     key_jobs: list[tuple[int, int, int, dict, bool, dict]] = []
 
     if has_real_4079:
-        # 1. ActionVec 4 banners (from wave4a action_fit entries)
         for raw_spec in raw_w4a:
             if raw_spec.get("kind") != "action_fit":
                 continue
@@ -696,7 +677,6 @@ def wave4_hires_sheets(entries: Path, mapping: dict) -> Iterator[tuple]:
             ff_reqs.append(req)
             root_jobs.append(([(e, i)], sw, sh, req, False, {}))
 
-        # 2. Calligraphic digits (4079.31 Gold, 4079.30 Violet)
         for cd in ff_ext.get("callig_digits", []):
             e, i = cd["entry"], cd["item"]
             served = _served_item(pkg_cache, entries, e, i)
@@ -706,7 +686,6 @@ def wave4_hires_sheets(entries: Path, mapping: dict) -> Iterator[tuple]:
             ff_reqs.append(req)
             root_jobs.append(([(e, i)], served.width, served.height, req, False, {}))
 
-        # 3. Calligraphic HUD labels (8 assets)
         for cl in ff_ext.get("callig_labels", []):
             e, i = cl["entry"], cl["item"]
             served = _served_item(pkg_cache, entries, e, i)
@@ -716,7 +695,6 @@ def wave4_hires_sheets(entries: Path, mapping: dict) -> Iterator[tuple]:
             ff_reqs.append(req)
             root_jobs.append(([(e, i)], served.width, served.height, req, False, {}))
 
-        # 4. Pickups, VS Player Bars & Bold HUD badges (16 assets)
         for pb in ff_ext.get("pickups_bars", []):
             e, i = pb["entry"], pb["item"]
             served = _served_item(pkg_cache, entries, e, i)
@@ -726,7 +704,6 @@ def wave4_hires_sheets(entries: Path, mapping: dict) -> Iterator[tuple]:
             ff_reqs.append(req)
             root_jobs.append(([(e, i)], served.width, served.height, req, False, {}))
 
-        # 5. HUD Gothic digit strips (9 assets, preserving slot 12 on 4079.52/53)
         for hg in ff_ext.get("hud_gothic", []):
             e, i = hg["entry"], hg["item"]
             served = _served_item(pkg_cache, entries, e, i)
@@ -737,7 +714,6 @@ def wave4_hires_sheets(entries: Path, mapping: dict) -> Iterator[tuple]:
             opts = {"preserve_slot12": served} if hg.get("preserve_slot12") else {}
             root_jobs.append(([(e, i)], served.width, served.height, req, False, opts))
 
-        # 6. Pure-text stock badges (8 unique + 4079.180 alias)
         for sb in ff_ext.get("stock_badges", []):
             e, i = sb["entry"], sb["item"]
             served = _served_item(pkg_cache, entries, e, i)
@@ -748,7 +724,6 @@ def wave4_hires_sheets(entries: Path, mapping: dict) -> Iterator[tuple]:
             targets = [(e, i), *(tuple(a) for a in sb.get("also", []))]
             root_jobs.append((targets, served.width, served.height, req, False, {}))
 
-        # 7. Simple geometric badges & PC keycaps (16 assets; 4079.00-16 use HIRES_KEY_ENTRY!)
         for sm in ff_ext.get("simple_badges", []):
             e, i = sm["entry"], sm["item"]
             found = _served_entry_and_key(pkg_cache, entries, e, i)
@@ -763,7 +738,6 @@ def wave4_hires_sheets(entries: Path, mapping: dict) -> Iterator[tuple]:
             else:
                 root_jobs.append(([(e, i)], served.width, served.height, req, False, opts))
 
-        # 8. Kingdom emblems, mode titles and their matching plates
         for emb in ff_ext.get("emblems", []):
             aid = emb["asset"]
             e_str, i_str = aid.split(".")
@@ -771,7 +745,6 @@ def wave4_hires_sheets(entries: Path, mapping: dict) -> Iterator[tuple]:
             req = {"family": emb.get("family", "emblems_vs"), "asset": aid,
                    "text": emb["text"], "scale": HIRES_SCALE}
             if "plate" in emb:
-                # A title and its disc share the same word, with separate typesetting.
                 pe, pi = map(int, emb["plate"].split("."))
                 plate = _served_item(pkg_cache, entries, pe, pi)
                 if plate is not None:
@@ -789,7 +762,6 @@ def wave4_hires_sheets(entries: Path, mapping: dict) -> Iterator[tuple]:
                     if _served_item(pkg_cache, entries, ae, ai) is not None:
                         targets.append((ae, ai))
                 root_jobs.append((targets, served.width, served.height, req, emb["overlay"], {}))
-                # Also emit greyed-out 3x overlay for 4077.15-19 and 4082.17-21!
                 if emb["overlay"] and e == 4077 and 10 <= i <= 14:
                     grey_targets = []
                     for ge, gi in ((4077, i + 5), (4082, i + 7)):
@@ -805,7 +777,6 @@ def wave4_hires_sheets(entries: Path, mapping: dict) -> Iterator[tuple]:
                 ff_reqs.append(req)
                 key_jobs.append((g1t_key, served.width, served.height, req, False, {}))
 
-    # 9. Wave 4B: All 192 Character Officer banners (4063.0-95) and Dream cards (4095.0-95) via FontForge Design D
     for cb in ff_ext.get("character_banners", []):
         e, i = cb["entry"], cb["item"]
         req = _banner_request(cb)

@@ -32,8 +32,8 @@ def _run(**changes) -> dict:
 
 
 def test_a_draft_is_published_only_with_both_passes_of_its_own_zip(publish):
-    # Bug: a pass of another zip counts (one built before the last fix, another version's, or the Linux zip's), so a
-    # Windows zip that never ran on Windows is published.
+    """Bug: a pass of another zip counts (one built before the last fix, another version's, or the Linux zip's), so a
+    Windows zip that never ran on Windows is published."""
     def says(release=None, runs=None, passed=HASH) -> list[str]:
         found = publish.problems(release or _release(), [_run()] if runs is None else runs, lambda sha256: sha256 == passed)
         return ["machine" if "Windows machine" in line else "run" if "GitHub Windows run" in line else line for line in found]
@@ -58,6 +58,6 @@ def test_a_draft_is_published_only_with_both_passes_of_its_own_zip(publish):
 
 
 def test_the_workflow_gives_its_run_the_title_the_check_looks_for(publish):
-    # Bug: the run's title in the workflow is reworded, so no run is ever found and every release is refused.
+    """Bug: the run's title in the workflow is reworded, so no run is ever found and every release is refused."""
     workflow = (REPO / ".github/workflows" / publish.WORKFLOW).read_text(encoding="utf-8")
     assert f"format('{publish.run_title('{0}')}', inputs.tag)" in workflow

@@ -17,9 +17,12 @@ from .guards import MAGIC, VERSION
 
 @dataclass(frozen=True)
 class GuardList:
-    build: tuple[int, int]  # TimeDateStamp and SizeOfImage of the executable the DLL patches
-    names: list[str]  # per feature
-    guards: list[tuple[int, int, bytes]]  # (feature, VA, stock bytes)
+    """build is the TimeDateStamp and SizeOfImage of the executable the DLL patches. Each guard is (index into names,
+    VA, stock bytes)."""
+
+    build: tuple[int, int]
+    names: list[str]
+    guards: list[tuple[int, int, bytes]]
 
 
 def decode(data: bytes) -> GuardList:

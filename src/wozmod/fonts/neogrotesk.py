@@ -19,7 +19,6 @@ CAP = 20.0
 class FaceParams:
     """Shared geometric grammar for the Neo-Grotesk round base face."""
 
-    # Vertical metrics (in CAP=20.0 units, baseline at y=20.0)
     x_height: float = 14.28875
     overshoot: float = 0.214
     cap_overshoot: float = 0.52
@@ -30,7 +29,6 @@ class FaceParams:
     dot_top: float = 0.0
     dot_h: float = 3.40625
 
-    # Shared stroke weights (vertical & horizontal, cap vs lowercase)
     cap_v: float = 3.2375
     cap_h: float = 3.00
     low_v: float = 2.8575
@@ -39,7 +37,6 @@ class FaceParams:
     diag_low: float = 2.90125
     thin_stem: float = 2.85
 
-    # Bowl / arch curve grammar (shared across all round glyphs)
     k_out: float = 0.585
     k_in: float = 0.5865
     bowl_flat: float = 0.1805
@@ -56,10 +53,9 @@ class FaceParams:
     k_join_x: float = 0.351
     r_arm_thick: float = 1.10
 
-    # Lowercase widths (in CAP=20 units at style width=1.0)
     w_o: float = 13.79175
-    w_round: float = 12.8525  # a, b, c, d, e, p, q
-    w_n: float = 12.1455  # h, n, u
+    w_round: float = 12.8525
+    w_n: float = 12.1455
     w_m: float = 19.19025
     w_r: float = 8.3625
     w_s: float = 12.15
@@ -73,7 +69,6 @@ class FaceParams:
     w_k: float = 12.1705
     w_g: float = 14.23
 
-    # Uppercase widths
     w_A: float = 19.757
     w_B: float = 16.30
     w_C: float = 17.234
@@ -101,10 +96,8 @@ class FaceParams:
     w_Y: float = 17.25
     w_Z: float = 15.85
 
-    # Digit box width
     w_digit: float = 13.80
 
-    # Edge-class sidebearings (in CAP=20 units)
     sb_straight: float = 2.042
     sb_round: float = 1.198
     sb_open: float = 0.752
@@ -113,7 +106,6 @@ class FaceParams:
     sb_cap_left: float = 1.350
     sb_cap_right: float = 1.134
 
-    # Shared structural proportions
     A_bar_y: float = 13.48425
     F_bar_y: float = 10.065
     P_waist_y: float = 11.630
@@ -309,11 +301,6 @@ def _capsule_bar(x0: float, y0: float, x1: float, y1: float, thickness: float):
         return _rect(x0 - thickness / 2, y0 - thickness / 2, x0 + thickness / 2, y0 + thickness / 2)
     nx, ny = -dy / length * (thickness / 2), dx / length * (thickness / 2)
     return _poly([(x0 + nx, y0 + ny), (x1 + nx, y1 + ny), (x1 - nx, y1 - ny), (x0 - nx, y0 - ny)])
-
-
-# ---------------------------------------------------------------------------
-# Lowercase builders
-# ---------------------------------------------------------------------------
 
 
 def _build_e(p: FaceParams):
@@ -772,14 +759,12 @@ def _build_a(p: FaceParams):
 
 def _build_g(p: FaceParams, single_storey: bool = False):
     if single_storey:
-        # Clean single-storey Neo-Grotesk 'g' (bowl + descender hook)
         w = p.w_round
         xt_flat = CAP - p.x_height
         xt = xt_flat - p.overshoot
         yb_bowl = CAP + p.overshoot
         yb = CAP + p.descender
         sv, sh = p.low_v, p.low_h
-        # Right stem with curved bottom hook turning left
         ym = (xt + yb_bowl) / 2
         ry = (yb_bowl - xt) / 2
         sf = max(0.0, min(0.28, p.bowl_flat)) * ry
@@ -847,11 +832,6 @@ def _build_g(p: FaceParams, single_storey: bool = False):
     return [upper_out, upper_in, ear, link, lower_out, lower_in]
 
 
-# ---------------------------------------------------------------------------
-# Uppercase & shared-case builders
-# ---------------------------------------------------------------------------
-
-
 def _build_C_G(ch: str, p: FaceParams):
     is_g = ch == "G"
     w = p.w_G if is_g else p.w_C
@@ -901,7 +881,6 @@ def _build_C_G(ch: str, p: FaceParams):
         )
         return [c]
 
-    # 'G': continuous contour with horizontal spur at y=CAP*0.50 and vertical right stem to CAP
     bar_t = CAP * 0.48
     bar_b = bar_t + sh
     bar_l = xm + 0.2
@@ -1012,7 +991,6 @@ def _build_E_F_H_L_T(ch: str, p: FaceParams):
                 ]
             )
         ]
-    # 'E'
     w = p.w_E
     mw = w * 0.88
     mt = p.F_bar_y - sh / 2
@@ -1058,7 +1036,6 @@ def _build_J_U(ch: str, p: FaceParams):
                 hole=False,
             )
         ]
-    # 'U'
     w = p.w_U
     xm = w / 2
     rx = w / 2
@@ -1115,8 +1092,6 @@ def _build_P_B_R(ch: str, p: FaceParams):
     if ch == "B":
         w = p.w_B
         wc = p.B_waist_y
-        # Top and bottom bowls share the same right alignment line `w`,
-        # each with a crisp straight vertical tangent and symmetric waist indent.
         flat_frac = max(0.0, min(0.28, p.bowl_flat * 0.65))
 
         b1_bot = wc + sh * 0.30
@@ -1155,7 +1130,6 @@ def _build_P_B_R(ch: str, p: FaceParams):
         in2 = _d_bowl_counter(sv, w - sv, wc + sh * 0.45, CAP - sh, 0.52, p.k_in)
         return [outer, in1, in2]
 
-    # 'R'
     w = p.w_R
     w_bowl = w * 0.89
     wb = p.P_waist_y + sh / 2
@@ -1194,18 +1168,12 @@ def _build_M_N(ch: str, p: FaceParams):
     if ch == "N":
         w = p.w_N
         sd = p.diag_cap * 0.96
-        # Centerline of diagonal runs from (sv * 0.85, 0) to (w - sv * 0.85, CAP)
         x_t, x_b = sv * 0.85, w - sv * 0.85
         dx_c = x_b - x_t
-        # Horizontal half-width of a stroke of perpendicular width `sd`
         hh = 0.5 * sd * math.hypot(1.0, dx_c / CAP)
-        # Upper edge of diagonal: (x_t + hh, 0) -> (x_b + hh, CAP)
-        # Lower edge of diagonal: (x_t - hh, 0) -> (x_b - hh, CAP)
-        # Intersect upper edge with inner right stem x = w - sv
         top_r_x = min(w - sv - 0.2, x_t + hh)
         y_meet_r = CAP * (w - sv - (x_t + hh)) / dx_c
         y_meet_r = max(2.0, min(CAP - 1.5, y_meet_r))
-        # Intersect lower edge with inner left stem x = sv
         bot_l_x = max(sv + 0.2, x_b - hh)
         y_meet_l = CAP * (sv - (x_t - hh)) / dx_c
         y_meet_l = max(1.5, min(CAP - 2.0, y_meet_l))
@@ -1218,19 +1186,15 @@ def _build_M_N(ch: str, p: FaceParams):
             )
         ]
 
-    # 'M'
     w = p.w_M
     sv_m = sv * 0.94
     xm = w / 2
     sd = p.diag_cap * 0.92
     dx_h = sd * 1.05
-    # Left & right vertical stems + central V descending to CAP
     v_bot_h = sv_m * 0.56
-    # Outer top meets of V: (sv_m + dx_h*0.55, 0) and (w - sv_m - dx_h*0.55, 0)
     top_l = sv_m * 1.38
     top_r = w - top_l
     crotch = _intersect_lines((top_l, 0.0), (xm - v_bot_h + dx_h, CAP), (top_r, 0.0), (xm + v_bot_h - dx_h, CAP))
-    # Inner leg meets on left/right stems
     in_l = _intersect_lines((sv_m, CAP * 0.24), (xm - v_bot_h, CAP), (sv_m, 0.0), (sv_m, CAP))
     in_r = _intersect_lines((w - sv_m, CAP * 0.24), (xm + v_bot_h, CAP), (w - sv_m, 0.0), (w - sv_m, CAP))
     return [
@@ -1316,7 +1280,6 @@ def _build_X_x(ch: str, p: FaceParams):
     h = CAP - yt
     sd = p.diag_cap if is_cap else p.diag_low
     dx_h = sd * math.hypot(1.0, (w - sd) / h) * 0.94
-    # Two clean crossing diagonals merged via exact 12-vertex polygon!
     l1_out = ((0.0, yt), (w - dx_h, CAP))
     l1_in = ((dx_h, yt), (w, CAP))
     l2_out = ((w, yt), (dx_h, CAP))
@@ -1401,7 +1364,6 @@ def _build_Z_z(ch: str, p: FaceParams):
     sh = p.cap_h if is_cap else p.low_h
     sd = p.diag_cap if is_cap else p.diag_low
     dx_h = sd * math.hypot(1.0, (w - sd) / h) * 0.92
-    # Clean single 10-vertex closed polygon for Z/z (zero notches!)
     top_in = _diag_line_x(w - dx_h, yt + sh, 0.0, CAP - sh, yt + sh)
     bot_in = _diag_line_x(w, yt + sh, dx_h, CAP - sh, CAP - sh)
     return [
@@ -1528,11 +1490,6 @@ def _build_S_s(ch: str, p: FaceParams):
     ]
 
 
-# ---------------------------------------------------------------------------
-# Digits 0-9 (clean Neo-Grotesk tabular proportions, zero notches)
-# ---------------------------------------------------------------------------
-
-
 def _build_digit(ch: str, p: FaceParams):
     w = p.w_digit
     yt = -p.overshoot
@@ -1624,7 +1581,6 @@ def _build_digit(ch: str, p: FaceParams):
                 (sx + sv, bar_b), (sx + sv, CAP), (sx, CAP), (sx, bar_b), (0.0, bar_b), (0.0, bar_t),
             ]
         )
-        # Triangle counter inside 4
         inner = _poly([(sx, 4.2), (sx, bar_t), (3.4, bar_t)], hole=True)
         return [outer, inner]
 
@@ -1656,7 +1612,6 @@ def _build_digit(ch: str, p: FaceParams):
         ]
 
     if ch == "6":
-        # Clean continuous 6 (top arch opening right + round lower bowl)
         top_cut = yt + h * 0.26
         bowl_t = CAP * 0.39
         ym2 = (bowl_t + yb) / 2
@@ -1681,7 +1636,6 @@ def _build_digit(ch: str, p: FaceParams):
         return [outer, inner]
 
     if ch == "9":
-        # Exact 180-degree rotation of '6'
         six = _build_digit("6", p)
         out = []
         for idx, c in enumerate(six):
@@ -1701,7 +1655,6 @@ def _build_digit(ch: str, p: FaceParams):
             )
         ]
 
-    # '8': two stacked symmetric bowls meeting cleanly at wc
     wc = CAP * 0.47
     w_t = w * 0.94
     tx0 = (w - w_t) / 2
@@ -1729,11 +1682,6 @@ def _build_digit(ch: str, p: FaceParams):
     in1 = _stadium_oval(tx0 + sv, yt + sh, tx1 - sv, wc - sh * 0.42, 0.10, p.k_in, hole=True)
     in2 = _stadium_oval(sv, wc + sh * 0.42, w - sv, yb - sh, 0.12, p.k_in, hole=True)
     return [outer, in1, in2]
-
-
-# ---------------------------------------------------------------------------
-# Accented Latin & Punctuation (full 96-character MenuSans coverage)
-# ---------------------------------------------------------------------------
 
 
 def _build_punct(ch: str, p: FaceParams):
@@ -1836,7 +1784,6 @@ def _build_punct(ch: str, p: FaceParams):
                     hole=False,
                 )
             ]
-        # Mirror '(' -> ')'
         left = _build_punct("(", p)[0]
         nc = [(w - left[0][0], left[0][1])] + [(seg[0], *((w - x, y) for x, y in seg[1:])) for seg in left[1:]]
         return [_clean_contour(nc, hole=False)]
@@ -1896,7 +1843,6 @@ def _build_punct(ch: str, p: FaceParams):
         return [*s_paths, bar]
     if ch == "&":
         w = 16.5
-        # Clean overlapping figure-8 Neo-Grotesk ampersand
         top_out = _stadium_oval(2.4, -p.overshoot, 12.2, 9.8, 0.10, 0.56, hole=False)
         top_in = _stadium_oval(2.4 + sv * 0.88, sh * 0.85, 12.2 - sv * 0.88, 9.8 - sh * 0.85, 0.05, 0.56, hole=True)
         bot_out = _stadium_oval(0.0, 8.6, 13.4, CAP + p.overshoot, 0.12, 0.56, hole=False)
@@ -1940,7 +1886,6 @@ def _build_punct(ch: str, p: FaceParams):
         yt, yb = -p.overshoot, CAP + p.overshoot
         xm, ym = w / 2, (yt + yb) / 2
         rx, ry = w / 2, (yb - yt) / 2
-        # Clean open outer ring (gap at bottom-right) + inner 'a' bowl + right vertical stem
         ring = _clean_contour(
             [
                 (w - 2.4, yb - 2.4),
@@ -1997,7 +1942,6 @@ def _build_punct(ch: str, p: FaceParams):
     raise KeyError(f"neogrotesk has no glyph for {ch!r}")
 
 
-# Edge classes for sidebearing assignment across all 96 characters
 _EDGE_CLASS: dict[str, tuple[str, str]] = {
     "A": ("diag", "diag"), "B": ("cap_left", "cap_right"), "C": ("round", "open"),
     "D": ("cap_left", "round"), "E": ("cap_left", "open"), "F": ("cap_left", "open"),
@@ -2050,8 +1994,6 @@ def sidebearings(ch: str, p: FaceParams = DEFAULT_PARAMS) -> tuple[float, float]
 def params_for_axes(axes) -> FaceParams:
     """Adapt default FaceParams smoothly to a menusans.Axes instance."""
     base = FaceParams()
-    # Default rounded.ability pen is (1.35, 0.95). Isotropic pens (p0 == p1)
-    # scale horizontal and vertical strokes together so light/bold weights stay balanced.
     px_gain = max(0.55, min(1.45, axes.pen[0] / 1.35))
     if abs(axes.pen[0] - axes.pen[1]) < 1e-6:
         py_gain = px_gain
@@ -2063,7 +2005,6 @@ def params_for_axes(axes) -> FaceParams:
     lw_gain = max(0.80, min(1.30, axes.lower_w_width / 1.27))
     m_gain = max(0.80, min(1.30, axes.m_width / 1.20))
 
-    # Clamp stroke thickness so counters stay cleanly open even at bold w4.ko weight!
     cap_v = min(base.w_P * 0.29, base.cap_v * px_gain)
     cap_h = min(4.2, base.cap_h * py_gain)
     low_v = min(base.w_round * 0.31, base.low_v * px_gain)

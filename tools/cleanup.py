@@ -46,24 +46,23 @@ import verify
 KINDS = ("runs", "lettering-cache", "install-e2e", "packages", "verify", "windows-env", "scratch")
 KEEP_WINDOWS_ENVS = 2
 DAY = 86400
-CHUNK = 2000  # entries removed between two looks at the disk
-BUSY = 80  # percent of the last 2 s the drive was busy, above which the delete waits
-STALLS = {"handle_reserve_ticket", "wait_for_commit"}  # btrfs waits seen while the desktop froze
+CHUNK = 2000
+BUSY = 80
+STALLS = {"handle_reserve_ticket", "wait_for_commit"}
 ROUND = re.compile(r"(?P<name>.+?)(?:-r(?P<round>\d+))?")
 
 
 @dataclass
 class Item:
+    """A path that may be deleted. age: seconds since it last changed. kept: why it stays, empty for a candidate. quiet:
+    kept only for being new, so it is counted, not listed. stamp: a verify folder's st_mtime_ns when it was selected."""
     kind: str
     path: Path
     why: str
-    age: float  # seconds since it last changed
-    kept: str = ""  # why it is not deleted; empty for a candidate
-    quiet: bool = False  # kept only for being new: counted, not listed
-    stamp: int | None = None  # verifier directory modification time when selected, in nanoseconds
-
-
-# Reading the machine
+    age: float
+    kept: str = ""
+    quiet: bool = False
+    stamp: int | None = None
 
 
 def processes() -> list[tuple[int, list[str]]]:
@@ -169,9 +168,6 @@ def git(*args: str, cwd: Path, check: bool = True) -> subprocess.CompletedProces
     return subprocess.run(["git", *args], cwd=cwd, capture_output=True, check=check)
 
 
-# What is protected
-
-
 def protected(repo: Path) -> list[Path]:
     """Paths no candidate may equal, hold or sit inside."""
     work = repo / "work"
@@ -189,9 +185,9 @@ def protected(repo: Path) -> list[Path]:
             elif isinstance(value, list):
                 stack += value
             elif isinstance(value, str) and "/" in value:
-                paths.append(repo / value)  # an absolute value replaces repo
+                paths.append(repo / value)
     compose = work / "winvm/compose.yml"
-    if compose.is_file():  # each volume's source: `- SOURCE:TARGET[:ro]`
+    if compose.is_file():
         for source in re.findall(r"^\s*-\s*([./~][^:\s]*):", compose.read_text(encoding="utf-8"), re.MULTILINE):
             paths.append(compose.parent / Path(source).expanduser())
     return [Path(os.path.abspath(p)) for p in paths] + [p.resolve() for p in paths]
@@ -211,9 +207,6 @@ def refusal(path: Path, repo: Path, guarded: list[Path], table: list[tuple[int, 
     if pid := user(path, table):
         return f"in use by process {pid}"
     return ""
-
-
-# Finding candidates
 
 
 def changed(path: Path) -> float:
@@ -345,7 +338,7 @@ def verify_state(repo: Path, keep_days: float, now: float) -> list[Item]:
     for path in builds + envs + trees:
         try:
             stamp = path.stat().st_mtime_ns
-        except FileNotFoundError:  # a concurrent verifier published or removed it
+        except FileNotFoundError:
             continue
         item = Item("verify", path, "an interrupted run", now - stamp / 1e9, stamp=stamp)
         items.append(item)
@@ -386,7 +379,7 @@ def windows_env(repo: Path, now: float) -> list[Item]:
     active_run = runs_dir.is_dir() and any(held(lock) for lock in runs_dir.glob("*.lock"))
     locked = held(work / ".machine.lock") or held(root / ".build.lock") or active_run
     built = [p for p in folders(root) if (p / "env.json").is_file()]
-    used_at = lambda p: changed(p / "used") if (p / "used").exists() else changed(p / "env.json")  # noqa: E731
+    used_at = lambda p: changed(p / "used") if (p / "used").exists() else changed(p / "env.json")
     built.sort(key=used_at, reverse=True)
     items = []
     for index, env in enumerate(built):
@@ -445,9 +438,6 @@ def plan(repo: Path, kinds: set[str], keep_days: float, keep_runs: int,
     return items
 
 
-# Measuring and deleting
-
-
 def measure(path: Path) -> tuple[int, int, int, bool]:
     """Allocated bytes (each inode once), entries, bytes in files with other names, and whether every folder could
     be read."""
@@ -501,27 +491,33 @@ def remove_tree(path: Path) -> None:
             os.rmdir(name) if folder else os.unlink(name)
 
 
+def _detach(item: Item, repo: Path) -> tuple[Path, str]:
+    """Rename a verify folder out of every run's reach, so its slow deletion needs no lock and blocks no new run.
+    Returns its path now, and why it must be kept instead ("" when it may go)."""
+    path = item.path
+    with (repo / "work/.machine.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return path, "a run started"
+        if path.is_symlink() or path.stat().st_mtime_ns != item.stamp:
+            return path, "changed since planning"
+        if path.suffix != ".deleting":
+            path = path.rename(path.with_name(path.name + ".deleting"))
+    return path, ""
+
+
 def delete(item: Item, repo: Path) -> str:
     """Delete one candidate after checking it again; returns what was done."""
     if reason := refusal(item.path, repo, protected(repo), processes()):
         return f"kept: {reason}"
     path = item.path
     if item.kind == "verify":
-        # Detach while readers are excluded. Slow disk pacing must never block a new run.
-        with (repo / "work/.machine.lock").open("a") as lock:
-            try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                return "kept: a run started"
-            if path.is_symlink() or path.stat().st_mtime_ns != item.stamp:
-                return "kept: changed since planning"
-            if path.suffix != ".deleting":
-                path = path.rename(path.with_name(path.name + ".deleting"))
+        path, reason = _detach(item, repo)
+        if reason:
+            return f"kept: {reason}"
     remove_tree(path)
     return "deleted"
-
-
-# The command
 
 
 def size_text(count: float) -> str:

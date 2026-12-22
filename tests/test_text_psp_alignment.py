@@ -21,9 +21,9 @@ PSP_FNS = "wo2-psp/PSP_GAME/USRDIR/LINKDATA_NA.FNS"
 
 
 def test_a_psp_cue_joins_the_stock_line_shown_at_its_time_not_the_line_at_its_position():
-    # Bugs: cue k given to the k-th line by index (line 9 speaks before line 2 here; line 7 has no PSP cue), a cue
-    # split in two given to two lines, or the PSP clock (29.97 a second) read as the event clock (60 a second), which
-    # moves cue 3 into line 2's window.
+    """Bugs: cue k given to the k-th line by index (line 9 speaks before line 2 here; line 7 has no PSP cue), a cue
+    split in two given to two lines, or the PSP clock (29.97 a second) read as the event clock (60 a second), which
+    moves cue 3 into line 2's window."""
     scene = event_scenes(timed_event([(60.0, 170.0, 9, b"a"), (180.0, 300.0, 2, b"b"), (400.0, 460.0, 5, b"c"),
                                       (500.0, 560.0, 7, b"d")], 600.0))
     cues = [(31, 80, b""), (91, 120, b""), (121, 148, b""), (200, 228, b"")]
@@ -69,8 +69,8 @@ def _write_psp_archive(path, entries):
 
 
 def test_psp_candidate_reader_keeps_duplicate_occurrences_at_their_original_member_and_slot(tmp_path):
-    # Bugs: a reader that pairs stage records by place also pairs the notice and line no command shows; a quote,
-    # briefing or caption occurrence lands at another member or slot, or a duplicate string is dropped.
+    """Bugs: a reader that pairs stage records by place also pairs the notice and line no command shows; a quote,
+    briefing or caption occurrence lands at another member or slot, or a duplicate string is dropped."""
     stock_entries, donor_entries, expected = {}, {}, []
     for ordinal in range(132, 144):
         member = ordinal + 138
@@ -116,10 +116,10 @@ def psp_inputs() -> tuple[Path, Path]:
 
 
 def test_each_psp_scene_is_the_stock_scene_its_cues_are_timed_to(psp_inputs):
-    # Bug: a stock event or movie given another scene's PSP schedule (PSP_EVENT_CAPTIONS, PSP_MOVIE_CAPTIONS: no
-    # number links them, see psp_alignment.py), or the PSP movie's clock started at the wrong stock sub-scene. Expected:
-    # every PSP cue starts where a stock line's window (or the stock movie's cue) starts, within 0.1 s (3 PSP
-    # frames; the 92 cues measured differ by 0.06 s at most), when both clocks start at the speaking sub-scene.
+    """Bug: a stock event or movie given another scene's PSP schedule (PSP_EVENT_CAPTIONS, PSP_MOVIE_CAPTIONS: no
+    number links them, see psp_alignment.py), or the PSP movie's clock started at the wrong stock sub-scene. Expected:
+    every PSP cue starts where a stock line's window (or the stock movie's cue) starts, within 0.1 s (3 PSP
+    frames; the 92 cues measured differ by 0.06 s at most), when both clocks start at the speaking sub-scene."""
     game, fns = psp_inputs
     pairs = {**PSP_EVENT_CAPTIONS, **PSP_MOVIE_CAPTIONS}
     stock = archive(game / "LINKDATA2").read(list(pairs))
@@ -138,12 +138,12 @@ def test_each_psp_scene_is_the_stock_scene_its_cues_are_timed_to(psp_inputs):
 
 
 def test_every_psp_caption_row_points_at_the_cues_shown_at_its_line(psp_inputs):
-    # Bug: a row paired by position (the k-th sorted line to cue k, movie cue k to cue k), which drifts where the
-    # stock speaks a higher line index first, adds a line the PSP does not caption or splits a sentence: the row
-    # shows a neighbour's caption. Expected: every table row that points at a PSP event or movie caption points at
-    # the cues the time join (psp_line_cues, overlapping_cues) gives one of the places showing its stock string. An
-    # event line is also shown by its voice keys ("@V", and "@E" under the English voice: runtime event_line), which
-    # name that one line.
+    """Bug: a row paired by position (the k-th sorted line to cue k, movie cue k to cue k), which drifts where the
+    stock speaks a higher line index first, adds a line the PSP does not caption or splits a sentence: the row
+    shows a neighbour's caption. Expected: every table row that points at a PSP event or movie caption points at
+    the cues the time join (psp_line_cues, overlapping_cues) gives one of the places showing its stock string. An
+    event line is also shown by its voice keys ("@V", and "@E" under the English voice: runtime event_line), which
+    name that one line."""
     from wozmod.formats.voice_ids import event_voice
     from wozmod.text.keys import english_voice_form, event_voice_form
 

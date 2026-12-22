@@ -1,43 +1,23 @@
 #ifndef WOZMOD_SOUND_TRACE_H
 #define WOZMOD_SOUND_TRACE_H
-/* Test builds only (ENRT_TEST): a runtime.log line for every sound the game asks for and every effect it starts, so
-   a trace gives each 3D effect's parameters and the event that asked for it (issue 11,
-   work/handbacks/issue11-3d-audio.md). One line: "snd TAG ms ret ...", values in hex, floats as their bits.
+/** Test builds only (ENRT_TEST): a runtime.log line for every sound the game asks for and every effect it starts, "snd
+    TAG ms ret ...", in hex, floats as their bits. Set snd_trace.on to 0 to stop them. */
 
-   req  0x510840  sound request: emitter, flag, id (eax: row << 8 | entry), then the first six words on the stack
-                  above the call that fall in .text (the request's callers, unfiltered: check each offline)
-   fx   0x512EB0  direct play by id: id, then four arguments
-   2d   0x5D5C40  2D effect start: group, bank, entry, slot, volume (of 16383); the slot's emitter and id
-   3d   0x5D5CC0  3D effect start: group, bank, entry, slot; the slot's emitter and id; the source x, y, z, min and
-                  max distance (the request at arg 4, from 0x512850); the listener x, y, z (0xBFD9C0, set once a tick
-                  by 0x512100); the start gain (float 0x72D6A0)
-   buf  0x67A960  DirectSound buffer creation (thiscall): its five arguments, the second the DSBCAPS flags
-   tick 0x6770B0  the Ksl voice pool's play step (ecx the pool), once a Ksl tick before it plays the new voices: free
-                  records; voices and buffers live (states 1, 2, 4) 2D, live 3D, new (state 3) 2D, new 3D; the tick
-   v    the same, every SND_EVERY ticks: per voice of the pool's active list four words: record index | state << 8
-        | 3D << 11 | mute << 12 | DSBSTATUS_PLAYING << 13 | buffers << 14 | priority << 16; entry | bank << 8 |
-        (the head buffer's GetVolume + 10000) << 16; distance from the listener in units | sub entry << 16; min |
-        max distance << 16. Six voices a line.
-   rms  the same, once per buffer a v line first shows: record index, its group | bank << 8 | entry << 16 (+0x6C),
-        the mean square of its samples over the whole buffer (float bits, full scale 1.0), its length in frames, and
-        its WAVEFORMATEX channels | bits << 16, and its sample peak (of 32768): the clip's loudness and peak, for levels
-        computed from the trace
-   vol  a stream's volume (hooks 141, 142; sound_headroom.h): hook id, the game's volume (mB), the dialogue raise (0
-        for music), the stream's player (esi), its channel index (-1 for music); and hook 161, the voice frame
-        starting a channel stream: 161, the buffer, its clip gain, the voice manager, the buffer's voice id
-   snd_trace.on = 0 stops the lines. */
-
-#define SND_SLOTS 0xC0CC48u     /* 100 sound slots of 0x3C bytes: emitter, id, lifetime, started; slot n at n - 1 */
-#define SND_LISTENER 0xBFD9C0u  /* the first listener: position x, y, z */
+#define SND_SLOTS 0xC0CC48u
+#define SND_LISTENER 0xBFD9C0u
 
 static struct { char magic[16]; volatile u32 on, lines; } snd_trace = {"ENRT-SND-TRACE", 1};
 
 static void snd_line(const char *tag, struct frame *f, const u32 *v, u32 n);
+
+/** The vol line. HOOK_STREAM_VOLUME and HOOK_STREAM_FIRST_VOLUME: the id, the game's volume, the dialogue raise (both
+    1/100 dB), the stream's player and its channel index (-1 for music). HOOK_VOICE_BUFFER_TO_STREAM: the id, the
+    buffer, its clip gain, the voice manager, its voice id. */
 static void snd_volume(struct frame *f, u32 id, u32 a, long b)
 {
     u32 v[5];
     v[0] = id, v[1] = a, v[2] = (u32)b;
-    if (id == 161)
+    if (id == HOOK_VOICE_BUFFER_TO_STREAM)
         v[3] = f->edi, v[4] = f->ebx < 2 ? *(const u32 *)(f->edi + 0xC + 0x40 * f->ebx + 0x10) : ~0u;
     else
         v[3] = f->esi, v[4] = (u32)ksl_channel_index(dialogue.base, dialogue.count, f->esi);
@@ -47,7 +27,8 @@ static void snd_volume(struct frame *f, u32 id, u32 a, long b)
 #define SND_V(r, off) (*(u32 *)((u8 *)(r) + (off)))
 #define SND_COM(obj, slot) ((*(void ***)(obj))[(slot) / 4])
 
-/* The mean square of a buffer's 16-bit samples (full scale 1.0) and its frame count: the rms line. */
+/** The rms line, once per buffer: record index, group | bank << 8 | entry << 16, the mean square of its samples (full
+    scale 1.0), its frames, channels | bits << 16, and its sample peak of 32768. Skips buffers that are not 16-bit. */
 static void snd_rms(struct frame *f, u8 *r, u32 index)
 {
     static void *seen[0x80];
@@ -60,10 +41,10 @@ static void snd_rms(struct frame *f, u8 *r, u32 index)
         return;
     seen[index] = buf;
     ((long (__stdcall *)(void *, void *, u32, u32 *))SND_COM(buf, 0x14))(buf, fmt, sizeof fmt, &written);
-    if ((fmt[3] >> 16) != 16)  /* wBitsPerSample */
+    if ((fmt[3] >> 16) != 16)
         return;
     hr = ((long (__stdcall *)(void *, u32, u32, void **, u32 *, void **, u32 *, u32))SND_COM(buf, 0x2C))(
-        buf, 0, 0, &p1, &n1, &p2, &n2, 2);  /* DSBLOCK_ENTIREBUFFER */
+        buf, 0, 0, &p1, &n1, &p2, &n2, 2);
     if (hr < 0)
         return;
     for (i = 0; i < n1 / 2; i++) {
@@ -80,7 +61,11 @@ static void snd_rms(struct frame *f, u8 *r, u32 index)
     snd_line("rms", f, v, 6);
 }
 
-/* The pool at its play step: the tick line, and every SND_EVERY ticks the v lines. */
+/** The tick line: free records; voices and buffers of live 2D, live 3D, new 2D and new 3D; the tick. Every SND_EVERY
+    ticks also the v lines, four words a voice: record index | state << 8 | 3D << 11 | mute << 12 | playing << 13 |
+    buffers << 14 | priority << 16; entry | bank << 8 | (volume + 10000) << 16; distance from the listener | sub entry
+    << 16; min | max distance << 16. */
+/* A voice in state 3 is new: this step is what plays it (0x6770B0). */
 static void snd_pool(struct frame *f)
 {
     static u32 ticks;
@@ -92,7 +77,7 @@ static void snd_pool(struct frame *f)
     int snapshot = ticks++ % SND_EVERY == 0;
     for (r = *(u8 **)(pool + 0x5C); r; r = *(u8 **)r) {
         state = SND_V(r, 0x74);
-        kind = SND_V(r, 0x18) >> 4 & 1;  /* DSBCAPS_CTRL3D */
+        kind = SND_V(r, 0x18) >> 4 & 1;
         for (buffers = 0, b = r; b; b = *(u8 **)(b + 8))
             buffers++;
         if (state == 3)
@@ -109,9 +94,10 @@ static void snd_pool(struct frame *f)
             ((long (__stdcall *)(void *, float *))SND_COM(b3, 0x28))(b3, pos);
             ((long (__stdcall *)(void *, float *))SND_COM(b3, 0x20))(b3, &lo);
             ((long (__stdcall *)(void *, float *))SND_COM(b3, 0x1C))(b3, &hi);
-            dx = pos[0] - ear[0], dy = pos[1] - ear[1], dz = pos[2] + ear[2];  /* DirectSound z is the game's negated */
+            /* The game negates z for DirectSound (0x6711B0). */
+            dx = pos[0] - ear[0], dy = pos[1] - ear[1], dz = pos[2] + ear[2];
             d2 = dx * dx + dy * dy + dz * dz;
-            for (d = d2 > 1 ? d2 / 2 : 1, i = 0; i < 24; i++)  /* Newton's square root: no libm in the runtime */
+            for (d = d2 > 1 ? d2 / 2 : 1, i = 0; i < 24; i++)
                 d = (d + d2 / d) / 2;
         }
         if (state == 4)
@@ -158,27 +144,31 @@ static const u32 *snd_slot(u32 slot)
     return slot - 1 < 100 ? (const u32 *)(SND_SLOTS + (slot - 1) * 0x3C) : none;
 }
 
+/** The lines of the hooks on the game's sound calls. req (0x510840): emitter, flag, id, then up to six words on the
+    stack that may be its callers. fx (0x512EB0): id, four arguments. 2d (0x5D5C40): group, bank, entry, slot, volume,
+    the slot's emitter and id. 3d (0x5D5CC0): group, bank, entry, slot, the slot's emitter and id, the source's x, y, z,
+    min and max distance, the listener's x, y, z, the start gain. buf (0x67A960): its five arguments. */
 static void snd_hook(u32 id, struct frame *f)
 {
     u32 v[16], n = 0, i;
     switch (id) {
-    case 128:
+    case HOOK_SOUND_REQUEST:
         v[n++] = f->arg[0], v[n++] = f->arg[1], v[n++] = f->eax;
         for (i = 2; i < 48 && n < 9; i++)
             if (f->arg[i] - 0x401000u < 0x2CAE8Bu)
                 v[n++] = f->arg[i];
         snd_line("req", f, v, n);
         break;
-    case 129:
+    case HOOK_SOUND_DIRECT_PLAY:
         snd_line("fx", f, f->arg, 5);
         break;
-    case 132:
+    case HOOK_SOUND_BUFFER_CREATE:
         snd_line("buf", f, f->arg, 5);
         break;
-    case 134:
+    case HOOK_VOICE_POOL_STEP:
         snd_pool(f);
         break;
-    case 130: {
+    case HOOK_EFFECT_START_2D: {
         const u32 *s = snd_slot(f->arg[3]);
         for (i = 0; i < 5; i++)
             v[n++] = f->arg[i];
@@ -186,14 +176,14 @@ static void snd_hook(u32 id, struct frame *f)
         snd_line("2d", f, v, n);
         break;
     }
-    case 131: {
+    case HOOK_EFFECT_START_3D: {
         const u32 *s = snd_slot(f->arg[3]), *req = (const u32 *)f->arg[4], *ear = (const u32 *)SND_LISTENER;
         for (i = 0; i < 4; i++)
             v[n++] = f->arg[i];
         v[n++] = s[0], v[n++] = s[1];
         v[n++] = req[0], v[n++] = req[1], v[n++] = req[2], v[n++] = req[8], v[n++] = req[9];
         v[n++] = ear[0], v[n++] = ear[1], v[n++] = ear[2];
-        v[n++] = *(const u32 *)0x72D6A0;  /* the start gain it is about to read */
+        v[n++] = *(const u32 *)0x72D6A0;
         snd_line("3d", f, v, n);
         break;
     }

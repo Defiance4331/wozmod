@@ -32,13 +32,13 @@ from PIL import Image
 
 from wozmod import platform
 
-PREPARE_RENDERER = Path(__file__).resolve().parents[3] / "tools/sdk/prepare-renderer"  # developers only
+PREPARE_RENDERER = Path(__file__).resolve().parents[3] / "tools/sdk/prepare-renderer"
 MENU_BATCH = "wozmod.fonts.menu_batch"
 BUTTON_CAP = 25.0
 ACTIVE = None
-OUTLINES = None  # the active bundle's glyph outlines
+OUTLINES = None
 TRACE = os.environ.get("WOZMOD_ART_TRACE")
-_UNTRACKED = ContextVar("untracked", default=0)  # this thread's: a squish on one worker leaves the others' reads tracked
+_UNTRACKED = ContextVar("untracked", default=0)
 
 
 def key(request: dict) -> str:
@@ -394,7 +394,7 @@ def squeezed(label: Image.Image, metrics: dict, geometry, scale: int,
 
 @contextmanager
 def untracked():
-    """Pixel reads here (squish sources, developer reports) do not ship a layer."""
+    """Pixel reads here (squish sources, developer reports) do not ship a layer. Reads on other threads still do."""
     token = _UNTRACKED.set(_UNTRACKED.get() + 1)
     try:
         yield
@@ -421,7 +421,7 @@ def _draw(request: dict, out: Path) -> dict:
     text, scale = request["text"], float(request["scale"])
     if request["kind"] == "button":
         label = buttonraster.render(text, scale, BUTTON_CAP, request["style"], track=float(request["track"]))
-        drawn = label.image.getchannel("A").point(lambda v: 255 if v > 16 else 0).getbbox()  # outline and glow too
+        drawn = label.image.getchannel("A").point(lambda v: 255 if v > 16 else 0).getbbox()
         metrics = dict(baseline=label.baseline, ink=list(label.ink), fill=list(fill_edges(label.fill_profile)),
                        drawn=list(drawn))
     elif request["kind"] == "pause":

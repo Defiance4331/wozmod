@@ -32,7 +32,7 @@ def test_detour_does_not_pad_past_the_overwritten_stock_span() -> None:
 def test_settings_rows_does_not_leave_default_at_the_old_index(
     rows: int, moving_fix: bool, count: int, value_stop: int, default: int,
 ) -> None:
-    # Bug: a release build keeps a cursor slot for a compiled-out row (moving camera fix): an empty row.
+    """Bug: a release build keeps a cursor slot for a compiled-out row (moving camera fix): an empty row."""
     edits = runtime_edits.settings_rows(rows, moving_fix)
     assert [(va, len(stock), len(patched)) for va, stock, patched in edits] == [
         (0x475B20, 7, 7), (0x56B91C, 2, 2), (0x56B2ED, 17, 17), (0x56B60B, 3, 3), (0x56B750, 3, 3),
@@ -47,9 +47,9 @@ def test_settings_rows_does_not_leave_default_at_the_old_index(
                     or not os.environ.get("WOZMOD_DONORS") or not os.environ.get("WOZMOD_GAME"),
                     reason="set WOZMOD_AUDIO=1, WOZMOD_DONORS and WOZMOD_GAME, with ffmpeg")
 def test_sound_pool_holds_every_english_effect_bank_on_top_of_the_stock_ones(tmp_path, built) -> None:
-    # Bug: the English effect banks grow (more clips, another format) past the pool the voice installs size at boot;
-    # the pool fills at battle start and the game crashes. Each bank's header and data are pool blocks with a 16-byte
-    # header, rounded to 16 (a stock 8,140,732-byte bank takes 8,140,752).
+    """Bug: the English effect banks grow (more clips, another format) past the pool the voice installs size at boot;
+    the pool fills at battle start and the game crashes. Each bank's header and data are pool blocks with a 16-byte
+    header, rounded to 16 (a stock 8,140,732-byte bank takes 8,140,752)."""
     from wozmod.formats.shouts import SE_BANKS, moz_se_banks
     from wozmod.formats.linkdata import moz_entries
 
@@ -75,7 +75,7 @@ def _options_byte_after(code: bytes, value: int) -> int:
         if code[at] in (0x24, 0x0C):
             value = value & code[at + 1] if code[at] == 0x24 else value | code[at + 1]
             at += 2
-        elif code[at] == 0x80 and code[at + 1] in (0xA4, 0x8C):  # and/or byte [reg + reg + disp32], imm8
+        elif code[at] == 0x80 and code[at + 1] in (0xA4, 0x8C):
             value = value & code[at + 7] if code[at + 1] == 0xA4 else value | code[at + 7]
             at += 8
         else:
@@ -87,14 +87,13 @@ def test_new_saves_and_controller_default_start_the_horizontal_camera_at_standar
     """Bug: a new save or the Controller page's DEFAULT leaves CAMERA - HORIZONTAL at the stock INVERSE (bit 0x1
     clear), sets the vertical bit (0x2) instead, misses player 2, or DEFAULT also changes the other options."""
     edits = {va: after for va, _, after in runtime_edits.STANDARD_CAMERA}
-    # The two first-run sites jump into the cave; the cave code is what runs on the options byte in al.
     caves = {site: edits[site + 5 + struct.unpack_from("<i", edits[site], 1)[0]] for site in (0x47544C, 0x475468)}
     wrong = []
     for value in range(256):
-        for site, cave in caves.items():  # first run: horizontal set, vertical and vibration clear, the rest kept
+        for site, cave in caves.items():
             if _options_byte_after(cave, value) != (value & 0xF8) | 0x01:
                 wrong.append((hex(site), value))
-        if _options_byte_after(edits[0x570C98], value) != value | 0x01:  # DEFAULT: only the horizontal bit set
+        if _options_byte_after(edits[0x570C98], value) != value | 0x01:
             wrong.append(("default", value))
     assert not wrong[:4]
 
@@ -121,13 +120,15 @@ def test_sync_frame_polls_input_after_present_and_limiter_return() -> None:
 
 def test_xbox_defaults_bind_each_camera_action_to_its_right_stick_half() -> None:
     """Bug: an edit lands on a neighbouring push (the flag's, a shifted offset) that holds the same stock byte, or
-    swaps a direction, so a camera action stays unbound or turns the wrong way; read back by setter call target."""
+    swaps a direction, so a camera action stays unbound or turns the wrong way; read back by setter call target.
+    Actions 17-20 are Camera Up, Down, Left and Right. Direction 1 keeps the negative half; axis 4 is the right stick's
+    Y, axis 3 its X (lRx copied into lRz)."""
     exe = Path(os.environ.get("WOZMOD_GAME") or "", "OROCHI_Z.exe")
     if not exe.is_file():
         pytest.skip("set WOZMOD_GAME to the stock game folder")
     stock = exe.read_bytes()
     layout = pe.layout(stock)
-    start, end = 0x5E378D, 0x5E3891  # layout 3's camera block, up to its return
+    start, end = 0x5E378D, 0x5E3891
     code = bytearray(stock[pe.file_offset(layout, start):pe.file_offset(layout, end)])
     for va, before, after in runtime_edits.PAD_CAMERA:
         assert code[va - start:va - start + len(before)] == before
@@ -138,17 +139,16 @@ def test_xbox_defaults_bind_each_camera_action_to_its_right_stick_half() -> None
         target = start + at + 5 + struct.unpack_from("<i", code, at + 1)[0]
         if code[at] != 0xE8 or target not in setter:
             continue
-        if setter[target] == "action":  # push n; mov ecx, esi; call
+        if setter[target] == "action":
             action = code[at - 3]
             bindings[action] = {}
-        else:  # push 1 (the pad binding); push value; mov ecx, edi or esi; call
+        else:
             bindings[action][setter[target]] = struct.unpack("b", code[at - 3:at - 2])[0]
-    # Direction 1 keeps the negative half; axis 4 is the right stick's Y, axis 3 its X (lRx copied into lRz).
     assert bindings == {
-        17: {"axis": 1, "direction": 1, "index": 4},  # Camera Up
-        18: {"axis": 1, "direction": 0, "index": 4},  # Camera Down
-        19: {"axis": 1, "direction": 1, "index": 3},  # Camera Left
-        20: {"axis": 1, "direction": 0, "index": 3},  # Camera Right
+        17: {"axis": 1, "direction": 1, "index": 4},
+        18: {"axis": 1, "direction": 0, "index": 4},
+        19: {"axis": 1, "direction": 1, "index": 3},
+        20: {"axis": 1, "direction": 0, "index": 3},
     }
 
 
@@ -259,14 +259,15 @@ def _step_x86(code: bytes, start: int, memory: dict[int, int], regs: dict[str, i
     regs.update(machine.regs)
 
 
-LINK_LIST_BUILD = (0x4A9560, 0x4A963D)  # 0x4A9560 build_cell_link_list: ebx = the list wrapper {cell, head, built}
+LINK_LIST_BUILD = (0x4A9560, 0x4A963D)  # 0x4A9560 takes ebx = the list wrapper {cell, head, built}
 
 
 def test_a_path_cell_list_with_no_cell_ends_empty_like_a_cell_with_no_links() -> None:
-    """Bugs: the crash at 0x4A96B9, a null cell (a point off the path grid or on an empty slot) that leaves the
-    list head as stack garbage; an edit that writes only built, or the head at a wrong offset; a moved push without
-    its pop (the function returns to a wrong address). Differential: the patched build on a null cell against the
-    stock build on a real cell whose link count is 0, the state the search already handles as an empty list."""
+    """Bugs: the crash at 0x4A96B9, a null cell (a point off the path grid or on an empty slot) that leaves the list
+    head as stack garbage; an edit that writes only built, or the head at a wrong offset; a moved push without its pop
+    (the function returns to a wrong address). Differential: the patched build on a null cell against the stock build
+    on a real cell whose link count is 0, the state the search already handles as an empty list. The stock build on a
+    null cell is run too, so the stepper is shown to see the bug."""
     pytest.importorskip("capstone")
     exe = Path(os.environ.get("WOZMOD_GAME") or "", "OROCHI_Z.exe")
     if not exe.is_file():
@@ -287,7 +288,7 @@ def test_a_path_cell_list_with_no_cell_ends_empty_like_a_cell_with_no_links() ->
         for addr, value in ((wrapper, cell_pointer), (wrapper + 4, garbage), (wrapper + 8, built),
                             (cell, cell_data), (0xFFF00, 0xDEAD0000), (0xFFF04, 0x50000)):
             memory.update(zip(range(addr, addr + 4), value.to_bytes(4, "little"), strict=True))
-        memory[cell_data + 0x1D] = 0  # the cell's link count
+        memory[cell_data + 0x1D] = 0
         saved = {"ebx": wrapper, "ebp": 0x11111111, "edi": 0x22222222, "esi": 0x33333333}
         regs = {"eax": 0, "ecx": 0, "edx": 0, "esp": 0xFFF00, **saved}
         _step_x86(code, start, memory, regs)
@@ -295,9 +296,9 @@ def test_a_path_cell_list_with_no_cell_ends_empty_like_a_cell_with_no_links() ->
         kept = {name: regs[name] for name in saved} == saved and regs["esp"] == 0xFFF04 and regs["eip"] == 0xDEAD0000
         return head, flag, kept
 
-    assert build(stock, 0)[:2] == (garbage, 0)  # the stock bug, so the stepper sees what it guards
+    assert build(stock, 0)[:2] == (garbage, 0)
     no_links = build(stock, cell)
     assert no_links == (0, 1, True)
     assert build(bytes(patched), 0) == no_links
     assert build(bytes(patched), cell) == no_links
-    assert build(bytes(patched), 0, built=1) == (garbage, 1, True)  # a list already built is left alone
+    assert build(bytes(patched), 0, built=1) == (garbage, 1, True)

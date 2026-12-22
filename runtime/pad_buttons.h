@@ -3,8 +3,8 @@
 
 enum { PAD_PRESS = 1, PAD_RELEASE = 2 };
 
-/* Keep both edges of a short tap. The current state supplies held and
-   repairs missing edges. Return the last active button for prompt selection. */
+/** Fills held, press and release for count buttons from state (bit 7: down), was (the last call's held) and edges
+    (the PAD_PRESS and PAD_RELEASE seen since), and clears edges. Returns 0x100 | the last active button, or 0. */
 static inline unsigned pad_buttons_sync(float *held, float *press, float *release, const float *was,
                                         const volatile unsigned char *state, unsigned char *edges, unsigned count)
 {

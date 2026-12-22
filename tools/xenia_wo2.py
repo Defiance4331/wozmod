@@ -36,17 +36,15 @@ import game_harness as harness
 from checkout import inputs, work
 
 RUNS = work() / "xenia/runs"
-HOST_BASE = 0x100000000  # Xenia maps guest address G at host G + 4 GiB
-# The per-officer battle records, as MOZ's (stride 0x28, camp order: in Shu ch.1 slot 0 Liu Bei, 1 Sun Shang Xiang,
-# 2 Guan Yu): KO count u32 at +0, officers defeated u16 at +4, the strategy's once-flag byte at +0xB (1 once it fired).
-# Measured in the Xenia runs of 2026-11-14 (work/xenia/runs/002-strategy, 003-strategy).
+# Xenia maps guest memory at the first free power of two from 1 << 32 up (Memory::Initialize):
+# https://github.com/xenia-canary/xenia-canary/blob/canary_experimental/src/xenia/memory.cc
+HOST_BASE = 0x100000000
 MEMBERS, STRIDE, ONCE = 0x8257B3F0, 0x28, 0xB
-GUAN_YU = 2  # Face Off: fires on the KO that reaches 300
-# From the battle start to the nearest enemies: (stick key, seconds held), attacking after each (run 002-strategy).
+GUAN_YU = 2
 WALK = [("w", 2), ("d", 2), ("d", 2), ("s", 2), ("s", 2), ("s", 2), ("d", 2), ("d", 1.5), ("d", 1.5), ("w", 1),
         ("w", 1.5)]
-MOVIE_OPEN = b"DiscImageDevice::ResolvePath(\\data\\movie)"  # Xenia's log line as the intro movie opens
-INTRO_SKIP = 8  # seconds into the intro before Start skips it, as run 005-wrap pressed it (inference: 48 s from launch)
+MOVIE_OPEN = b"DiscImageDevice::ResolvePath(\\data\\movie)"
+INTRO_SKIP = 8
 LAUNCH = """#!/bin/bash
 export SDL_VIDEODRIVER=x11
 export LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8
@@ -69,7 +67,7 @@ def stage(root: Path, xenia: Path, iso: Path) -> None:
         raise ValueError(f"no usr/bin/xenia_canary in {xenia}: extract the AppImage there "
                          "(xenia_canary_linux.AppImage --appimage-extract)")
     iso = iso.resolve(strict=True)
-    (root / "game").mkdir(parents=True)  # refuses a run that exists: runs are single-use
+    (root / "game").mkdir(parents=True)
     subprocess.run(["cp", "-a", "--reflink=auto", str(xenia / "usr"), str(root / "game")], check=True)
     (root / "game/portable.txt").touch()
     (root / "launch.sh").write_text(LAUNCH.format(iso=shlex.quote(str(iso))), encoding="utf-8")
@@ -103,12 +101,12 @@ def battle(root: Path) -> None:
     switch from Liu Bei, who starts in play, to Guan Yu (the switch is relative: press it once only)."""
     wait_intro(root / "game/usr/bin/xenia.log")
     time.sleep(INTRO_SKIP)
-    for step in [("x x x", 0.3, 1, 3), ("Return", 0.08, 0.3, 2), ("Return", 0.08, 0.3, 3),  # main menu, Story, Shu
-                 ("Down Down", 0.08, 0.5, 0), ("Return", 0.08, 0.3, 3), ("Return", 0.08, 0.3, 3),  # the camp: sortie
-                 ("Left", 0.08, 0.3, 0), ("Return", 0.08, 0.3, 30),  # Easy; the briefing loads
-                 ("b", 0.08, 0.3, 2), ("b", 0.08, 0.3, 20), ("b", 0.08, 0.3, 4), ("b", 0.08, 0.3, 12),  # skip scenes
-                 ("Up", 0.08, 0.3, 0), ("Return", 0.08, 0.3, 20), ("x", 0.3, 0.3, 8),  # start; the opening plays
-                 ("e", 0.3, 0.3, 1)]:  # Guan Yu
+    for step in [("x x x", 0.3, 1, 3), ("Return", 0.08, 0.3, 2), ("Return", 0.08, 0.3, 3),
+                 ("Down Down", 0.08, 0.5, 0), ("Return", 0.08, 0.3, 3), ("Return", 0.08, 0.3, 3),
+                 ("Left", 0.08, 0.3, 0), ("Return", 0.08, 0.3, 30),
+                 ("b", 0.08, 0.3, 2), ("b", 0.08, 0.3, 20), ("b", 0.08, 0.3, 4), ("b", 0.08, 0.3, 12),
+                 ("Up", 0.08, 0.3, 0), ("Return", 0.08, 0.3, 20), ("x", 0.3, 0.3, 8),
+                 ("e", 0.3, 0.3, 1)]:
         names, hold, gap, after = step
         keys(root, *names.split(), hold=hold, gap=gap)
         time.sleep(after)
@@ -121,7 +119,7 @@ def xenia_pid(root: Path, procs: Path = Path("/proc")) -> int:
         try:
             if proc.name.isdigit() and want in (proc / "cmdline").read_bytes().split(b"\0"):
                 return int(proc.name)
-        except OSError:  # gone, or not ours
+        except OSError:
             continue
     raise ValueError(f"no xenia_canary running for {root}")
 

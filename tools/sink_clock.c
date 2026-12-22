@@ -1,4 +1,6 @@
-/* Capture the private null sink at graph cycle time. pw_buffer.time requires PipeWire >= 1.0.5. */
+/** sink_clock SECONDS CLOCK: record the musou_harness sink to stdout as 48 kHz stereo f32le, and write CLOCK, a JSON
+    list of [graph cycle time in ns, first frame, frames] a buffer. Needs PipeWire 1.0.5, the first with
+    pw_buffer.time. */
 #include <inttypes.h>
 #include <stdio.h>
 #include <pipewire/pipewire.h>

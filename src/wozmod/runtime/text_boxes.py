@@ -20,7 +20,7 @@ lines), and derives the rest, so a box changes here and nowhere else:
 Values are in the game's 1280x720 layout units. The stock game draws every page at cell 28 (each draw sets
 [0xC2AE0C] and [0xC2AE0D] to 0x1C just before it, for example 0x59C773); the stock text's most lines are the most
 line breaks its Japanese takes. Edge rows: the first bright row of each edge line, read from the stock art and
-matched to captures (work/handbacks/textbox-edges.md, 2026-10-25).
+matched to captures.
 """
 
 from __future__ import annotations
@@ -28,6 +28,7 @@ from __future__ import annotations
 import math
 import struct
 from dataclasses import dataclass
+from typing import NamedTuple
 
 from . import shared
 from .latin_font import width as text_width
@@ -37,34 +38,45 @@ STOCK_CELL = 28
 
 @dataclass(frozen=True)
 class Art:
-    """The box art behind a page as the stock game draws it, and the stock pushes that place it."""
-    texture: tuple[int, int]  # LINKDATA1 entry and item
-    y: int  # screen y of its top row
-    rows: int  # rows drawn
-    edges: tuple[int, int]  # texture rows of its top and bottom edge lines
-    source: int | None = None  # rows sampled, when the draw scales them into `rows`
-    middle: tuple[int, int] | None = None  # its middle's first and last texture rows, stretched to grow the art
-    sampled_at: tuple[int, ...] = ()  # push imm32 sites of the rows sampled
-    drawn_at: tuple[int, ...] = ()  # push imm32 sites of the rows drawn
-    y_at: tuple[tuple[int, int], ...] = ()  # push imm32 sites of y, each with its offset from the art's top
-    lane: tuple[int, int, int] | None = None  # drawn as a strip between two fades: its stock x and width, the fades'
-    lane_at: tuple[int, int, int, int] = ()  # imm32 sites of the fade-in's x, the strip's x and width, the fade-out's x
+    """The box art behind a page as the stock game draws it, and the stock pushes that place it.
+
+    ``texture`` is a LINKDATA1 entry and item, ``y`` and ``rows`` its screen y and the rows drawn, ``source`` the rows
+    sampled when the draw scales them. ``edges`` are the texture rows of its edge lines, ``middle`` the first and last
+    rows stretched to grow it. ``sampled_at``, ``drawn_at`` and ``y_at`` are push imm32 sites, each y with its offset
+    from the art's top. ``lane``: the text strip's x and width, and the width of the fade on either side; ``lane_at``:
+    the imm32 sites of the fade-in's x, the strip's x and width, and the fade-out's x."""
+    texture: tuple[int, int]
+    y: int
+    rows: int
+    edges: tuple[int, int]
+    source: int | None = None
+    middle: tuple[int, int] | None = None
+    sampled_at: tuple[int, ...] = ()
+    drawn_at: tuple[int, ...] = ()
+    y_at: tuple[tuple[int, int], ...] = ()
+    lane: tuple[int, int, int] | None = None
+    lane_at: tuple[int, int, int, int] = ()
 
 
 @dataclass(frozen=True)
 class Box:
+    """One page. ``site``: the runtime/shared.h define of its text draw's return address. ``stock``: the stock text's
+    first line y, pitch and most lines. ``wrap``: pixels at the cell's width; a line wider than ``width`` is condensed
+    into it. ``lines``: the most its text takes. ``cell`` None keeps the stock cell and pitch. ``centred``: its lines
+    centre between the stock margins instead of starting at y. ``stretched``: its stock art is drawn taller, instead
+    of grown in the art build."""
     kind: str
-    site: str  # the runtime/shared.h define of its text draw's return address
+    site: str
     art: Art | None
-    stock: tuple[int, int, int]  # the stock text, at cell 28: first line's y, pitch, most lines
+    stock: tuple[int, int, int]
     x: int
-    wrap: int  # wrap width, in pixels at the cell's width
-    width: int  # a wider line is condensed into this width
-    lines: int  # most lines its text takes (tests/test_text_boxes.py checks this against every real line)
-    cell: tuple[int, int] | None = None  # drawn cell width and height; None keeps the stock cell and pitch
+    wrap: int
+    width: int
+    lines: int
+    cell: tuple[int, int] | None = None
     pitch: int | None = None
-    centred: bool = False  # its lines, however many, centred between the stock margins, instead of starting at y
-    stretched: bool = False  # its stock art drawn taller, every row stretched, instead of grown in the art build
+    centred: bool = False
+    stretched: bool = False
 
     @property
     def cell_size(self) -> tuple[int, int]:
@@ -154,7 +166,7 @@ class Box:
         found = [push(va, art.source or art.rows, (art.source or art.rows) + self.growth) for va in art.sampled_at]
         found += [push(va, art.rows, self.drawn + self.growth) for va in art.drawn_at]
         found += [push(va, art.y + offset, art.y - self.growth + offset) for va, offset in art.y_at]
-        if art.lane:  # the strip under the text lane: at x, `width` wide, a fade either side
+        if art.lane:
             (x, width, fade), ours = art.lane, (self.x - art.lane[2], self.x, self.width, self.x + self.width)
             found += [(va, struct.pack("<I", stock), struct.pack("<I", value)) for va, stock, value
                       in zip(art.lane_at, (x - fade, x, width, x + width), ours, strict=True)]
@@ -173,7 +185,7 @@ def wrap(text: str, at: int, cell: int) -> str:
         c, mark = text[i], len(out)
         out.append(c)
         i += 1
-        if c == "[" and i + 1 < len(text):  # a colour tag: '[' and two characters
+        if c == "[" and i + 1 < len(text):
             out += text[i:i + 2]
             i += 2
         if c == "\n":
@@ -186,34 +198,20 @@ def wrap(text: str, at: int, cell: int) -> str:
     return "".join(out)
 
 
-# Every page is drawn at cell 24, most with the stock pitch scaled to it (42, 38 and 35 become 36, 33 and 30). The
-# pages share one text lane: x and wrap width, centred on the screen as each box's art is.
 LANE = (160, 960)
 BOXES = {box.kind: box for box in (
-    # WO1 chapter narration: the stock panel (4072.0) drawn taller from y 381, its rows stretched (its middle is not
-    # uniform), and its lines centred.
     Box("narration", "NARRATION_DRAW", Art((4072, 0), 381, 262, (51, 212), drawn_at=(0x561087,)), (458, 42, 3),
         x=LANE[0], wrap=LANE[1], width=LANE[1], lines=4, cell=(24, 24), pitch=36, centred=True, stretched=True),
-    # Camp talk: the stock bar (4104.1) grown upward by its uniform row 190; the name plate and the name keep their
-    # stock places on its top (0x59C433 at -14, 0x59C4A2 at 0). Its text in the shared lane.
     Box("camp", "STILL_DRAW", Art((4104, 1), 412, 262, (56, 203), middle=(190, 190), sampled_at=(0x59C709,),
                                   drawn_at=(0x59C717,), y_at=((0x59C723, 0), (0x59C433, -14), (0x59C4A2, 0))),
         (508, 42, 2), x=LANE[0], wrap=LANE[1], width=LANE[1], lines=3, cell=(24, 24), pitch=36),
-    # Z chapter narration: no box art; the WO1 narration's lane (one rule per kind), its most lines ending where the
-    # WO1 narration's do (the stock text's place, 507, put a fifth line on the prompt bar).
     Box("z-narration", "NARRATION_Z_DRAW", None, (507, 38, 3), x=LANE[0], wrap=LANE[1], width=LANE[1], lines=4,
         cell=(24, 24), pitch=33),
-    # Story Z talk scenes: the stock bar (4102.2) at the X360 still event's x and width, grown upward by stretching
-    # its middle, a colour gradient between its inner lines (rows 22 to 96); the name plate and the name keep their
-    # stock places on its top (0x59A2DE at -63, 0x59A3D5 at -49). Its rows are pushed as imm8, which a grown bar
-    # outgrows: the runtime's detour (runtime_edits) pushes `drawn`. Its text in the shared lane.
+    # No drawn_at: stock pushes the rows as imm8 (0x59A6F9, 0x59A704), which a grown bar outgrows; runtime_edits
+    # detours them.
     Box("z-talk", "STILL_Z_DRAW", Art((4102, 2), 503, 126, (0, 123), middle=(22, 96),
                                       y_at=((0x59A70D, 0), (0x59A2DE, -63), (0x59A3D5, -49))),
         (531, 35, 2), x=LANE[0], wrap=LANE[1], width=LANE[1], lines=3, cell=(24, 24), pitch=30),
-    # Dream briefing: the stage's band (item 0 of entries 4150 to 4189, all alike; 0x5488C0 draws it 177 rows into
-    # 178, as three strips: a fade, the strip under the text, a fade) widened to the shared lane and grown
-    # upward by its uniform row 90; its lines centred, as their count varies; the stage name's plate keeps its stock
-    # place on its top (0x548A0E at -42).
     Box("briefing", "BRIEFING_DRAW", Art((4150, 0), 454, 178, (17, 157), source=177, middle=(90, 90),
                                          sampled_at=(0x54896B,), drawn_at=(0x548976,),
                                          y_at=((0x548980, 0), (0x548A0E, -42)), lane=(248, 784, 56),
@@ -226,18 +224,31 @@ def box(kind: str) -> Box:
     return BOXES[kind]
 
 
-def _row(b: Box) -> tuple[int, ...]:
+class PageRow(NamedTuple):
+    """The PAGE_ columns of english_runtime.c's pages[] after PAGE_SITE, in their order."""
+    cell_w: int
+    cell_h: int
+    pitch: int
+    x: int
+    y: int
+    wrap: int
+    box: int
+    centred: int
+
+
+def _row(b: Box) -> PageRow:
     cell_w, cell_h = b.cell or (0, 0)
-    return cell_w, cell_h, b.pitch if b.cell else 0, b.x, b.y, b.wrap, b.width, int(b.centred)
+    return PageRow(cell_w=cell_w, cell_h=cell_h, pitch=b.pitch if b.cell else 0, x=b.x, y=b.y, wrap=b.wrap,
+                   box=b.width, centred=int(b.centred))
 
 
-def page_rows() -> dict[int, tuple[int, ...]]:
-    """The runtime's page table by draw site: cell width and height (0: stock), pitch, x, y, wrap, width, and 1 when
-    its lines centre on y."""
+def page_rows() -> dict[int, PageRow]:
+    """The runtime's page table by draw site."""
     return {shared.DEFINES[b.site]: _row(b) for b in BOXES.values()}
 
 
 def c_header() -> list[str]:
     """The generated header's page table rows (english_runtime.c pages[])."""
-    rows = ", ".join("{" + ", ".join(map(str, (b.site, *_row(b)))) + "}" for b in BOXES.values())
-    return [f"#define TEXT_BOX_PAGES {rows}"]
+    rows = ({"site": b.site, **_row(b)._asdict()} for b in BOXES.values())
+    initializers = ("{" + ", ".join(f"[PAGE_{name.upper()}] = {value}" for name, value in row.items()) + "}" for row in rows)
+    return [f"#define TEXT_BOX_PAGES {', '.join(initializers)}"]

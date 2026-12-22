@@ -29,9 +29,6 @@ unsigned int sizes(unsigned short *out) { unsigned int i; for (i = 0; i < DISPLA
     return lib
 
 
-# Hand-derived: the centred 16:9 area (height-bound when wider than 16:9), halved when taller than 2047 px; the HUD
-# reaches the edges of the screen, at most a centred 12:5 area.
-#  size          layout       scale  x     y   hud
 FITS = {
     (1280, 720): (1280, 720, 1, 0, 0, 0),
     (1280, 800): (1280, 720, 1, 0, 40, 0),
@@ -52,7 +49,10 @@ FITS = {
 
 
 def test_every_listed_size_fits_its_layout_and_hud(display):
-    """Bug: an off-by-one offset, a 2160-high layout left over the 16-bit limit, or a HUD past its 12:5 area."""
+    """Bug: an off-by-one offset, a 2160-high layout left over the 16-bit limit, or a HUD past its 12:5 area. FITS
+    is derived by hand (size: layout width, height, scale, x, y, hud): the centred 16:9 area, height-bound when
+    wider than 16:9, halved when taller than 2047 px; the HUD reaches the screen edges, at most a centred 12:5
+    area."""
     wrong = {}
     for (w, h), expected in FITS.items():
         f = display.fit(w, h)
@@ -74,27 +74,27 @@ def test_the_list_is_the_decided_one(display):
     assert display.size_index(1600, 1200) == -1
 
 
-# Hand-listed: what the Resolution row offers on each monitor (desktop mode), and where a saved size lands there.
 OFFERED = {
     (1920, 1080): {(1280, 720), (1280, 800), (1366, 768), (1440, 900), (1600, 900), (1680, 1050), (1920, 1080)},
     (2560, 1440): {(1280, 720), (1280, 800), (1366, 768), (1440, 900), (1600, 900), (1680, 1050), (1920, 1080),
                    (1920, 1200), (2560, 1080), (2560, 1440)},
     (1280, 720): {(1280, 720)},
 }
-LANDS = {  # (saved size, monitor): the size in use
+LANDS = {
     ((3840, 2160), (1920, 1080)): (1920, 1080),
     ((5120, 2160), (2560, 1440)): (2560, 1440),
     ((3440, 1440), (2560, 1440)): (2560, 1440),
     ((2560, 1080), (1920, 1200)): (1920, 1200),
     ((1920, 1080), (1024, 768)): (1280, 720),
     ((2560, 1440), (3840, 2160)): (2560, 1440),
-    ((5120, 2160), (4000, 1500)): (3440, 1440),  # 3840x1080 is listed later, with fewer pixels
+    ((5120, 2160), (4000, 1500)): (3440, 1440),
 }
 
 
 def test_the_resolution_row_offers_only_sizes_the_monitor_holds(display):
     """Bug: a < that drops the monitor's own size, width and height swapped, or a saved size past the monitor kept
-    (or swapped for the last listed size that fits rather than the largest)."""
+    (or swapped for the last listed size that fits rather than the largest). OFFERED and LANDS ((saved size,
+    monitor): size in use) are listed by hand."""
     out = (ctypes.c_ushort * 64)()
     listed = [(out[2 * i], out[2 * i + 1]) for i in range(display.sizes(out))]
     wrong = {}
@@ -109,19 +109,19 @@ def test_the_resolution_row_offers_only_sizes_the_monitor_holds(display):
     assert not wrong
 
 
-#  size          clip in layout px (x0, x1, y0, y1)   in output px
 CLIPS = [
-    ((3440, 1440), (0, 2559, 0, 1439), (0, 3439, 0, 1439)),       # the whole layout: the whole output
-    ((3440, 1440), (100, 200, 50, 60), (540, 640, 50, 60)),       # a list's clip: moved with the layout
+    ((3440, 1440), (0, 2559, 0, 1439), (0, 3439, 0, 1439)),
+    ((3440, 1440), (100, 200, 50, 60), (540, 640, 50, 60)),
     ((1920, 1200), (100, 200, 50, 60), (100, 200, 110, 120)),
     ((3840, 2160), (0, 1919, 0, 1079), (0, 3839, 0, 2159)),
-    ((5120, 2160), (100, 200, 50, 60), (840, 1040, 100, 120)),    # half-size layout: scaled, then moved
+    ((5120, 2160), (100, 200, 50, 60), (840, 1040, 100, 120)),
 ]
 
 
 def test_clips_follow_the_layout_and_the_whole_layout_clips_nothing(display):
     """Bug: a clip left in layout px (a scrolling list cut short on 4K) or the whole-layout clip kept to the 16:9
-    area, which cuts an edge HUD element moved outward."""
+    area, which cuts an edge HUD element moved outward. CLIPS rows: size, clip (x0, x1, y0, y1) in layout px, the
+    same in output px."""
     wrong = {}
     for (w, h), clip, expected in CLIPS:
         c = (ctypes.c_uint * 4)(*clip)
@@ -132,12 +132,11 @@ def test_clips_follow_the_layout_and_the_whole_layout_clips_nothing(display):
 
 
 def test_packet_shift_moves_only_vertex_x_of_a_sprite(display):
-    """Bug: a shift that also moves a UV, a colour, a Y or a packed clip, or misses the second vertex of a sprite."""
-    # A sprite packet as 0x5DDAB0 builds it (5 qwords): reglist tag, 8 registers PRIM, CLAMP, RGBAQ, UV, XYZ3, UV,
-    # XYZ2, NOP (nibbles 0, 7, 1, 3, D, 3, 5, F from the low end); then a packed A+D clip (SCISSOR, 0x40).
+    """Bug: a shift that also moves a UV, a colour, a Y or a packed clip, or misses the second vertex of a sprite.
+    The packet is a sprite as 0x5DDAB0 builds it, then a packed A+D clip."""
     words = [0x00008001, 0x84000000, 0xF53D3170, 0]
-    words += [0x11 * i for i in range(1, 17)]                   # 8 entries of 2 words: X words at index 4 and 6
-    words += [0x00008001, 0x10000000, 0xE, 0, 5, 6, 0x40, 0]    # packed tag, 1 A+D entry
+    words += [0x11 * i for i in range(1, 17)]
+    words += [0x00008001, 0x10000000, 0xE, 0, 5, 6, 0x40, 0]
     packet = (ctypes.c_uint * len(words))(*words)
     display.shift(packet, len(words) // 4, 440 * 16)
     moved = {i for i, (a, b) in enumerate(zip(words, packet, strict=True)) if a != b}

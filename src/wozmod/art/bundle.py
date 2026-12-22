@@ -13,8 +13,6 @@ from PIL._util import DeferredError
 
 from wozmod.atomic import replacing
 
-# 4: each layer is its raw pixels (Image.tobytes) in an LZMA zip member, 30 % smaller than the PNG of format 3 and
-# as fast to read; Image.frombytes gives the same image back.
 FORMAT_VERSION = 4
 OUTLINES = "glyph-outlines.json"
 _SHA256 = re.compile(r"[0-9a-f]{64}\Z")
@@ -83,7 +81,8 @@ def _zip_member(name: str) -> zipfile.ZipInfo:
 
 def write_bundle(path: str | Path, layers: dict[str, tuple[Image.Image, dict]],
                  recipe_sha256: str, metrics_only: frozenset[str] = frozenset(), *, outlines: bytes) -> None:
-    """Write deterministic PNG layers, the glyph outlines and their checked index; metrics_only keys get no PNG."""
+    """Write each layer's raw pixels (Image.tobytes), the glyph outlines and their checked index, deterministically;
+    metrics_only keys get no pixels."""
     _digest(recipe_sha256, "recipe")
     if not isinstance(outlines, bytes) or not outlines:
         raise ValueError("the bundle needs the glyph outlines")
@@ -193,7 +192,7 @@ def read_bundle(path: str | Path, expected_recipe_sha256: str | None = None
                 if hashlib.sha256(payload).hexdigest() != row["sha256"]:
                     raise ValueError(f"layer SHA-256 mismatch: {key}")
                 width, height = row["size"]
-                if len(payload) != width * height * len(row["mode"]):  # one byte per band: L, LA, RGB, RGBA
+                if len(payload) != width * height * len(row["mode"]):
                     raise ValueError(f"layer mode or size mismatch: {key}")
                 result[key] = Image.frombytes(row["mode"], (width, height), payload), row["metrics"]
             return result, outlines

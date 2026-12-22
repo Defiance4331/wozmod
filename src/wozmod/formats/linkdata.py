@@ -22,14 +22,13 @@ MAX_BACK_REFERENCE_BYTES = 18
 MAX_BACK_REFERENCE_DISTANCE = 0x800
 MAX_REPEAT_BYTES = 0x3F03
 SECTOR_SIZE = 2_048
-LINKDATA2_FIRST = 4_251  # the game numbers LINKDATA1 entries from 0, then LINKDATA2 entries from here
+LINKDATA2_FIRST = 4_251  # the archive key of LINKDATA2 entry 0 (0x4F06E7)
 RECORD = struct.Struct("<III")
 WORD = struct.Struct("<I")
 SM4L_HEADER = struct.Struct(">4sIII")
 SM4L_RECORD = struct.Struct(">IIII")
 PS2_HEADER = struct.Struct("<4I")
 PS2_RECORD = struct.Struct("<II")
-# WO2 PS2 USA: LINKDATA.BNS starts at disc sector 501815 with a 2969-member table.
 
 
 class ArchiveError(ValueError):
@@ -86,7 +85,7 @@ def _decode_stream(stream: bytes, expected_size: int) -> tuple[bytes, int]:
                 raise ArchiveError("LZP2 back-reference exceeds output")
             if distance >= run_length:
                 output += output[start:start + run_length]
-            else:  # the copy overlaps its own output: repeat the last distance bytes
+            else:
                 output += (output[start:] * (run_length // distance + 1))[:run_length]
         if len(output) > expected_size:
             raise ArchiveError("LZP2 output exceeds its declared size")
@@ -132,7 +131,6 @@ def _encode_stream(data: bytes) -> bytes:
     """Greedy parse: a run of 4+ equal bytes, else the longest (then nearest) back-reference, else literals."""
     n = len(data)
     window = MAX_BACK_REFERENCE_DISTANCE
-    # stops[q] is 1 where a run or a back-reference can start; literal runs extend to the next stop.
     stops = bytearray(n)
     last: dict[bytes, int] = {}
     get = last.get
@@ -159,7 +157,6 @@ def _encode_stream(data: bytes) -> bytes:
                 limit = min(MAX_BACK_REFERENCE_BYTES, n - position)
                 target = int.from_bytes(data[position:position + limit])
                 while True:
-                    # Measure the nearest source found so far, then look for the nearest source of a longer match.
                     differ = target ^ int.from_bytes(data[found:found + limit])
                     match_length = limit - 1 - (differ.bit_length() - 1) // 8 if differ else limit
                     distance = position - found
@@ -356,7 +353,7 @@ def _tables_short_of(data: bytes, data_size: int):
     whose last member-size vector ends exactly at the end of the index, shortest first."""
     if len(data) % WORD.size or len(data) < WORD.size or WORD.unpack_from(data, len(data) - WORD.size)[0]:
         return
-    words = len(data) // WORD.size - 1  # the last vector runs from just past the zero word before the final one
+    words = len(data) // WORD.size - 1
     tail = next((k + 1 for k in range(words - 1, -1, -1) if not WORD.unpack_from(data, WORD.size * k)[0]), 0)
     tail *= WORD.size
     records: list[LinkdataIdxRecord] = []
@@ -463,7 +460,7 @@ class Archive(Mapping):
     """One archive's entries by ordinal, each with its parts joined and unpacked."""
 
     def __init__(self, path: Path, entries: tuple[tuple[int, tuple[int, ...]], ...]):
-        self.path, self._entries = path, entries  # (offset, stored size of each part) per ordinal
+        self.path, self._entries = path, entries
 
     def __len__(self) -> int:
         return len(self._entries)

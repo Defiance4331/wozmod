@@ -58,13 +58,13 @@ def _inputs(tmp_path: Path) -> dict[str, Path]:
 
 
 def test_every_missing_or_wrong_input_is_named_and_no_right_one(game, tmp_path, monkeypatch):
-    # Bug: a wrong input passes, the error blames the wrong input, or it stops at the first problem.
+    """Bug: a wrong input passes, the error blames the wrong input, or it stops at the first problem."""
     inputs = _inputs(tmp_path)
     (game / "LINKDATA1.BIN").write_bytes(b"patched archive")
     inputs["wo1-x360"].write_bytes(b"not a disc image")
     inputs["lettering"].write_bytes(b"bundle")
     inputs["dll"].write_bytes(b"dll")
-    monkeypatch.setattr(guard_report, "refused_features", lambda exe, dll: [])  # the stand-in DLL has no guard list
+    monkeypatch.setattr(guard_report, "refused_features", lambda exe, dll: [])
 
     with pytest.raises(InstallError) as caught:
         install(game, inputs)
@@ -77,8 +77,8 @@ def test_every_missing_or_wrong_input_is_named_and_no_right_one(game, tmp_path, 
 
 
 def test_a_wrong_download_is_named_before_the_game_folder_is_hashed(game, tmp_path, monkeypatch):
-    # Bug: the release files are checked after the game folder's hashes (seconds on a real game), or only the
-    # first wrong one is named.
+    """Bug: the release files are checked after the game folder's hashes (seconds on a real game), or only the
+    first wrong one is named."""
     inputs = _inputs(tmp_path)
     (game / "LINKDATA1.BIN").write_bytes(b"patched archive")
     (inputs["speech"] / "model").unlink()
@@ -106,8 +106,8 @@ def test_an_install_takes_a_dll_and_lettering_that_no_pin_names(tmp_path):
 
 
 def test_the_notes_of_the_game_check_reach_the_player_once_the_files_are_placed(game, tmp_path, monkeypatch):
-    # Bug: the install drops the check's notes (another mod also replaces a voice clip), or gives
-    # them before the files are in place, so a failed install still tells the player what its files will do.
+    """Bug: the install drops the check's notes (another mod also replaces a voice clip), or gives
+    them before the files are in place, so a failed install still tells the player what its files will do."""
     monkeypatch.setattr(installer, "check_inputs", lambda game, inputs, log=None, rebuilt=None: ["Note: one", "Note: two"])
     shown = []
     install(game, _inputs(tmp_path), log=lambda _: None,
@@ -116,8 +116,8 @@ def test_the_notes_of_the_game_check_reach_the_player_once_the_files_are_placed(
 
 
 def test_install_over_the_same_version_rebuilds_and_a_newer_one_asks_first(game, ok_inputs, tmp_path):
-    # Bug: a second install of the same version is refused (so "Reinstall" fails), or an install made by a
-    # newer wozmod is silently replaced by this older one.
+    """Bug: a second install of the same version is refused (so "Reinstall" fails), or an install made by a
+    newer wozmod is silently replaced by this older one."""
     install(game, _inputs(tmp_path), log=lambda _: None)
     (game / "wozmod/settings.ini").write_bytes(b"player settings")
     assert installer.install_state(game) == ("reinstall", installer.VERSION)
@@ -135,14 +135,14 @@ def test_install_over_the_same_version_rebuilds_and_a_newer_one_asks_first(game,
 
 
 def test_a_reinstall_leaves_unchanged_files_in_place_and_replaces_changed_ones(game, ok_inputs, tmp_path, monkeypatch):
-    # Bug: a rebuilt step writes every file anew (gigabytes of fresh disk blocks for the same bytes), or keeps a
-    # file whose build changed, or one changed on disk since the last install.
+    """Bug: a rebuilt step writes every file anew (gigabytes of fresh disk blocks for the same bytes), or keeps a
+    file whose build changed, or one changed on disk since the last install."""
     install(game, _inputs(tmp_path), log=lambda _: None)
     inodes = {name: (game / name).stat().st_ino for name in ("d3d9.dll", "wozmod/entries/4059.bin", "wozmod/table.bin")}
     fake_step_keys(monkeypatch, {step: {"key": f"new {step} key", "parts": {}} for step in installer.STEPS})
-    monkeypatch.setitem(BUILT, "text", {"wozmod/table.bin": b"new table"})  # the art step builds the same bytes
+    monkeypatch.setitem(BUILT, "text", {"wozmod/table.bin": b"new table"})
     with (game / "d3d9.dll").open("r+b") as dll:
-        dll.write(b"DLL")  # same inode, other bytes
+        dll.write(b"DLL")
     install(game, _inputs(tmp_path), log=lambda _: None)
 
     now = {name: (game / name).stat().st_ino for name in inodes}
@@ -151,7 +151,6 @@ def test_a_reinstall_leaves_unchanged_files_in_place_and_replaces_changed_ones(g
     assert installer.read_manifest(game)["wozmod/table.bin"] == hashlib.sha256(b"new table").hexdigest()
 
 
-# The install record exactly as the first release wrote it: no "version" key.
 FROZEN_FIRST_RECORD = """{
  "format": 1,
  "files": {
@@ -163,8 +162,8 @@ FROZEN_FIRST_RECORD = """{
 
 
 def test_a_record_from_the_first_release_is_still_updated(game, ok_inputs, tmp_path):
-    # Bug: a stock folder reads as "version 0" (announcing a first install as an update), or a later version requires
-    # a "version" key in install.json, so every install made by the first release is refused.
+    """Bug: a stock folder reads as "version 0" (announcing a first install as an update), or a later version requires
+    a "version" key in install.json, so every install made by the first release is refused."""
     assert installer.existing_install(game) is None
     (game / "wozmod").mkdir()
     (game / "d3d9.dll").write_bytes(b"old dll")
@@ -172,9 +171,9 @@ def test_a_record_from_the_first_release_is_still_updated(game, ok_inputs, tmp_p
     (game / "wozmod/settings.ini").write_bytes(b"player settings")
     (game / "wozmod/install.json").write_text(FROZEN_FIRST_RECORD, encoding="utf-8")
     assert installer.install_state(game) == ("update", None)
-    assert installer.existing_install(game) == "0"  # a record without a version reads as version 0
+    assert installer.existing_install(game) == "0"
 
-    install(game, _inputs(tmp_path), log=lambda _: None)  # an update needs no --force
+    install(game, _inputs(tmp_path), log=lambda _: None)
 
     assert (game / "d3d9.dll").read_bytes() == b"dll" and (game / "wozmod/settings.ini").read_bytes() == b"player settings"
     assert installer.installed_version(game) == installer.VERSION
@@ -182,7 +181,7 @@ def test_a_record_from_the_first_release_is_still_updated(game, ok_inputs, tmp_p
 
 
 def test_a_record_from_the_first_release_is_still_uninstalled(game):
-    # Bug: uninstall reads a "version" key the first release never wrote, so the player cannot remove it.
+    """Bug: uninstall reads a "version" key the first release never wrote, so the player cannot remove it."""
     stock_tree = _tree(game)
     (game / "wozmod").mkdir()
     (game / "d3d9.dll").write_bytes(b"old dll")
@@ -195,10 +194,10 @@ def test_a_record_from_the_first_release_is_still_uninstalled(game):
 @pytest.mark.parametrize("keep_settings", [False, True], ids=["remove-settings", "keep-settings"])
 def test_uninstall_leaves_the_stock_folder_and_only_the_files_the_game_wrote_when_kept(game, ok_inputs, tmp_path,
                                                                                          keep_settings):
-    # Bugs: removing the settings leaves settings.ini and the runtime logs (written by the game, so not in
-    # install.json) behind, with an otherwise empty wozmod/ folder, so the folder is no longer stock; or "keep my
-    # settings" still deletes them (a later install starts from the defaults), or keeps more than the game wrote; or
-    # install.json lists other files than the install wrote, so uninstall leaves some or reports them changed.
+    """Bugs: removing the settings leaves settings.ini and the runtime logs (written by the game, so not in
+    install.json) behind, with an otherwise empty wozmod/ folder, so the folder is no longer stock; or "keep my
+    settings" still deletes them (a later install starts from the defaults), or keeps more than the game wrote; or
+    install.json lists other files than the install wrote, so uninstall leaves some or reports them changed."""
     before = _tree(game)
     files = install(game, _inputs(tmp_path), log=lambda _: None)
     assert json.loads((game / "wozmod/install.json").read_text(encoding="utf-8"))["files"] == {
@@ -216,8 +215,8 @@ def test_uninstall_leaves_the_stock_folder_and_only_the_files_the_game_wrote_whe
 
 
 def test_the_version_in_the_code_is_the_version_of_the_release():
-    # Bug: a release bumps pyproject.toml but not wozmod.version.__version__, so install.json records the old
-    # version and the next update sees "reinstall" (or "downgrade").
+    """Bug: a release bumps pyproject.toml but not wozmod.version.__version__, so install.json records the old
+    version and the next update sees "reinstall" (or "downgrade")."""
     import tomllib
     from wozmod.version import __version__
     root = Path(__file__).resolve().parents[1]
@@ -225,7 +224,7 @@ def test_the_version_in_the_code_is_the_version_of_the_release():
 
 
 def test_a_d3d9_dll_the_installer_did_not_write_is_refused_even_with_force(game, ok_inputs, tmp_path):
-    # Bug: another mod's d3d9.dll is overwritten, and a later uninstall deletes it.
+    """Bug: another mod's d3d9.dll is overwritten, and a later uninstall deletes it."""
     (game / "d3d9.dll").write_bytes(b"another mod")
 
     with pytest.raises(InstallError, match="d3d9.dll"):
@@ -235,8 +234,8 @@ def test_a_d3d9_dll_the_installer_did_not_write_is_refused_even_with_force(game,
 
 
 def test_a_failure_while_placing_files_removes_what_this_run_wrote(game, ok_inputs, tmp_path):
-    # Bug: files placed before the failure (d3d9.dll, entries/) or the build folder are left behind.
-    (game / "wozmod/table.bin").mkdir(parents=True)  # a folder where the last file goes
+    """Bug: files placed before the failure (d3d9.dll, entries/) or the build folder are left behind."""
+    (game / "wozmod/table.bin").mkdir(parents=True)
     before = _tree(game)
 
     with pytest.raises(OSError):
@@ -246,7 +245,7 @@ def test_a_failure_while_placing_files_removes_what_this_run_wrote(game, ok_inpu
 
 
 def test_uninstall_leaves_changed_files_and_keeps_listing_them(game, ok_inputs, tmp_path):
-    # Bug: a file the player changed after install is deleted, or forgotten by install.json.
+    """Bug: a file the player changed after install is deleted, or forgotten by install.json."""
     files = install(game, _inputs(tmp_path), log=lambda _: None)
     (game / "wozmod/table.bin").write_bytes(b"player edit")
     (game / "wozmod/settings.ini").write_bytes(b"written by the game")
@@ -261,7 +260,7 @@ def test_uninstall_leaves_changed_files_and_keeps_listing_them(game, ok_inputs, 
 
 
 def test_uninstall_refuses_an_install_json_that_lists_a_stock_file(game):
-    # Bug: an edited install.json carrying a stock file's own hash makes uninstall delete it.
+    """Bug: an edited install.json carrying a stock file's own hash makes uninstall delete it."""
     exe = (game / "OROCHI_Z.exe").read_bytes()
     (game / "wozmod").mkdir()
     (game / "wozmod/install.json").write_text(json.dumps({"files": {
@@ -274,7 +273,7 @@ def test_uninstall_refuses_an_install_json_that_lists_a_stock_file(game):
 
 
 def test_the_input_checks_run_while_the_discs_are_read(game, tmp_path, monkeypatch):
-    # Bug: the checks finish before the first disc read starts again, so a slow hash adds its time to the install.
+    """Bug: the checks finish before the first disc read starts again, so a slow hash adds its time to the install."""
     import threading
     reading = threading.Event()
 
@@ -295,7 +294,7 @@ def test_the_input_checks_run_while_the_discs_are_read(game, tmp_path, monkeypat
 
 
 def test_a_wrong_input_is_named_before_a_disc_that_failed_to_read(game, tmp_path, monkeypatch):
-    # Bug: the disc read error hides the wrong input, and the player is told a disc is bad when it is the game folder.
+    """Bug: the disc read error hides the wrong input, and the player is told a disc is bad when it is the game folder."""
     def check(game, inputs, log=None, rebuilt=None):
         raise InstallError("Game folder: wrong input")
 
@@ -312,7 +311,7 @@ def test_a_wrong_input_is_named_before_a_disc_that_failed_to_read(game, tmp_path
 
 
 def test_a_wrong_input_stops_the_disc_read_as_soon_as_the_checks_find_it(game, tmp_path, monkeypatch):
-    # Bug: the check result is read only after every disc is read, so a wrong lettering.zip fails minutes late.
+    """Bug: the check result is read only after every disc is read, so a wrong lettering.zip fails minutes late."""
     import time
 
     import wozmod.donors
@@ -322,7 +321,7 @@ def test_a_wrong_input_stops_the_disc_read_as_soon_as_the_checks_find_it(game, t
         raise InstallError("lettering.zip: wrong input")
 
     def extract_donor(image, donor, destination, files=None, on_bytes=None):
-        for done in range(1, 1001):  # a 10 s disc read, unless on_bytes stops it
+        for done in range(1, 1001):
             time.sleep(0.01)
             on_bytes(done, 1000)
         read.append(image)
@@ -336,9 +335,9 @@ def test_a_wrong_input_stops_the_disc_read_as_soon_as_the_checks_find_it(game, t
 
 
 def test_the_voice_stage_lowers_its_priority_before_it_starts_ffmpeg(monkeypatch, tmp_path):
-    # Bug: the voice stage runs at the art stage's priority, so the art stage's long serial steps wait for
-    # ffmpeg processes that could fill any gap, and the install takes longer.
-    # (What a lower priority is on each system: tests/test_platform_contract.py.)
+    """Bug: the voice stage runs at the art stage's priority, so the art stage's long serial steps wait for
+    ffmpeg processes that could fill any gap, and the install takes longer.
+    (What a lower priority is on each system: tests/test_platform_contract.py.)"""
     import wozmod.voices
     from wozmod import platform
 
@@ -364,7 +363,7 @@ def test_the_art_stage_places_every_file_the_art_build_writes(tmp_path, monkeypa
     monkeypatch.setattr(wozmod.art.compose, "compose", compose)
     out = tmp_path / "out"
     (out / "wozmod").mkdir(parents=True)
-    (out / "wozmod/table.bin").write_bytes(b"table")  # another stage's file, already in place
+    (out / "wozmod/table.bin").write_bytes(b"table")
     installer._menu_art(tmp_path / "game", tmp_path / "donors", tmp_path / "lettering.zip", tmp_path / "art", out, 1)
     assert _tree(out / "wozmod") == {"entries": None, "table.bin": b"table", **built}
 
@@ -392,7 +391,7 @@ def test_a_wrong_donor_archive_ends_the_art_stage_with_an_install_error_naming_i
     write_bundle(bundle, {"layer": (Image.new("L", (1, 1)), {})}, hashlib.sha256(recipe.read_bytes()).hexdigest(),
                  outlines=b"outlines")
     donors = DonorsFolder(tmp_path / "donors")
-    for disc, attribute in (("wo1-x360", "WO1_X360"), ("wo2-x360", "WO2_X360")):  # each disc's archive pinned to its bytes
+    for disc, attribute in (("wo1-x360", "WO1_X360"), ("wo2-x360", "WO2_X360")):
         stem = donors.folder(disc) / "linkdata_ens"
         stem.parent.mkdir(parents=True)
         pins = []

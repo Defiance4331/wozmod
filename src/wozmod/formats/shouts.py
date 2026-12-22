@@ -17,26 +17,16 @@ class ShoutBankError(ValueError):
 SE_BANKS = 122
 
 
-# Every game plays a unit's attack shouts from the bank its unit type (the officer id, unit byte +5) gives. MOZ:
-# type + 9 for every unit, types up to 0x70 (0x5132D2 to 0x5132DE as a battle starts, 0x513363). WO2 X360: type
-# + 0x66, types up to 0x6E (0x821AA02C to 0x821AA044 as a battle starts, 0x821A8F08); its player plays type + 8
-# (0x821AACB4), a byte-identical copy for types 0-93. WO1 X360: type + 0x57, types up to 0x5D (0x82195FC0 to
-# 0x82195FCC); its player plays type + 8 (0x8219784C), a copy too. WO2 PSP: type + 8 for the player's team
-# (EBOOT 0x1BFBD0 to 0x1BFC2C), banks of LINKDATA.ENS member 1 with the English voice (0x1BEE48 to 0x1BEED0).
+# Per game, (what it adds to a unit's type to get its shout bank, the last type): MOZ 0x5132D5, WO1 X360 0x821875C4,
+# WO2 X360 0x8219E114, WO2 PSP EBOOT 0x1BFBF8.
 SE_TYPE_BANKS = {"moz": (9, 0x70), "wo1-x360": (0x57, 0x5D), "wo2-x360": (0x66, 0x6E), "wo2-psp": (8, 95)}
-# The MOZ unit types a donor lacks, as (first type, count): past a gap, the donor's type is MOZ's less the gaps.
-# WO2 X360 lacks San Zang and Benkei (94, 95). Its per-type records (0x82007A10) equal MOZ's (0x6D4B10) for types
-# 0-91 and, past the gap, for MOZ 96-187; 92 and 93 differ in one byte but are the two officers both programs give
-# their own select voices (0x512B20, 0x8229C89C), and their name parts are the same table slots. WO1 X360 lacks
-# the officers WO2 added (MOZ 79-95) and two generic types (MOZ 105, 106): its banks hold WO2's clip bytes at types
-# 0-78, 79-87 (WO2 94-102) and 88-93 (WO2 105-110). WO2 PSP numbers its officers as MOZ does: its Japanese
-# bank (member 0) of each of the 96 holds that MOZ bank's recordings.
 SE_TYPE_GAPS = {"wo1-x360": ((79, 17), (105, 2)), "wo2-x360": ((94, 2),), "wo2-psp": ()}
-SE_DONORS = ("wo1-x360", "wo2-x360", "wo2-psp")  # the donor order for attack shouts
+SE_DONORS = ("wo1-x360", "wo2-x360", "wo2-psp")
 
 
 def se_donor_bank(moz_bank: int, donor: str) -> int | None:
-    """The donor's bank for the unit type of MOZ bank moz_bank, or None when the donor lacks that type."""
+    """The donor's bank for the unit type of MOZ bank moz_bank, or None when the donor lacks that type.
+    SE_TYPE_GAPS holds the MOZ types a donor lacks, as (first type, count): its own numbers close up over them."""
     unit = moz_bank - SE_TYPE_BANKS["moz"][0]
     if not 0 <= unit <= SE_TYPE_BANKS["moz"][1]:
         return None
@@ -50,14 +40,12 @@ def se_donor_bank(moz_bank: int, donor: str) -> int | None:
 
 
 _SE_GENERIC = (0, 0, 2, 2, 4, 4, 2, 7, 7, 9, 10)
-# MOZ entry k plays WO1 X360 entry k (its action table 0x82214A28 equals MOZ's) while the WO1 bank has one, then
-# entry k of the first later donor with the officer (WO2 X360, then WO2 PSP). These MOZ banks take other WO1 entries, each byte-identical to the one it replaces,
-# or the WO2 entry (None).
-SE_WO1_ENTRIES = {
+LATER_DONOR = None
+WO1_ENTRIES_BY_MOZ_BANK = {
     105: (1, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10),
     119: _SE_GENERIC, 120: _SE_GENERIC,
-    **{moz: _SE_GENERIC + (None,) * 9 + (20, 21, 22, 23) for moz in (116, 118, 121)},
-    117: _SE_GENERIC + (None,) * 9 + (20, 20, 22, 23),
+    **{moz: _SE_GENERIC + (LATER_DONOR,) * 9 + (20, 21, 22, 23) for moz in (116, 118, 121)},
+    117: _SE_GENERIC + (LATER_DONOR,) * 9 + (20, 20, 22, 23),
 }
 
 
@@ -119,7 +107,7 @@ def _psp_tone_volumes(bank: bytes, ppva: int) -> dict[int, int]:
     if pptn < 0:
         return {}
     first = struct.unpack_from("<I", bank, ppva + 0x10)[0]
-    count = (struct.unpack_from("<I", bank, pptn + 4)[0] - 0x20) // 0x60  # the chunk's size may end in padding
+    count = (struct.unpack_from("<I", bank, pptn + 4)[0] - 0x20) // 0x60
     tones = (struct.unpack_from("<i28xI", bank, pptn + 0x20 + 0x60 * t) for t in range(count))
     return {clip - first: se_volume(volume / 0x1000) for clip, volume in tones}
 
@@ -172,7 +160,7 @@ def shout_file(donor: str, clip: bytes, rate: int) -> tuple[str, bytes]:
 def _pcm16(clips: list[tuple[str, bytes, int, int]], jobs: int | None) -> list[bytes]:
     """Decode (donor, clip, donor rate, rate) donor clips once, X360 XMA2 or PSP ADPCM, to 16-bit mono PCM at the
     entry's rate."""
-    def jobs_of():  # each clip wrapped only when its batch starts
+    def jobs_of():
         for donor, clip, donor_rate, rate in clips:
             form, data = shout_file(donor, clip, donor_rate)
             yield ["-f", form], data, ["-ac", "1", "-ar", str(rate), "-f", "s16le"]
@@ -180,8 +168,8 @@ def _pcm16(clips: list[tuple[str, bytes, int, int]], jobs: int | None) -> list[b
     return list(ffmpeg.each(jobs_of(), len(clips), jobs, "converting sound effects", (0.85, 1.0)))
 
 
-# Entry bytes 6 to 11: format, block bytes, samples per block. Stock banks use 0x8800 (IMA ADPCM, 512-byte
-# blocks of 1,017 samples); the game also plays 0x4800, 16-bit PCM, which is what the donor effects become.
+# (format, block bytes, samples per block). The game copies a clip whose format lacks bit 15 as PCM (0x67A420) and
+# takes 0x4000 as 16 bits a sample (0x67AE70).
 SE_FORMAT_PCM = (0x4800, 2, 1)
 
 
@@ -203,7 +191,7 @@ def _se_bank(header: bytes, clips: list[tuple[bytes, int | None]]) -> tuple[byte
 def se_plan(stock: list[tuple[bytes, bytes]], donors: dict[str, list[list[DonorShout | None]]]
             ) -> dict[int, list[tuple[str, int, int]]]:
     """The donor (disc, bank, entry) of each entry of every MOZ bank whose unit type a donor has (se_donor_bank),
-    in SE_DONORS order: WO1 X360's entry as SE_WO1_ENTRIES pairs it, else entry k of the first later donor with
+    in SE_DONORS order: WO1 X360's entry as WO1_ENTRIES_BY_MOZ_BANK pairs it, else entry k of the first later donor with
     the type, whose bank must have as many entries as MOZ's. Banks of types no donor has stay out, and stock."""
     plan = {}
     for moz, (header, _) in enumerate(stock):
@@ -211,18 +199,19 @@ def se_plan(stock: list[tuple[bytes, bytes]], donors: dict[str, list[list[DonorS
         banks = {disc: bank for disc in SE_DONORS if (bank := se_donor_bank(moz, disc)) is not None}
         if not entries or not banks:
             continue
-        one = banks.pop("wo1-x360", None)
-        pairs = () if one is None else SE_WO1_ENTRIES.get(moz, tuple(range(len(donors["wo1-x360"][one]))))
-        indexed = next(iter(banks.items()), None)  # the donor whose entry k plays MOZ entry k
-        if indexed and (len(donors[indexed[0]][indexed[1]]) != entries or None in donors[indexed[0]][indexed[1]]):
-            raise ShoutBankError(f"SE bank {moz} has {entries} entries and its officer's {indexed[0]} bank "
-                                 f"{indexed[1]} has {len(donors[indexed[0]][indexed[1]])}")
+        wo1_bank = banks.pop("wo1-x360", None)
+        wo1_entries = () if wo1_bank is None else WO1_ENTRIES_BY_MOZ_BANK.get(
+            moz, tuple(range(len(donors["wo1-x360"][wo1_bank]))))
+        later = next(iter(banks.items()), None)
+        if later and (len(donors[later[0]][later[1]]) != entries or None in donors[later[0]][later[1]]):
+            raise ShoutBankError(f"SE bank {moz} has {entries} entries and its officer's {later[0]} bank "
+                                 f"{later[1]} has {len(donors[later[0]][later[1]])}")
         plan[moz] = []
         for k in range(entries):
-            j = pairs[k] if k < len(pairs) else None
-            if j is None and indexed is None:
+            entry = wo1_entries[k] if k < len(wo1_entries) else LATER_DONOR
+            if entry is LATER_DONOR and later is None:
                 raise ShoutBankError(f"SE bank {moz} entry {k} has no donor entry")
-            plan[moz].append(("wo1-x360", one, j) if j is not None else (*indexed, k))
+            plan[moz].append((*later, k) if entry is LATER_DONOR else ("wo1-x360", wo1_bank, entry))
     return plan
 
 
@@ -252,7 +241,7 @@ def english_se_bank(seidx: bytes, se: bytes, wo1_hdx: bytes, wo1_bdx: Path, wo2_
     banks = {moz: _se_bank(stock[moz][0], [(next(converted), volume) for volume in volumes[moz]]) for moz in work}
     table = bytearray(_aligned(4 + 16 * SE_BANKS))
     struct.pack_into("<I", table, 0, SE_BANKS)
-    parts, at = [table], len(table)  # joined once at the end, as english_voice_bank does
+    parts, at = [table], len(table)
     for moz, (header, data) in sorted(banks.items()):
         struct.pack_into("<4I", table, 4 + 16 * moz, at, len(header), at + _aligned(len(header)), len(data))
         parts += [header, bytes(_aligned(len(header)) - len(header)), data, bytes(_aligned(len(data)) - len(data))]
@@ -260,7 +249,8 @@ def english_se_bank(seidx: bytes, se: bytes, wo1_hdx: bytes, wo1_bdx: Path, wo2_
     return b"".join(parts)
 
 
-def _read(stream, offset: int, size: int) -> bytes:  # the BDX's length was checked against every clip
+def _read(stream, offset: int, size: int) -> bytes:
+    """The caller has checked that the stream holds offset + size bytes."""
     stream.seek(offset)
     return stream.read(size)
 

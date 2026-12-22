@@ -24,8 +24,8 @@ from wozmod import platform, resources
 from wozmod.install import manifest
 from wozmod.install.manifest import Manifest, StepKeyError
 
-SCHEME = 3  # Checkout build keys also identify developer verification results.
-RELEASE_SCHEME = 4  # Output digests and the staged voice program.
+SCHEME = 3
+RELEASE_SCHEME = 4
 
 
 def digest(data: bytes) -> str:
@@ -41,9 +41,7 @@ def _file_digest(path: Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-# Only these Rust modules are private to a single step. Keep the shared codecs (lib.rs
-# and streams.rs), build settings, unclassified files and opaque checkout binaries in every key.
-PRIVATE_NATIVE = {
+ONLY_STEP_USING_NATIVE_FILE = {
     "src/pixels.rs": "art",
     **{f"src/{name}.rs": "voices" for name in
        ("align", "cuda", "lips", "network", "scenes", "separator", "speech", "vulkan")},
@@ -51,13 +49,15 @@ PRIVATE_NATIVE = {
 
 
 def _step_toolchain(found: Manifest, toolchain: dict) -> dict:
+    """The part of toolchain that can change this step's output. A native file counts for every step unless
+    ONLY_STEP_USING_NATIVE_FILE gives it to one."""
     selected = toolchain.copy()
     if "ffmpeg" not in found.starts:
         selected.pop("ffmpeg", None)
         selected.pop("voice_encoder", None)
     if "native" in selected:
         selected["native"] = {path: digest for path, digest in selected["native"].items()
-                              if PRIVATE_NATIVE.get(path, found.step) == found.step}
+                              if ONLY_STEP_USING_NATIVE_FILE.get(path, found.step) == found.step}
     return selected
 
 
@@ -70,12 +70,9 @@ def mod_part(found: Manifest, root: Path, toolchain: dict) -> dict:
             "environment": list(found.environment), "starts": list(found.starts), "toolchain": _step_toolchain(found, toolchain)}
 
 
-# The toolchain
-
-
 def live_toolchain(*, need_ffmpeg: bool = True) -> dict:
     """A checkout's: the Python, its packages, the native codec's binary and the ffmpeg on this machine."""
-    native = importlib.util.find_spec("wozmod_native")  # rebuilt in place from native/, so its version never changes
+    native = importlib.util.find_spec("wozmod_native")
     binaries = [] if native is None or not native.origin else sorted(
         p for p in Path(native.origin).parent.iterdir() if p.suffix in {".so", ".pyd", ".dll"})
     ffmpeg = resources.ffmpeg() if need_ffmpeg else None
@@ -107,9 +104,6 @@ def shipped_document(root: Path, outputs: dict[str, dict[str, str]],
         steps[step] = {"manifest": manifest.source_parts(spec), "output": output_key(player, files)}
     steps["voices"]["program"] = voice_program
     return {"scheme": RELEASE_SCHEME, "platform": platform.release_name(), "steps": steps}
-
-
-# The player's part
 
 
 def _stock_pieces(found: Manifest) -> str:
@@ -158,7 +152,6 @@ def _separator_pins() -> str:
     return key(MODEL)
 
 
-# How the player's part covers each input a step function takes (manifest.INPUTS), given the install's lettering.zip.
 PLAYER_INPUTS: dict[str, Callable[[Manifest, Path], object]] = {
     "game": lambda found, lettering: _stock_pieces(found),
     "donors": lambda found, lettering: _donor_pins(found),
@@ -171,9 +164,6 @@ PLAYER_INPUTS: dict[str, Callable[[Manifest, Path], object]] = {
 def player_part(found: Manifest, lettering: Path) -> dict:
     return {"inputs": {name: PLAYER_INPUTS[name](found, lettering) for name in found.inputs},
             "environment": {name: os.environ.get(name) for name in found.environment}}
-
-
-# Keys
 
 
 @lru_cache(maxsize=4)

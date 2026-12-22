@@ -1,5 +1,5 @@
-/* Authored displacements in weapon space. Each row identifies one vertex
-   of the original stream. The stream hashes check positions before use. */
+/** A displacement in weapon space for one vertex of a stock vertex stream. Apply a table only to the stream whose hash
+    is its GRIP_HASH. */
 struct grip_edit { unsigned int vertex; double offset[3]; };
 #define GRIP_HASH_178 2915091847u
 static const struct grip_edit grip_edits_178[] = {

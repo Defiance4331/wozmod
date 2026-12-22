@@ -9,7 +9,6 @@ import struct
 
 from .latin_font import SURROGATE_CODE, SURROGATE_LETTERS
 
-# Each letter CP932 lacks travels as the character at its surrogate code (latin_font).
 SURROGATES = str.maketrans({letter: (SURROGATE_CODE + i).to_bytes(2, "big").decode("cp932")
                             for i, letter in enumerate(SURROGATE_LETTERS)})
 _UNSURROGATES = {ord(v): k for k, v in SURROGATES.items()}
@@ -71,7 +70,7 @@ def table_lookup(blob: bytes, key: bytes) -> bytes | None:
     mask = struct.unpack_from("<I", blob)[0]
     h = fnv1a(key)
     i = h & mask
-    for _ in range(mask + 1):  # a table with no empty slot would loop forever in the game; here it fails
+    for _ in range(mask + 1):
         slot_hash, jp, en = struct.unpack_from("<3I", blob, 8 + 12 * i)
         if not jp:
             return None

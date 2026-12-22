@@ -115,15 +115,12 @@ def parse_script(data: bytes, order: str = "<") -> Script:
                   conditions=tuple(conditions for conditions, _ in scripts), casts=placement_casts(data, order))
 
 
-# The commands that show a stage script's records, by the dispatchers MOZ 0x4F3AB0 (table 0x4F3CEC), WO2 X360
-# 0x821BC1E4 (table 0x821BC208) and WO1 X360 0x8219FD28 (table 0x8219FD60). A notice shows the notice record in word 1
-# (MOZ 0x4F1890, WO2 X360 0x821BCB94, WO1 X360 0x821A0768); a speak has its speaker in word 1 and speaks the dialog
-# record in word 2 (MOZ 0x4F17E0, WO2 X360 0x821BCBA8, WO1 X360 0x821A077C).
+# Command opcodes (0x4F3AB0). A notice shows the notice record in word 1 (0x4F1890); a speak has its speaker in word
+# 1 and its dialog record in word 2 (0x4F17E0).
 NOTICE = 0x25
 SPEAK = 0x26
-# Condition types (MOZ 0x4ECB80; work/handbacks/condition-0x23.md): all of and any of the next word 0 subtrees, "event
-# word 0 has run (word 1 = 1) or has not (0)", tested again when the event leaves the queue when word 2 is 1, and
-# "officer word 1 is (word 2 = 1) or is not (0) on the player's team".
+# Condition types: all of and any of the next word 0 subtrees (0x4ECB80), event word 0 has run or not (0x4EC940), and
+# officer word 1 is on the player's team or not (0x4EC660).
 AND, OR, RAN, TEAM = 0xFF, 0xFE, 0x11, 0x23
 
 
@@ -159,7 +156,7 @@ def _event_scripts(data: bytes, order: str) -> list[tuple[tuple, tuple]]:
 
 def guarded(data: bytes, guards: dict[int, int], order: str = "<") -> bytes:
     """A stock stage script with each event e of guards gated also on "event guards[e] has not run", tested again
-    when e leaves the queue (decisions ledger text row 51): e's conditions become all of its old root and that test.
+    when e leaves the queue: e's conditions become all of its old root and that test.
     That adds two conditions, 36 bytes, so section 1 keeps its 4-byte alignment and what follows e moves by 36 bytes:
     the later event scripts (section 1 offsets) and sections 2 and 3 (the header's)."""
     count, *sections = struct.unpack_from(f"{order}5I", data)
@@ -271,14 +268,15 @@ def _spans(data: bytes, at: int, count: int, order: str = "<") -> list[bytes]:
 def quote_tables(data: bytes, order: str = "<") -> list[list[bytes]]:
     """A battle-quote file's two notice format tables, then one quote table per officer."""
     formats, notices, quotes = _spans(data, 4, struct.unpack_from(f"{order}I", data)[0], order)
-    officers = _spans(quotes, 0, struct.unpack_from(f"{order}I", quotes)[0] // 8, order)  # the first span follows the list
+    officers = _spans(quotes, 0, struct.unpack_from(f"{order}I", quotes)[0] // 8, order)
     return [_strings(t, order) for t in (formats, notices, *officers)]
 
 
 def quote_text(line: bytes) -> bytes:
     """A quote-file line as the game shows it: two-digit prefix and @voice suffix removed."""
     text, i, at = line[2:], 0, None
-    while i < len(text):  # 0x40 is also a cp932 trail byte: only an @ between characters counts
+    # 0x40 (@) is also a CP932 trail byte: https://encoding.spec.whatwg.org/#shift_jis-decoder
+    while i < len(text):
         at = i if text[i] == 0x40 else at
         i += 2 if 0x81 <= text[i] <= 0x9F or 0xE0 <= text[i] <= 0xFC else 1
     return text[:at] if at is not None and text[at + 1:].isdigit() else text

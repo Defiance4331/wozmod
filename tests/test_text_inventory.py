@@ -40,7 +40,7 @@ def test_inventory_reads_the_supplied_root_without_dropping_boundary_rows(tmp_pa
     })
     quotes = spans([
         strings(b"33" + values[13]), strings(b"32" + values[14]),
-        spans([strings(b"00" + values[15] + b"@0099"), strings(b"00" + values[16]),  # slot 16: no game reads it
+        spans([strings(b"00" + values[15] + b"@0099"), strings(b"00" + values[16]),
                strings(*[b"00" + values[20] if k == 16 else b"00" + values[21] if k == 22 else b"00ASCII"
                          for k in range(23)])]),
     ], struct.pack("<I", 3))

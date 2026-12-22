@@ -39,7 +39,7 @@ def title_members(names: list, program: bytes) -> list[int | None]:
             else None for name in names]
 
 
-WO2_STAGES = 0x44  # MOZ titles below this are WO2 stage ids (0x58EF0B)
+WO2_STAGES = 0x44
 
 
 def title_sources(names: list, program: bytes) -> list[dict[str, int]]:

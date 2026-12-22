@@ -23,6 +23,7 @@ import threading
 import time
 import uuid
 from collections.abc import Callable
+from enum import IntEnum
 from pathlib import Path
 
 import av_sync
@@ -31,84 +32,72 @@ import machine_lock
 import routes
 from checkout import work
 from prepare_run import local_path, verify_copy
+from wozmod import resources
 from wozmod.formats import pe
 from wozmod.runtime.english_runtime import DLL_BASE
 from wozmod.runtime.text_table import decode_english, encode_english
-from wozmod.runtime.layout import DEFINES
+from wozmod.runtime.layout import DEFINES, c_array
+from wozmod.runtime.shared import defines
+from wozmod.runtime.text_lanes import LANES
 
 
 TARGET = "musou-orochi-z-pc-jp"
-XENIA = "warriors-orochi-2-x360-usa"  # official X360 menu references, using a disposable emulator
-MAX_KEYS = 100  # keys in one sequence
-GAME_PROCESS = "OROCHI_Z.exe"  # /proc/<pid>/comm of the game under Wine
-ADDRESS_LIMIT = 1 << 32  # the game is 32-bit
+XENIA = "warriors-orochi-2-x360-usa"
+MAX_KEYS = 100
+GAME_PROCESS = "OROCHI_Z.exe"
+ADDRESS_LIMIT = 1 << 32
 MAX_PEEK, MAX_POKE, MAX_PATTERN, MAX_HITS = 65536, 4096, 256, 64
-FIND_CHUNK = 1 << 24  # bytes read at a time by find
-# save.dat holds the game's state from 0x7FB650 at offset 8, so the resolution index (0x80152D, into
-# the table at 0x6FDE2C) sits at 0x5EE5. At 0x25F24 is the file's byte sum, taken with that 20-byte field zeroed.
-# The mailbox of a --test runtime build; english_runtime.c struct test_block (TEST_INPUT: its input[1024]).
+FIND_CHUNK = 1 << 24
 TEST_MAGIC, TEST_VERSION = b"ENRT-TEST-BLOCK\0", DEFINES["TEST_VERSION"]
 TEST_TEXTS, TEST_QUADS, TEST_SETS, TEST_INPUT = DEFINES["TEST_TEXTS"], DEFINES["TEST_QUADS"], DEFINES["TEST_SETS"], 1024
-TEST_TEXT = struct.Struct(f"<2I3i{DEFINES['TEST_CHARS']}s")  # hook, caller, x, y, width, text
-TEST_QUAD = struct.Struct("<4I4i")  # hook, caller, handle, name, x, y, width, height
-TEST_HEADER = struct.Struct(f"<16s8I{TEST_INPUT}sI")  # magic ... result, input, sets
+TEST_TEXT = struct.Struct(f"<2I3i{DEFINES['TEST_CHARS']}s")
+TEST_QUAD = struct.Struct("<4I4i")
+TEST_HEADER = struct.Struct(f"<16s8I{TEST_INPUT}sI")
 TEST_SNAPSHOT = TEST_HEADER.size + TEST_SETS * TEST_TEXT.size
-TEST_RELOADS = TEST_SNAPSHOT + 12 + TEST_TEXTS * TEST_TEXT.size + TEST_QUADS * TEST_QUAD.size  # tables loaded
+TEST_RELOADS = TEST_SNAPSHOT + 12 + TEST_TEXTS * TEST_TEXT.size + TEST_QUADS * TEST_QUAD.size
 TEST_SIZE = TEST_RELOADS + 4
-RELOAD_SECONDS = 5  # the runtime looks at table.bin about once a second
-TEST_COMMAND_SECONDS = 5  # the game runs a command at its next frame
-# Battle state the stock exe keeps at fixed addresses; see english_runtime.c.
+RELOAD_SECONDS = 5
+TEST_COMMAND_SECONDS = 5
 STAGE, STAGE_DATA, SCRIPT_TABLE, SCRIPT_EVENTS = 0x801AA0, 0x9C8FD4, 0x9C919C, 0x9C91B0
-# the game's units (stride 0xD0, used bit +0xBC & 1, actor pointer +0x14) and the actor's x, y (up), z at +0x40;
-# unit 0 is the player (work/crowdperf/re-spawn.md)
 UNITS, UNIT_SIZE, UNIT_COUNT, ACTOR_AT = 0x7DDC30, 0xD0, 255, 0x40
-CHARACTERS, CHARACTER_SIZE, RIDING = 0x9DE420, 0x2200, 0x1944  # the players' characters; +0x1944: the horse ridden
-TEAM_ACTIVE = 0x801B34  # player 0's active team member, 0-2
-SPAWN_MAX = 220  # the general unit pool
-SPAWN_INNER = 600  # the default nearest ring, in world units: in view, well inside the 7500 far cull
-SPAWN_SPACING = 120  # runtime/troop_ring.h TROOP_SPACING
-SPAWN_SQUAD = 13  # the game spawns whole squads: a spawn may place up to 12 troops more than asked
-# shortcut: measured, not derived: in its first frames the game pushed freshly placed soldiers up to about 400 units
-# from their ring spots (run crowd-check1, 2026-10-19); find the push in the unit update if a stage scatters farther
+CHARACTERS, CHARACTER_SIZE, RIDING = 0x9DE420, 0x2200, 0x1944
+TEAM_ACTIVE = 0x801B34
+CAPTION_CALLERS = next(tuple(map(hex, row.sites)) for row in LANES if row.element == "event subtitles")
+SPAWN_MAX = 220
+SPAWN_INNER = 600
+SPAWN_SPACING = defines((resources.root() / "runtime/troop_ring.h").read_text(encoding="utf-8"))["TROOP_SPACING"]
+SPAWN_SQUAD = 13
 SPAWN_SCATTER = 500
-# The virtual pad (run --pad): a uinput Xbox 360 pad, the device Steam Input and xpad present to
-# Wine. Evdev codes: buttons, then (axis, value) presses for the triggers, D-pad and sticks.
 PAD_BUTTONS = {"A": 0x130, "B": 0x131, "X": 0x133, "Y": 0x134, "LB": 0x136, "RB": 0x137,
                "BACK": 0x13A, "START": 0x13B, "GUIDE": 0x13C, "LS": 0x13D, "RS": 0x13E}
 STICK = 32767
-PAD_HIDDEN = "/dev/harness-pad"  # the pad node while unplugged: no input scan looks here
-PAD_HIDDEN_SLOTS = ("/dev/harness-pad-a", "/dev/harness-pad-b")  # two identities, one of them linked at a time
+PAD_HIDDEN = "/dev/harness-pad"
+PAD_HIDDEN_SLOTS = ("/dev/harness-pad-a", "/dev/harness-pad-b")
 PAD_PRESSES = {"LT": (2, 255), "RT": (5, 255), "UP": (0x11, -1), "DOWN": (0x11, 1), "LEFT": (0x10, -1),
                "RIGHT": (0x10, 1), "L-UP": (1, -STICK), "L-DOWN": (1, STICK), "L-LEFT": (0, -STICK),
                "L-RIGHT": (0, STICK), "R-UP": (4, -STICK), "R-DOWN": (4, STICK), "R-LEFT": (3, -STICK),
                "R-RIGHT": (3, STICK)}
 PAD_AXES = {0: (-32768, STICK), 1: (-32768, STICK), 3: (-32768, STICK), 4: (-32768, STICK),
             2: (0, 255), 5: (0, 255), 0x10: (-1, 1), 0x11: (-1, 1)}
-# XInput pads by USB id and kernel name, as xpad or Steam presents them: the Microsoft 360 and One pads, a third-party
-# pad Wine names differently, and the virtual pad Steam Input puts in place of any controller it manages
 XINPUT_PADS = {"x360": (0x045E, 0x028E, b"Microsoft X-Box 360 pad"),
                "xone": (0x045E, 0x02EA, b"Microsoft X-Box One S pad"),
                "8bitdo": (0x2DC8, 0x3106, b"8BitDo Ultimate Wireless / Pro 2 Wired Controller"),
                "switch": (0x057E, 0x2009, b"Nintendo Switch Pro Controller"),
                "steam": (0x28DE, 0x11FF, b"Microsoft X-Box 360 pad 0")}
-# PlayStation pads on USB, made through uhid so the kernel's hid-playstation binds them and makes the hidraw node
-# Wine reads, which gives the game the pad's own HID shape as Windows does: (vendor, product, name, report
-# descriptor, the feature reports hid-playstation reads at probe, and where the input report keeps each control).
-# The descriptors declare the real pads' input reports field for field; vendor fields are left opaque.
 DS4_DESCRIPTOR = bytes.fromhex(
     "05010905a1018501"
-    "0930093109320935150026ff00750895048102"  # X Y Z Rz: the sticks
-    "0939150025073500463b0165147504950181426500"  # hat
-    "05091901290e15002501750195 0e8102"  # 14 buttons
-    "0600ff09207506950115 00257f8102"  # counter
-    "050109330934150026ff00750895028102"  # Rx Ry: the triggers
+    "0930093109320935150026ff00750895048102"
+    "0939150025073500463b0165147504950181426500"
+    "05091901290e15002501750195 0e8102"
+    "0600ff09207506950115 00257f8102"
+    "050109330934150026ff00750895028102"
     "0600ff0921953681028505092295 1f9102c0".replace(" ", ""))
 DUALSENSE_DESCRIPTOR = bytes.fromhex(
     "05010905a1018501"
-    "09300931093209350933093415 0026ff00750895068102"  # X Y Z Rz Rx Ry: sticks, then triggers
-    "0600ff092095018102"  # counter
-    "05010939150025073500463b0165147504950181426500"  # hat
-    "05091901290f150025017501950f8102"  # 15 buttons
+    "09300931093209350933093415 0026ff00750895068102"
+    "0600ff092095018102"
+    "05010939150025073500463b0165147504950181426500"
+    "05091901290f150025017501950f8102"
     "0600ff0921950d8102"
     "0600ff0922150026ff0075089534810285020923952f9102c0".replace(" ", ""))
 CALIBRATION = struct.pack("<3h6h2h6h", 0, 0, 0, 8000, -8000, 8000, -8000, 8000, -8000, 540, 540,
@@ -126,12 +115,10 @@ HID_PADS = {
                       sticks=1, triggers=5, buttons=8, idle={33: 0x80, 37: 0x80}),
 }
 PAD_MODELS = [*XINPUT_PADS, *HID_PADS]
-# Pad inputs by position, Xbox names: bits in the PlayStation report's three button bytes (cross is A, circle B,
-# square X, triangle Y; share or create is BACK, options START, PS GUIDE), then the triggers' analog bytes.
 HID_BUTTONS = {"X": (0, 0x10), "A": (0, 0x20), "B": (0, 0x40), "Y": (0, 0x80), "LB": (1, 0x01), "RB": (1, 0x02),
                "BACK": (1, 0x10), "START": (1, 0x20), "LS": (1, 0x40), "RS": (1, 0x80), "GUIDE": (2, 0x01)}
-HID_TRIGGERS = {"LT": (0, 0x04), "RT": (1, 0x08)}  # (analog byte, button bit in byte 1)
-HID_HAT = {"UP": 0, "RIGHT": 2, "DOWN": 4, "LEFT": 6}  # 8 is released
+HID_TRIGGERS = {"LT": (0, 0x04), "RT": (1, 0x08)}
+HID_HAT = {"UP": 0, "RIGHT": 2, "DOWN": 4, "LEFT": 6}
 HID_STICKS = {"L-LEFT": (0, 0), "L-RIGHT": (0, 255), "L-UP": (1, 0), "L-DOWN": (1, 255),
               "R-LEFT": (2, 0), "R-RIGHT": (2, 255), "R-UP": (3, 0), "R-DOWN": (3, 255)}
 
@@ -163,7 +150,15 @@ def write_json(path: Path, value: dict) -> None:
     temporary.replace(path)
 
 
-X_INPUT = None  # (libX11, libXtst, display) kept open by the server, so only its first key input primes
+X_INPUT = None
+
+
+def prime_xwayland(xtst, x11, display) -> None:
+    """Ready a new Xwayland connection for input: call it once, before the connection's first key or click."""
+    if not xtst.XTestFakeMotionEvent(display, 0, 640, 360, 0):
+        raise RuntimeError("XTEST pointer priming failed")
+    x11.XFlush(display)
+    time.sleep(1)
 
 
 def x_input() -> tuple:
@@ -191,24 +186,17 @@ def x_input() -> tuple:
     display = x11.XOpenDisplay(None)
     if not display:
         raise ValueError("cannot open the isolated DISPLAY")
-    # Prime Xwayland's libei connection before the keyboard events.
-    if not xtst.XTestFakeMotionEvent(display, 0, 640, 360, 0):
+    try:
+        prime_xwayland(xtst, x11, display)
+    except RuntimeError:
         x11.XCloseDisplay(display)
-        raise RuntimeError("XTEST pointer priming failed")
-    x11.XFlush(display)
-    time.sleep(1)
+        raise
     X_INPUT = (x11, xtst, display)
     return X_INPUT
 
 
-# A key reaches the game only through its message pump: Wine reads the X event when the game pumps (0x5C9FD0, which
-# the runtime counts in the mailbox frame count), and the keyboard poll 0x5E45E0 reads the DirectInput buffer once a
-# frame. The poll sets a key's repeat flag, which menus move on (the Dream select reads the repeat word, 0x548205), from
-# the held state the last poll left (0x5E4600-0x5E4691) before it reads the new events (GetDeviceData, 0x5E46EA). So a
-# press and release read by one poll set no repeat and move no cursor, and a release and the same key's next press read
-# together never let the repeat restart. A fixed 80 ms hold is that under load: one frame over 80 ms (run
-# 2026-11-13_1716-am-trim132a, the last of Left Left Down Down lost). So a key stays down, and then up, until the game
-# has pumped KEY_PUMPS times since: the pump that delivers the event, and one after it, past a poll.
+# The game's keyboard poll sets a key's repeat flag, which menus move on (0x548205), from the state its last poll
+# left (0x5E4600), before it reads the new events (0x5E46EA). A press and release read by one poll move no cursor.
 KEY_PUMPS = 2
 
 
@@ -242,13 +230,13 @@ def wait_pumps(pumps, since: int, what: str) -> None:
 def tap_keys(names: list[str], hold: float, gap: float, settle: float | None = None) -> None:
     """Tap keys in order, gap seconds apart; wait ``settle`` seconds (default ``gap``) after the last release. Each key
     stays down at least ``hold`` seconds and up at least the gap or settle, and both until the game has seen it
-    (KEY_PUMPS).
+    (KEY_PUMPS). An unknown name raises ValueError before any key is sent.
 
     The display stays open between calls (x_input), so a call after the first needs no priming second."""
     global X_INPUT
     x11, xtst, display = x_input()
     keys = []
-    for name in names:  # resolve every key before sending any
+    for name in names:
         key = x11.XKeysymToKeycode(display, x11.XStringToKeysym(name.encode("ascii")))
         if not key:
             raise ValueError(f"unknown X keysym: {name}")
@@ -258,12 +246,12 @@ def tap_keys(names: list[str], hold: float, gap: float, settle: float | None = N
             try:
                 if not xtst.XTestFakeKeyEvent(display, key, 1, 0):
                     x11.XCloseDisplay(display)
-                    X_INPUT = None  # reopen and prime on the next call
+                    X_INPUT = None
                     raise RuntimeError("XTEST key press failed")
                 x11.XFlush(display)
                 down = pumps() if pumps else None
                 pressed = time.monotonic()
-                if os.environ.get("MUSOU_HARNESS_ROOT"):  # the game's performance counter runs on this clock (Wine)
+                if os.environ.get("MUSOU_HARNESS_ROOT"):
                     with open(Path(os.environ["MUSOU_HARNESS_ROOT"], "evidence/key-presses.tsv"), "a", encoding="utf-8") as log:
                         log.write(f"{pressed:.7f}\t{names[n]}\n")
                 time.sleep(hold)
@@ -297,11 +285,7 @@ def click_point(x: int, y: int) -> None:
     if not display:
         raise ValueError("cannot open the isolated DISPLAY")
     try:
-        # Prime Xwayland's libei connection, then position the pointer for the click.
-        if not xtst.XTestFakeMotionEvent(display, 0, 640, 360, 0):
-            raise RuntimeError("XTEST pointer priming failed")
-        x11.XFlush(display)
-        time.sleep(1)
+        prime_xwayland(xtst, x11, display)
         if not xtst.XTestFakeMotionEvent(display, 0, x, y, 0):
             raise RuntimeError("XTEST pointer positioning failed")
         x11.XFlush(display)
@@ -341,32 +325,40 @@ class Stir:
             self.pad.stick_report(0, 0)
 
 
+EV_KEY, EV_ABS, BUS_USB = 1, 3, 3
+UI_DEV_CREATE, UI_DEV_DESTROY, UI_DEV_SETUP, UI_ABS_SETUP = 0x5501, 0x5502, 0x405C5503, 0x401C5504
+UI_SET_EVBIT, UI_SET_KEYBIT, UI_SET_ABSBIT, UI_SET_PHYS = 0x40045564, 0x40045565, 0x40045567, 0x4008556C
+SYSNAME_SIZE = 64
+UI_GET_SYSNAME = 0x8000552C | SYSNAME_SIZE << 16
+
+
 class VirtualPad:
     """A uinput XInput pad (XINPUT_PADS), created outside the sandbox; its event node is bound in."""
 
     def __init__(self, model: str) -> None:
         self.fd = os.open("/dev/uinput", os.O_WRONLY | os.O_NONBLOCK)
         try:
-            fcntl.ioctl(self.fd, 0x40045564, 1)  # UI_SET_EVBIT EV_KEY
-            fcntl.ioctl(self.fd, 0x40045564, 3)  # UI_SET_EVBIT EV_ABS
+            fcntl.ioctl(self.fd, UI_SET_EVBIT, EV_KEY)
+            fcntl.ioctl(self.fd, UI_SET_EVBIT, EV_ABS)
             for code in PAD_BUTTONS.values():
-                fcntl.ioctl(self.fd, 0x40045565, code)  # UI_SET_KEYBIT
+                fcntl.ioctl(self.fd, UI_SET_KEYBIT, code)
             for axis, (low, high) in PAD_AXES.items():
-                fcntl.ioctl(self.fd, 0x40045567, axis)  # UI_SET_ABSBIT
+                fcntl.ioctl(self.fd, UI_SET_ABSBIT, axis)
                 flat = 128 if high == STICK else 0
-                fcntl.ioctl(self.fd, 0x401C5504, struct.pack("<H2x6i", axis, 0, low, high, 16 if flat else 0, flat, 0))
-            fcntl.ioctl(self.fd, 0x4008556C, b"wozmod-pad\0")  # UI_SET_PHYS, for scoped event access
+                fcntl.ioctl(self.fd, UI_ABS_SETUP,
+                            struct.pack("<H2x6i", axis, 0, low, high, 16 if flat else 0, flat, 0))
+            fcntl.ioctl(self.fd, UI_SET_PHYS, b"wozmod-pad\0")
             vendor, product, name = XINPUT_PADS[model]
-            fcntl.ioctl(self.fd, 0x405C5503, struct.pack("<4H80sI", 3, vendor, product, 0x110, name, 0))  # UI_DEV_SETUP
-            fcntl.ioctl(self.fd, 0x5501)  # UI_DEV_CREATE
-            sysname = fcntl.ioctl(self.fd, 0x80405500 | 44, bytes(64)).split(b"\0")[0].decode()  # UI_GET_SYSNAME
+            fcntl.ioctl(self.fd, UI_DEV_SETUP, struct.pack("<4H80sI", BUS_USB, vendor, product, 0x110, name, 0))
+            fcntl.ioctl(self.fd, UI_DEV_CREATE)
+            sysname = fcntl.ioctl(self.fd, UI_GET_SYSNAME, bytes(SYSNAME_SIZE)).split(b"\0")[0].decode()
             deadline = time.monotonic() + 5
             while not (nodes := list(Path(f"/sys/devices/virtual/input/{sysname}").glob("event*"))):
                 if time.monotonic() >= deadline:
                     raise RuntimeError("the virtual pad got no event node")
                 time.sleep(0.05)
             self.node = f"/dev/input/{nodes[0].name}"
-            while not os.access(self.node, os.R_OK):  # udev gives the seat user access (uaccess)
+            while not os.access(self.node, os.R_OK):
                 if time.monotonic() >= deadline:
                     raise RuntimeError(f"no access to {self.node}; udev did not tag it for this seat")
                 time.sleep(0.05)
@@ -405,11 +397,13 @@ class VirtualPad:
         motion.stop()
 
     def close(self) -> None:
-        fcntl.ioctl(self.fd, 0x5502)  # UI_DEV_DESTROY
+        fcntl.ioctl(self.fd, UI_DEV_DESTROY)
         os.close(self.fd)
 
 
-UHID_EVENT = 4376  # sizeof(struct uhid_event): the type, then the largest request, UHID_CREATE2's
+UHID_EVENT = 4376
+UHID_DESTROY, UHID_GET_REPORT, UHID_GET_REPORT_REPLY, UHID_CREATE2 = 1, 9, 10, 11
+UHID_INPUT2, UHID_SET_REPORT, UHID_SET_REPORT_REPLY = 12, 13, 14
 
 
 class UhidLink:
@@ -430,13 +424,13 @@ class UhidLink:
         while self.stop not in (ready := select.select([self.fd, self.stop], [], [])[0]):
             event = os.read(ready[0], UHID_EVENT)
             kind = struct.unpack_from("<I", event)[0]
-            if kind == 9:  # UHID_GET_REPORT: id, report number, type
+            if kind == UHID_GET_REPORT:
                 ident, number = struct.unpack_from("<IB", event, 4)
                 data = self.features.get(number)
                 reply = bytes([number]) + data if data is not None else b""
-                self.write(10, struct.pack("<IHH", ident, 0 if reply else 5, len(reply)) + reply)
-            elif kind == 13:  # UHID_SET_REPORT
-                self.write(14, struct.pack("<IH", struct.unpack_from("<I", event, 4)[0], 0))
+                self.write(UHID_GET_REPORT_REPLY, struct.pack("<IHH", ident, 0 if reply else 5, len(reply)) + reply)
+            elif kind == UHID_SET_REPORT:
+                self.write(UHID_SET_REPORT_REPLY, struct.pack("<IH", struct.unpack_from("<I", event, 4)[0], 0))
 
     def close(self) -> None:
         os.eventfd_write(self.stop, 1)
@@ -454,15 +448,15 @@ class HidPad:
         self.report = bytearray(64)
         self.report[0] = 1
         self.report[spec["sticks"]:spec["sticks"] + 4] = b"\x80" * 4
-        self.report[spec["buttons"]] = 8  # hat released
-        for offset, value in spec["idle"].items():  # no finger on the touchpad
+        self.report[spec["buttons"]] = 8
+        for offset, value in spec["idle"].items():
             self.report[offset] = value
         self.link = UhidLink(os.open("/dev/uhid", os.O_RDWR), spec["features"])
         try:
             known = {p.name for p in Path("/sys/class/hidraw").iterdir()}
-            create = struct.pack("<128s64s64sHHIIII", spec["name"], b"harness-pad", b"", len(spec["descriptor"]), 3,
+            create = struct.pack("<128s64s64sHHIIII", spec["name"], b"harness-pad", b"", len(spec["descriptor"]), BUS_USB,
                                  spec["vendor"], spec["product"], 0x100, 0) + spec["descriptor"]
-            self.link.write(11, create)  # UHID_CREATE2
+            self.link.write(UHID_CREATE2, create)
             deadline = time.monotonic() + 10
             ids = f"0003:{spec['vendor']:04X}:{spec['product']:04X}."
             while True:
@@ -481,7 +475,7 @@ class HidPad:
             raise
 
     def send_report(self) -> None:
-        self.link.write(12, struct.pack("<H", len(self.report)) + self.report)  # UHID_INPUT2
+        self.link.write(UHID_INPUT2, struct.pack("<H", len(self.report)) + self.report)
 
     def press(self, part: str, down: bool) -> None:
         spec, report = self.spec, self.report
@@ -522,7 +516,7 @@ class HidPad:
         motion.stop()
 
     def close(self) -> None:
-        self.link.write(1, b"")  # UHID_DESTROY
+        self.link.write(UHID_DESTROY, b"")
         self.link.close()
 
 
@@ -566,10 +560,10 @@ def find_bytes(pid: int, pattern: bytes) -> list[int]:
             start, end = (int(x, 16) for x in span.split("-"))
             if not permissions.startswith("rw") or end > ADDRESS_LIMIT:
                 continue
-            for offset in range(start, end, chunk):  # chunks overlap by len(pattern) - 1
+            for offset in range(start, end, chunk):
                 try:
                     data = os.pread(memory.fileno(), min(chunk + len(pattern) - 1, end - offset), offset)
-                except OSError:  # guard or vanished pages
+                except OSError:
                     break
                 at = data.find(pattern)
                 while at != -1 and at < chunk:
@@ -580,11 +574,8 @@ def find_bytes(pid: int, pattern: bytes) -> list[int]:
     return hits
 
 
-# The runtime counts its frames in the mailbox (test_block.frame, +24). The supervisor logs the count once a second to
-# evidence/fps.jsonl, so a capture, a recording and the run's end can say whether the game kept its frame rate: under
-# load a frame-locked game runs slow, and timing read from such a run is the machine's, not the mod's.
 FRAME_COUNT = 24
-SLOW = 0.95  # of the target frame rate: below it a second counts as slow
+SLOW = 0.95
 
 
 def _shared_shader_cache() -> Path | None:
@@ -599,7 +590,8 @@ def target_fps(game: Path) -> int:
     text = ini.read_text(errors="replace", encoding="utf-8") if ini.is_file() else ""
     section = re.search(r"(?ims)^\[display\](.*?)(?=^\[|\Z)", text)
     fps = section and re.search(r"(?im)^fps\s*=\s*(\d+)\s*$", section.group(1))
-    return int(fps[1]) if fps and int(fps[1]) in (60, 120, 144, 165, 240) else 60  # runtime fps_rates; monitor: 60
+    fixed_rates = set(c_array("fps_rates")) - {0}
+    return int(fps[1]) if fps and int(fps[1]) in fixed_rates else 60
 
 
 def run_target(root: Path) -> int:
@@ -694,7 +686,6 @@ def recordings_dropped(root: Path) -> list[str]:
                and row["last"] > row["first"]}
     for timing in evidence.glob("*.timing.json"):
         video = json.loads(local_path(root, f"evidence/{timing.name}").read_text(encoding="utf-8"))
-        # A monitor can miss a graph cycle even when the game stream reports no xruns.
         error = video.get("monitor", {}).get("max_error_ns", 0)
         if ("error" in video or error * av_sync.RATE >= 1_000_000_000
                 or video.get("presents_missing") or video.get("unread_codes")):
@@ -712,7 +703,7 @@ def log_frames(root: Path, stop: "threading.Event") -> None:
                     block = block or test_block(memory.fileno())
                     frames, = struct.unpack("<I", os.pread(memory.fileno(), 4, block + FRAME_COUNT))
             except (OSError, ValueError, RuntimeError):
-                continue  # still loading, or the game is gone
+                continue
             log.write(json.dumps({"time": time.time(), "frames": frames}) + "\n")
             log.flush()
 
@@ -725,7 +716,7 @@ def test_block(memory: int) -> int:
         header = b""
     if header[:2] != b"MZ":
         raise ValueError("no English runtime d3d9.dll at its base; is WINEDLLOVERRIDES=d3d9=n,b set?")
-    for section in pe.sections(header):  # loaded, so each section spans its vsize at its rva
+    for section in pe.sections(header):
         at = os.pread(memory, section["vsize"], DLL_BASE + section["rva"]).find(TEST_MAGIC)
         if at >= 0:
             block = DLL_BASE + section["rva"] + at
@@ -736,24 +727,35 @@ def test_block(memory: int) -> int:
     raise ValueError("the game has no test mailbox; build the runtime with --test")
 
 
-# What an op's own results mean, where they differ from the shared ones in test_command.
+TestOp = IntEnum("TestOp", {name.removeprefix("TEST_OP_"): value for name, value in DEFINES.items()
+                            if name.startswith("TEST_OP_")})
+TestResult = IntEnum("TestResult", {name.removeprefix("TEST_RESULT_"): value for name, value in DEFINES.items()
+                                    if name.startswith("TEST_RESULT_")})
 OP_REFUSALS = {
-    5: {5: "a battle is loaded, with the models of the weapons it started with: a member switched in with a new "
-           "weapon would crash the game; send unlock before the battle loads (keep life holds the player up)"},
-    10: {4: "a script or scene is playing, or the player's afterimage or switched-out member is still on the field "
+    TestOp.UNLOCK: {
+        TestResult.IN_BATTLE:
+            "a battle is loaded, with the models of the weapons it started with: a member switched in with a new "
+            "weapon would crash the game; send unlock before the battle loads (keep life holds the player up)"},
+    TestOp.MOUNT: {
+        TestResult.BUSY:
+            "a script or scene is playing, or the player's afterimage or switched-out member is still on the field "
             "(it would take the riding motion with no horse); retry",
-         5: "no player in that slot", 6: "already riding, or held by or linked to another character",
-         7: "this stage or this spot allows no horse; move and retry",
-         8: "the game's horse call brought no horse (no free horse unit, or it refused here)",
-         9: "the mount did not take"},
-    11: {5: "no such team member, or that one is already active", 6: "that officer is down"},
+        TestResult.NOT_FOUND: "no player in that slot",
+        TestResult.RIDING_OR_HELD: "already riding, or held by or linked to another character",
+        TestResult.NO_HORSE_HERE: "this stage or this spot allows no horse; move and retry",
+        TestResult.NO_HORSE_CAME: "the game's horse call brought no horse (no free horse unit, or it refused here)",
+        TestResult.MOUNT_FAILED: "the mount did not take"},
+    TestOp.SWITCH: {
+        TestResult.NOT_FOUND: "no such team member, or that one is already active",
+        TestResult.OFFICER_DOWN: "that officer is down"},
 }
-KEEPS = {"life": 1, "clock": 2, "no-defeat": 4, "no-victory": 8, "rival": 16}  # the runtime's KEEP_ bits
-SWITCH_SECONDS = 5  # the game's switch gate refuses for 20 ticks after a switch, and mid-attack
+KEEPS = {"life": DEFINES["KEEP_LIFE"], "clock": DEFINES["KEEP_CLOCK"], "no-defeat": DEFINES["KEEP_NO_DEFEAT"],
+         "no-victory": DEFINES["KEEP_NO_VICTORY"], "rival": DEFINES["KEEP_RIVAL"]}
+SWITCH_SECONDS = 5
 
 
 def switch(memory: int, block: int, member: int) -> dict:
-    """Switch player 0 to team member 0-2 (test op 11), resending until the game's switch gate lets it through."""
+    """Switch player 0 to team member 0-2, resending until the game's switch gate lets it through."""
     def active() -> int:
         return struct.unpack("<I", os.pread(memory, 4, TEAM_ACTIVE))[0]
 
@@ -761,7 +763,7 @@ def switch(memory: int, block: int, member: int) -> dict:
     while active() != member:
         if time.monotonic() >= deadline:
             raise RuntimeError(f"the game kept refusing the switch for {SWITCH_SECONDS} s (mid-attack, or a scene); retry")
-        test_command(memory, block, 11, member, busy=SWITCH_SECONDS)
+        test_command(memory, block, TestOp.SWITCH, member, busy=SWITCH_SECONDS)
         settle = time.monotonic() + 0.5
         while active() != member and time.monotonic() < settle:
             time.sleep(0.02)
@@ -776,40 +778,52 @@ def player_at(memory: int) -> tuple[float, float, float]:
 
 
 def teleport(memory: int, block: int, x: float, z: float, facing: float, relative: bool) -> dict:
-    """Put player 0, with its horse, at world x, z (or that far from where it stands) facing a heading in radians
-    (test op 12), and read back where the game set it down (y from the ground)."""
+    """Put player 0, with its horse, at world x, z (or that far from where it stands) facing a heading in radians,
+    and read back where the game set it down (y from the ground)."""
     if relative:
         here = player_at(memory)
         x, z = here[0] + x, here[2] + z
-    test_command(memory, block, 12, 0, struct.pack("<3f", x, z, facing), busy=10)
+    test_command(memory, block, TestOp.TELEPORT, 0, struct.pack("<3f", x, z, facing), busy=10)
     return {"at": [round(v, 1) for v in struct.unpack("<3f", os.pread(memory, 12, block + 48))]}
 
 
 def keep(memory: int, block: int, names: list[str]) -> dict:
-    """Hold battle state every frame until the battle ends (test op 13): the player's life, the clock, no defeat."""
+    """Hold battle state every frame until the battle ends: the player's life, the clock, no defeat."""
     unknown = set(names) - set(KEEPS)
     if unknown:
         raise ValueError(f"keep takes {', '.join(KEEPS)} (none: stop keeping), not {', '.join(sorted(unknown))}")
-    test_command(memory, block, 13, sum(KEEPS[n] for n in set(names)))
+    test_command(memory, block, TestOp.KEEP, sum(KEEPS[n] for n in set(names)))
     return {"keep": sorted(set(names))}
 
 
 def mount(memory: int, block: int, slot: int) -> dict:
-    """Put player slot on its horse (test op 10), and read back the horse it rides. The game holds the mount (busy,
+    """Put player slot on its horse, and read back the horse it rides. The game holds the mount (busy,
     resent for up to 10 s) while a script or scene plays or the player's afterimage or switched-out member lives."""
     if slot not in (0, 1):
         raise ValueError("mount takes player slot 0 or 1")
-    test_command(memory, block, 10, slot, busy=10)
+    test_command(memory, block, TestOp.MOUNT, slot, busy=10)
     horse, = struct.unpack("<I", os.pread(memory, 4, CHARACTERS + CHARACTER_SIZE * slot + RIDING))
     return {"mounted": slot, "horse": hex(horse)}
 
 
-# How test op 14 ends the run, for the crash log's check (runtime/crash_log.h).
 CRASHES = {"fault": 1, "cxx": 2, "gs": 3}
 
 
+def post_command(memory: int, block: int, op: int, arg: int = 0, data: bytes = b"") -> int:
+    """Put one op in the mailbox for the game's next frame; the command number the game answers with."""
+    command = (struct.unpack("<I", os.pread(memory, 4, block + 28))[0] + 1) & 0xFFFFFFFF
+    os.pwrite(memory, struct.pack("<3I", op, arg, 0) + data, block + 36)
+    os.pwrite(memory, struct.pack("<I", command), block + 28)
+    return command
+
+
+def send_without_waiting(memory: int, block: int, op: int, arg: int) -> None:
+    """Post an op that ends the game, which therefore never answers it."""
+    post_command(memory, block, op, arg)
+
+
 def test_command(memory: int, block: int, op: int, arg: int = 0, data: bytes = b"", busy: float = 0) -> None:
-    """Run one mailbox op on the game thread, at the game's next frame, retrying result 4 for busy seconds."""
+    """Run one mailbox op on the game thread, at the game's next frame, retrying TestResult.BUSY for busy seconds."""
     if len(data) >= TEST_INPUT:
         raise ValueError(f"text must be under {TEST_INPUT} bytes in CP932")
     busy_until = time.monotonic() + busy
@@ -817,26 +831,27 @@ def test_command(memory: int, block: int, op: int, arg: int = 0, data: bytes = b
         command, done = struct.unpack("<2I", os.pread(memory, 8, block + 28))
         if command != done:
             raise RuntimeError("the game has not run the previous test command yet; is it loading?")
-        os.pwrite(memory, struct.pack("<3I", op, arg, 0) + data.ljust(TEST_INPUT, b"\0"), block + 36)
-        command = (command + 1) & 0xFFFFFFFF
-        os.pwrite(memory, struct.pack("<I", command), block + 28)
+        command = post_command(memory, block, op, arg, data.ljust(TEST_INPUT, b"\0"))
         deadline = time.monotonic() + TEST_COMMAND_SECONDS
         while struct.unpack("<I", os.pread(memory, 4, block + 32))[0] != command:
             if time.monotonic() >= deadline:
                 raise TimeoutError("the game ran no frame for the test command; it runs once the game pumps again")
             time.sleep(0.01)
         result = struct.unpack("<I", os.pread(memory, 4, block + 44))[0]
-        if result != 4 or time.monotonic() >= busy_until:
+        if result != TestResult.BUSY or time.monotonic() >= busy_until:
             break
         time.sleep(0.2)
     if result:
         raise Refused(result, f"the game refused test op {op}: " + (OP_REFUSALS.get(op, {}).get(result) or {
-            1: "use window 1 or 2", 2: "unknown op, rebuild the runtime with this harness",
-            3: "not in a battle, or the battle is already ending",
-            4: "a script or scene is playing, or the event queue is full; retry",
-            5: "no such sub-scene in this stage's event scene, or the game refused it" if op == 8 else
-               "no such queued script in this stage; run scripts",
-            7: "an officer that sub-scene casts is not on the field (no model loaded); the stage would not start it now",
+            TestResult.NO_SUCH_WINDOW: "use window 1 or 2",
+            TestResult.UNKNOWN_OP: "unknown op, rebuild the runtime with this harness",
+            TestResult.NO_BATTLE: "not in a battle, or the battle is already ending",
+            TestResult.BUSY: "a script or scene is playing, or the event queue is full; retry",
+            TestResult.NOT_FOUND:
+                "no such sub-scene in this stage's event scene, or the game refused it" if op == TestOp.SCENE else
+                "no such queued script in this stage; run scripts",
+            TestResult.CAST_NOT_LOADED:
+                "an officer that sub-scene casts is not on the field (no model loaded); the stage would not start it now",
         }.get(result, f"result {result}")))
 
 
@@ -864,12 +879,12 @@ def ring_reach(count: int, inner: int) -> int:
 
 
 def spawn(memory: int, block: int, count: int, inner: int) -> dict:
-    """Spawn enemy squads around the player (test op 9), and count the troops near the player before and after."""
+    """Spawn enemy squads around the player, and count the troops near the player before and after."""
     if not 0 < count <= SPAWN_MAX or not 0 < inner < 0x10000:
         raise ValueError(f"spawn takes 1 to {SPAWN_MAX} troops and a nearest ring from 1 to 65535 units")
     reach = ring_reach(count + SPAWN_SQUAD - 1, inner) + SPAWN_SCATTER
     before = troops_near(memory, reach)
-    test_command(memory, block, 9, count | inner << 16, busy=10)
+    test_command(memory, block, TestOp.TROOPS, count | inner << 16, busy=10)
     spawned, despawned, off_grid = struct.unpack("<3I", os.pread(memory, 12, block + 48))
     return {"asked": count, "spawned": spawned, "despawned": despawned, "off_grid_spots": off_grid,
             "near_before": before, "near_after": troops_near(memory, reach), "within": reach}
@@ -886,7 +901,6 @@ def stage_scripts(memory: int) -> dict:
     scripts = []
     for i, (offset, at) in enumerate(zip(u32s(base + 12, count), u32s(events, count), strict=True)):
         flags, kind, setup, immediate, _, n = os.pread(memory, 6, base + offset)
-        # event: opcode, operands; 0x26 spoken dialog (speaker, record), 0x25 battle notice (record, ...)
         rows = list(struct.iter_unpack("<8H", os.pread(memory, 16 * n, at)))
         scripts.append({"index": i, "type": kind, "fired": bool(flags & 1), "queued": not setup and not immediate,
                         "dialogs": [r[2] for r in rows if r[0] == 0x26],
@@ -900,7 +914,7 @@ def english(raw: bytes) -> str:
 
 def screen(memory: int, block: int) -> dict:
     """Text and named textures the last frame drew, and the latest window texts set."""
-    test_command(memory, block, 1)
+    test_command(memory, block, TestOp.REPORT)
     data = os.pread(memory, TEST_SIZE, block)
     now, sets = struct.unpack_from("<I", data, 24)[0], struct.unpack_from("<I", data, TEST_HEADER.size - 4)[0]
     frame, texts, quads = struct.unpack_from("<3I", data, TEST_SNAPSHOT)
@@ -918,7 +932,7 @@ def screen(memory: int, block: int) -> dict:
     for n in range(min(quads, TEST_QUADS)):
         at = TEST_SNAPSHOT + 12 + TEST_TEXTS * TEST_TEXT.size + n * TEST_QUAD.size
         _, caller, _, name, x, y, width, height = TEST_QUAD.unpack_from(data, at)
-        found = named if name else unnamed  # unnamed: plain boxes such as a cursor or a plate drawn without a texture
+        found = named if name else unnamed
         key = (f"{name >> 16}.{name & 0xFFFF}" if name else None, x, y, width, height, f"{caller:#x}")
         found[key] = found.get(key, 0) + 1
     textures = [dict(zip(("texture", "x", "y", "width", "height", "caller"), key, strict=True), count=count)
@@ -964,6 +978,11 @@ def capture_name(root: Path, name: object) -> Path:
     if destination.exists():
         raise ValueError(f"capture already exists: {destination}")
     return destination
+
+
+def check_capture_name(root: Path, name: object) -> None:
+    """Raise ValueError unless capture_name accepts name."""
+    capture_name(root, name)
 
 
 def capture_png(root: Path, name: object) -> Path:
@@ -1046,8 +1065,8 @@ def perform(root: Path, request: dict) -> dict:
                 number = request["number"]
                 if not isinstance(number, int) or not 0 <= number <= 0xFF:
                     raise ValueError(f"{action} takes a number from 0 to 255")
-                # waits out a script or scene already playing; a scene is the stage's own sub-scene (0: its opening)
-                test_command(memory.fileno(), block, 4 if action == "script" else 8, number, busy=10)
+                test_command(memory.fileno(), block, TestOp.SCRIPT_INDEX if action == "script" else TestOp.SCENE, number,
+                             busy=10)
                 return {"queued": number} if action == "script" else {"scene": number}
             if action == "spawn":
                 return spawn(memory.fileno(), block, request["count"], request.get("inner", SPAWN_INNER))
@@ -1061,31 +1080,23 @@ def perform(root: Path, request: dict) -> dict:
             if action == "keep":
                 return keep(memory.fileno(), block, request["keep"])
             if action == "slow-voice":
-                # test op 15: each English voice read takes this much longer, as on a slow disk
-                test_command(memory.fileno(), block, 15, request["ms"])
+                test_command(memory.fileno(), block, TestOp.SLOW_VOICE, request["ms"])
                 return {"slow-voice": request["ms"]}
             if action == "lip-test":
-                # test op 16: each voiced event line stalls the game once, 1 s into its voice; bit 16 leaves the mouths
-                # to the event clock (the runtime's lip clock then only measures them)
-                test_command(memory.fileno(), block, 16, request["stall"] | request["event_clock"] << 16)
+                test_command(memory.fileno(), block, TestOp.LIP_STALL,
+                             request["stall"] | request["event_clock"] << 16)
                 return {"lip-test": {"stall": request["stall"], "event_clock": request["event_clock"]}}
             if action == "stock-voices":
-                # test op 17: every voice started from now on is the stock Japanese one (on 1), or the voice
-                # setting's again (on 0)
-                test_command(memory.fileno(), block, 17, request["on"])
+                test_command(memory.fileno(), block, TestOp.STOCK_VOICES, request["on"])
                 return {"stock-voices": request["on"]}
             if action == "av-probe":
-                # test op 30: lipav.log rows, the Present number in the corner, a square-wave mouth, a white frame
-                test_command(memory.fileno(), block, 30, request["mode"])
+                test_command(memory.fileno(), block, TestOp.AV_PROBE, request["mode"])
                 return {"av-probe": request["mode"]}
             if action == "crash":
-                # test op 14, sent without waiting: the game ends instead of answering
-                command = struct.unpack("<I", os.pread(memory.fileno(), 4, block + 28))[0]
-                os.pwrite(memory.fileno(), struct.pack("<3I", 14, CRASHES[request["how"]], 0), block + 36)
-                os.pwrite(memory.fileno(), struct.pack("<I", (command + 1) & 0xFFFFFFFF), block + 28)
+                send_without_waiting(memory.fileno(), block, TestOp.CRASH, CRASHES[request["how"]])
                 return {"crash": request["how"]}
-            if action == "unlock":  # a save edit: refused in a battle (OP_REFUSALS)
-                test_command(memory.fileno(), block, 5)
+            if action == "unlock":
+                test_command(memory.fileno(), block, TestOp.UNLOCK)
                 return {"officers": "level 99, four weapons each"}
             if action == "wait":
                 text, texture, seconds = request.get("text"), request.get("texture"), request["seconds"]
@@ -1097,27 +1108,24 @@ def perform(root: Path, request: dict) -> dict:
                     raise ValueError("wait seconds must be greater than 0 and at most 600")
                 shot = request.get("capture")
                 if shot is not None:
-                    capture_name(root, shot)  # refuse a bad or taken name before waiting
+                    check_capture_name(root, shot)
                 return wait_for(memory.fileno(), block, text, texture, seconds,
                                 (lambda: {"path": str(capture_png(root, shot))}) if shot is not None else None)
             if action in ("win", "lose"):
-                # The stage's own victory (type 7) or defeat (type 8) script; the result screen follows.
-                test_command(memory.fileno(), block, 3, 7 if action == "win" else 8)
+                test_command(memory.fileno(), block, TestOp.SCRIPT_KIND, 7 if action == "win" else 8)
                 return {"queued": action}
             if not isinstance(request["text"], str) or not request["text"]:
                 raise ValueError("say and notice need text")
-            # Window 1 is spoken dialog, 2 the battle notice; the runtime translates and wraps as the game would.
-            test_command(memory.fileno(), block, 2, 1 if action == "say" else 2, encode_english(request["text"]))
+            test_command(memory.fileno(), block, TestOp.WINDOW, 1 if action == "say" else 2,
+                         encode_english(request["text"]))
             return {"window": 1 if action == "say" else 2}
     if action == "reload":
-        # Replace table.bin whole, as an editor saving it would, and wait for the runtime to load it.
         source = Path(request["table"])
         if not source.is_file():
             raise ValueError(f"no table at {source}")
         with open(f"/proc/{game_pid()}/mem", "rb", buffering=0) as memory:
             block = test_block(memory.fileno())
             before = struct.unpack("<I", os.pread(memory.fileno(), 4, block + TEST_RELOADS))[0]
-            # Each successful reload keeps the previous allocation alive for outstanding text pointers.
             if before >= 8:
                 raise ValueError("eight table reloads used, restart this disposable session")
             target = root / "game/wozmod/table.bin"
@@ -1144,11 +1152,10 @@ def perform(root: Path, request: dict) -> dict:
             before = os.pread(memory.fileno(), len(data), address)
             if os.pwrite(memory.fileno(), data, address) != len(data):
                 raise OSError("short write to game memory")
-        # before is journaled in actions.jsonl: poke it back to undo
         return {"address": f"{address:#x}", "before": before.hex(), "after": data.hex()}
-    if action == "plug":  # inside the sandbox: the pad's event node appears or goes, as a real hotplug
+    if action == "plug":
         return plug_pad(root, bool(request["on"]))
-    if action == "reenumerate":  # unlink the identity that is in, and link the other one that was bound at launch
+    if action == "reenumerate":
         return reenumerate_pad(root)
     if action == "find":
         return {"addresses": [f"{a:#x}" for a in find_bytes(game_pid(), hex_bytes(request["hex"], MAX_PATTERN))]}
@@ -1165,7 +1172,6 @@ def perform(root: Path, request: dict) -> dict:
         click_point(x, y)
         return {"action": "click", "x": x, "y": y, "button": "left"}
     if action in ("key", "keys"):
-        # "key" keeps the original one-tap request and 1-second settle; "settle" overrides the wait after the last key.
         names = [request["key"]] if action == "key" else request["keys"]
         hold = float(request["hold"])
         gap = float(request["gap"]) if action == "keys" else 1.0
@@ -1182,7 +1188,6 @@ def perform(root: Path, request: dict) -> dict:
             raise ValueError("key settle must be from 0 to 10 seconds")
         tap_keys(names, hold, gap, settle)
     elif action == "pad":
-        # The supervisor outside the sandbox owns the pad (gamescope closes inherited descriptors).
         control = root / "control"
         write_json(control / "pad.json", dict(request, names=pad_names(request["names"])))
         deadline = time.monotonic() + 10 + len(request["names"]) * (request["hold"] + request["gap"])
@@ -1199,7 +1204,6 @@ def perform(root: Path, request: dict) -> dict:
         recent = fps_summary(root, run_target(root), now - 3, now)
         return {"path": str(path), **({"fps": recent["median"], "slow": bool(recent["slow_seconds"])} if recent else {})}
     elif action == "record":
-        # The game plays into the private null sink; its monitor is what a player would hear.
         name, seconds = request["name"], request["seconds"]
         if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,79}", name):
             raise ValueError("record name must be a short filename stem, without slashes")
@@ -1215,10 +1219,6 @@ def perform(root: Path, request: dict) -> dict:
         threading.Thread(target=watch_growth, args=(destination,), daemon=True).start()
         return {"path": str(destination), "seconds": seconds}
     elif action == "video":
-        # Gamescope's PipeWire screen stream and the private sink's monitor. Hardware encoding saves CPU time the game
-        # needs; start the run with --video (1080p output) for full speed. Pin BGRx: offered NV12, Gamescope converts
-        # each frame on its compositor thread and the game drops to 30 fps. With a --test runtime the picture is put on
-        # the game's own clock afterwards (av_sync.py): the screencast reaches GStreamer ~73 ms after the Present.
         name, seconds = request["name"], request["seconds"]
         if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,79}", name):
             raise ValueError("video name must be a short filename stem, without slashes")
@@ -1247,10 +1247,11 @@ def perform(root: Path, request: dict) -> dict:
         try:
             ended = log_path.read_text(errors="replace", encoding="utf-8").count("E probe ended") if log_path.exists() else 0
             with open(f"/proc/{game_pid()}/mem", "r+b", buffering=0) as memory:
-                # test op 30: lipav.log's Present rows and the corner code, ending by itself after the recording
-                test_command(memory.fileno(), test_block(memory.fileno()), 30, (11 if ring else 3) | (int(seconds) + 2) << 16)
+                bits = DEFINES["AV_LOG"] | DEFINES["AV_PAINT"] | (DEFINES["AV_SAMPLE"] if ring else 0)
+                test_command(memory.fileno(), test_block(memory.fileno()), TestOp.AV_PROBE,
+                             bits | (int(seconds) + 2) << DEFINES["AV_SECONDS_SHIFT"])
             probe = True
-        except (ValueError, Refused):  # no test mailbox (Xenia) or no probe: stamped on arrival, as before
+        except (ValueError, Refused):
             if ring:
                 ring.unlink()
                 raise ValueError("tick recording requires a test runtime") from None
@@ -1273,7 +1274,8 @@ def perform(root: Path, request: dict) -> dict:
             trace = os.environ.get("WOZMOD_VIDEO_TRACE") == "1"
             source = ["identity", "name=received", "silent=false", "!"] if trace else []
             encoded = ["!", "identity", "name=encoded", "silent=false"] if trace else []
-            # Release the compositor's small pool before queueing frames for conversion.
+            # Offered NV12, Gamescope adds a conversion pass to every frame, which slows the game:
+            # https://github.com/ValveSoftware/gamescope/blob/3.16.17/src/rendervulkan.cpp#L3866
             command = ["timeout", "-s", "INT", str(seconds), "gst-launch-1.0", "-e", *(["-v"] if trace else []),
                        "pipewiresrc", "use-bufferpool=false", "target-object=gamescope", "do-timestamp=true", "!",
                        "video/x-raw,format=BGRx", "!", *source, "queue", "!", *pipeline, *encoded, *tail]
@@ -1295,7 +1297,7 @@ def perform(root: Path, request: dict) -> dict:
     return {"action": action}
 
 
-FINISHING: list[threading.Thread] = []  # videos still being put on the game's clock; the server waits for them
+FINISHING: list[threading.Thread] = []
 
 
 def build_monitor(destination: Path) -> None:
@@ -1328,13 +1330,14 @@ def finish_video(recorder: subprocess.Popen, reader: subprocess.Popen, log: Path
         if audio_status:
             raise ValueError(f"PipeWire monitor exited {audio_status}")
         av_sync.retime_files(destination, log)
-    except (OSError, ValueError, subprocess.CalledProcessError) as exc:  # rerun: tools/av_sync.py
+    except (OSError, ValueError, subprocess.CalledProcessError) as exc:
         detail = exc.stderr.decode(errors="replace")[-400:] if getattr(exc, "stderr", None) else ""
         write_json(destination.with_suffix(".timing.json"), {"error": str(exc), "stderr": detail})
 
 
 def start_audio(root: Path) -> None:
-    """Keep Wine's audio backend available without host playback."""
+    """Keep Wine's audio backend available without host playback. Call it before Gamescope starts: Gamescope connects to
+    PipeWire once, at its start, for its screen stream."""
     runtime = os.environ["XDG_RUNTIME_DIR"]
     os.environ["PULSE_SERVER"] = f"unix:{runtime}/pulse/native"
     daemons: dict[str, subprocess.Popen[bytes]] = {}
@@ -1353,7 +1356,6 @@ def start_audio(root: Path) -> None:
                 raise TimeoutError(f"{what} did not happen within 10 s")
             time.sleep(0.1)
 
-    # Its clients give up when they start before it listens, so PipeWire comes first.
     start("pipewire")
     wait(lambda: all(Path(runtime, s).is_socket() for s in ("pipewire-0", "pipewire-0-manager")), "PipeWire listening")
     start("wireplumber")
@@ -1363,7 +1365,6 @@ def start_audio(root: Path) -> None:
         ["pactl", "load-module", "module-null-sink", "sink_name=musou_harness", "format=float32le", "rate=48000", "channels=2"],
         check=True, timeout=10, stdout=subprocess.DEVNULL,
     )
-    # The default sink lives in WirePlumber's settings store, which it creates once connected and does not announce.
     wait(lambda: not subprocess.run(["pactl", "set-default-sink", "musou_harness"], timeout=10,
                                     stderr=subprocess.DEVNULL).returncode, "musou_harness becoming the default sink")
 
@@ -1379,9 +1380,8 @@ def serve(root: Path) -> int:
     session_path = root / "evidence/session.json"
     session = json.loads(session_path.read_text(encoding="utf-8")) if session_path.is_file() else {}
     idle, target = session.get("idle_seconds"), session.get("target_fps", 60)
-    # Wine may start the 32-bit game through another process that exits. Keep those
-    # children under this supervisor so Linux's parent-only debugging policy lets
-    # the harness read its own game's test mailbox.
+    # Yama lets a process read the memory of its descendants only, and Wine may start the game through a process that
+    # exits: https://docs.kernel.org/admin-guide/LSM/Yama.html
     pr_set_child_subreaper = 36
     if ctypes.CDLL(None, use_errno=True).prctl(pr_set_child_subreaper, 1, 0, 0, 0):
         error = ctypes.get_errno()
@@ -1395,11 +1395,11 @@ def serve(root: Path) -> int:
         )
         try:
             write_json(control / "ready.json", {"display": os.environ.get("DISPLAY")})
-            busy_until = time.monotonic()  # the last request's end, or a recording's
+            busy_until = time.monotonic()
             while process.poll() is None:
                 path = control / "request.json"
                 if not path.exists():
-                    if idle and time.monotonic() - busy_until > idle:  # a game left up by an agent that moved on
+                    if idle and time.monotonic() - busy_until > idle:
                         write_json(root / "evidence/game-exit.json", {"stopped": True, "idle": idle, "time": time.time()})
                         return 0
                     time.sleep(0.02)
@@ -1417,7 +1417,7 @@ def serve(root: Path) -> int:
                         response["refused"] = exc.result
                 busy_until = time.monotonic() + (float(request.get("seconds", 0)) if request.get("action") in
                                                  ("record", "video") else 0)
-                if request.get("action") == "stop":  # how the game kept its frame rate, for every run's last word
+                if request.get("action") == "stop":
                     response.update(fps=fps_summary(root, target), slow_recordings=recordings_slow(root, target),
                                     dropped_recordings=recordings_dropped(root),
                                     pending_videos=sorted(p.name.removesuffix(".raw.mkv")
@@ -1433,8 +1433,6 @@ def serve(root: Path) -> int:
                 if request.get("action") == "stop" and response["ok"]:
                     write_json(root / "evidence/game-exit.json", {"stopped": True, "time": time.time()})
                     return 0
-            # The launcher execs Wine, so this is the game's own exit status: the one record that
-            # tells a crash from a quit, since both end the harness with the same code.
             write_json(root / "evidence/game-exit.json", {"returncode": process.returncode, "time": time.time()})
             return process.returncode
         finally:
@@ -1447,7 +1445,6 @@ def serve(root: Path) -> int:
                 except subprocess.TimeoutExpired:
                     process.kill()
                     process.wait()
-            # The outer PID namespace removes all remaining Wine/audio children.
 
 
 def last_actions(root: Path, count: int = 3) -> list[str]:
@@ -1467,7 +1464,7 @@ def hold_for_supervisor(root: Path, code: int) -> None:
     """Report the server's end and wait to be killed. gamescope 3.16 on NVIDIA segfaults in its own
     exit path once its child exits (the CVulkanDevice destructor, or the pipeline-compile thread on
     an early exit), so the compositor's child never exits: the supervisor SIGKILLs the sandbox."""
-    for finisher in FINISHING:  # a video still being retimed: the supervisor kills the sandbox once this is written
+    for finisher in FINISHING:
         finisher.join(timeout=300)
     write_json(root / "control/serve-exit.json", {"returncode": code})
     while True:
@@ -1476,21 +1473,22 @@ def hold_for_supervisor(root: Path, code: int) -> None:
 
 def exit_record(root: Path, returncode: int | None, interrupted: bool) -> dict:
     """Why a run ended. The harness exits with the server's code after both a crash and a quit; the game's own exit
-    status (evidence/game-exit.json, written inside the sandbox) separates them."""
+    status (evidence/game-exit.json, written inside the sandbox) separates them. The reason is "unknown" when the
+    compositor or the sandbox ended before the game did: see evidence/harness.log."""
     path = root / "evidence/game-exit.json"
     game = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
     if game and game.get("idle"):
-        reason = "idle"  # no command for the idle limit (run --idle): left up by an agent that moved on
+        reason = "idle"
     elif game and game.get("stopped"):
-        reason = "stopped"  # the stop command
+        reason = "stopped"
     elif game:
         reason = "quit" if game["returncode"] == 0 else "crash"
     elif interrupted:
-        reason = "interrupted"  # the supervisor was stopped while the game ran
+        reason = "interrupted"
     elif returncode in (124, 137):
-        reason = "timeout"  # run --timeout elapsed
+        reason = "timeout"
     else:
-        reason = "unknown"  # the compositor or sandbox ended before the game did; see harness.log
+        reason = "unknown"
     record = {"returncode": returncode, "reason": reason, "last_actions": last_actions(root)}
     if game and "returncode" in game:
         record["game_returncode"] = game["returncode"]
@@ -1517,7 +1515,7 @@ def describe_exit(record: dict) -> str:
 def ended(root: Path) -> str | None:
     """A one-line account of a finished run, or None while it has not ended."""
     record = exit_info(root)
-    if record is None and (root / "evidence/game-exit.json").is_file():  # the game is gone; the compositor is closing
+    if record is None and (root / "evidence/game-exit.json").is_file():
         record = exit_record(root, None, False)
     if record is None:
         return None
@@ -1525,8 +1523,7 @@ def ended(root: Path) -> str | None:
     return f"the run has ended: {describe_exit(record)}; last actions: {last}"
 
 
-SLOTS = machine_lock.SLOTS  # two games at once, machine-wide
-
+SLOTS = machine_lock.SLOTS
 
 
 def take_slot(holder: str = "", poll: float = 1.0) -> tuple[int, int]:
@@ -1540,17 +1537,20 @@ def slot_holders() -> list[str]:
 
 
 def run(root: Path, args: argparse.Namespace) -> int:
+    """Launch the game in root, wait for its end and return the exit code. A root serves one launch: its control/ and
+    evidence/ must not exist yet. MUSOU_HARNESS_HZ overrides the screen's refresh rate, which otherwise is the frame
+    rate the game's display.fps setting asks for."""
     game = args.game.resolve(strict=True)
     if not game.is_dir() or not game.is_relative_to(root):
         raise ValueError("--game must be a disposable directory inside --root")
     launcher = local_path(root, "launch.sh")
     if not launcher.is_file():
         raise ValueError("prepare and review a run-local launch.sh first")
-    machine = machine_lock.hold("game", "the game")  # no game beside a measuring run (a benchmark's), nor one beside it
+    machine = machine_lock.hold("game", "the game")
     try:
-        lock, slot = take_slot(root.name)  # every launch, so no game runs outside the two-game limit
+        lock, slot = take_slot(root.name)
         try:
-            write_json(root / "slot.json", {"slot": slot, "time": time.time()})  # run_check: the boot clock starts here
+            write_json(root / "slot.json", {"slot": slot, "time": time.time()})
             return launch_in_slot(root, args, game, launcher, slot)
         finally:
             os.close(lock)
@@ -1581,12 +1581,14 @@ def raise_audio_priority(root: Path, raised: dict[int, str]) -> None:
             pid = int(proc.name)
             threads = [(int(task.name), (task / "comm").read_text(encoding="utf-8").strip()) for task in (proc / "task").iterdir()]
         except (OSError, ValueError):
-            continue  # gone, or not ours
+            continue
         for tid, name in threads:
             loop = name.startswith("data-loop")
             if tid in raised or not (loop or tid == pid):
                 continue
-            with contextlib.suppress(OSError):  # rtkit grants only to a thread capped at its 200 ms CPU budget
+            # rtkit refuses a process whose RLIMIT_RTTIME is over 200 ms:
+            # https://github.com/heftig/rtkit/blob/master/rtkit-daemon.c
+            with contextlib.suppress(OSError):
                 resource.prlimit(pid, resource.RLIMIT_RTTIME, (200000, 200000))
             call = ["MakeThreadRealtimeWithPID", "ttu", str(pid), str(tid), "20"] if loop else \
                    ["MakeThreadHighPriorityWithPID", "tti", str(pid), str(tid), "-11"]
@@ -1607,14 +1609,10 @@ def launch_in_slot(root: Path, args: argparse.Namespace, game: Path, launcher: P
         verify_copy(root, game)
     for name in ("tmp", "runtime", "home", "prefix"):
         local_path(root, name).mkdir(mode=0o700, exist_ok=True)
-    # Run directories are single-use: never replay stale input after a restart.
     local_path(root, "control").mkdir(mode=0o700)
     local_path(root, "evidence").mkdir(mode=0o700)
     size = getattr(args, "size", None)
     render_size = (1280, 720) if args.target == XENIA else size or (1920, 1080)
-    # Gamescope copies each output frame into the screen stream on its own thread; at 3840x2160 that halves the
-    # game's frame rate, and the frame-locked game then runs slow against its real-time voices. --video outputs 1080p.
-    # Another --size renders and outputs at that size, unscaled.
     fsr = args.target != XENIA and not getattr(args, "video", False) and not size
     output_size = (3840, 2160) if fsr else render_size
     identity = {"target": args.target, "game": str(game), "root": str(root),
@@ -1663,7 +1661,6 @@ def launch_in_slot(root: Path, args: argparse.Namespace, game: Path, launcher: P
             command += ["--bind", str(shared_sub), str(target_sub)]
     fixtures = root / "fixtures.json"
     for part, lower in (json.loads(fixtures.read_text(encoding="utf-8")).get("overlays", {}) if fixtures.is_file() else {}).items():
-        # the template under the run's own folder, which keeps what the run writes (prepare_run.py)
         upper, scratch = local_path(root, part), local_path(root, f"overlay-work/{part}")
         scratch.mkdir(parents=True)
         command += ["--overlay-src", lower, "--overlay", str(upper), str(scratch), str(upper)]
@@ -1673,7 +1670,7 @@ def launch_in_slot(root: Path, args: argparse.Namespace, game: Path, launcher: P
     ):
         if Path(device).exists():
             command += ["--dev-bind", device, device]
-    if pads:  # only these virtual pads: host input devices stay outside; plug links or unlinks the active node
+    if pads:
         command += ["--dir", "/dev/input"]
         for device, hide in zip(pads, hidden, strict=True):
             command += ["--dev-bind", device.node, hide]
@@ -1695,12 +1692,9 @@ def launch_in_slot(root: Path, args: argparse.Namespace, game: Path, launcher: P
     }
     for key, value in environment.items():
         command += ["--setenv", key, value]
-    # The compositor refreshes at the rate the game's own display.fps setting asks for, so a 120 FPS run is not held
-    # to 60 by the screen; MUSOU_HARNESS_HZ overrides it (a 60 Hz screen under a 120 FPS setting, for instance).
     hz = "60" if args.target == XENIA else os.environ.get("MUSOU_HARNESS_HZ") or str(target_fps(game))
-    if not hz.isdigit() or not 30 <= int(hz) <= 360:  # monitors players have: 60, 100, 144, 165, 180, 240
+    if not hz.isdigit() or not 30 <= int(hz) <= 360:
         raise ValueError("MUSOU_HARNESS_HZ must be a refresh rate from 30 to 360")
-    # The private audio server starts first: gamescope connects to PipeWire once, at start, for its screen stream.
     command += ["dbus-run-session", "--", sys.executable, str(Path(__file__).resolve()), "_audio", "--root", str(root),
                 "gamescope", "--backend", "headless",
                 "-W", str(output_size[0]), "-H", str(output_size[1]),
@@ -1721,12 +1715,12 @@ def launch_in_slot(root: Path, args: argparse.Namespace, game: Path, launcher: P
         with (root / "evidence/harness.log").open("w", encoding="utf-8") as log:
             process = subprocess.Popen(
                 command, stdout=log, stderr=subprocess.STDOUT,
-                start_new_session=True,  # no core dumps: a gamescope dump can stall the desktop
+                start_new_session=True,
                 preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_CORE, (0, 0)),
             )
             try:
                 active, raised = 0, {}
-                audio_until, audio_next = time.monotonic() + 60, 0.0  # the daemons start in the first seconds
+                audio_until, audio_next = time.monotonic() + 60, 0.0
                 while process.poll() is None and not served.exists():
                     if audio_next <= time.monotonic() < audio_until:
                         raise_audio_priority(root, raised)
@@ -1752,7 +1746,7 @@ def launch_in_slot(root: Path, args: argparse.Namespace, game: Path, launcher: P
                         write_json(root / "control/pad-done.json", done)
                         request.unlink()
                     time.sleep(0.02)
-                if served.exists():  # SIGKILL ends gamescope before its crashing exit path runs
+                if served.exists():
                     os.killpg(process.pid, signal.SIGKILL)
                     process.wait()
                     code = json.loads(served.read_text(encoding="utf-8"))["returncode"]
@@ -1782,7 +1776,6 @@ class NotReady(ValueError):
 def send(root: Path, request: dict, timeout: float) -> dict:
     control = local_path(root, "control")
     deadline = time.monotonic() + timeout
-    # ponytail: one command at a time per run; add a queue only for real concurrent scenarios.
     with (control / "client.lock").open("a", encoding="utf-8") as lock:
         while True:
             try:
@@ -1810,84 +1803,69 @@ def send(root: Path, request: dict, timeout: float) -> dict:
         raise TimeoutError("no acknowledgement; command outcome is unknown, do not repeat input")
 
 
-# The tour: a fixed route from a fresh boot on the full-unlock save. Each step sends keys (or one
-# request), waits for the screen that must follow, and records a stop there if it names one. The
-# screens are named by package texture (optionally without another), a stock-code text draw caller
-# or, for text the runtime draws itself (its addresses move with every build), a text x; never
-# by English, so the route runs on any build.
-# The main menu's wheel art is 4085.6 on one boot and 4085.5 (with a character panel, 4085.158) on another.
 TOUR = [
-    (["Escape"], {"texture": "4085.0"}, "title"),  # repeated until the title: skips the logo and movie
-    (["Return"], {"texture": routes.MENU}, None),  # main menu, cursor on STORY MODE
+    (["Escape"], {"texture": "4085.0"}, "title"),
+    (["Return"], {"texture": routes.MENU}, None),
     (["Up", "Up", "Return"], {"texture": "4079.171"}, "options"),
     (["Return"], {"texture": "4069.14"}, "game-settings"),
-    (["Escape", "Escape"], {"texture": routes.MENU}, None),  # cursor on OPTION
+    (["Escape", "Escape"], {"texture": routes.MENU}, None),
     (["Down", "Down", "Return"], {"texture": "4082.0"}, "story-select"),
-    (["Return"], {"texture": "4079.170"}, "camp"),  # Shu
+    (["Return"], {"texture": "4079.170"}, "camp"),
     (["Escape"], {"texture": "4082.0"}, None),
-    (["Escape"], {"texture": routes.MENU}, None),  # cursor on STORY MODE
+    (["Escape"], {"texture": routes.MENU}, None),
     (["Down", "Down", "Return"], {"texture": "4094.5"}, "dream-select"),
-    (["Escape"], {"texture": routes.MENU}, None),  # cursor on DREAM MODE
+    (["Escape"], {"texture": routes.MENU}, None),
     (["Down", "Down", "Down", "Return"], {"texture": "4079.169"}, "gallery"),
-    (["Escape"], {"texture": routes.MENU}, None),  # cursor on GALLERY
+    (["Escape"], {"texture": routes.MENU}, None),
     (["Up", "Up", "Up", "Return"], {"texture": "4094.5"}, None),
-    (["Return"], None, None),  # the first scenario, stage 40
-    (["Left"], None, None),  # difficulty wraps, and the save leaves it on CHAOS: three Lefts reach EASY
+    (["Return"], None, None),
+    (["Left"], None, None),
     (["Left"], None, None),
     (["Left"], None, None),
     (["Return"], None, None),
-    (["Return"], {"texture": "4079.170"}, None),  # recommended team, then the camp
-    (["Up", "Return"], {"caller": "0x548f52"}, "briefing"),  # NEXT; stock caller of the briefing text
+    (["Return"], {"texture": "4079.170"}, None),
+    (["Up", "Return"], {"caller": "0x548f52"}, "briefing"),
     (["Escape"], {"texture": "4079.168"}, "pre-battle"),
-    (["Up", "Return"], {"texture": "4079.148"}, "first-dialog"),  # FIGHT; the opening dialog is up by then
+    (["Up", "Return"], {"texture": "4079.148"}, "first-dialog"),
     ([], {"caller": "0x550f0b"}, "first-notice"),
     (["Escape"], {"texture": "4079.223"}, "pause"),
     (["Escape"], {"texture": "4079.148"}, None),
     ({"action": "win"}, {"texture": "4079.52", "without": "4080.0"}, "results"),
-    (["Return"], {"caller": "0x54e76f"}, "save-prompt"),  # message box, cursor on NO
+    (["Return"], {"caller": "0x54e76f"}, "save-prompt"),
     (["Return"], None, "save-cancelled"),
     (["Return"], {"texture": routes.MENU}, None),
 ]
-# The stage sweep, per stage: its Dream Mode briefing, opening dialog and victory, from the main menu
-# with the cursor on DREAM MODE, where a Dream battle leaves it. Return every 3 s pages the victory's still
-# events.
 SWEEP_START = TOUR[:2] + [(["Down", "Down"], None, None)]
 
 
 def stage_route(stage: int, dialog: float = 25) -> list:
     return [
         (["Return"], {"texture": "4094.5"}, None),
-        ({"stage": stage}, None, None),  # the cursor to its scenario
+        ({"stage": stage}, None, None),
         *[([key], None, None) for key in ("Return", "Left", "Left", "Left", "Return")],
         (["Return"], {"texture": "4079.170"}, None),
         (["Up", "Return"], {"caller": "0x548f52"}, f"{stage:03d}-briefing"),
         (["Escape"], {"texture": "4079.168"}, None),
         (["Up", "Return"], {"texture": "4079.148"}, None),
-        ([], {"seconds": dialog}, f"{stage:03d}-dialog"),  # the opening dialog plays itself
+        ([], {"seconds": dialog}, f"{stage:03d}-dialog"),
         ({"action": "win"}, None, None),
         (["Return"], {"texture": routes.MENU, "every": 3}, f"{stage:03d}-victory"),
     ]
 
 
-TOUR_WAIT, TOUR_SETTLE, TOUR_GAP = 90, 2.0, 0.5  # seconds: per step, before a stop's record, between keys
-ROUTE_POLL = 0.1  # seconds between screen polls while a route waits for a screen
-ROUTE_GAP = 0.6  # seconds a route waits after keys whose destination screen was showing already
-# A screen is drawn before it takes input: the main menu's fingerprint is its wheel art, which shows at once, and its
-# items slide in for over half a second after (Down Down Down on a fresh menu moved the cursor four); a submenu slides in
-# too, and a battle or the results screen ignore input for seconds. So a route waits after the screen that ends an edge shows
-# (routes.ARRIVE_GAP, MENU_SETTLE at a main menu; an edge's own `slow` fingerprint overrides this); keys between its
-# steps are still gated only by the poll.
-ROUTE_KEY_GAP = 0.3  # seconds between the keys of one route step
-MENU_SETTLE = 1.2  # seconds after an edge arrives at a main-menu cursor position
-SCREEN_WIDTH, LINE_HEIGHT = 1280, 24  # the game's layout space and font cell
+TOUR_WAIT, TOUR_SETTLE, TOUR_GAP = 90, 2.0, 0.5
+ROUTE_POLL = 0.1
+ROUTE_GAP = 0.6
+ROUTE_KEY_GAP = 0.3
+MENU_SETTLE = 1.2
+SCREEN_WIDTH, LINE_HEIGHT = 1280, 24
 CJK = re.compile("[\u3000-\u30ff\u3400-\u9fff\uff00-\uffef]")
-IMAGE_CHANGE = 0.03  # mean absolute grey difference, 0 to 1, that marks a stop's image as changed
+IMAGE_CHANGE = 0.03
 
 
 def tour_checks(seen: dict) -> dict:
     """The design's Tier 2 checks on one screen: Japanese that missed the table, text past the
     screen edge, and text rectangles that intersect."""
-    # ponytail: overflow is checked against the screen edge; per-site box widths come with layout.json.
     texts = seen["texts"]
     boxes = [(t["x"], t["y"], t["x"] + t["width"], t["y"] + LINE_HEIGHT * (t["text"].count("\n") + 1))
              for t in texts]
@@ -1900,15 +1878,13 @@ def tour_checks(seen: dict) -> dict:
     }
 
 
-
-
 NO_ROUTE = ("no route reaches this screen: if you drove here by hand, add its route before you hand back "
             "(wozmod-game-harness skill, Routes)")
 
 
 class Refused(RuntimeError):
-    """The runtime refused a test op: ``result`` is its refusal number (english_runtime.c, the test ops' b->result)."""
-    BATTLE_ENDING, BUSY = 3, 4  # not in a battle or it is ending; a script or scene is playing (retry)
+    """The runtime refused a test op: ``result`` is its TestResult."""
+    BATTLE_ENDING, BUSY = TestResult.NO_BATTLE, TestResult.BUSY
 
     def __init__(self, result: int, text: str):
         super().__init__(text)
@@ -1923,8 +1899,6 @@ def ask(root: Path, request: dict, timeout: float = 30) -> dict:
     return response
 
 
-# The pad buttons a route sends for its keys in a `run --route-input pad` run: A confirms, B goes back, Y is the
-# page key Tab (the prompts say so; runs fid-pad, v-pad). In a battle B attacks: Escape there is START (routes.PAUSE_SOURCES).
 PAD_FOR_KEY = {"Return": "A", "Escape": "B", "Tab": "Y", "space": "START", "Up": "UP", "Down": "DOWN", "Left": "LEFT", "Right": "RIGHT"}
 
 
@@ -1938,7 +1912,8 @@ def route_input(root: Path) -> str:
 def drive_step(root: Path, keys: list | dict, until: dict | None, every: float | None, label: str,
                quick: bool = False, before: dict | None = None) -> dict | None:
     """Send keys (or one request), then wait until the screen shows ``until``, resending every
-    ``every`` seconds; without ``until``, settle instead. ``quick`` (routes): a step with a screen to
+    ``every`` seconds; without ``until``, settle instead. With ``every``, nothing is sent once ``until`` shows, not even
+    the first time when ``before`` shows it already. ``quick`` (routes): a step with a screen to
     wait for sends its keys with no settle after the last one and polls fast, since the poll gates the next step.
     That holds only if the screen did not show ``until`` already: ``before`` is the last screen seen (None: unknown),
     and when it shows ``until`` the poll gates nothing, so the keys settle ROUTE_GAP seconds instead (a menu cursor
@@ -1953,7 +1928,7 @@ def drive_step(root: Path, keys: list | dict, until: dict | None, every: float |
     def drawn() -> dict | None:
         try:
             return seen if routes.shows(seen := ask(root, {"action": "screen"}), until) else None
-        except RuntimeError:  # loading: no frame ran the command
+        except RuntimeError:
             return None
 
     def arrived(seen: dict) -> dict:
@@ -1962,14 +1937,14 @@ def drive_step(root: Path, keys: list | dict, until: dict | None, every: float |
         return seen
 
     if every and until and before is not None and "seconds" not in until and routes.shows(before, until):
-        return arrived(before)  # a resend loop whose screen is up already: its key would land on that screen
+        return arrived(before)
     while True:
         if sent is None or (every and time.monotonic() - sent > every):
             if sent is not None and until is not None and "seconds" not in until and (seen := drawn()):
-                return arrived(seen)  # the screen came up since the last poll: a resent key would land on it
+                return arrived(seen)
             if isinstance(keys, dict):
                 ask(root, keys)
-            elif keys and pad:  # a player on a pad: the runtime shows the pad's prompts while it is the last input
+            elif keys and pad:
                 if not set(keys) <= set(PAD_FOR_KEY) | {"START"}:
                     raise ValueError(f"{label}: no pad button for {sorted(set(keys) - set(PAD_FOR_KEY))}")
                 ask(root, {"action": "pad", "names": [PAD_FOR_KEY.get(k, k) for k in keys], "hold": 0.08, "gap": key_gap},
@@ -1983,7 +1958,7 @@ def drive_step(root: Path, keys: list | dict, until: dict | None, every: float |
                     30 + len(keys) * key_gap)
             sent = time.monotonic()
         if until is None or "seconds" in until:
-            time.sleep(until["seconds"] if until else 0 if quick else TOUR_SETTLE)  # a blind route step keeps the key's 1 s settle
+            time.sleep(until["seconds"] if until else 0 if quick else TOUR_SETTLE)
             return None
         if seen := drawn():
             return arrived(seen)
@@ -1992,47 +1967,20 @@ def drive_step(root: Path, keys: list | dict, until: dict | None, every: float |
         time.sleep(ROUTE_POLL if gated else 0.5)
 
 
-
-
-DREAM_STATE = 0xC275E4  # pointer to the Dream select state; its +0x64 is the cursor index
-# The Gallery movie list (work/handbacks/route-cursors.md): its state at [0xC2E774] keeps the page (0-2) and the cell
-# (row * 5 + column) of the cursor; pages of 15, 15 and 6 cells; the table maps a list index to the movie id played.
+DREAM_STATE = 0xC275E4
 GALLERY_STATE, MOVIE_PAGE, MOVIE_CELL, MOVIE_IDS = 0xC2E774, 0x1A90, 0x1A8C, 0x713688
 MOVIE_PAGES = (15, 15, 6)
-DEFAULT_MOVIE = 102  # index 3, where the list's first route went
-# Free Mode's character select (work/handbacks/route-cursors.md, read in run 2026-10-25_1426-free1): its state at
-# [0xC275C0] keeps 8 groups of up to 15 cells holding officer ids (0x60 locked, -1 empty), the cursor's group and each
-# group's remembered row, the hovered officer, and the three team slots each Return fills.
+DEFAULT_MOVIE = 102
 FREE_STATE, FREE_HOVER, FREE_GROUP, FREE_ROWS, FREE_COUNTS, FREE_GRID = 0xC275C0, 0x3354, 0x35E4, 0x35E8, 0x35C0, 0x33E0
-FREE_NAME = "0x543382"  # the hovered officer's name
-FREE_PLAYER = 0x3608  # whose team the select fills with two players: 0 player 1, 1 player 2 (its title, 0x542AEC)
-# Free Mode's stage select: Up and Down pick a story, Return opens its chapters; there the cursor index is at
-# [[0xC54AF0] + 0xB8] and the stage under it at [[0xC54AF0] + 0xFC + 4 * index] (0x58BF11 stores it on Return).
+FREE_NAME = "0x543382"
+FREE_PLAYER = 0x3608
 STAGE_SELECT, STAGE_CURSOR, STAGE_LIST = 0xC54AF0, 0xB8, 0xFC
-FREE_STORIES = 10  # more than the select offers, so a full turn of Down comes back round
-# On the story list the chapter cursor reads 23, inside a story 0-22 (it moves the frame Return lands; run free15):
-# the help bar is no sign (two-row stories show the Up/Down icon too), nor are army names (Story Z previews them)
+FREE_STORIES = 10
 STORY_LIST_CURSOR = 23
-# The story camp's menu (FUN_00533ba0 draws its rows): its state at [0xC268D8] keeps player 1's cursor at +0x18 and the
-# item count at +0x1EB4 (a short); NEXT is the last item. A new game opens the camp on TUTORIAL, a cleared one on the top
-# item, so the step reads where the cursor is (run 2026-10-30_1220-rc-ng1: 6 of 9 on save new-game).
 CAMP_STATE, CAMP_CURSOR, CAMP_ITEMS = 0xC268D8, 0x18, 0x1EB4
-# Story Mode's story select (0x59F1D0, a copy of Free Mode's 0x58AF90 with its own state) keeps its state at [0xC5D54C]:
-# the cursor's column at +0xC4 (0 the main stories, Shu first; 1 Story Z), the story under the cursor at +0x44, the
-# stories of each column at +0xE0 (five a column) and their counts at +0xD4. It opens on the story the game remembers
-# (0x801A9C, which Return and each Up or Down set): after a check plays a Wei chapter, the main menu's Return opens it on
-# Wei. Left and Right swap the column and keep each column's row; Up and Down wrap. Edges from story-select count their
-# keys from Shu.
 STORY_SELECT, STORY_COLUMN, STORY_UNDER_CURSOR, STORY_TABLE, STORY_COUNTS = 0xC5D54C, 0xC4, 0x44, 0xE0, 0xD4
 
 
-# The weapon discard list (FUN_00584510, state 2 or 6 at +0x7C) opens when a battle's drop goes to an officer who holds 8
-# weapons already (FUN_00583f50 asks FUN_00475170 for the count). A player gets there by filling the played officer's
-# eight slots and winning with a weapon dropped; the step puts the game in that state. Player slot 0 of team 0 is the
-# u32 at PLAYED_OFFICER; its weapons are 8 records of 0x18 bytes at WEAPON_TABLE + id * 0xDC; the battle's drops are 12
-# records of 0x1A bytes per team at DROPS (the weapon, then a team byte (2 is empty) and the player slot). A weapon's
-# byte 6 is its number of skill squares (FUN_00595050 draws that many pips on its row), so the copies get four: the
-# pips sit 416 px from the row's left edge in English, the part of a row that overflows a frame that did not grow.
 PLAYED_OFFICER, WEAPON_TABLE, WEAPON_SIZE, OFFICER_SIZE, WEAPON_SLOTS, DROPS = 0x801ABC, 0x7FB668, 0x18, 0xDC, 8, 0x801C3C
 SKILL_SQUARES, SKILL_SQUARES_BYTE = 4, 6
 OFFICERS_PER_TEAM, SLOT_STRIDE, DROP_SIZE = 3, 0x28, 0x1A
@@ -2058,23 +2006,18 @@ def stage_discard(root: Path) -> int:
     return officer
 
 
-# Upgrade Skills (the first Customize page) opens its officer page for a skill that the save does not hold 99 of and that
-# one officer's weapon can pay for (FUN_00527f80 on OK; FUN_00532e10 asks each weapon for the recipe's effects). The first
-# skill (id 0) needs the effect 0 on a weapon (recipe table 0x6D61B6), and its count is the byte at SKILL_COUNTS; the game reads
-# the weapons when the page opens, so the step runs before the first OK. A weapon's u16 at +2 is its effect mask.
 SKILL_COUNTS, EFFECT_MASK = 0x8014A0, 2
 
 
 def stage_upgrade(root: Path) -> None:
-    """Set skill 0's count to 0 and effect 0 on officer 0's first weapon; after `unlock`, which gives it a second."""
+    """Set skill 0's count to 0 and effect 0 on officer 0's first weapon; after `unlock`, which gives it a second, and
+    before the Upgrade Skills page opens, when the game reads the weapons."""
     ask(root, {"action": "poke", "address": SKILL_COUNTS, "hex": "00"})
     mask = int(ask(root, {"action": "peek", "address": WEAPON_TABLE + EFFECT_MASK, "length": 1})["hex"], 16)
     ask(root, {"action": "poke", "address": WEAPON_TABLE + EFFECT_MASK, "hex": f"{mask | 1:02x}"})
 
 
-NAVIGATION = {"key", "keys", "pad", "click", "win", "lose"}  # actions that can move the game off a screen
-
-
+NAVIGATION = {"key", "keys", "pad", "click", "win", "lose"}
 
 
 def route_position(root: Path) -> str | None:
@@ -2230,7 +2173,8 @@ def pick_free_stage(root: Path, stage: int | None, label: str) -> None:
     def press(key: str) -> None:
         drive_step(root, [key], None, None, label, quick=True)
 
-    def moved(key: str) -> bool:  # press, and give the game a moment to move the cursor
+    def moved(key: str) -> bool:
+        """Press key; False when the cursor stays where it was, as at the end of a row."""
         index, deadline = stage_under_cursor(root)[0], time.monotonic() + 1.5
         press(key)
         while stage_under_cursor(root)[0] == index:
@@ -2239,14 +2183,15 @@ def pick_free_stage(root: Path, stage: int | None, label: str) -> None:
             time.sleep(0.1)
         return True
 
-    def walk(key: str) -> bool:  # along a row until the stage is under the cursor, or the row ends
+    def walk(key: str) -> bool:
+        """Press key until stage is under the cursor; False when the row ends first."""
         while stage_under_cursor(root)[1] != stage:
             if not moved(key):
                 return False
         return True
 
-    def level(chapters: bool, key: str) -> None:  # press until the cursor is in that list (a key sent while the
-        # list slides in is lost); the story list parks the chapter cursor at STORY_LIST_CURSOR
+    def level(chapters: bool, key: str) -> None:
+        """Press key until the cursor is in the chapter list, or in the story list when chapters is false."""
         press(key)
         deadline, again = time.monotonic() + 15, time.monotonic() + 3
         while (stage_under_cursor(root)[0] != STORY_LIST_CURSOR) != chapters:
@@ -2256,13 +2201,13 @@ def pick_free_stage(root: Path, stage: int | None, label: str) -> None:
                 press(key)
                 again = time.monotonic() + 3
             time.sleep(0.1)
-        time.sleep(0.5)  # the list takes input a moment after its cursor is set
+        time.sleep(0.5)
 
     level(True, "Return")
     if stage is None:
         return
     for _ in range(FREE_STORIES):
-        if (stage_under_cursor(root)[1] < 40) != (stage < 40):  # the other column
+        if (stage_under_cursor(root)[1] < 40) != (stage < 40):
             level(False, "Escape")
             press("Right")
             level(True, "Return")
@@ -2322,24 +2267,24 @@ def route(root: Path, target: str, stage: int | None = None, movie: int | None =
         if start is None:
             raise ValueError("position unknown: input was sent outside a route, or a route failed; "
                              "start a fresh run")
-        if start == "boot":  # the title can be up already (a `wait` for it): its Escape would leave it for the menu
+        if start == "boot":
             try:
                 start = "title" if routes.shows(ask(root, {"action": "screen"}), routes.SCREENS["title"]) else start
-            except RuntimeError:  # still loading
+            except RuntimeError:
                 pass
         plan = routes.plan(start, target)
         steps = [step[0] for edge in plan for step in edge[2]]
         if routes.DREAM_STEP in steps:
             stage = routes.DREAM_STAGES[0] if stage is None else stage
-            routes.dream_keys(stage, 0)  # refuses a stage that is no Dream scenario before any key is sent
+            routes.check_dream_stage(stage)
         if routes.STORY_STEP in steps:
             if stage is None:
                 raise ValueError(f"route {target} needs --stage, the story chapter to play")
-            routes.story_keys(stage)
+            routes.check_story_stage(stage)
         seen = None
         if start != "boot":
             seen = ask(root, {"action": "screen"})
-            if not routes.SCREENS[start].get("transient") and not routes.shows(seen, routes.SCREENS[start]):  # a caption is gone again
+            if not routes.SCREENS[start].get("transient") and not routes.shows(seen, routes.SCREENS[start]):
                 raise ValueError(f"the screen no longer shows {start}; start a fresh run")
         passed = [start]
         for source, destination, steps in plan:
@@ -2363,8 +2308,7 @@ def route(root: Path, target: str, stage: int | None = None, movie: int | None =
                     pick_free_stage(root, stage, f"{source} -> {destination}")
                     continue
                 if keys is routes.NARRATION_STEP:
-                    # a main-story chapter may open with a movie, which Escape skips; a Story Z chapter fades its
-                    # narration in for about 4 s, and Escape in that time cancels it (0x55FF49; handbacks/wo2-narration.md)
+                    # Escape cancels a Story Z chapter's narration, even while it still fades in (0x55FF49).
                     narration = routes.SCREENS["story-stage-narration"]
                     seen = drive_step(root, [], narration, None, f"{source} -> {destination}", quick=True, before=seen) \
                         if stage < 40 else drive_step(root, ["Escape"], {**narration, "every": 3}, None,
@@ -2385,7 +2329,7 @@ def route(root: Path, target: str, stage: int | None = None, movie: int | None =
                     keys = routes.story_keys(stage)[0]
                 elif keys is routes.CHAPTER_STEP:
                     keys, until = routes.story_keys(stage)[1], routes.strip(stage)
-                if n == len(steps) - 1 and until is not None and "seconds" not in until:  # arriving: the screen is up before it takes input
+                if n == len(steps) - 1 and until is not None and "seconds" not in until:
                     until = {"gap": MENU_SETTLE if destination.startswith("menu@") else routes.ARRIVE_GAP, **until}
                 seen = drive_step(root, keys, until, None, f"{source} -> {destination}", quick=True, before=seen)
             passed.append(destination)
@@ -2397,7 +2341,7 @@ def route(root: Path, target: str, stage: int | None = None, movie: int | None =
     return 0
 
 
-SCRIPT_WAIT_FRAMES = 7200  # game frames a check waits for the stage's scripts to free the slot: over twice the longest seen
+SCRIPT_WAIT_FRAMES = 7200
 
 
 class CheckDriver:
@@ -2405,12 +2349,9 @@ class CheckDriver:
 
     def __init__(self, root: Path) -> None:
         self.root, self.count, self.loaded = root, 0, None
-        # More than one check can use the same interactive session.
         for path in (root / "evidence").glob("*"):
             if match := re.fullmatch(r"(?:heard|check)-(\d+)", path.stem):
                 self.count = max(self.count, int(match[1]))
-        # test shortcuts that put the game where a player gets only by playing (win, unlock, a fired script):
-        # the report names them for each screen, as its capture is real but not a typical one
         self.unlocked, self.used, self.name, self.shortcuts = False, [], None, {}
 
     def route(self, name: str, fixture: str | None = None, battle: int | None = None,
@@ -2422,7 +2363,7 @@ class CheckDriver:
         stage = battle
         position = route_position(self.root)
         used = set()
-        if position is None:  # route() refuses to send anything, and the screen is reported unreachable
+        if position is None:
             legs, after = [name], self.loaded
         else:
             legs, _, _, after, _ = routes.check_legs(position, self.loaded, name, battle, script)
@@ -2437,16 +2378,16 @@ class CheckDriver:
         self.name = name
         self.used = sorted(used - {"unlock"} | ({"unlock"} if self.unlocked else set())
                            | ({f"script {script}", "keep life no-defeat"} if script is not None else set()))
-        if position == name and routes.SCREENS[name].get("transient"):  # a movie still playing: leave it, then replay
+        if position == name and routes.SCREENS[name].get("transient"):
             legs = [next(d for s, d, _ in routes.EDGES if s == name), *legs]
         for leg in legs:
             if route(self.root, leg, stage, movie):
                 raise RuntimeError(f"route to {leg} failed")
-            if script is not None and leg in routes.PAUSE_SOURCES:  # the script fires in the battle, before the route goes on
+            if script is not None and leg in routes.PAUSE_SOURCES:
                 try:
                     self.fire(script)
                 except Refused as exc:
-                    if exc.result == Refused.BATTLE_ENDING:  # the game is on no screen the route knows
+                    if exc.result == Refused.BATTLE_ENDING:
                         write_json(local_path(self.root, "evidence/route.json"), {"at": None, "journal": 0})
                     raise
         self.loaded = after
@@ -2455,14 +2396,14 @@ class CheckDriver:
         ask(self.root, {"action": "notice", "text": text})
 
     def lip_test(self, stall: int, event_clock: bool = False) -> None:
-        """Op 16 from now on: each voiced event line stalls the game stall ms once, 1 s into its voice."""
+        """TestOp.LIP_STALL from now on: each voiced event line stalls the game stall ms once, 1 s into its voice."""
         ask(self.root, {"action": "lip-test", "stall": stall, "event_clock": int(event_clock)})
 
     def listen(self, seconds: float, scene: int | None = None, stock: bool = False) -> dict:
         """Record the game's audio for ``seconds`` from now, polling the screen for event captions meanwhile; with
         ``scene``, first hold the battle (life, no defeat) and play that sub-scene of the stage's event scene, as the
         stage's own events would. What voice_checks reads: the WAV, its growth journal, the polls, the bank, the game
-        folder. With ``stock``, the scene plays twice: first with every voice the stock Japanese one (test op 17),
+        folder. With ``stock``, the scene plays twice: first with every voice the stock Japanese one,
         whose recording is the result's ``stock``, then as the voice setting picks."""
         if not stock:
             return self._listen(seconds, scene)
@@ -2489,11 +2430,11 @@ class CheckDriver:
             before = time.time()
             seen = ask(self.root, {"action": "screen"})
             polls.append([(before + time.time()) / 2, [[t["y"], t["x"], t.get("text", "")] for t in seen["texts"]
-                                                       if t["caller"] in ("0x49dace", "0x49db4c")]])
+                                                       if t["caller"] in CAPTION_CALLERS]])
             time.sleep(0.02)
-        time.sleep(max(0.0, end - time.time()) + 1.0)  # the recorder ends and closes its file
+        time.sleep(max(0.0, end - time.time()) + 1.0)
         write_json(self.root / f"evidence/{name}.polls.json", polls)
-        at = route_position(self.root)  # a movie that ended by itself left the game where its way back leads
+        at = route_position(self.root)
         if at in routes.SCREENS and routes.SCREENS[at].get("transient"):
             seen = ask(self.root, {"action": "screen"})
             back = [d for s, d, _ in routes.EDGES if s == at and routes.shows(seen, routes.SCREENS[d])]
@@ -2547,7 +2488,7 @@ class CheckDriver:
                 steady = []
             elif "box_caller" not in until:
                 return True
-            else:  # a banner slides in: take it once its boxes held still for three polls
+            else:
                 steady = (steady + [[b for b in seen["boxes"] if b["caller"] in until["box_caller"].split("|")]])[-3:]
                 if len(steady) == 3 and steady[0] == steady[1] == steady[2]:
                     return True
@@ -2712,14 +2653,14 @@ def tour(root: Path, stages: range | None = None, dialog: float = 25) -> int:
     try:
         route = TOUR if stages is None else SWEEP_START + [s for n in stages for s in stage_route(n, dialog)]
         for n in stages or ():
-            routes.dream_keys(n, 0)  # the sweep plays Dream scenarios; it refuses a story stage before any key
+            routes.check_dream_stage(n)
         for step, (keys, until, name) in enumerate(route):
             if isinstance(keys, dict) and "stage" in keys:
                 pick_dream(root, keys["stage"], f"step {step} (stage {keys['stage']})")
                 continue
             drive_step(root, keys, until, 4 if step == 0 else None, f"step {step} ({name or keys})")
             if name:
-                time.sleep(TOUR_SETTLE)  # menus slide in
+                time.sleep(TOUR_SETTLE)
                 seen = {k: v for k, v in ask(root, {"action": "screen"}).items() if k not in ("id", "ok")}
                 png = f"tour-{len(report['stops']):02d}-{name}"
                 ask(root, {"action": "capture", "name": png})
@@ -2728,7 +2669,7 @@ def tour(root: Path, stages: range | None = None, dialog: float = 25) -> int:
                     with log.open("rb") as stream:
                         stream.seek(logged)
                         data = stream.read()
-                    data = data[:data.rfind(b"\n") + 1]  # whole lines only
+                    data = data[:data.rfind(b"\n") + 1]
                     logged += len(data)
                     lines = data.decode("ascii", "replace").splitlines()
                 report["stops"].append({"name": name, "png": f"evidence/{png}.png", "screen": seen,
@@ -2760,7 +2701,7 @@ def tour_diff(one: Path, two: Path) -> list[dict]:
             continue
         old, new = ({t["text"] for t in s["screen"]["texts"]} for s in (stop, other))
         with Image.open(one / stop["png"]) as p, Image.open(two / other["png"]) as q:
-            grey = ImageChops.difference(p.convert("L"), q.convert("L").resize(p.size))  # a base taken at another size
+            grey = ImageChops.difference(p.convert("L"), q.convert("L").resize(p.size))
             change = ImageStat.Stat(grey).mean[0] / 255
         rows.append({"stop": stop["name"], "changed": bool(old ^ new) or change > IMAGE_CHANGE,
                      "gone": sorted(old - new), "new": sorted(new - old), "image_change": round(change, 4),
@@ -2875,7 +2816,7 @@ def main(argv: list[str] | None = None) -> int:
                                  help="1: every voice from now on is the stock Japanese one; 0: the voice setting's")
         if action == "av-probe":
             command.add_argument("mode", type=lambda x: int(x, 0),
-                                 help="test op 30 (english_runtime.c av_mode): 1 lipav.log rows, 2 corner code, 4 square-wave "
+                                 help="the A/V probe (english_runtime.c, enum av_bits): 1 lipav.log rows, 2 corner code, 4 square-wave "
                                       "mouths (ticks per half in bits 8-15); seconds until it ends in bits 16-31; 0 stops")
         if action == "crash":
             command.add_argument("how", choices=list(CRASHES),
@@ -2921,7 +2862,6 @@ def main(argv: list[str] | None = None) -> int:
                                  help="compare this run's tour with a base run's, such as a golden, instead of touring")
     args = parser.parse_args(argv)
     try:
-        # a bare run name is a MOZ run under work/runtime-tests
         root = (args.root if len(args.root.parts) > 1 else work() / "runtime-tests" / args.root).resolve(strict=True)
         storage = (work() / "runtime-tests").resolve()
         xenia_storage = (work() / "xenia/runs").resolve()
@@ -2933,7 +2873,7 @@ def main(argv: list[str] | None = None) -> int:
             raise ValueError(f"--root must be a run directory inside {locations}")
         if args.action == "run":
             return run(root, args)
-        if args.action == "_audio":  # inside the sandbox: the audio server, then the compositor in its place
+        if args.action == "_audio":
             if os.environ.get("MUSOU_HARNESS_ROOT") != str(root):
                 raise ValueError("_audio requires the harness sandbox")
             start_audio(root)
@@ -2965,7 +2905,7 @@ def main(argv: list[str] | None = None) -> int:
             request.update(key=args.keys[0], hold=args.hold)
         elif args.action == "key":
             request.update(action="keys", keys=args.keys, hold=args.hold, gap=args.gap)
-            timeout += len(args.keys) * (args.hold + args.gap)  # the acknowledgement follows the last key
+            timeout += len(args.keys) * (args.hold + args.gap)
         if args.action == "click":
             request.update(x=args.x, y=args.y)
         if args.action == "pad":
@@ -2987,10 +2927,10 @@ def main(argv: list[str] | None = None) -> int:
             request["hex"] = args.hex
         if args.action == "wait":
             request.update(text=args.text, texture=args.texture, seconds=args.timeout)
-            timeout += 2 * TEST_COMMAND_SECONDS  # the answer follows the wait
+            timeout += 2 * TEST_COMMAND_SECONDS
             if args.capture:
                 request["capture"] = args.capture
-                timeout += 10  # the screenshot follows the match
+                timeout += 10
         if args.action in ("say", "notice"):
             request["text"] = args.text
         if args.action in ("script", "scene"):

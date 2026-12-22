@@ -21,15 +21,6 @@ from wozmod.formats.scripts import donor_text, event_lines
 from wozmod.text.keys import event_voice_form, stock_key
 
 
-PHONE_RATE = 16_000  # samples a second of the speech PocketSphinx's en-us model is made for
-# The CMU phones; a phone's number in a context is its place here plus 1, and 0 is silence or a noise (lips.rs PHONES).
-PHONES = ("AA AE AH AO AW AY B CH D DH EH ER EY F G HH IH IY JH K L M N NG OW OY P R S SH T TH UH UW V W Y Z ZH"
-          .split())
-NUMBER = {phone: n for n, phone in enumerate(PHONES, 1)}
-
-# The model folder: each file it needs, (bytes, SHA-256). CMU Sphinx's US English model, dictionary and phone language
-# model, as PocketSphinx 5.1.1's source release holds them under model/en-us/ (BSD licence; packaging's
-# POCKETSPHINX-NOTICE.txt). The 27 MB word language model beside them is not needed.
 MODEL = {
     "en-us/feat.params": (164, "c982c5f75e2a30c34d2c9ef1f6b129a5a00e67e3e927565076b58664cc2404c9"),
     "en-us/mdef": (2_959_176, "2360f9a86889c1cfee8bd618a0269387911e5fb2920a594f506b18b8c79683b0"),
@@ -58,8 +49,6 @@ def words(text: str) -> list[str]:
     return [w for w in (token.strip("'") for token in re.findall(r"[a-z0-9']+", plain)) if w]
 
 
-# Letter groups to phones, the longest group first where two start alike: our own rules for the words the dictionary
-# lacks, which in the game's lines are nearly all romanised Chinese and Japanese names, plus a few interjections.
 RULES = (
     ("tch", "CH"), ("sh", "SH"), ("ch", "CH"), ("ts", "T S"), ("th", "TH"), ("ph", "F"), ("ng", "NG"),
     ("ck", "K"), ("ll", "L"), ("rr", "R"), ("ss", "S"), ("mm", "M"), ("nn", "N"), ("gg", "G"), ("hh", "HH"),
@@ -93,13 +82,14 @@ def dictionary(folder: Path) -> frozenset[str]:
     return frozenset(re.sub(r"\(\d+\)$", "", line.split(maxsplit=1)[0]) for line in text.splitlines() if line.strip())
 
 
-Segments = list[tuple[str, int, int]]  # (phone or filler, first PocketSphinx frame, frames)
+Segments = list[tuple[str, int, int]]
 
 
 @dataclass(frozen=True)
 class Listener:
     """PocketSphinx with the model folder model (MODEL), decoding jobs lines side by side (all cores when None); the
-    phones do not depend on jobs."""
+    phones do not depend on jobs. PHONE_RATE is the native module's. Segments holds a line's (phone or filler, first
+    PocketSphinx frame, frames)."""
     model: Path
     jobs: int | None = None
 
@@ -124,20 +114,26 @@ class Listener:
         return self.jobs or os.cpu_count() or 1
 
 
+@cache
+def phone_numbers() -> dict[str, int]:
+    """Each of the native PHONES' number in a lip frame's context."""
+    return {phone: n for n, phone in enumerate(native.module.PHONES, 1)}
+
+
 def frame_phones(segments: Sequence[tuple[str, int, int]], frames: int) -> bytes:
-    """Per lip frame 0..frames-1, three phone numbers (NUMBER, 0 for silence or a noise): the segment sounding at the
-    frame's middle, and the segments before and after it, a run of one phone counting as one segment. A frame no
-    segment covers is (0, 0, 0)."""
-    merged: list[list[int]] = []  # [phone, start, end] in PocketSphinx frames, end exclusive
+    """Per lip frame 0..frames-1, three phone_numbers (0 for silence or a noise): the segment sounding at the frame's
+    middle, and the segments before and after it, a run of one phone counting as one segment. A frame no segment
+    covers is (0, 0, 0)."""
+    numbers = phone_numbers()
+    merged: list[list[int]] = []
     for phone, start, length in sorted(segments, key=lambda s: s[1]):
-        number = NUMBER.get(phone, 0)
+        number = numbers.get(phone, 0)
         if merged and merged[-1][0] == number and merged[-1][2] >= start:
             merged[-1][2] = max(merged[-1][2], start + length)
         else:
             merged.append([number, start, start + length])
     out, at = bytearray(), 0
     for t in range(frames):
-        # The middle of lip frame t is (t + 1/2) / 30 s, (2t + 1) * 5 / 3 PocketSphinx frames: compared in thirds.
         middle = (2 * t + 1) * 5
         while at + 1 < len(merged) and 3 * merged[at + 1][1] <= middle:
             at += 1
@@ -148,11 +144,9 @@ def frame_phones(segments: Sequence[tuple[str, int, int]], frames: int) -> bytes
     return bytes(out)
 
 
-# What each line says: the text its words are aligned to.
-
 def donor_lines(events: Iterable[bytes], order: str) -> dict[int, str]:
     """A donor's English event lines by line index, from all its event files. The line index of an event voice is its
-    donor voice record less the donor's first event record (formats.voice_ids *_EVENT_VOICES), so this is the very line
+    donor voice record less the donor's first event record (formats.voice_ids.EVENT_VOICES), so this is the very line
     the donor plays that clip with. A line two files give different texts, or that is not donor English, is left
     out."""
     found: dict[int, set[bytes]] = {}

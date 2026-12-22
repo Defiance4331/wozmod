@@ -34,7 +34,7 @@ from wozmod.__main__ import main
 
 REPO = Path(__file__).resolve().parents[1]
 REFERENCES = {step: os.environ.get(f"WOZMOD_REFERENCE_{step.upper()}") for step in ("text", "voices", "art")}
-KEPT = all(REFERENCES.values())  # the install keeps the reference builds' steps
+KEPT = all(REFERENCES.values())
 INPUTS = {"wo1-x360": "WOZMOD_WO1_X360_ISO", "wo2-x360": "WOZMOD_WO2_X360_ISO", "wo2-psp": "WOZMOD_WO2_PSP_ISO",
           "x360-tool": "WOZMOD_X360_TOOL", "psp-tool": "WOZMOD_PSP_TOOL"}
 
@@ -76,7 +76,7 @@ def release_ffmpeg(tmp_path_factory) -> Path:
     spec.loader.exec_module(pins)
     program = pins.release_assets() / pins.ffmpeg_pin("linux")["file"]
     if problem := pins.ffmpeg_problem("linux", program):
-        pytest.skip(problem)  # a failure where inputs are required (WOZMOD_REQUIRE_INPUTS)
+        pytest.skip(problem)
     folder = tmp_path_factory.mktemp("ffmpeg")
     (folder / "ffmpeg").symlink_to(program)
     library = pins.release_assets() / pins.voice_encoder_pin("linux")["file"]
@@ -89,23 +89,22 @@ def release_ffmpeg(tmp_path_factory) -> Path:
 @pytest.fixture(scope="module")
 def installed(request, release_files):
     """One install into a copy of the stock game, keeping the reference builds' steps when KEPT: (game copy, install
-    command, seconds, log lines, _snapshot)."""
-    import fcntl  # POSIX-only, so imported here: the module still collects on Windows
+    command, seconds, log lines, _snapshot). Bugs: a kept step's files or record are not the ones an install writes, so
+    the install builds the step again; or the art stage makes the glyph outlines with FontForge through the font Python,
+    which players do not have, so every install from a release zip stops at the art stage."""
+    import fcntl
 
     folder = REPO / "work/install-e2e"
     folder.parent.mkdir(exist_ok=True)
     with folder.with_suffix(".lock").open("w", encoding="utf-8") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)  # held while the copy is in use, so whatever is there now is a dead run's
+        fcntl.flock(lock, fcntl.LOCK_EX)
         shutil.rmtree(folder, ignore_errors=True)
         folder.mkdir()
-        stopped = signal.signal(signal.SIGTERM, signal.default_int_handler)  # a stopped run cleans up too
+        stopped = signal.signal(signal.SIGTERM, signal.default_int_handler)
         path = os.environ["PATH"]
-        # The install log and remembered settings live in the settings folder: a run of its own, not the machine's,
-        # which other runs write at the same time (a log of their install read as this one's) and uninstall
-        # --remove-settings would delete.
         settings = {name: os.environ.get(name) for name in ("XDG_CONFIG_HOME", "APPDATA")}
         os.environ.update(dict.fromkeys(settings, str(folder / "settings")))
-        if not KEPT:  # the steps it builds run the release's ffmpeg (a kept step's key names the one found)
+        if not KEPT:
             os.environ["PATH"] = f"{request.getfixturevalue('release_ffmpeg')}{os.pathsep}{path}"
         try:
             game = folder / "game"
@@ -113,8 +112,6 @@ def installed(request, release_files):
             if KEPT:
                 _lay_references(game, release_files["lettering"])
             game, command, seconds, log = _install(game, release_files, force=KEPT)
-            # Bug: a kept step's files or record are not the ones an install writes, so the install builds the step
-            # again (and these tests then take the full install's time for checks of the install's own work).
             assert not KEPT or [line.split(": ")[1].split(" ")[0] for line in _install_log()[:3]] == ["kept"] * 3, (
                 _install_log()[:3])
             yield game, command, seconds, log, _snapshot(game)
@@ -165,10 +162,6 @@ def _install(game: Path, release_files: dict[str, Path], force: bool = False):
     for flag, path in release_files.items():
         command += [f"--{flag}", str(path)]
     start = None if KEPT else time.perf_counter()
-    # A first install builds the art as on a player's machine: no font tools (lettering.font_python), whatever this
-    # machine has. Bug: the art stage makes the glyph outlines with FontForge through the font Python, which players
-    # do not have, so every install from a release zip stops at the art stage (this install then fails, and every
-    # test here with it). A kept art step reads the setting as the reference build did: its key holds it.
     font_tools = dict(os.environ, **({} if KEPT else {"WOZMOD_FONT_PYTHON": str(game.parent / "no-font-python")}))
     run = subprocess.run([sys.executable, "-m", "wozmod", *command, *(["--force"] if force else [])], capture_output=True,
                          text=True, encoding="utf-8", env=font_tools)
@@ -178,7 +171,7 @@ def _install(game: Path, release_files: dict[str, Path], force: bool = False):
 
 
 def test_install_finishes_within_its_time_budget(installed, capsys, request):
-    # Bug: a stage falls back to serial work (one worker, one ffmpeg per clip) or stops overlapping the others.
+    """Bug: a stage falls back to serial work (one worker, one ffmpeg per clip) or stops overlapping the others."""
     _, _, seconds, log, _ = installed
     budget = float(os.environ.get("WOZMOD_INSTALL_BUDGET", "300"))
     with capsys.disabled():
@@ -227,9 +220,9 @@ int glyphs(const unsigned char *d, unsigned size)
 
 
 def test_the_dll_accepts_every_file_the_install_wrote(installed, c_library):
-    # Bug: the DLL's checks at start (runtime/startup_files.h) refuse a file the installer writes, so wozmod turns
-    # itself off for every player: a record name it cannot read or does not find, a table, Lips.bin, Gains.bin, glyph file,
-    # prompt package or sharper copy it calls damaged. (hires.bin's reader has its own writer test, test_art_hires.)
+    """Bug: the DLL's checks at start (runtime/startup_files.h) refuse a file the installer writes, so wozmod turns
+    itself off for every player: a record name it cannot read or does not find, a table, Lips.bin, Gains.bin, glyph file,
+    prompt package or sharper copy it calls damaged. (hires.bin's reader has its own writer test, test_art_hires.)"""
     from wozmod.runtime.prompts import PROMPT_SLOTS, STICK_ITEMS
 
     lib = c_library("accepts", ACCEPTS)
@@ -252,8 +245,8 @@ def test_the_dll_accepts_every_file_the_install_wrote(installed, c_library):
 
 
 def test_a_second_install_keeps_every_step_and_leaves_the_files_of_the_first(installed, release_files, capsys):
-    # Bug: a reinstall with nothing changed rebuilds a step (its key is not stable from one run to the next), recopies
-    # the movies, or moves or rewrites a kept file. WOZMOD_UPDATE_BUDGET (seconds, default 60) is the time it may take.
+    """Bug: a reinstall with nothing changed rebuilds a step (its key is not stable from one run to the next), recopies
+    the movies, or moves or rewrites a kept file. WOZMOD_UPDATE_BUDGET (seconds, default 60) is the time it may take."""
     game, _, _, _, fresh = installed
     _, _, seconds, _ = _install(game, release_files, force=True)
     log = _install_log()
@@ -262,7 +255,7 @@ def test_a_second_install_keeps_every_step_and_leaves_the_files_of_the_first(ins
         "text: kept", "voices: kept", "art: kept"]
     assert log[3].startswith("movies: kept ") and log[3].split()[2] == log[3].split()[4]
     assert _snapshot(game) == fresh
-    if seconds is not None:  # Only the release runs this install alone.
+    if seconds is not None:
         with capsys.disabled():
             print(f"\nreinstall with nothing changed: {seconds:.0f} s")
         assert seconds <= float(os.environ.get("WOZMOD_UPDATE_BUDGET", "60"))
@@ -281,8 +274,8 @@ def mutable_game(installed):
 
 
 def test_a_changed_step_key_rebuilds_only_that_step_and_the_same_files(installed, release_files, mutable_game):
-    # Bug: one changed key rebuilds the other steps too, or the rebuilt step's files differ from a fresh install's
-    # (a kept step's output fed back into it).
+    """Bug: one changed key rebuilds the other steps too, or the rebuilt step's files differ from a fresh install's
+    (a kept step's output fed back into it)."""
     game, fresh = mutable_game, installed[4]
     record = json.loads((game / "wozmod/install.json").read_text(encoding="utf-8"))
     record["steps"]["text"]["key"] = "0" * 64
@@ -295,7 +288,7 @@ def test_a_changed_step_key_rebuilds_only_that_step_and_the_same_files(installed
 
 
 def test_install_lists_every_file_it_wrote_and_uninstall_restores_the_stock_folder(mutable_game):
-    # Bug: a built file missing from install.json (left by uninstall), a stale hash, or a stock file touched.
+    """Bug: a built file missing from install.json (left by uninstall), a stale hash, or a stock file touched."""
     game = mutable_game
     stock = Path(os.environ["WOZMOD_GAME"])
     listed = json.loads((game / "wozmod/install.json").read_text(encoding="utf-8"))["files"]

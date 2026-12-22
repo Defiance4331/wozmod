@@ -106,10 +106,10 @@ def test_the_dll_takes_the_table_the_build_writes_and_refuses_one_cut_short(file
     blob = table_blob({b"key %d" % i: b"value %d" % i for i in range(40)}, [b"name", None, b"other"], [1])
     mask, names = struct.unpack_from("<II", blob)
     assert files.table(blob, len(blob)) == 1
-    cuts = (names, names + 4 * (1 + 3) - 4)  # at the name table, and in it (its count says 3)
+    cuts = (names, names + 4 * (1 + 3) - 4)
     assert [files.table(blob[:n], n) for n in cuts] == [0, 0]
     slots = bytearray(blob)
-    slots[:4] = struct.pack("<I", 2 * mask + 1)  # twice the slots, past the end
+    slots[:4] = struct.pack("<I", 2 * mask + 1)
     assert files.table(bytes(slots), len(slots)) == 0
 
 
@@ -125,9 +125,9 @@ def test_the_dll_takes_the_slots_the_build_writes_and_refuses_them_cut_short(fil
 def test_the_dll_reads_each_clips_gain_as_the_build_writes_it(files):
     """Bug: a raised clip that misses its gain, or another clip that gets it (an id off by one, the wrong byte order);
     the DLL refusing the Gains.bin the build writes, or taking one cut short."""
-    clips, raised = (0, 1, 2, 0x5888, 0x6000, 0x6001), {1, 0x5888, 0x6001}  # 0x6001: a slot
+    clips, raised = (0, 1, 2, 0x5888, 0x6000, 0x6001), {1, 0x5888, 0x6001}
     blob = voice_gains(clips, raised)
-    ids = range(0x6003)  # past the bank's end too
+    ids = range(0x6003)
     assert {i: files.gain(blob, i) for i in ids} == {i: PSP_DIALOGUE_GAIN_MB if i in raised else 0 for i in ids}
     assert [files.gains(blob[:n], n) for n in (len(blob), 0, 3, len(blob) - 1, len(blob) - 2)] == [1, 0, 0, 0, 0]
 
@@ -149,9 +149,9 @@ def test_the_dll_finds_each_prompt_slots_item_and_refuses_a_package_without_it(f
     slots = bytes([0, 2])
     assert files.package(package, len(package), slots, 2) == 1
     fewer = bytearray(package)
-    fewer[4:8] = struct.pack("<I", 2)  # the count says 2: the third record is past the table, whatever it holds
+    fewer[4:8] = struct.pack("<I", 2)
     assert files.package(bytes(fewer), len(fewer), bytes([2]), 1) == 0
     assert files.package(package[:-20], len(package) - 20, slots, 2) == 0
     first = bytearray(package)
-    first[16:20] = struct.pack("<I", 20)  # the first item's offset moved past the file
+    first[16:20] = struct.pack("<I", 20)
     assert files.package(bytes(first), len(first), slots, 2) == 0

@@ -16,7 +16,7 @@ def test_each_builder_asks_the_bundle_for_the_request_the_recipe_names():
     requests no longer hash to the recipe's and an install misses every layer of that kind."""
     rows = {}
     for request in json.loads((build.REPO / "data/art/lettering.json").read_text(encoding="utf-8"))["requests"].values():
-        rows.setdefault(request["kind"], {name: "Alder" if isinstance(value, dict) else value  # hashed words
+        rows.setdefault(request["kind"], {name: "Alder" if isinstance(value, dict) else value
                                           for name, value in request.items()})
     asks = {
         "header": lambda r: lettering.header(r["text"], r["scale"], r["raster"], *r["options"]),
@@ -62,7 +62,7 @@ def test_the_font_process_draws_the_release_lettering_layers(monkeypatch, font_p
                                 isinstance(layers[identity][0], MetricsOnly)), identity)
     assert len(samples) >= 4, sorted(samples)
     differ = []
-    for identity in samples.values():  # a layer the release ships as metrics only is checked by its metrics
+    for identity in samples.values():
         image, metrics = font.produce(requests[identity])
         shipped, shipped_metrics = layers[identity]
         pixels = None if isinstance(shipped, MetricsOnly) else shipped.convert("RGBA").tobytes()

@@ -25,7 +25,7 @@ from synthetic import pe_image
 
 
 pytestmark = pytest.mark.linux_only("the harness drives the game through gamescope, uinput and fcntl locks")
-if sys.platform == "linux":  # the harness imports fcntl, so elsewhere it cannot load
+if sys.platform == "linux":
     SPEC = importlib.util.spec_from_file_location(
         "game_harness", Path(__file__).resolve().parents[1] / "tools/game_harness.py",
     )
@@ -106,6 +106,7 @@ def _slot_runtime(tmp_path: Path, monkeypatch) -> Path:
 
 
 def test_launch_boundaries_and_isolation(tmp_path, monkeypatch):
+    """A build changed since staging is never launched."""
     template = _slot_runtime(tmp_path, monkeypatch)
     root = tmp_path / "run"
     root.mkdir()
@@ -119,7 +120,7 @@ def test_launch_boundaries_and_isolation(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="symlinks"):
         harness.run(root, args)
     (root / "prefix").unlink()
-    (game / "wozmod/table.bin").write_bytes(b"mud")  # a build changed since staging is never launched
+    (game / "wozmod/table.bin").write_bytes(b"mud")
     with pytest.raises(ValueError, match="changed since"):
         harness.run(root, args)
     (game / "wozmod/table.bin").write_bytes(b"mod")
@@ -327,14 +328,15 @@ def test_pad_request_reaches_supervisor_and_reports_its_failure(tmp_path):
 
 
 def test_memory_actions_peek_poke_and_find_across_chunks(tmp_path, monkeypatch):
+    """Bug: find misses a pattern that straddles two chunks."""
     import ctypes
     import mmap
     import os
 
-    monkeypatch.setattr(harness, "game_pid", os.getpid)  # this test process stands in for the game
+    monkeypatch.setattr(harness, "game_pid", os.getpid)
     monkeypatch.setattr(harness, "ADDRESS_LIMIT", 1 << 64)
     monkeypatch.setattr(harness, "FIND_CHUNK", mmap.PAGESIZE)
-    pages = mmap.mmap(-1, 2 * mmap.PAGESIZE)  # page-aligned, so a find chunk ends mid-pattern
+    pages = mmap.mmap(-1, 2 * mmap.PAGESIZE)
     base = ctypes.addressof(ctypes.c_char.from_buffer(pages))
     pattern, at = os.urandom(24), mmap.PAGESIZE - 8
     pages[at:at + 24] = pattern
@@ -367,7 +369,7 @@ def test_troops_near_counts_used_units_by_their_actors_x_and_z_around_the_player
     me = (5000.0, 0.0, 5000.0)
     units = {0: me, 1: (5900.0, 300.0, 4100.0), 2: (6100.0, 0.0, 5000.0), 3: me, 4: (4000.0, 0.0, 6000.0),
              5: (5000.0, 9000.0, 5000.0), 254: (5500.0, 0.0, 5500.0)}
-    free = {3}  # stands on the player, but its slot is free
+    free = {3}
     memory = tmp_path / "memory"
     with memory.open("wb") as f:
         for i, at in units.items():
@@ -380,19 +382,21 @@ def test_troops_near_counts_used_units_by_their_actors_x_and_z_around_the_player
         f.truncate(harness.UNITS + harness.UNIT_COUNT * harness.UNIT_SIZE)
     fd = os.open(memory, os.O_RDONLY)
     try:
-        assert harness.troops_near(fd, 1000) == 4  # units 1, 4 (on the edge), 5 and 254
+        assert harness.troops_near(fd, 1000) == 4
     finally:
         os.close(fd)
 
 
 def test_test_mailbox_screen_wait_and_say(tmp_path, monkeypatch):
+    """Bugs: a wait is met by text set before it began; a refusal loses the number a check branches on; a scene (op 8)
+    is sent as a script, or one whose cast is absent is reported as nonexistent."""
     import ctypes
     import mmap
     import os
     import struct
 
     monkeypatch.setattr(harness, "game_pid", os.getpid)
-    image = mmap.mmap(-1, 0x1000 + harness.TEST_SIZE + 0x20)  # the DLL's header page, then its .data section
+    image = mmap.mmap(-1, 0x1000 + harness.TEST_SIZE + 0x20)
     base = ctypes.addressof(ctypes.c_char.from_buffer(image))
     monkeypatch.setattr(harness, "DLL_BASE", base)
     image[:0x1000] = pe_image(0x1000, (b".data", harness.TEST_SIZE + 0x20, 0x1000, 0, 0))
@@ -405,7 +409,7 @@ def test_test_mailbox_screen_wait_and_say(tmp_path, monkeypatch):
             at += layout.size
 
     text, quad = harness.TEST_TEXT, harness.TEST_QUAD
-    put(block + harness.TEST_HEADER.size - 4, (struct.Struct("<I"), (2,)),  # two windows set
+    put(block + harness.TEST_HEADER.size - 4, (struct.Struct("<I"), (2,)),
         (text, (6, 0x4F4D1F, 2, 5, 0, "Rowan!".encode())), (text, (7, 0x1, 1, 40, 0, b"Save?")))
     put(block + harness.TEST_SNAPSHOT, (struct.Struct("<3I"), (41, 2, 4)),
         (text, (1, 0x53C225, 100, 200, 300, b"Defeat \x84\x40da\nNobunaga")),
@@ -415,7 +419,7 @@ def test_test_mailbox_screen_wait_and_say(tmp_path, monkeypatch):
         (quad, (21, 0x1, 8, 0, 0, 0, 1, 1)), (quad, (22, 0x2, 9, 4079 << 16 | 12, 5, 6, 7, 8)))
     received, stop = [], threading.Event()
 
-    def game() -> None:  # the pump hook: run each command, count frames
+    def game() -> None:
         while not stop.is_set():
             command, done, op, arg = struct.unpack_from("<4I", image, block + 28)
             struct.pack_into("<I", image, block + 24, 50)
@@ -424,8 +428,8 @@ def test_test_mailbox_screen_wait_and_say(tmp_path, monkeypatch):
                     received.append((arg, image[block + 48:block + 48 + harness.TEST_INPUT].rstrip(b"\0")))
                 if op in (3, 4, 5, 6, 8):
                     received.append((op, arg))
-                    busy = op == 4 and received.count((4, arg)) == 1  # a script is playing at first
-                    refused = {(3, 8): 3, (8, 2): 7}.get((op, arg), 4 if busy else 0)  # scene 2's cast is absent
+                    busy = op == 4 and received.count((4, arg)) == 1
+                    refused = {(3, 8): 3, (8, 2): 7}.get((op, arg), 4 if busy else 0)
                     struct.pack_into("<I", image, block + 44, refused)
                 struct.pack_into("<I", image, block + 32, command)
             time.sleep(0.005)
@@ -444,7 +448,7 @@ def test_test_mailbox_screen_wait_and_say(tmp_path, monkeypatch):
         wait = {"action": "wait", "seconds": 0.3}
         assert harness.perform(tmp_path, wait | {"text": "Ōda Nobunaga"})["matches"][0]["y"] == 200
         assert harness.perform(tmp_path, wait | {"texture": "4079.12"})["matches"][0]["x"] == 5
-        with pytest.raises(TimeoutError):  # set before the wait began
+        with pytest.raises(TimeoutError):
             harness.perform(tmp_path, wait | {"text": "Rowan"})
         with pytest.raises(ValueError):
             harness.perform(tmp_path, wait | {"text": "a", "texture": "4079.12"})
@@ -453,10 +457,10 @@ def test_test_mailbox_screen_wait_and_say(tmp_path, monkeypatch):
         assert harness.perform(tmp_path, {"action": "win"}) == {"queued": "win"}
         with pytest.raises(harness.Refused, match="not in a battle") as refused:
             harness.perform(tmp_path, {"action": "lose"})
-        assert refused.value.result == harness.Refused.BATTLE_ENDING  # the number a check branches on, not the words
+        assert refused.value.result == harness.Refused.BATTLE_ENDING
         assert harness.perform(tmp_path, {"action": "script", "number": 12}) == {"queued": 12}
-        assert harness.perform(tmp_path, {"action": "scene", "number": 1}) == {"scene": 1}  # op 8, never a script
-        with pytest.raises(RuntimeError, match="not on the field"):  # not "no such sub-scene"
+        assert harness.perform(tmp_path, {"action": "scene", "number": 1}) == {"scene": 1}
+        with pytest.raises(RuntimeError, match="not on the field"):
             harness.perform(tmp_path, {"action": "scene", "number": 2})
         harness.perform(tmp_path, {"action": "unlock"})
         assert received == [(1, b"\x84\x40da"), (2, "\u6575".encode("cp932")), (3, 7), (3, 8), (4, 12), (4, 12), (8, 1),
@@ -479,7 +483,6 @@ def test_stage_scripts_name_the_dialog_and_notice_records(tmp_path, monkeypatch)
     import struct
 
     monkeypatch.setattr(harness, "game_pid", os.getpid)
-    # The game's pointers are 32-bit: map the fake game memory below 4 GiB (Linux x86-64 MAP_32BIT).
     memory = mmap.mmap(-1, 0x400, flags=mmap.MAP_PRIVATE | mmap.MAP_ANONYMOUS | 0x40)
     base = ctypes.addressof(ctypes.c_char.from_buffer(memory))
     globals_ = {"STAGE": base, "STAGE_DATA": base + 4, "SCRIPT_TABLE": base + 8, "SCRIPT_EVENTS": base + 16}
@@ -488,11 +491,11 @@ def test_stage_scripts_name_the_dialog_and_notice_records(tmp_path, monkeypatch)
     with pytest.raises(RuntimeError, match="not in a battle"):
         harness.perform(tmp_path, {"action": "scripts"})
     scripts, events = base + 0x40, base + 0x20
-    struct.pack_into("<5I", memory, 0, 1, 0xBEEF, scripts, 2, events)  # stage 1, loaded, two scripts
-    struct.pack_into("<2I", memory, 0x4C, 0x20, 0x40)  # script offsets
-    struct.pack_into("<2I", memory, 0x20, scripts + 0x100, scripts + 0x140)  # their events
-    memory[0x60:0x66] = bytes([1, 2, 0, 0, 1, 2])  # fired, normal, queued, one condition, two events
-    memory[0x80:0x86] = bytes([0, 7, 0, 1, 0, 1])  # victory, immediate
+    struct.pack_into("<5I", memory, 0, 1, 0xBEEF, scripts, 2, events)
+    struct.pack_into("<2I", memory, 0x4C, 0x20, 0x40)
+    struct.pack_into("<2I", memory, 0x20, scripts + 0x100, scripts + 0x140)
+    memory[0x60:0x66] = bytes([1, 2, 0, 0, 1, 2])
+    memory[0x80:0x86] = bytes([0, 7, 0, 1, 0, 1])
     struct.pack_into("<16H", memory, 0x140, 0x26, 59, 6, 1, 0, 0, 1, 0, 0x25, 42, 55, 0, 0, 0, 0, 0)
     struct.pack_into("<8H", memory, 0x180, 0x0A, 1, 0, 0, 0, 0, 0, 0)
     assert harness.perform(tmp_path, {"action": "scripts"}) == {"stage": 1, "scripts": [
@@ -505,7 +508,7 @@ def test_tour_checks_screens_and_diff(tmp_path):
 
     seen = {"texts": [
         {"x": 100, "y": 100, "width": 200, "text": "Larch", "caller": "0x1"},
-        {"x": 250, "y": 110, "width": 100, "text": "Sound", "caller": "0x2"},  # overlaps Larch
+        {"x": 250, "y": 110, "width": 100, "text": "Sound", "caller": "0x2"},
         {"x": 1200, "y": 300, "width": 120, "text": "Too wide", "caller": "0x3"},
         {"x": 100, "y": 400, "width": 48, "text": "\u8a2d\u5b9a", "caller": "0x3"},
     ], "windows": [{"text": "\u672a\u7ffb\u8a33"}], "textures": [{"texture": "4085.6"}, {"texture": "4080.0"}]}
@@ -541,9 +544,9 @@ def test_ended_run_tells_a_crash_from_a_quit(tmp_path, monkeypatch, script, reas
     real = harness.subprocess.Popen
 
     def launch(command, **kwargs):
-        if command[0] == "bash":  # the server's launcher, inside the compositor
+        if command[0] == "bash":
             return real(command, **kwargs)
-        harness.serve(root)  # the compositor's child runs the game to its end; gamescope then exits 139
+        harness.serve(root)
         return SimpleNamespace(poll=lambda: 139, wait=lambda **kwargs: 139, returncode=139, pid=0)
 
     monkeypatch.setattr(harness.subprocess, "Popen", launch)
@@ -608,7 +611,7 @@ def test_story_first_step_puts_the_story_select_cursor_on_shu_from_wherever_it_o
     sends the camp edges' keys from that row, into the wrong camp; a step that walks the column it opened in never
     leaves Story Z; Up and Down swapped walk past Shu. A fake select with the stock rules (0x59F1D0: Left and Right swap
     the column and keep each column's row, Up and Down wrap), started from every column and row."""
-    state, stories = 0x5000, [[0, 1, 2, 3], [5, 6, 7, 8, 4]]  # the main stories, Shu first; Story Z, its special last
+    state, stories = 0x5000, [[0, 1, 2, 3], [5, 6, 7, 8, 4]]
     for column in (0, 1):
         for row in range(len(stories[column])):
             at = {"column": column, "rows": [row if column == 0 else 0, row if column == 1 else 0]}
@@ -638,10 +641,10 @@ def test_discard_step_fills_the_played_officers_eight_weapon_slots_and_drops_one
     """Bugs: a wrong officer stride or slot offset fills another officer's weapons, so the drop is simply stored and the
     discard list never opens; a copy with no skill squares draws no pips; a drop for the played officer alone (what a
     pickup never writes) leaves the next officer's weapon-acquired page empty, and it never accepts input."""
-    officers = [5, 6, 7]  # the three officers of team 0, 0x28 bytes apart from the played one
+    officers = [5, 6, 7]
     memory = {0x801ABC + 0x28 * i: f"{o:02x}000000" for i, o in enumerate(officers)}
     for o in officers:
-        memory[0x7FB668 + o * 220] = f"{o:02x}" * 24  # its first weapon
+        memory[0x7FB668 + o * 220] = f"{o:02x}" * 24
     pokes = {}
 
     def fake_ask(root, request, timeout=30):
@@ -652,7 +655,7 @@ def test_discard_step_fills_the_played_officers_eight_weapon_slots_and_drops_one
 
     monkeypatch.setattr(harness, "ask", fake_ask)
     assert harness.stage_discard(Path("run")) == 5
-    copy = lambda o: f"{o:02x}" * 6 + "04" + f"{o:02x}" * 17  # the weapon with four skill squares (byte 6)
+    copy = lambda o: f"{o:02x}" * 6 + "04" + f"{o:02x}" * 17
     held = [0x7FB668 + 5 * 220 + 0x18 * slot for slot in range(1, 8)]
     drops = [0x801C3C + 0x1A * i for i in range(3)]
     assert sorted(pokes) == held + drops
@@ -666,12 +669,12 @@ def test_route_resumes_where_it_left_and_stops_after_outside_input(tmp_path, mon
     (tmp_path / "evidence").mkdir()
     journal, sent, at = tmp_path / "evidence/actions.jsonl", [], ["boot"]
     moves = {}
-    for source, destination, steps in routes.EDGES:  # an edge of one step of keys
+    for source, destination, steps in routes.EDGES:
         if len(steps) == 1 and isinstance(steps[0][0], list):
             moves[(source, tuple(steps[0][0]))] = destination
     moves[("boot", ("Escape",))] = "title"
 
-    def game(root, request, timeout):  # a game that follows the library's own moves, journaled like serve
+    def game(root, request, timeout):
         sent.append(request)
         keys = request.get("keys") or [request.get("key")]
         at[0] = moves.get((at[0], tuple(keys)), at[0])
@@ -686,13 +689,13 @@ def test_route_resumes_where_it_left_and_stops_after_outside_input(tmp_path, mon
     assert harness.route(tmp_path, "options") == 0 and at[0] == "options"
     assert harness.route(tmp_path, "game-settings") == 0 and at[0] == "game-settings"
     assert json.loads((tmp_path / "evidence/route.json").read_text(encoding="utf-8"))["at"] == "game-settings"
-    with journal.open("a", encoding="utf-8") as stream:  # someone presses Down by hand
+    with journal.open("a", encoding="utf-8") as stream:
         stream.write(json.dumps({"request": {"action": "key", "key": "Down"}, "response": {"ok": True}}) + "\n")
     before = len(sent)
     assert harness.route(tmp_path, "options") == 1
-    assert len(sent) == before  # no input from an unknown screen
+    assert len(sent) == before
 
-    journal.unlink()  # a fresh run, where Return on the options no longer opens Game Settings
+    journal.unlink()
     (tmp_path / "evidence/route.json").unlink()
     at[0] = "boot"
     del moves[("options", ("Return",))]
@@ -762,7 +765,7 @@ def test_wait_capture_takes_the_screenshot_while_the_match_is_still_drawn(tmp_pa
 
     def screenshot(command, **kwargs):
         shots.append(time.monotonic())
-        drawn = harness.perform(tmp_path, {"action": "screen"})["textures"]  # what Gamescope would see
+        drawn = harness.perform(tmp_path, {"action": "screen"})["textures"]
         assert [q["texture"] for q in drawn] == ["4079.12"]
         Path(command[2]).write_bytes(b"\x89PNG\r\n\x1a\n\0\0\0\0IEND\xaeB\x60\x82")
 
@@ -775,7 +778,7 @@ def test_wait_capture_takes_the_screenshot_while_the_match_is_still_drawn(tmp_pa
         stop.set()
         thread.join()
     assert found["path"] == str(tmp_path / "evidence/banner.png") and (tmp_path / "evidence/banner.png").is_file()
-    assert len(shots) == 1 and shots[0] - started < 0.45  # soon after the match, not at the timeout
+    assert len(shots) == 1 and shots[0] - started < 0.45
     assert found["frames_to_capture"] >= 0 and found["matches"][0]["x"] == 5
 
 
@@ -862,7 +865,7 @@ def test_check_driver_waits_out_the_opening_dialog_in_game_frames(tmp_path, monk
     gives up while the game keeps refusing."""
     monkeypatch.setattr(harness, "route", lambda root, name, stage, movie=None: 0)
     monkeypatch.setattr(harness.time, "sleep", lambda seconds: None)
-    clock = iter(range(0, 100000, 100))  # 100 s of wall time per call: a machine running the game at a crawl
+    clock = iter(range(0, 100000, 100))
     monkeypatch.setattr(harness.time, "monotonic", lambda: next(clock))
 
     def game(accept_at):
@@ -921,7 +924,7 @@ def test_check_driver_forgets_the_battle_when_the_game_says_it_is_ending(tmp_pat
         return ask
 
     monkeypatch.setattr(harness, "route", route)
-    for result, after in ((harness.Refused.BATTLE_ENDING, None), (5, "battle")):  # 5: no such queued script
+    for result, after in ((harness.Refused.BATTLE_ENDING, None), (5, "battle")):
         root = tmp_path / str(after)
         (root / "evidence").mkdir(parents=True)
         monkeypatch.setattr(harness, "ask", refuse(result))
@@ -984,7 +987,7 @@ def test_mount_refusal_gives_the_ops_own_reason_and_the_shared_ones(tmp_path, re
     memory.write_bytes(bytes(block + 48 + harness.TEST_INPUT))
     fd = os.open(memory, os.O_RDWR)
 
-    def game():  # runs the command as the game thread would: result, then done = command
+    def game():
         while not (command := struct.unpack("<I", os.pread(fd, 4, block + 28))[0]):
             time.sleep(0.005)
         os.pwrite(fd, struct.pack("<I", result), block + 44)
@@ -1049,7 +1052,7 @@ def test_relative_teleport_offsets_x_and_z_from_where_the_player_stands(tmp_path
     os.pwrite(fd, struct.pack("<3f", 1000.0, -50.0, 2000.0), actor + harness.ACTOR_AT)
     sent = []
 
-    def game():  # the game thread: take the spot asked for, answer done
+    def game():
         while not (command := struct.unpack("<I", os.pread(fd, 4, block + 28))[0]):
             time.sleep(0.005)
         sent.append(struct.unpack("<3f", os.pread(fd, 12, block + 48)))
@@ -1100,7 +1103,7 @@ def test_a_recording_made_while_the_game_ran_slow_is_flagged_and_a_full_speed_on
     slowed cutscene), or a full-speed one is flagged so every warning gets ignored."""
     (tmp_path / "evidence").mkdir()
     frames, rows = 0, []
-    for second in range(16):  # 60 fps for 10 s, then 40 fps for 5 s
+    for second in range(16):
         rows.append({"time": 1000.0 + second, "frames": frames})
         frames += 60 if second < 10 else 40
     (tmp_path / "evidence/fps.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
@@ -1154,11 +1157,11 @@ def test_tap_keys_waits_the_settle_after_the_last_key_and_the_gap_only_between_k
     monkeypatch.setattr(harness, "X_INPUT", None)
     monkeypatch.setattr(harness.ctypes, "CDLL", lambda name: Lib())
     monkeypatch.setattr(harness.time, "sleep", sleeps.append)
-    monkeypatch.setattr(harness, "game_pumps", lambda: contextlib.nullcontext())  # no --test runtime: wall timing
+    monkeypatch.setattr(harness, "game_pumps", lambda: contextlib.nullcontext())
     harness.tap_keys(["Down", "Return"], 0.08, 0.3, 0)
-    assert sleeps == [1, 0.08, 0.3, 0.08, 0]  # the first call primes the display for a second
+    assert sleeps == [1, 0.08, 0.3, 0.08, 0]
     sleeps.clear()
-    harness.tap_keys(["Return"], 0.08, 1.0)  # hand use: the settle defaults to the gap; no priming again
+    harness.tap_keys(["Return"], 0.08, 1.0)
     assert sleeps == [0.08, 1.0]
 
 
@@ -1180,7 +1183,7 @@ def test_tap_keys_holds_each_key_down_and_up_until_the_game_has_pumped_past_it(m
             return call
 
     def pumps():
-        return int(clock["now"] / 0.5)  # a game at 2 frames a second
+        return int(clock["now"] / 0.5)
 
     def sleep(seconds):
         clock["now"] += max(seconds, 0.001)
@@ -1198,7 +1201,7 @@ def test_tap_keys_holds_each_key_down_and_up_until_the_game_has_pumped_past_it(m
     assert all(step >= 2 for step in steps), steps
 
     events.clear()
-    monkeypatch.setattr(harness, "game_pumps", lambda: contextlib.nullcontext(lambda: 7))  # the game stopped pumping
+    monkeypatch.setattr(harness, "game_pumps", lambda: contextlib.nullcontext(lambda: 7))
     with pytest.raises(TimeoutError, match="no frame"):
         harness.tap_keys(["Return"], 0.08, 0.3, 0)
     assert [down for down, _ in events] == [1, 0]
@@ -1233,13 +1236,13 @@ def test_route_step_with_a_screen_to_wait_for_sends_no_settle_and_waits_for_the_
     monkeypatch.setattr(harness.time, "sleep", sleeps.append)
     elsewhere = {"texts": [], "textures": [{"texture": "Y"}]}
     shown = harness.drive_step(tmp_path, ["Return"], {"texture": "X"}, None, "a -> b", quick=True, before=elsewhere)
-    assert shown["textures"] == [{"texture": "X"}]  # the matching screen, for the next step's check
+    assert shown["textures"] == [{"texture": "X"}]
     assert requests[0] == {"action": "key", "key": "Return", "hold": 0.08, "settle": 0}
-    assert [r["action"] for r in requests] == ["key"] + ["screen"] * 4  # polled until drawn
-    assert sleeps == [harness.ROUTE_POLL] * 3  # polling fast, no settle sleep
+    assert [r["action"] for r in requests] == ["key"] + ["screen"] * 4
+    assert sleeps == [harness.ROUTE_POLL] * 3
     requests.clear()
     harness.drive_step(tmp_path, ["Down", "Down"], {"texture": "X"}, None, "a -> b", quick=True, before=elsewhere)
-    assert requests[0]["settle"] == 0 and requests[0]["gap"] == harness.ROUTE_KEY_GAP  # keys still apart from each other
+    assert requests[0]["settle"] == 0 and requests[0]["gap"] == harness.ROUTE_KEY_GAP
 
 
 def test_route_step_whose_screen_was_showing_already_settles_because_the_poll_gates_nothing(tmp_path, monkeypatch):
@@ -1263,7 +1266,7 @@ def test_blind_route_step_and_the_tour_keep_their_settle(tmp_path, monkeypatch):
     monkeypatch.setattr(harness, "send", lambda root, request, timeout: requests.append(request) or {"ok": True})
     monkeypatch.setattr(harness.time, "sleep", sleeps.append)
     harness.drive_step(tmp_path, ["Left"], None, None, "blind", quick=True)
-    assert "settle" not in requests[0] and sleeps == [0]  # the server's own 1 s settle after a single key stays
+    assert "settle" not in requests[0] and sleeps == [0]
     harness.drive_step(tmp_path, ["Left"], None, None, "blind tour step")
     assert sleeps[-1] == harness.TOUR_SETTLE
     requests.clear()
@@ -1338,7 +1341,7 @@ def test_route_waits_for_the_main_menu_items_before_the_next_input(tmp_path, mon
     (tmp_path / "evidence").mkdir()
     harness.write_json(tmp_path / "evidence/route.json", {"at": "menu@story", "journal": 0})
     assert harness.route(tmp_path, "menu@vs") == 0
-    assert events.index("keys") < events.index(("sleep", harness.MENU_SETTLE))  # the wait follows the keys that reach it
+    assert events.index("keys") < events.index(("sleep", harness.MENU_SETTLE))
 
 
 def test_route_step_with_a_gap_waits_after_its_screen_shows_not_after_its_keys(tmp_path, monkeypatch):
@@ -1350,7 +1353,7 @@ def test_route_step_with_a_gap_waits_after_its_screen_shows_not_after_its_keys(t
     monkeypatch.setattr(harness.time, "sleep", lambda seconds: events.append(("sleep", seconds)))
     elsewhere = {"texts": [], "textures": []}
     harness.drive_step(tmp_path, ["Return"], {"texture": "X", "gap": 3.0}, None, "a -> b", quick=True, before=elsewhere)
-    assert events[-1] == ("sleep", 3.0) and events.count("screen") == 3  # after the third poll showed it
+    assert events[-1] == ("sleep", 3.0) and events.count("screen") == 3
 
 
 def test_route_waits_a_second_after_the_screen_that_ends_an_edge_shows(tmp_path, monkeypatch):
@@ -1363,7 +1366,7 @@ def test_route_waits_a_second_after_the_screen_that_ends_an_edge_shows(tmp_path,
     (tmp_path / "evidence").mkdir()
     harness.write_json(tmp_path / "evidence/route.json", {"at": "menu@option", "journal": 0})
     assert harness.route(tmp_path, "options") == 0
-    assert events[-1] == ("sleep", routes.ARRIVE_GAP)  # after the poll that saw the options screen
+    assert events[-1] == ("sleep", routes.ARRIVE_GAP)
 
 
 def test_resent_key_is_not_sent_to_a_screen_that_came_up_since_the_last_poll(tmp_path, monkeypatch):
@@ -1377,12 +1380,12 @@ def test_resent_key_is_not_sent_to_a_screen_that_came_up_since_the_last_poll(tmp
         requests.append(request["action"])
         if request["action"] != "screen":
             return {"ok": True}
-        up = clock[0] >= 0.55  # drawn after the last poll before the resend is due (0.5 s), but before the resend itself
+        up = clock[0] >= 0.55
         return {"ok": True, "texts": [{"caller": "0x561111", "x": 0}] if up else [], "textures": []}
 
     monkeypatch.setattr(harness, "send", send)
     harness.drive_step(tmp_path, ["Escape"], {"caller": "0x561111", "every": 0.5}, None, "movie -> narration", quick=True)
-    assert requests.count("key") == 1  # the poll before the resend found the narration
+    assert requests.count("key") == 1
 
 
 def test_route_leaves_a_gallery_movie_between_two_captions_and_keeps_its_place_across_unlock(tmp_path, monkeypatch):
@@ -1417,7 +1420,7 @@ def test_staged_run_sees_the_template_prefix_through_an_overlay_on_its_own_folde
     monkeypatch.setattr(harness, "start_audio", lambda root: None)
     harness.main(["run", "--root", str(root), "--game", str(root / "game"), "--target", harness.TARGET])
     command = next(c for c in calls if "bwrap" in c)
-    after = command.index("--bind") + 3  # the run's own bind comes first
+    after = command.index("--bind") + 3
     for part, lower in overlays.items():
         at = command.index(lower) - 1
         assert at > after and command[at:at + 6] == ["--overlay-src", lower, "--overlay", str(root / part),
@@ -1437,8 +1440,8 @@ def test_check_report_names_the_shortcuts_behind_each_capture(tmp_path, monkeypa
         driver.route(name)
         driver.capture()
 
-    visit("pause", "save-prompt")  # through `win` and the results
-    visit("customize-fusion-officers", "customize-fusion-weapons")  # sends `unlock`
+    visit("pause", "save-prompt")
+    visit("customize-fusion-officers", "customize-fusion-weapons")
     visit("menu@story", "options")
     assert driver.shortcuts == {"save-prompt": ["win"], "customize-fusion-weapons": ["unlock"], "options": ["unlock"]}
 
@@ -1470,7 +1473,7 @@ def test_two_games_at_once_each_run_their_own_writable_steam_runtime(tmp_path, m
                         SimpleNamespace(wait=lambda: 0, poll=lambda: 0, returncode=0))
     monkeypatch.setattr(harness, "start_audio", lambda root: None)
     held = None
-    for name in ("first", "second"):  # the first game still holds slot 0 when the second launches
+    for name in ("first", "second"):
         root = tmp_path / "work/runtime-tests" / name
         _staged(root / "game")
         (root / "launch.sh").write_text("exit 0\n", encoding="utf-8")
@@ -1532,9 +1535,9 @@ def test_video_pins_the_screen_stream_to_bgrx(tmp_path, monkeypatch):
     (tmp_path / "evidence").mkdir()
     calls = []
     monkeypatch.setattr(harness.subprocess, "Popen", lambda command, **kwargs: calls.append(command))
-    monkeypatch.setattr(harness, "watch_recording", lambda *args: None)  # no xrun journal into a removed tmp_path
+    monkeypatch.setattr(harness, "watch_recording", lambda *args: None)
 
-    def no_game():  # as with no game in the run: a game another run has on the machine is not this test's
+    def no_game():
         raise ValueError("no game")
     monkeypatch.setattr(harness, "game_pid", no_game)
     (tmp_path / "evidence/session.json").write_text(json.dumps({"output_size": [1920, 1080], "target_fps": 60}), encoding="utf-8")
@@ -1565,7 +1568,7 @@ def hid_inputs(descriptor: bytes) -> dict[int, list[tuple[int, int, list[int]]]]
             usages.append(value)
         elif tag == 0x80:
             reports.setdefault(report, []).append((size, count, usages))
-        if tag in (0x80, 0x90, 0xB0, 0xA0):  # a main item ends the local usages
+        if tag in (0x80, 0x90, 0xB0, 0xA0):
             usages = []
         at += 1 + length
     return reports
@@ -1594,14 +1597,14 @@ def test_a_closed_playstation_pad_leaves_the_next_file_unread():
     number, so the next command run loses its output."""
     kernel, pad = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
     link = harness.UhidLink(pad.detach(), {5: b"calibration"})
-    kernel.send(struct.pack("<IIB", 9, 1, 5).ljust(harness.UHID_EVENT, b"\0"))  # UHID_GET_REPORT
+    kernel.send(struct.pack("<IIB", 9, 1, 5).ljust(harness.UHID_EVENT, b"\0"))
     assert b"\x05calibration" in kernel.recv(harness.UHID_EVENT)
-    time.sleep(0.2)  # the thread waits for its next event
+    time.sleep(0.2)
     link.close()
-    reader, writer = os.pipe()  # the lowest free numbers: the pad's own
+    reader, writer = os.pipe()
     with kernel, open(reader, "rb") as output:
-        with contextlib.suppress(BrokenPipeError):  # nobody listens once the pad has closed
-            kernel.send(struct.pack("<I", 3).ljust(harness.UHID_EVENT, b"\0"))  # UHID_STOP
+        with contextlib.suppress(BrokenPipeError):
+            kernel.send(struct.pack("<I", 3).ljust(harness.UHID_EVENT, b"\0"))
         time.sleep(0.2)
         os.write(writer, b"output of the next command")
         time.sleep(0.2)
@@ -1660,7 +1663,7 @@ def test_reenumerate_unlinks_one_identity_and_links_the_other(tmp_path):
 
 
 def test_xrun_count_is_the_err_column_of_pw_tops_last_iteration() -> None:
-    # Bugs: reading the first iteration (pw-top's first is taken before any cycle ran), or another column.
+    """Bugs: reading the first iteration (pw-top's first is taken before any cycle ran), or another column."""
     text = """S   ID  QUANT   RATE    WAIT    BUSY   W/Q   B/Q  ERR FORMAT           NAME 
 R   54    256  48000  50.8us   9.4us  0.01  0.00    0    F32LE 2 48000 musou_harness
 R   57    480  48000  24.3us  18.6us  0.00  0.00   14    F32LE 2 48000  + game window title
@@ -1674,8 +1677,8 @@ R   66   6521  48000  25.0us  18.6us  0.00  0.00   30    F32LE 2 48000  + pareco
 
 
 def test_shared_shader_cache_uses_template_dir_only_when_present(tmp_path, monkeypatch) -> None:
-    # Bug: every game run writes a fresh 3.4 MiB NVIDIA shader cache into its own home/, or a test without a template
-    # tries to bind-mount a missing shader-cache directory.
+    """Bug: every game run writes a fresh 3.4 MiB NVIDIA shader cache into its own home/, or a test without a template
+    tries to bind-mount a missing shader-cache directory."""
     monkeypatch.setattr(harness, "work", lambda: tmp_path)
     assert harness._shared_shader_cache() is None
     (tmp_path / "runtime-tests/_template").mkdir(parents=True)

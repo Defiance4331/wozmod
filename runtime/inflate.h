@@ -1,10 +1,6 @@
 #ifndef WOZMOD_INFLATE_H
 #define WOZMOD_INFLATE_H
 
-/* Bounds-checked RFC 1951 raw DEFLATE decompressor (stored, fixed Huffman, dynamic Huffman).
- * Returns 1 on exact match (output fills out_len bytes cleanly), 0 on any corrupt/truncated stream.
- * Zero heap allocations; uses fixed stack tables. */
-
 #include <stdint.h>
 
 struct inf_bits {
@@ -139,6 +135,8 @@ static int inf_codes(struct inf_bits *b, const struct inf_huff *lit, const struc
     }
 }
 
+/** Decompresses a raw DEFLATE stream (RFC 1951) with no heap memory. Returns 1 when it decodes to exactly dst_len
+    bytes, else 0. */
 static int inflate_raw(const uint8_t *src, uint32_t src_len, uint8_t *dst, uint32_t dst_len)
 {
     static const uint8_t order[19] = {16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15};

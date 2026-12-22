@@ -111,7 +111,7 @@ def test_extended_strip_keeps_the_donor_rows_and_uses_the_hires_master_below(let
                 if (row["entry"], row.get("item")) == (4079, 159))
     source, target = texture(9, 17), texture(10, 0).textures[0]
     result = build.payload(target, edit, {("wo2-x360", 13): {159: source}}, None)
-    split = 8 * 35 * target.width  # eight donor bands at one DXT5 byte per texel
+    split = 8 * 35 * target.width
     white = target.encode_rgba(Image.new("RGBA", (128, 1024), "white").tobytes())
     assert result == source.textures[0].payload[:split] + white[split:]
 
@@ -123,7 +123,6 @@ def test_english_plates_survive_under_the_overlay_without_stock_text_erasure():
     from wozmod.formats.textures import parse_g1t, parse_texture_package
 
     recipes = json.loads(build.MAPPING.read_text(encoding="utf-8"))["textures"]
-    # The fourth faction uses the short form from the first disc.
     for entry, first, power, sources in (
         (4081, 27, 7, [(("wo2-x360", 15), 27)]),
         (4098, 1, 8, [(("wo2-x360", 28), i) for i in range(1, 5)]),
@@ -268,7 +267,6 @@ def test_psp_clut_decode_roundtrip_and_rejects_bad_header():
     for idx, rgba in enumerate(colors):
         palette[idx * 4 : idx * 4 + 4] = bytes(rgba)
     tex = struct.pack("<6HI", 0x1002, 1, 1, 1024, w, h, len(pixels)) + pixels + bytes(palette)
-    # Member-9 style table: count=1, offset=8
     blob = struct.pack("<II", 1, 8) + tex
     decoded = imaging.psp_dream_portraits(blob, [0])[0]
     assert decoded.size == (w, h)
@@ -283,7 +281,6 @@ def test_psp_clut_decode_roundtrip_and_rejects_bad_header():
 def test_restore_dream_card_and_officer_banner_preserve_untouched_bands_and_alpha_cap():
     """Bug: `restore_dream_card` leaks edits outside rows 123..174 or leaves alpha above the 179 plateau;
     or `restore_officer_banner` alters protected portrait columns 0..167."""
-    # Synthetic 196x196 Dream card with opaque title ink in rows 140..155
     stock_card = Image.new("RGBA", (196, 196), (40, 50, 60, 179))
     stock_card.paste((240, 240, 240, 255), (70, 140, 126, 156))
     ref_card = Image.new("RGBA", (196, 196), (40, 50, 60, 179))
@@ -298,14 +295,13 @@ def test_restore_dream_card_and_officer_banner_preserve_untouched_bands_and_alph
     assert restored_card.getchannel("A").getextrema()[1] == 179
     assert restored_card.getpixel((98, 148)) == (90, 110, 130, 179)
 
-    # Synthetic 336x112 Officer banner with title polygon on the right side
     stock_banner = Image.new("RGBA", (336, 112), (80, 100, 140, 255))
     stock_banner.paste((250, 250, 250, 255), (220, 70, 260, 95))
     sky = Image.new("RGBA", (336, 112), (80, 100, 140, 255))
     recipe_banner = {"contours": [[[218, 68], [262, 68], [262, 97], [218, 97]]]}
     restored_banner = imaging.restore_officer_banner(stock_banner, 94, recipe_banner, sky, None)
     assert restored_banner.crop((0, 0, 168, 112)).tobytes() == stock_banner.crop((0, 0, 168, 112)).tobytes()
-    assert restored_banner.getpixel((240, 82))[0] < 140  # white ink replaced by sky
+    assert restored_banner.getpixel((240, 82))[0] < 140
 
 
 def test_banner_payload_preserves_untouched_dxt5_blocks():
@@ -313,12 +309,10 @@ def test_banner_payload_preserves_untouched_dxt5_blocks():
     on the untouched left portrait half, or copies the wrong block index when row/column indices are transposed."""
     w, h = 64, 8
     blocks = (w // 4) * (h // 4)
-    # Build a valid DXT5 texture where left blocks have distinct sentinel bytes and right block holds white lettering
     before = Image.new("RGBA", (w, h), (30, 60, 90, 255))
     before.paste((240, 240, 240, 255), (56, 4, 64, 8))
     hdr = G1T_TEXTURE_HEADER.pack(0x10, PIXEL_FORMAT_DXT5, 0x36, 0)
     raw_dxt = G1tTexture(0, 0, 8 + blocks * 16, 1, PIXEL_FORMAT_DXT5, w, h, 0, hdr + b"\x00" * (blocks * 16)).encode_rgba(before.tobytes())
-    # Stamp distinct sentinel bytes into block (bx=0, by=0) which is well outside the right-side erase box
     mut = bytearray(raw_dxt)
     mut[:16] = b"\x00\x00\x00\x00\x00\x00\x00\x00\x1f\x00\x00\x00\xaa\xaa\xaa\xaa"
     tex = G1tTexture(0, 0, 8 + len(mut), 1, PIXEL_FORMAT_DXT5, w, h, 0, hdr + bytes(mut))

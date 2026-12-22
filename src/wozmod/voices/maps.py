@@ -9,7 +9,7 @@ from dataclasses import dataclass
 
 from wozmod.donors import WO1_X360, WO2_PSP, WO2_X360
 from wozmod.formats.voice_ids import (
-    EVENT_VOICES, MOZ_VOICE_IDS, NARRATION_VOICES, PSP_BRIEFING_VOICES, RECORD_BASE, SELECT_VOICES, WO1_STAGES,
+    EVENT_VOICES, NARRATION_VOICES, PSP_BRIEFING_VOICES, RECORD_BASE, SELECT_VOICES, STOCK_VOICE_IDS, WO1_STAGES,
     WO1_SUFFIX_BASE, WO2_NEW_OFFICER_SELECT_VOICES, WO2_STAGES, WO2_SUFFIX_BASE, quote_voice, stage_line_voices,
     voice_suffix,
 )
@@ -17,8 +17,6 @@ from wozmod.formats.scripts import Script
 from wozmod.text.script_alignment import DREAM_SCRIPTS, StageJoin, quote_slot_read, stage_joins
 
 
-# The story stages each mode runs, with the id base its speak commands default to, by the donor disc whose stage
-# scripts they pair with.
 STORY = ((WO1_X360.name, WO1_STAGES, WO1_SUFFIX_BASE), (WO2_X360.name, WO2_STAGES, WO2_SUFFIX_BASE))
 
 
@@ -26,7 +24,7 @@ def stage_triggers(moz: dict[int, Script], joins: dict[int, StageJoin],
                    ) -> dict[tuple[int, int], tuple[tuple[int, ...], str, int]]:
     """Each spoken story or Dream line an Xbox 360 join pairs, by (stage ordinal, line): the voice ids its speak
     commands play (their bank flags included) beside the donor and the record of the donor line its moment speaks
-    (stage_join), whatever words either says (decisions ledger text rows 22 and 49)."""
+    (stage_join), whatever words either says."""
     dream = {o for o, _ in DREAM_SCRIPTS}
     found = {}
     for o, join in joins.items():
@@ -51,8 +49,8 @@ def story_voice_maps(moz: dict[int, Script], joins: dict[int, StageJoin],
     """Map the voice ids story lines play to donor records, per donor: an id plays its lines' trigger record
     (triggers, stage_triggers). Where the story and Dream lines that share an id want different records, the id
     keeps the record filed under its own number if one of them wants it, and is otherwise left to the Dream slots
-    and the donor order (8 lines, decisions ledger text rows 23 and 49: each line the id cannot voice gets a slot of
-    its own, voice_slots). An id no stage line speaks plays the record of the suffix the paired scripts share."""
+    and the donor order (8 lines: each line the id cannot voice gets a slot of its own, voice_slots). An id no
+    stage line speaks plays the record of the suffix the paired scripts share."""
     maps: dict[str, dict[int, int]] = {WO1_X360.name: {}, WO2_X360.name: {}}
     spoken = {i for o, script in moz.items() for ids in stage_line_voices(o, script).values() for i in ids}
     story = set()
@@ -80,7 +78,7 @@ def lines_apart(triggers: dict[tuple[int, int], tuple[tuple[int, ...], str, int]
                 wo2: dict[int, int]) -> dict[tuple[int, int], tuple[str, int]]:
     """Each line (stage ordinal, line) whose trigger record (stage_triggers) is not the record its voice id plays in
     the dialogue maps wo1 and wo2 (WO2 X360 first, the donor order), with that trigger record: the lines a voice id
-    they share with another line cannot voice (decisions ledger text rows 23 and 49)."""
+    they share with another line cannot voice."""
     def played(moz_id: int) -> tuple[str, int] | None:
         if moz_id in wo2:
             return WO2_X360.name, wo2[moz_id]
@@ -90,11 +88,7 @@ def lines_apart(triggers: dict[tuple[int, int], tuple[tuple[int, ...], str, int]
             if any(played(moz_id) != (source, record) for moz_id in ids)}
 
 
-# Stage lines that play their stock Japanese take under the English voice, although the voice id they share with
-# another line plays English there: reviewed one by one, each with its reason (decisions ledger text row 50).
 STOCK_TAKES = {
-    # Shares its id with story line 27.59, whose English take does not fit here: MOZ's next line (50.70) answers a
-    # remark of this line's Japanese that the English never makes.
     (50, 69): "the borrowed take does not fit its exchange",
 }
 
@@ -113,14 +107,14 @@ class VoiceSlot:
 
 def voice_slots(moz: dict[int, Script], triggers: dict[tuple[int, int], tuple[tuple[int, ...], str, int]],
                 wo1: dict[int, int], wo2: dict[int, int]) -> dict[tuple[int, int], VoiceSlot]:
-    """Give each line lines_apart lists, and each line of STOCK_TAKES, a voice id of its own, from MOZ_VOICE_IDS on
+    """Give each line lines_apart lists, and each line of STOCK_TAKES, a voice id of its own, from STOCK_VOICE_IDS on
     in (stage, line) order, that plays its trigger record (a line of STOCK_TAKES: none); the runtime plays it in place
-    of the shared id when that line is spoken (decisions ledger text rows 49 and 50). Its partner keeps the shared id
+    of the shared id when that line is spoken. Its partner keeps the shared id
     and that id's record."""
     apart = {line: (triggers[line][0], *taken) for line, taken in lines_apart(triggers, wo1, wo2).items()}
     apart |= {(o, i): (ids, None, None) for o, i in STOCK_TAKES
               if o in moz and (ids := stage_line_voices(o, moz[o]).get(i))}
-    return {line: VoiceSlot(MOZ_VOICE_IDS + k, *apart[line]) for k, line in enumerate(sorted(apart))}
+    return {line: VoiceSlot(STOCK_VOICE_IDS + k, *apart[line]) for k, line in enumerate(sorted(apart))}
 
 
 def slot_records(slots: dict[tuple[int, int], VoiceSlot], source: str) -> dict[int, int]:
@@ -178,14 +172,10 @@ def dialogue_voice_maps(
     for block in (EVENT_VOICES[WO2_X360.name], SELECT_VOICES[WO2_X360.name], *NARRATION_VOICES[WO2_X360.name]):
         wo2 |= block_voice_map(block)
     wo2 |= WO2_NEW_OFFICER_SELECT_VOICES
-    # A WO1 X360 quote voices its slot (the same slot join as X360's), whatever its words: it plays only where the
-    # X360 clip is missing or a placeholder.
     wo1 |= slot_voice_map(quote_slots(wo1_quote_tables), RECORD_BASE[WO1_X360.name])
     slots = quote_slots(wo2_quote_tables)
-    # A Dream line takes the take of the donor line its moment speaks (stage_join).
     dream = {o for o, _ in DREAM_SCRIPTS}
     slots += _joined_lines(moz, {o: j for o, j in joins.items() if o in dream})
-    # A Dream slot cannot replace a different story clip.
     wo2 |= {i: clip for i, clip in slot_voice_map(slots, RECORD_BASE[WO2_X360.name]).items()
             if wo2.get(i, clip) == clip}
     return wo1, wo2
@@ -195,8 +185,7 @@ def quote_copies(tables: list[list[bytes]], length: Callable[[int], int]) -> dic
     """Each stock quote voice id whose line copies other quotes, with their voice ids, same slot first: the same words
     and the same recording, which a copy keeps to the sample (length gives a stock take's sample count). MOZ copies
     officers 105 and 106's quotes 2-15, words and takes, into officers 92 and 93's tables (stock tables 107, 108 and
-    94, 95), whose donor slots are empty: the copies take the English of the lines they copy (decisions ledger, text
-    row 46)."""
+    94, 95), whose donor slots are empty: the copies take the English of the lines they copy."""
     by_words: dict[bytes, list[tuple[int, int]]] = defaultdict(list)
     for t, table in enumerate(tables):
         for k, line in enumerate(table):

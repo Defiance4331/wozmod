@@ -30,7 +30,5 @@ def test_header_compaction_does_not_move_other_rows_or_clip_alpha_origin(monkeyp
     untouched = served.crop((0, 0, 256, 168)).resize((768, 504), Image.Resampling.NEAREST)
     assert compact.crop((0, 0, 768, 504)).getchannel("A").tobytes() == untouched.getchannel("A").tobytes()
     assert compact.crop((0, 0, 768, 504)).tobytes() == ordinary.crop((0, 0, 768, 504)).tobytes()
-    # the compact row starts at 1.5 texels, its 75 texels of ink from the label's own left; the ordinary one keeps
-    # the official left of 4 and its 100 texels
     assert compact.crop((0, 504, 768, 672)).getbbox() == (round(1.5 * 3), 30 * 3, round(1.5 * 3) + 75 * 3, 46 * 3)
     assert ordinary.crop((0, 504, 768, 672)).getbbox() == (4 * 3, 30 * 3, (4 + 100) * 3, 46 * 3)

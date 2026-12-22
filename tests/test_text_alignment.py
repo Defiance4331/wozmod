@@ -61,8 +61,8 @@ def _telop(*cues):
 
 
 def test_script_pairing_takes_the_best_voice_union_ratio_at_or_above_the_threshold():
-    # Bug: pairing by raw shared count (a donor with many extra voices wins), a threshold off its exact 0.9, a donor
-    # under it accepted, or a voiceless stock row paired. Each case names the stock rows, the donors and the pairs.
+    """Bug: pairing by raw shared count (a donor with many extra voices wins), a threshold off its exact 0.9, a donor
+    under it accepted, or a voiceless stock row paired. Each case names the stock rows, the donors and the pairs."""
     exact, subset = _voices(range(1, 11)), _voices(range(1, 10))
     cases = {
         "exact threshold, voiceless and unrelated rows": (
@@ -82,10 +82,10 @@ def _speak(person, line):
 
 
 def test_stage_join_pairs_lines_through_the_commands_that_speak_them():
-    # Bugs: a line paired by its place in its table, so a line MOZ inserts shifts every later one onto the next donor
-    # line; a line MOZ moves to the end of its table (Dream stage 51) loses its donor line; a donor speaker compared
-    # without the person map (MOZ numbers persons 6 and 7 as 22 and 23 here) pairs nothing. Expected by hand from
-    # the commands below.
+    """Bugs: a line paired by its place in its table, so a line MOZ inserts shifts every later one onto the next donor
+    line; a line MOZ moves to the end of its table (Dream stage 51) loses its donor line; a donor speaker compared
+    without the person map (MOZ numbers persons 6 and 7 as 22 and 23 here) pairs nothing. Expected by hand from
+    the commands below."""
     donor = replace(_script([b"n0", b"n1", b"n2"], [(None, b"d0"), (None, b"d1"), (None, b"d2")]), events=(
         (_notice(0), _speak(5, 0)), (_notice(1, form=1),), (_notice(2), _speak(6, 1)), (_speak(7, 2),)))
     stock = replace(_script([b"N0", b"N2"], [(None, b"D0"), (None, b"Inserted"), (None, b"Old D1"), (None, b"D2"),
@@ -95,25 +95,25 @@ def test_stage_join_pairs_lines_through_the_commands_that_speak_them():
 
 
 def test_person_map_learns_a_person_a_copied_event_hides_and_one_stock_names_by_two_ids():
-    # Bugs: donor person 2's only opcode vote lands on stock 11, which donor person 1 holds, because the stock copies
-    # an event (WO2 X360 person 542 in Dream stage 47), so 2 maps to nothing; donor person 4, whom the stock names 40
-    # in one stage and 4 in another (PSP persons 92 and 93 in Z Dream stages 135, 142 and 141), maps only to the id
-    # with more votes, so the other stage's lines pair with nothing. Expected by hand: stock speaker to donor speaker.
+    """Bugs: donor person 2's only opcode vote lands on stock 11, which donor person 1 holds, because the stock copies
+    an event (WO2 X360 person 542 in Dream stage 47), so 2 maps to nothing; donor person 4, whom the stock names 40
+    in one stage and 4 in another (PSP persons 92 and 93 in Z Dream stages 135, 142 and 141), maps only to the id
+    with more votes, so the other stage's lines pair with nothing. Expected by hand: stock speaker to donor speaker."""
     def stage(*events):
         return replace(_script(), events=tuple(((0x26, person, 0, 0, 0, 0, 0, 0),) + (fill,) * fills
                                                for person, fills in events))
 
     fill = (0x10, 0, 0, 0, 0, 0, 0, 0)
-    pairs = [(stage((11, 3), (13, 3)), stage((1, 3), (3, 3))),               # teaches 11 and 13
-             (stage((11, 0), (11, 0), (12, 0), (13, 0)), stage((1, 0), (2, 0), (3, 0))),  # stock copies event 0
-             (stage((40, 5)), stage((4, 5))), (stage((4, 0)), stage((4, 0)))]  # 4 is 40 in one stage, 4 in another
+    pairs = [(stage((11, 3), (13, 3)), stage((1, 3), (3, 3))),
+             (stage((11, 0), (11, 0), (12, 0), (13, 0)), stage((1, 0), (2, 0), (3, 0))),
+             (stage((40, 5)), stage((4, 5))), (stage((4, 0)), stage((4, 0)))]
     assert person_map(pairs) == {11: 1, 12: 2, 13: 3, 40: 4, 4: 4}
 
 
 def test_stage_join_pairs_the_lines_between_aligned_neighbours_where_each_side_holds_as_many():
-    # Bugs: a line no moment reaches loses its donor take where only the line table can pair it: a donor person the
-    # person map cannot learn (8 here), or a line no donor command speaks (donor line 3; story WO2 X360 5.13 and
-    # 28.5); or a line MOZ inserts (stock line 5) takes a donor line. Expected by hand from the commands below.
+    """Bugs: a line no moment reaches loses its donor take where only the line table can pair it: a donor person the
+    person map cannot learn (8 here), or a line no donor command speaks (donor line 3; story WO2 X360 5.13 and
+    28.5); or a line MOZ inserts (stock line 5) takes a donor line. Expected by hand from the commands below."""
     def speaks(*people):
         return tuple(((0x26, person, line, 0, 0, 0, 0, 0),) for line, person in enumerate(people) if person is not None)
 
@@ -124,10 +124,9 @@ def test_stage_join_pairs_the_lines_between_aligned_neighbours_where_each_side_h
 
 
 def test_the_table_gives_no_line_the_donor_line_a_moment_gives_another():
-    # Bug: the line table pairs stock line 1 with donor line 1 by speaker set alone (both person 32), though stock line
-    # 2 is the one spoken at that donor line's moment (same event, same commands around it), so line 1, MOZ's own,
-    # plays line 2's English take as well (Dream stage 60 lines 54 and 27, decisions ledger text row 49). Expected by
-    # hand.
+    """Bug: the line table pairs stock line 1 with donor line 1 by speaker set alone (both person 32), though stock line
+    2 is the one spoken at that donor line's moment (same event, same commands around it), so line 1, MOZ's own,
+    plays line 2's English take as well (Dream stage 60 lines 54 and 27). Expected by hand."""
     a, b, c, d = ((op, 0, 0, 0, 0, 0, 0, 0) for op in (5, 6, 7, 8))
     donor = replace(_script([], [(None, b"d0"), (None, b"d1")]), events=((_speak(1, 0), a), (b, _speak(32, 1), c)))
     stock = replace(_script([], [(None, b"D0"), (None, b"Other words"), (None, b"D1")]), events=(
@@ -136,9 +135,9 @@ def test_the_table_gives_no_line_the_donor_line_a_moment_gives_another():
 
 
 def test_a_new_line_spoken_where_the_donor_repeats_a_line_takes_that_line_too():
-    # Bug: the table's gap fill gives a line MOZ added (stock 1) the donor line no donor command speaks (donor 1),
-    # where the donor's moment speaks line 0 a second time; or stock line 0, whose own moment speaks donor line 0
-    # too, loses it (Dream stage 60 lines 39 and 47). Expected by hand.
+    """Bug: the table's gap fill gives a line MOZ added (stock 1) the donor line no donor command speaks (donor 1),
+    where the donor's moment speaks line 0 a second time; or stock line 0, whose own moment speaks donor line 0
+    too, loses it (Dream stage 60 lines 39 and 47). Expected by hand."""
     a, b = ((op, 0, 0, 0, 0, 0, 0, 0) for op in (5, 6))
     donor = replace(_script([], [(None, b"d0"), (None, b"d1")]), events=((a, _speak(1, 0)), (b, _speak(1, 0))))
     stock = replace(_script([], [(None, b"D0"), (None, b"New")]), events=((a, _speak(1, 0)), (b, _speak(1, 1))))
@@ -146,11 +145,11 @@ def test_a_new_line_spoken_where_the_donor_repeats_a_line_takes_that_line_too():
 
 
 def test_notice_join_pairs_each_notice_with_the_one_its_commands_counterpart_shows():
-    # Bugs: a notice paired by its place in its table, so the donor notice MOZ drops (here donor 2) puts the next
-    # stock notice on it; a greedy stream match that takes the run of three commands and loses the notice MOZ moved
-    # in front of them (stage 44); a notice paired across other words 3 and 4 (stock 2 has format 1, as donor 3 does,
-    # and donor 2 has format 0); a notice MOZ shows from two copies of one event (stage 54) paired with one copy's
-    # record. Expected by hand from the commands below.
+    """Bugs: a notice paired by its place in its table, so the donor notice MOZ drops (here donor 2) puts the next
+    stock notice on it; a greedy stream match that takes the run of three commands and loses the notice MOZ moved
+    in front of them (stage 44); a notice paired across other words 3 and 4 (stock 2 has format 1, as donor 3 does,
+    and donor 2 has format 0); a notice MOZ shows from two copies of one event (stage 54) paired with one copy's
+    record. Expected by hand from the commands below."""
     a, b, c = ((op, 0, 0, 0, 0, 0, 0, 0) for op in (0x0A, 0x23, 0x05))
     donor = replace(_script([b"n0", b"n1", b"n2", b"n3", b"n4"]), events=(
         (_notice(0), a), (b, b, b, _notice(1), c), (_notice(2), a), (_notice(3, form=1), a), (_notice(4), c)))
@@ -212,9 +211,9 @@ def _reference_alignment(stock, donor, persons, lines):
 
 
 def test_the_native_stream_alignments_trace_the_pairs_the_python_table_did():
-    # Bugs: a tie broken the other way in streams.rs (the earliest trace taking a pair where up or left scores the
-    # same, or the latest not), an off-by-one between a row and its place in the table, or a row given the wrong
-    # weight (a notice or speak scored as a plain command). Few opcodes, records and speakers make ties common.
+    """Bugs: a tie broken the other way in streams.rs (the earliest trace taking a pair where up or left scores the
+    same, or the latest not), an off-by-one between a row and its place in the table, or a row given the wrong
+    weight (a notice or speak scored as a plain command). Few opcodes, records and speakers make ties common."""
     rng = random.Random(7)
 
     def command():
@@ -238,18 +237,18 @@ def test_the_native_stream_alignments_trace_the_pairs_the_python_table_did():
 
 
 def test_camp_talk_lines_pair_by_scene_and_line_not_by_their_place_in_the_mesc():
-    # Bug: camp talk lines paired by their place in the one MESC (or only where the MESCs have equal lengths), so a
-    # scene MOZ gives one more line shifts every later scene's lines onto the next donor line. Oracle: line j of scene
-    # s is MESC line j plus the line counts of the scenes before (both draws), here with a line MOZ added to scene 0.
+    """Bug: camp talk lines paired by their place in the one MESC (or only where the MESCs have equal lengths), so a
+    scene MOZ gives one more line shifts every later scene's lines onto the next donor line. Oracle: line j of scene
+    s is MESC line j plus the line counts of the scenes before (both draws), here with a line MOZ added to scene 0."""
     stock = _container(b"\x03", b"\x01", mesc(b"S0", b"S1", b"Added", b"T0"))
     donor = _container(b"\x02", b"\x01", mesc(b"Fixture S0", b"Fixture S1", b"Fixture T0"))
     assert narration_pairs(4105, stock, donor) == [(b"S0", "Fixture S0"), (b"S1", "Fixture S1"), (b"T0", "Fixture T0")]
 
 
 def test_event_pairing_joins_line_ids_across_every_donor_event_file_with_both_word_orders():
-    # A line index names one voiced line game-wide. Bugs: joining only the one donor file paired with the stock event
-    # drops a line another file shows (MOZ event 283 merges WO1 officer variants); joining by order shifts lines;
-    # an index two donor files caption differently is paired at all; the 0x08 byte MOZ leaves at a line is paired.
+    """A line index names one voiced line game-wide. Bugs: joining only the donor file paired with the stock event
+    drops a line another file shows (MOZ event 283 merges WO1 officer variants); joining by order shifts lines; an
+    index two donor files caption differently is paired at all; the 0x08 byte MOZ leaves at a line is paired."""
     stock = _event((5, b"\x82\xa01"), (6, b"\x82\xa02"), (7, b"\x82\xa03"), (9, b"\x82\xa04"), (4, b"\x82\xa05"), (8, b"\x08"))
     for order in "<>":
         donor = [_event((7, b"Fixture C"), (5, b"Fixture A"), (4, b"Fixture D"), order=order),
@@ -259,8 +258,8 @@ def test_event_pairing_joins_line_ids_across_every_donor_event_file_with_both_wo
 
 
 def test_event_caption_pairing_joins_place_captions_by_sub_scene_and_order_inside_it():
-    # Place captions carry no line index. Bugs: pairing by order over the whole file shifts every caption after a
-    # sub-scene where the donor has one more; a caption the donor left in Japanese is paired.
+    """Place captions carry no line index. Bugs: pairing by order over the whole file shifts every caption after a
+    sub-scene where the donor has one more; a caption the donor left in Japanese is paired."""
     stock, _ = event_file([(5, 0, b"S1")], [(5, 0, b"S2"), (5, 0, b"S3")], [(5, 0, b"S4")])
     donor, _ = event_file([(5, 0, b"Fixture A"), (5, 0, b"Fixture extra")],
                           [(5, 0, b"Fixture B"), (3, 0, b"Fixture other"), (5, 0, b"Fixture C")],
@@ -280,8 +279,8 @@ def test_caption_pairing_merges_split_cues_using_greatest_overlap_and_later_ties
 
 
 def test_quote_pairing_joins_officer_tables_by_officer_id_for_each_donor():
-    # Catches a donor's officers shifted by the stock officers it lacks: X360 lacks MOZ 94-95; WO1 has 0-78, then
-    # its generic officers 79-87, which are MOZ 96-104.
+    """Bug: a donor's officers are shifted by the stock officers it lacks: X360 lacks MOZ 94-95; WO1 has 0-78, then
+    its generic officers 79-87, which are MOZ 96-104."""
     stock = _quotes([b"33F1", b"11F2"], [[b"00S%d@%d" % (index, 5000 + index), b""] for index in range(107)])
     donors = {QUOTE_INSERT: (105, lambda i: None if i in (94, 95) else i if i < 94 else i - 2),
               WO1_QUOTE_INSERT: (88, lambda i: i if i < 79 else i - 17 if 96 <= i <= 104 else None)}

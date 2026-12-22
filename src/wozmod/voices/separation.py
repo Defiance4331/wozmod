@@ -27,8 +27,8 @@ the same on every system and every card: our Vulkan shaders on each GPU the syst
 A GPU engine is tried only where the model folder holds its shaders as pinned.
 
 A second GPU engine, our CUDA kernels on an NVIDIA card (nvidia_engine), is kept in the source and out of every
-build: on the card it was measured on the Vulkan shaders run a chunk in the same time (owner's decision,
-2026-11-21). native/src/cuda.rs says how to turn it back on.
+build: on the card it was measured on the Vulkan shaders run a chunk in the same time.
+native/src/cuda.rs says how to turn it back on.
 
 All of it runs in a process of its own (separate), so a graphics driver that crashes or stops answering takes that
 process with it and not the install: the chunks it finished are kept, and a second process finishes the rest on the
@@ -54,39 +54,32 @@ import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol
+from typing import NoReturn, Protocol
 
 from wozmod import native, platform
-from wozmod.workers import ordered_map
+from wozmod.workers import SEPARATOR_WORKER, ordered_map
 
-RATE = 44_100  # samples a second the model takes, which is the PSP movies' own
-CHUNK = 8 * RATE  # the samples a channel the model was trained on
-HOP = 441  # samples between STFT frames
+RATE = 44_100
+CHUNK = 8 * RATE
+HOP = 441
 FRAMES = CHUNK // HOP + 1
-CONTEXT = RATE // 4  # real sound kept on each side of a wanted sample: 0.1 s to 1 s all measured the same (0.02 dB)
+CONTEXT = RATE // 4
 
-NVIDIA = 0x10DE  # the maker's id, as Vulkan devices give it
-SMALLEST_CAPABILITY = (7, 5)  # compute capability: the first with ldmatrix and mma.m16n8k8
-FREE_VIDEO_MEMORY = 1_600 * 2 ** 20  # bytes the GPU must have free: the network takes 1.4 GB
-AGREE_DB = -30.0  # the GPU's masks against the CPU's on one chunk: -58 dB measured
+NVIDIA = 0x10DE
+SMALLEST_CAPABILITY = (7, 5)
+FREE_VIDEO_MEMORY = 1_600 * 2 ** 20
+AGREE_DB = -30.0
 
-# The model folder: each file it needs, (bytes, SHA-256). packaging/separator_model.py makes them from Kimberley
-# Jensen's checkpoint (MIT; packaging/SEPARATOR-NOTICE.txt), and the separation was measured on exactly these.
 GRAPH, WEIGHTS, INDEX = "separator.onnx", "separator.weights", "separator.json"
 MODEL = {
     "separator.onnx": (336_490, "6866500e1290aa83aa93161b51f92952230c82f2e057659d70b225c08986ce6f"),
     "separator.weights": (129_925_008, "98be9a9f5cf9201540f4087ac865c21dffd5dc034b64d9cca1333b1b8c2f240d"),
     "separator.json": (64_656, "9822a53df2a03249060c1c0fbcd8ec7704595388fa61e6023b4d4bada491f38d"),
 }
-# The CUDA engine's kernels, in the order a driver is offered them (the newest compiler's PTX first, then the one
-# older drivers take), pinned the same way. packaging/separator_kernels.py --cuda makes them from
-# packaging/separator/kernels.cu. No release carries them: the engine is out of every build (native/src/cuda.rs).
-KERNELS = {
-    "separator-cuda13.ptx": (722_896, "474ccc117f5afade1cebc8bd801e113d7c6676c71d866e9ee8ff550b2cfbd2be"),
-    "separator-cuda12.ptx": (785_711, "3f6d921e5c7fea78b343dbb42a5d76e10496d9ab088c19feaa92c80a23fda0cf"),
-}
-# The Vulkan engine's shaders, pinned the same way: packaging/separator_kernels.py compiles them from
-# packaging/separator/vulkan/. Which of them a device runs is shader_sets' choice.
+KERNELS_NEWEST_FIRST = (
+    ("separator-cuda13.ptx", (722_896, "474ccc117f5afade1cebc8bd801e113d7c6676c71d866e9ee8ff550b2cfbd2be")),
+    ("separator-cuda12.ptx", (785_711, "3f6d921e5c7fea78b343dbb42a5d76e10496d9ab088c19feaa92c80a23fda0cf")),
+)
 SHADERS = {
     "separator-products-matrix.spv": (34_496, "07d211a62317b3799b6631813b3ad2618aa777bece20432a984146b95895dce1"),
     "separator-products-float16.spv": (83_972, "624e94f6ad85ae8e2bc9afd8cb61ba465643fe94cc406f5b39c2a7fcfdfa680e"),
@@ -99,20 +92,25 @@ SHADERS = {
     "separator-bandsplit.spv": (8_564, "37728d0219891dd3efe056e49d5e9a73afc6b938742d39b93ecac7e3b85cfb6f"),
     "separator-glu.spv": (6_692, "cc2a704a6e0ec30f925189d3f9a966d822d22875740403fb42449faac5dc017d"),
 }
-# Each products shader's file and the (rows, columns) of a product one of its workgroups computes; each attention
-# shader's file and the queries one of its workgroups takes. The shader sources say the same.
-PRODUCTS = {"matrix": ("separator-products-matrix.spv", (128, 64)), "float16": ("separator-products-float16.spv", (128, 128)),
-            "float32": ("separator-products-float32.spv", (128, 128))}
-ATTENTION = {"matrix2": ("separator-attention-matrix2.spv", 64), "matrix": ("separator-attention-matrix.spv", 64),
-             "plain": ("separator-attention-plain.spv", 32)}
+WORKGROUPS = {
+    "separator-products-matrix.spv": (128, 64),
+    "separator-products-float16.spv": (128, 128),
+    "separator-products-float32.spv": (128, 128),
+    "separator-attention-matrix2.spv": (64,),
+    "separator-attention-matrix.spv": (64,),
+    "separator-attention-plain.spv": (32,),
+}
+PRODUCTS = {"matrix": "separator-products-matrix.spv", "float16": "separator-products-float16.spv",
+            "float32": "separator-products-float32.spv"}
+ATTENTION = {"matrix2": "separator-attention-matrix2.spv", "matrix": "separator-attention-matrix.spv",
+             "plain": "separator-attention-plain.spv"}
 STEPS = {"norm": "separator-norm.spv", "gates": "separator-gates.spv", "bandsplit": "separator-bandsplit.spv",
          "glu": "separator-glu.spv"}
 VENDORS = {0x10DE: "NVIDIA", 0x1002: "AMD", 0x8086: "Intel", 0x13B5: "ARM", 0x5143: "Qualcomm", 0x106B: "Apple",
            0x10005: "Mesa"}
-ONNX_RUNTIME = "1.32.0"  # its library is in the model folder's subfolder for the system (packaging/pins.json pins it)
-WORKER = "--separator-worker"  # the release program's argument that makes it the separating process (__main__)
+ONNX_RUNTIME = "1.32.0"
 _BOOT = "import sys; sys.path[:] = sys.argv[1:-1]; from wozmod.voices.separation import worker; worker(sys.argv[-1])"
-LOG = "Dream voices: "  # how each of this module's lines in the install log starts
+LOG = "Dream voices: "
 
 
 class SeparationError(RuntimeError):
@@ -154,7 +152,7 @@ def cover(length: int, spans: Sequence[tuple[int, int]], context: int = CONTEXT)
     where it still ends inside the sound."""
     wanted = sorted((max(a, 0), min(b, length)) for a, b in spans if min(b, length) > max(a, 0))
     starts: list[int] = []
-    served = 0  # every wanted sample before this has its chunk
+    served = 0
     for a, b in wanted:
         at = max(a, served)
         while at < b:
@@ -177,20 +175,24 @@ class Unavailable(Exception):
 
 @dataclass(frozen=True)
 class Engine:
-    """A way to run the network: a runtime on a device. run_chunks knows engines only through this."""
+    """A way to run the network: a runtime on a device. run_chunks knows engines only through this. facts says what it
+    would run on, for the log, and raises Unavailable where it cannot be tried; start makes its network. An error from
+    start or from a run means the engine is not used."""
     name: str
-    facts: Callable[[], str]  # what it would run on, for the log; raises Unavailable where it cannot be tried
-    start: Callable[[], Network]  # makes its network; an error here or in a run means the engine is not used
+    facts: Callable[[], str]
+    start: Callable[[], Network]
 
 
 @dataclass(frozen=True)
 class Card:
-    """What the NVIDIA driver says of the machine's first GPU (native separator_gpu)."""
-    driver: str | None  # the driver's version, where its management library says
-    interface: int  # the CUDA driver interface's version: 13000 is 13.0
+    """What the NVIDIA driver says of the machine's first GPU (native separator_gpu). driver is its version, None where
+    its management library does not say; interface is the CUDA interface's version, 13000 for 13.0; free and total are
+    bytes of video memory."""
+    driver: str | None
+    interface: int
     name: str
-    capability: tuple[int, int]  # compute capability
-    free: int  # bytes of video memory
+    capability: tuple[int, int]
+    free: int
     total: int
 
     def __str__(self) -> str:
@@ -211,21 +213,26 @@ def gpu_problem(card: Card) -> str | None:
 
 @dataclass(frozen=True)
 class Device:
-    """What a Vulkan device says of itself (native separator_vulkan_devices, in its order), and its place there."""
+    """What a Vulkan device says of itself (native separator_vulkan_devices, in its order), and its place there.
+
+    kind is "discrete", "integrated", "virtual", "cpu" (a software renderer) or "other"; subgroup is the subgroup size,
+    and the least and the most a pipeline may ask for instead; matrices are cooperative matrix shapes (M, N, K) of
+    16-bit floats summed in 32-bit; matrix2 is VK_NV_cooperative_matrix2 with what the matrix2 attention uses. The
+    limits, one buffer binding's and a shader's shared memory, and free are bytes."""
     index: int
     name: str
-    kind: str  # "discrete", "integrated", "virtual", "cpu" (a software renderer) or "other"
+    kind: str
     vendor: int
     driver: str
-    version: tuple[int, int, int]  # of Vulkan
-    subgroup: tuple[int, int, int]  # the subgroup size, and the least and the most a pipeline may ask for instead
-    matrices: tuple[tuple[int, int, int], ...]  # cooperative matrix shapes (M, N, K): 16-bit floats, 32-bit sums
-    matrix2: bool  # VK_NV_cooperative_matrix2 with what the matrix2 attention uses
-    float16: bool  # 16-bit float arithmetic and storage
+    version: tuple[int, int, int]
+    subgroup: tuple[int, int, int]
+    matrices: tuple[tuple[int, int, int], ...]
+    matrix2: bool
+    float16: bool
     full_subgroups: bool
-    buffer_limit: int  # bytes one buffer binding may hold
-    shared_limit: int  # bytes of shared memory a shader may declare
-    free: int  # bytes of device memory
+    buffer_limit: int
+    shared_limit: int
+    free: int
 
     @classmethod
     def listed(cls, module) -> tuple[list[Device], dict[int, str]]:
@@ -253,12 +260,14 @@ class Device:
 
 @dataclass(frozen=True)
 class ShaderSet:
-    """The shaders one Vulkan engine runs the network with."""
-    tier: str  # what its products run on: "matrix", "float16" or "float32" (a key of PRODUCTS)
-    attention: str  # a key of ATTENTION
-    matrix: tuple[int, int, int] | None  # the matrix shape the products are specialised to, on the matrix tier
-    lanes: int  # the subgroup size its pipelines are made with
-    fixed: bool  # its pipelines ask for that size: the device has a choice of sizes, and would give any of them
+    """The shaders one Vulkan engine runs the network with: tier is a key of PRODUCTS, attention one of ATTENTION, and
+    matrix the shape the products are specialised to, on the matrix tier. lanes is the subgroup size its pipelines are
+    made with; fixed has them ask for it, as a device with a choice of sizes may give any of them."""
+    tier: str
+    attention: str
+    matrix: tuple[int, int, int] | None
+    lanes: int
+    fixed: bool
 
     def __str__(self) -> str:
         shape = f" {'x'.join(map(str, self.matrix))}" if self.matrix else ""
@@ -267,7 +276,8 @@ class ShaderSet:
 
     def kernels(self, folder: Path, limit: int | None = None) -> dict:
         """What native SeparatorVulkan takes; limit caps a buffer's bytes under the device's own (tests)."""
-        (products, tile), (attention, queries) = PRODUCTS[self.tier], ATTENTION[self.attention]
+        products, attention = PRODUCTS[self.tier], ATTENTION[self.attention]
+        tile, (queries,) = WORKGROUPS[products], WORKGROUPS[attention]
         files = {"products": products, "attention": attention} | STEPS
         return {"files": {step: str(folder / name) for step, name in files.items()}, "matrix": self.matrix,
                 "matrix2": self.attention == "matrix2", "tile": tile, "queries": queries, "subgroup": self.lanes,
@@ -287,7 +297,7 @@ def vulkan_problem(device: Device) -> str | None:
     return None
 
 
-DEVICE_KINDS = ("discrete", "integrated", "virtual")  # the kinds of Vulkan device tried, in the order they are
+DEVICE_KINDS = ("discrete", "integrated", "virtual")
 
 
 def shader_sets(device: Device, shared: Callable[[str], int]) -> list[ShaderSet]:
@@ -302,29 +312,27 @@ def shader_sets(device: Device, shared: Callable[[str], int]) -> list[ShaderSet]
     - float32: on every device."""
     own, least, most = device.subgroup
     lanes = 32 if least <= 32 <= most else own
-    # Where a device has a choice of sizes, its own is only one of them: the shaders are built as SPIR-V 1.6, for
-    # which a driver may pick any size from the least to the most unless the pipeline asks for one.
+    # A driver may give a SPIR-V 1.6 shader any size from the least to the most unless its pipeline asks for one:
+    # https://docs.vulkan.org/spec/latest/chapters/shaders.html#shaders-varying-subgroup-size
     fixed = least < most
-    fits = lambda name: shared(name) <= device.shared_limit  # noqa: E731
+    fits = lambda name: shared(name) <= device.shared_limit
     cube = (16, 16, 16) in device.matrices and lanes == 32
     shapes = [shape for shape in device.matrices if shape[0] in (8, 16) and shape[1] in (8, 16) and shape[2] in (8, 16, 32)]
     sets = []
-    if shapes and device.float16 and fits(PRODUCTS["matrix"][0]):
+    if shapes and device.float16 and fits(PRODUCTS["matrix"]):
         attention = next((kind for kind, usable in (("matrix2", cube and device.matrix2), ("matrix", cube), ("plain", True))
-                          if usable and fits(ATTENTION[kind][0])), None)
+                          if usable and fits(ATTENTION[kind])), None)
         if attention:
             sets.append(ShaderSet("matrix", attention, max(shapes, key=lambda each: (each[0] * each[1] * each[2], each)), lanes, fixed))
-    if fits(ATTENTION["plain"][0]):  # the sets without matrix units, which also stand in where a driver's units fail
-        if device.float16 and (device.matrices or device.vendor != NVIDIA) and fits(PRODUCTS["float16"][0]):
+    if fits(ATTENTION["plain"]):
+        if device.float16 and (device.matrices or device.vendor != NVIDIA) and fits(PRODUCTS["float16"]):
             sets.append(ShaderSet("float16", "plain", None, lanes, fixed))
-        if fits(PRODUCTS["float32"][0]):
+        if fits(PRODUCTS["float32"]):
             sets.append(ShaderSet("float32", "plain", None, lanes, fixed))
     return sets
 
 
-
-
-TICK = 0.05  # seconds between two looks of a thread that waits for chunks
+TICK = 0.05
 
 
 class _Chunks:
@@ -336,14 +344,14 @@ class _Chunks:
 
     def __init__(self, count: int, spectrum: Callable[[int], bytes]) -> None:
         self.spectrum = spectrum
-        self.made = ordered_map(spectrum, range(count), self.AHEAD)  # each chunk's spectrum, as it is asked for
-        self.making = threading.Lock()  # one engine at a time asks for the next
+        self.made = ordered_map(spectrum, range(count), self.AHEAD)
+        self.making = threading.Lock()
         self.next = 0
-        self.returned: list[int] = []  # handed back, the lowest first
-        self.left = count  # not yet finished
+        self.returned: list[int] = []
+        self.left = count
         self.changed = threading.Condition()
         self.failed: BaseException | None = None
-        self.first: bytes | None = None  # the first chunk's spectrum, kept for the other engines' check
+        self.first: bytes | None = None
 
     def take(self, resting: threading.Event | None = None, unless: threading.Event | None = None,
              watch: Callable[[], None] = lambda: None) -> tuple[int, bytes] | None:
@@ -370,7 +378,7 @@ class _Chunks:
                             self.changed.notify_all()
                     return index, made
             watch()
-            with self.changed:  # every spectrum is out, or the chunks are another engine's for now
+            with self.changed:
                 self.changed.wait(TICK)
 
     def finished(self, chunks: int = 1) -> None:
@@ -398,7 +406,12 @@ class _Chunks:
 
 
 def _frames(spectrum: bytes) -> int:
-    return len(spectrum) // (2050 * 2 * 4)  # a frame: 2050 rows of a (real, imaginary) pair of 32-bit floats
+    return len(spectrum) // (2050 * 2 * 4)
+
+
+def warm_up(network: Network, made: bytes) -> None:
+    """Run a spectrum so the device's start-up is over before a run is timed."""
+    network.run(made, 1, _frames(made))
 
 
 def run_chunks(count: int, spectrum: Callable[[int], bytes], finish: Callable[[int, bytes, bytes, bool], None],
@@ -424,14 +437,14 @@ def run_chunks(count: int, spectrum: Callable[[int], bytes], finish: Callable[[i
     must end the process; where there is none, or it comes back, SeparationError is raised if chunks are left."""
     agreement = agreement or native.module.separator_agreement
     chunks = _Chunks(count, spectrum)
-    resting = threading.Event()  # set while another engine has the chunks
-    first: dict = {}  # the CPU's masks for chunk 0 and the seconds they took
+    resting = threading.Event()
+    first: dict = {}
     first_done = threading.Event()
-    settled = threading.Event()  # set once the other engines are decided: one has the chunks, or none will
-    ended = threading.Event()  # set once the other engines' thread has come back
+    settled = threading.Event()
+    ended = threading.Event()
     done = {"CPU": 0, "other": 0}
     how = [cpu.name]
-    trying = {"name": "", "since": time.monotonic(), "each": 0.0}  # the other engine now tried: what the stall rule reads
+    trying = {"name": "", "since": time.monotonic(), "each": 0.0}
 
     def watch() -> None:
         if not ended.is_set() and "seconds" in first:
@@ -439,8 +452,12 @@ def run_chunks(count: int, spectrum: Callable[[int], bytes], finish: Callable[[i
             if why is not None:
                 if abandon is not None:
                     abandon(why)
-                if chunks.left:  # with every chunk finished there is nothing to fail: the engine is waited for
+                if chunks.left:
                     raise SeparationError(why)
+
+    def let_the_engines_settle_first(seconds: float) -> None:
+        """Wait up to seconds for the other engines to be decided, so thread timing does not pick who runs the next chunk."""
+        settled.wait(seconds)
 
     def on_cpu() -> None:
         try:
@@ -459,11 +476,8 @@ def run_chunks(count: int, spectrum: Callable[[int], bytes], finish: Callable[[i
                 done["CPU"] += 1
                 log(f"chunk {index + 1} of {count} on the CPU in {seconds:.3f} s")
                 if index == 0 and others:
-                    # Which engine runs the second chunk must not hang on which thread gets there first: two
-                    # installs on one machine would write different voices. An engine that is ready decides in a
-                    # moment; one that takes longer than a CPU chunk to get ready is not waited for.
-                    settled.wait(seconds)
-            while not ended.wait(TICK):  # every chunk is finished: a healthy engine sees that and comes back
+                    let_the_engines_settle_first(seconds)
+            while not ended.wait(TICK):
                 watch()
         except BaseException as error:
             chunks.fail(error)
@@ -483,7 +497,7 @@ def run_chunks(count: int, spectrum: Callable[[int], bytes], finish: Callable[[i
     def try_engine(engine: Engine) -> bool:
         """Try one engine: True when no other is to be tried after it. Its network lives only as long as this call,
         so a rejected engine's device memory is free before the next engine starts."""
-        held: list[int] = []  # the chunks it ran ahead of the check, their results held by finish
+        held: list[int] = []
         current, used = None, False
 
         def ran(network: Network, taken: tuple[int, bytes], keep: bool) -> None:
@@ -492,7 +506,7 @@ def run_chunks(count: int, spectrum: Callable[[int], bytes], finish: Callable[[i
             masks = network.run(made, 1, _frames(made))
             seconds = time.monotonic() - started
             finish(index, made, masks, not keep)
-            device = getattr(network, "device_seconds", None)  # a GPU network says how long the device had it
+            device = getattr(network, "device_seconds", None)
             log(f"chunk {index + 1} of {count} on the {engine.name} in {seconds:.3f} s"
                 + ("" if device is None else f" ({device:.3f} s on the device)") + ("" if keep else ", held for the check"))
 
@@ -503,7 +517,7 @@ def run_chunks(count: int, spectrum: Callable[[int], bytes], finish: Callable[[i
             network = engine.start()
             made = chunks.first_spectrum()
             trying["since"] = time.monotonic()
-            network.run(made, 1, _frames(made))  # the first run also warms the device up
+            warm_up(network, made)
             ready = time.monotonic() - started
             trying["since"] = started = time.monotonic()
             masks = network.run(made, 1, _frames(made))
@@ -514,7 +528,7 @@ def run_chunks(count: int, spectrum: Callable[[int], bytes], finish: Callable[[i
                 current = None
             first_done.wait()
             if "masks" not in first:
-                return True  # the CPU failed, and its error is the run's
+                return True
             apart = agreement(masks, first["masks"])
             verdict = (f"ready in {ready:.1f} s, {each:.3f} s a chunk against the CPU's {first['seconds']:.3f} s, "
                        f"its masks {apart:.1f} dB from the CPU's (limit {AGREE_DB:.0f} dB)")
@@ -538,9 +552,9 @@ def run_chunks(count: int, spectrum: Callable[[int], bytes], finish: Callable[[i
         except Unavailable as why:
             log(f"{engine.name} not tried: {why}")
             return False
-        except Exception as error:  # a device's errors come as its runtime's: any of them ends this engine
+        except Exception as error:
             log(f"{engine.name} failed: {' '.join(str(error).split()) or type(error).__name__}")
-            if used:  # it had the chunks: the CPU takes them back, and no other engine is tried
+            if used:
                 how[0] = f"{engine.name}, then the CPU after it failed"
                 if current:
                     chunks.give_back([current[0]])
@@ -551,7 +565,7 @@ def run_chunks(count: int, spectrum: Callable[[int], bytes], finish: Callable[[i
                 settle(False)
                 chunks.give_back([*held, *([current[0]] if current else [])])
 
-    try:  # the two side by side; the CPU's error, if any, is the run's
+    try:
         if not others:
             ended.set()
         for _ in ordered_map(lambda work: work(), [on_cpu, on_others] if others else [on_cpu], 2):
@@ -578,18 +592,13 @@ def _overdue(name: str, waited: float, left: int, cpu: float, each: float) -> st
             f"chunks left in {left * cpu:.1f} s")
 
 
-# The separating process
-
-
 def _log(line: str) -> None:
-    print(LOG + line, file=sys.stderr, flush=True)  # a step's worker sends what it and its children print to the log
+    print(LOG + line, file=sys.stderr, flush=True)
 
 
 def cpu_engine(module, folder: Path, threads: int) -> Engine:
     """ONNX Runtime on the CPU: the engine every machine has."""
     def start() -> Network:
-        # On Windows the native module loads the library so that the Visual C++ runtime beside it is the one it
-        # gets (separator.rs load_beside): its absolute path is what makes that folder the first looked in.
         return module.SeparatorNetwork(str(runtime(folder).absolute()), str(folder / GRAPH), threads)
 
     return Engine("CPU", lambda: f"ONNX Runtime, {threads} threads", start)
@@ -605,11 +614,11 @@ def _stored(index: dict) -> tuple[list, list]:
 def nvidia_engine(module, folder: Path, index: dict) -> Engine:
     """Our CUDA kernels on the machine's NVIDIA GPU, through its driver: an engine no build has unless it is asked
     for (native/src/cuda.rs). It is tried where the native module was built with it, the model folder holds the
-    kernels (KERNELS) as pinned, and the GPU passes gpu_problem."""
+    kernels (KERNELS_NEWEST_FIRST) as pinned, and the GPU passes gpu_problem."""
     def facts() -> str:
         if not hasattr(module, "SeparatorCuda"):
             raise Unavailable("this build has no CUDA engine (native/src/cuda.rs says how to build one in)")
-        if problem := pinned_problem(folder, KERNELS):
+        if problem := pinned_problem(folder, dict(KERNELS_NEWEST_FIRST)):
             raise Unavailable(f"the model folder does not hold the CUDA kernels: {problem}")
         try:
             card = Card(*module.separator_gpu())
@@ -620,7 +629,7 @@ def nvidia_engine(module, folder: Path, index: dict) -> Engine:
         return str(card)
 
     def start() -> Network:
-        network = module.SeparatorCuda(str(folder / WEIGHTS), *_stored(index), [str(folder / name) for name in KERNELS], FRAMES)
+        network = module.SeparatorCuda(str(folder / WEIGHTS), *_stored(index), [str(folder / name) for name, _ in KERNELS_NEWEST_FIRST], FRAMES)
         _log(f"NVIDIA GPU (CUDA): the driver took the kernels {network.kernels}")
         return network
 
@@ -641,7 +650,7 @@ def vulkan_engines(module, folder: Path, index: dict, log: Callable[[str], None]
         return []
     try:
         devices, unread = Device.listed(module)
-    except Exception as error:  # no Vulkan loader, or one that fails
+    except Exception as error:
         log(f"Vulkan GPUs not tried: {' '.join(str(error).split())}")
         return []
     for place, why in unread.items():
@@ -681,13 +690,19 @@ def gpu_engines(module, folder: Path, index: dict, log: Callable[[str], None]) -
     return engines
 
 
-ONLY_ENGINE = "WOZMOD_DREAM_ENGINE"  # a developer's switch, to measure one GPU engine: a part of its name, or cuda
+ONLY_ENGINE = "WOZMOD_DREAM_ENGINE"
+
+
+def end_process_now(code: int) -> NoReturn:
+    """End this process with code, waiting for no thread: one held by a device that hangs never ends."""
+    sys.stderr.flush()
+    os._exit(code)
 
 
 def worker(job_path: str) -> None:
     """The separating process's main: run the job the file names (separate() writes it), each chunk's voice into the
     job's folder as it is finished, and a line with a chunk's number on stdout for each. A chunk whose voice is there
-    already is not run again."""
+    already is not run again. An error ends the process at once with the exit code FAILED, whatever threads still run."""
     try:
         job = json.loads(Path(job_path).read_text(encoding="utf-8"))
         module, folder, out = native.module, Path(job["model"]), Path(job["out"])
@@ -700,19 +715,19 @@ def worker(job_path: str) -> None:
             with open(job["sounds"][name], "rb") as stream:
                 stream.seek(8 * start)
                 sound = stream.read(8 * CHUNK)
-            return module.separator_spectrum(sound + bytes(8 * CHUNK - len(sound)))  # silence past the scene's end
+            return module.separator_spectrum(sound + bytes(8 * CHUNK - len(sound)))
 
         finishing: queue.SimpleQueue = queue.SimpleQueue()
-        drained = threading.Event()  # set once the finisher has written all it was given
+        drained = threading.Event()
 
         def finish(i: int, made: bytes, masks: bytes, held: bool) -> None:
             finishing.put((todo[i], made, masks, held))
 
-        def finisher() -> None:  # the voice of each chunk, beside the network's next run
-            held = []  # written as .held: the chunks an engine ran ahead of its check
+        def finisher() -> None:
+            held = []
             try:
                 while (item := finishing.get()) is not None:
-                    if isinstance(item, bool):  # the check is made: what was held is kept, or thrown away
+                    if isinstance(item, bool):
                         for k in held:
                             if item:
                                 os.replace(out / f"{k}.held", out / f"{k}.f32")
@@ -733,15 +748,12 @@ def worker(job_path: str) -> None:
                 drained.set()
 
         def abandon(why: str) -> None:
-            # A driver that stops answering cannot be interrupted or repaired from here; ending the process is the
-            # one way past it. What is finished stays, and separate() runs what is left on the CPU.
             _log(why)
             finishing.put(None)
             drained.wait()
             left = sum(not (out / f"{k}.f32").is_file() for k in todo)
             _log(f"this process ends here, with {left} chunks left for the CPU" if left else "this process ends here: nothing is left")
-            sys.stderr.flush()
-            os._exit(STALLED if left else 0)
+            end_process_now(STALLED if left else 0)
 
         def runner() -> str:
             try:
@@ -762,17 +774,16 @@ def worker(job_path: str) -> None:
         import traceback
 
         traceback.print_exc()
-        sys.stderr.flush()
-        os._exit(FAILED)  # not sys.exit: a device's threads may still run, and they must not hold the process
+        end_process_now(FAILED)
 
 
-FAILED = 3  # the separating process's exit code for an error it caught
-STALLED = 4  # and for a GPU engine it gave up waiting for: like a crash, the rest runs on the CPU
+FAILED = 3
+STALLED = 4
 
 
 def _command(job: Path) -> list[str]:
     if getattr(sys, "frozen", False):
-        return [sys.executable, WORKER, str(job)]
+        return [sys.executable, SEPARATOR_WORKER, str(job)]
     return [sys.executable, "-c", _BOOT, *(os.path.abspath(p) for p in sys.path), str(job)]
 
 
@@ -803,7 +814,7 @@ def separate(sounds: dict[str, bytes], spans: dict[str, Sequence[tuple[int, int]
             (folder / "job.json").write_text(json.dumps(job | {"gpu": gpu, "why": why}), encoding="utf-8")
             process = platform.ProcessTree(_command(folder / "job.json"), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE)
             try:
-                for _ in process.stdout:  # a line a finished chunk
+                for _ in process.stdout:
                     finished += 1
                     progress(finished, len(plan))
                 code = process.wait()

@@ -14,21 +14,25 @@ from .programs import (
 
 @dataclass(frozen=True)
 class Program:
-    member: str  # the encrypted program inside the disc image
-    staged: str  # the name of its decrypted copy in the disc's donor folder
+    """member is the encrypted program inside the disc image, staged its decrypted copy's name in the disc's donor
+    folder."""
+
+    member: str
+    staged: str
     plain: ProgramIdentity
     encrypted: ProgramIdentity
 
 
 @dataclass(frozen=True)
 class Disc:
-    donor: Donor  # its name is the disc's key in DISCS and its folder in the donors folder
+    """The donor's name is also the disc image's input name, its folder in the donors folder and the first item of every
+    donor pointer in data/. title is the disc as players see it named, without "disc image" or "program file"."""
+
+    donor: Donor
     program: Program
-    title: str  # the disc as players see it named, everywhere; each place adds "disc image", "disc" or "program file"
+    title: str
 
 
-# Keyed by the donor's name, which is also its disc image's input name, its folder in the donors folder and the
-# first item of every donor pointer in data/. The only copy of this mapping.
 DISCS = {disc.donor.name: disc for disc in (
     Disc(WO1_X360, Program("default.xex", "default.pe", WO1_X360_PROGRAM, WO1_X360_ENCRYPTED_PROGRAM),
          "Warriors Orochi (Xbox 360, USA)"),
@@ -39,7 +43,6 @@ DISCS = {disc.donor.name: disc for disc in (
 )}
 
 
-# The short keys the art data once used for an art pointer, and the disc name that keys it now.
 RETIRED_POINTER_KEYS = {"donor": WO1_X360.name, "wo2": WO2_X360.name}
 
 

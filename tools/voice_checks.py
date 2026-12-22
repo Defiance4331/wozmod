@@ -32,16 +32,13 @@ from screen_checks import Check
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-CAPTION_CALLERS = ("0x49dace", "0x49db4c")  # an event caption's draws (runtime/english_runtime.c event_line_key)
-RATE = 48_000  # the `record` format: float32 stereo
-SCAN_RATE = 8_000  # the rate takes are found at: 0.125 ms steps, far inside the 0.1 s asked
-DREAM_VOICES = range(0xAF3 + 241, 0xAF3 + 336)  # the Z Dream scenes' voice ids (formats.voice_ids.event_voice)
-FOUND = 0.3  # least normalised correlation of a played take: 0.57-0.74 over the music (run 2026-11-15_2151-levels-408)
-NEAR = 1.0  # seconds from a caption's start within which its take is looked for
+RATE = 48_000
+SCAN_RATE = 8_000
+DREAM_VOICES = range(0xAF3 + 241, 0xAF3 + 336)
+FOUND = 0.3
+NEAR = 1.0
 ASR = Path(__file__).resolve().parent / "asr_check.py"
 
-
-# ---- the recording's clock --------------------------------------------------
 
 def wav_data_offset(head: bytes) -> int:
     """Where a RIFF WAV's sample data starts (the `data` chunk's payload)."""
@@ -65,8 +62,6 @@ def recording_start(growth: list[list[float]], data_offset: int, frame_bytes: in
     return min(bounds)
 
 
-# ---- captions from the screen polls -----------------------------------------
-
 def caption_spans(polls: list[list], end: float) -> list[dict]:
     """Each caption shown during the polls, in order: its text (draws top to bottom), `start` the midpoint between
     the last poll without it and the first with it, `gap` that interval (the start's uncertainty), and `end` where
@@ -88,8 +83,6 @@ def caption_spans(polls: list[list], end: float) -> list[dict]:
         spans.append(current)
     return spans
 
-
-# ---- takes ------------------------------------------------------------------
 
 def decode(data: bytes, suffix: str, rate: int = SCAN_RATE) -> numpy.ndarray:
     """Mono float samples of an audio file's bytes at rate, through ffmpeg."""
@@ -138,8 +131,6 @@ def find(recording: numpy.ndarray, take: numpy.ndarray) -> tuple[float, float]:
     return best / SCAN_RATE, float(score[best])
 
 
-# ---- Whisper ----------------------------------------------------------------
-
 def hear(wav: Path, clips: list[dict], model: str = "medium") -> list[dict]:
     """asr_check.py over many stretches of one recording, one model load: each clip's transcript and language."""
     with tempfile.NamedTemporaryFile("w", suffix=".json", encoding="utf-8") as f:
@@ -152,11 +143,9 @@ def hear(wav: Path, clips: list[dict], model: str = "medium") -> list[dict]:
     return json.loads(out.stdout)
 
 
-# ---- assertions -------------------------------------------------------------
-
 def _voice_mode(settings: str) -> str:
     found = re.search(r"^\[language\][^\[]*?^voice=(\w+)", settings, re.M | re.S)
-    return found.group(1).lower() if found else "english"  # the runtime's default
+    return found.group(1).lower() if found else "english"
 
 
 def placed(heard: dict, takes: dict[int, bytes]) -> tuple[list[dict], float, list[dict]]:
@@ -189,7 +178,7 @@ def lines_in_english(heard: dict, settings: str, *, max_lag: float = 0.1, requir
     if "stock" not in heard:
         return Check(False, {"error": "no stock pass to measure the stock clips' start against: listen with stock"})
     for h in (heard, heard["stock"]):
-        if any(draws for _, draws in h["polls"][-1:]):  # its last line would be cut, or never recorded
+        if any(draws for _, draws in h["polls"][-1:]):
             return Check(False, {"error": f"{Path(h['wav']).name} ended while a caption still showed: listen longer"})
     bank = Path(heard["bank"]).read_bytes()
     spans, start, lines = placed(heard, bank_takes(bank, DREAM_VOICES))

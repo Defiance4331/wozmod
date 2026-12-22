@@ -23,31 +23,24 @@ import checkout
 import pytest
 
 RUNTIME = Path(__file__).resolve().parents[1] / "runtime"
-MACHINE = pytest.StashKey[int | None]()  # the run's shared hold on the machine lock
+MACHINE = pytest.StashKey[int | None]()
 REQUIRE_INPUTS = os.environ.get("WOZMOD_REQUIRE_INPUTS") == "1"
 os.environ.update(checkout.inputs())
-# Test files go to this checkout's work/, on disk: the slow tests build game copies, voice banks and art of several GB
-# each, six at a time, and /tmp is often a tmpfs that holds them in RAM. pytest and the programs the tests start
-# take their temporary folder from TMPDIR.
 TEST_TMP = Path(__file__).resolve().parents[1] / "work" / "test-tmp"
 TEST_TMP.mkdir(parents=True, exist_ok=True)
-os.environ["TMPDIR"] = str(TEST_TMP)  # over an inherited TMPDIR too, which is often under /tmp as well
-tempfile.tempdir = None  # read TMPDIR again
+os.environ["TMPDIR"] = str(TEST_TMP)
+# gettempdir() caches its answer: https://docs.python.org/3/library/tempfile.html#tempfile.tempdir
+tempfile.tempdir = None
 
 
-# Why each test that uses c_library is linux_only.
 C_LIBRARY = "C logic compiled for the host with cc; the Wine stand-in exes cover the DLL on Windows"
-# Why each test that uses font_python is linux_only.
 FONT_PYTHON = ("draws with the font Python (the pinned renderer, tools/sdk/prepare-renderer), a developer tool; "
                "players get what it draws in lettering.zip")
-# The fixtures whose users are linux_only, and why.
 LINUX_FIXTURES = {"c_library": C_LIBRARY, "font_python": FONT_PYTHON}
-# Windows, but not Wine: Wine's ntdll names its version.
 REAL_WINDOWS = sys.platform == "win32" and not hasattr(ctypes.CDLL("ntdll"), "wine_get_version")
-# Each system mark: where its tests run, and what its skips say elsewhere.
 SYSTEM_MARKS = {"linux_only": (sys.platform == "linux", "Linux only"),
                 "real_windows": (REAL_WINDOWS, "Windows only, not Wine")}
-ELSEWHERE = pytest.StashKey[bool]()  # set on a test a system mark skips here: its skip is no missing input
+ELSEWHERE = pytest.StashKey[bool]()
 
 
 def _private_display() -> subprocess.Popen | None:
@@ -72,15 +65,12 @@ def pytest_configure(config) -> None:
     config.addinivalue_line("markers", "linux_only(reason): skipped on other systems, with the reason, which is required")
     config.addinivalue_line("markers", "real_windows(reason): skipped but on Windows itself (not Wine), with the reason "
                             "(what Wine cannot show), which is required")
-    if os.name == "posix" and not hasattr(config, "workerinput"):  # once, before the workers start: they inherit it
-        # Six workers beside a benchmark skew its numbers: a parallel run waits its turn and holds the machine
-        # shared while it lasts. A run in one process (-n0, the commit hook's checks) is too light to skew one.
+    if os.name == "posix" and not hasattr(config, "workerinput"):
         if getattr(config.option, "numprocesses", None) not in (None, 0):
             import machine_lock
 
             config.stash[MACHINE] = machine_lock.hold("test", "this test run")
 
-        # A child that needs a display gets a private one, never the contributor's desktop.
         os.environ.pop("DISPLAY", None)
         os.environ.pop("WAYLAND_DISPLAY", None)
 
@@ -106,7 +96,8 @@ def private_display():
             os.environ.pop("DISPLAY", None)
 
 
-@pytest.hookimpl(tryfirst=True)  # before xdist reads the xdist_group marks
+# before xdist reads xdist_group: https://github.com/pytest-dev/pytest-xdist/blob/v3.8.0/src/xdist/remote.py#L236-L254
+@pytest.hookimpl(tryfirst=True)
 def pytest_collection_modifyitems(items, config) -> None:
     """Keep the tests that share a module fixture on one worker, and move the slow_first tests to the front.
 
@@ -143,7 +134,7 @@ def _system_marks(item) -> None:
                 item.stash[ELSEWHERE] = True
                 item.user_properties.append(("other_platform", name))
             else:
-                item.user_properties.append(("only_on", name))  # packaging/windows_check.py: this one ran
+                item.user_properties.append(("only_on", name))
 
 
 @pytest.fixture(autouse=True)
@@ -172,7 +163,8 @@ def pytest_runtest_makereport(item, call):
             report.longrepr = f"required test skipped: {reason}"
 
 
-@pytest.hookimpl(wrapper=True, tryfirst=True)  # around the terminal reporter's, so after its count line
+# outside the terminal reporter, which prints the counts: https://github.com/pytest-dev/pytest/blob/9.1.1/src/_pytest/terminal.py#L957-L993
+@pytest.hookimpl(wrapper=True, tryfirst=True)
 def pytest_sessionfinish(session):
     """End the output with the failed and errored tests' ids, so `pytest -q | tail -1` names what to rerun instead
     of only counting it. A run with none adds nothing."""
@@ -250,7 +242,6 @@ def built(tmp_path_factory):
             assert made == mine, f"{named} is the {step} build of another tree: its key is {made}, this tree's {mine}"
             return Path(named)
         if step not in shared:
-            # Leave failed builds with the test. A passing test loses its tmp_path immediately.
             staging = folder / step
             staging.mkdir(parents=True)
             reference.build(step, staging)
@@ -303,10 +294,10 @@ def hires_sheet(monkeypatch, tmp_path):
     def decoded(row) -> Image.Image:
         scale, levels = HIRES_PACKINGS[0]
         w, h = hires_extent(scale, row.w, row.h, row.band, row.per_col, levels)
-        sides = [1 << (n - 1).bit_length() for n in (w, h)]  # a G1T's sides are powers of two
+        sides = [1 << (n - 1).bit_length() for n in (w, h)]
         pitch, blocks = w // 4 * 16, row.blocks[0][0]
         payload = b"".join(blocks[y * pitch:(y + 1) * pitch] + bytes(sides[0] // 4 * 16 - pitch) for y in range(h // 4))
-        payload += bytes(sides[0] * sides[1] - len(payload))  # DXT5: a byte per texel; zero blocks are transparent
+        payload += bytes(sides[0] * sides[1] - len(payload))
         texture = parse_g1t(g1t(PIXEL_FORMAT_DXT5, *sides, payload)).textures[0]
         return Image.frombytes("RGBA", tuple(sides), texture.decode_rgba()).crop((0, 0, w, h))
 

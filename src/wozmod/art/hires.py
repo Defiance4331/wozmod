@@ -1,4 +1,4 @@
-"""Write and read hires.bin, the runtime's bank of hi-res lettering."""
+"""Write and read hires.bin, the runtime's bank of hi-res lettering. Importing this module does not need Pillow."""
 
 from __future__ import annotations
 
@@ -11,39 +11,30 @@ from typing import TYPE_CHECKING, BinaryIO
 from wozmod.formats.textures import encode_dxt5
 from wozmod.runtime.shared import DEFINES
 
-if TYPE_CHECKING:  # Pillow stays out of the import: the font tools import this module without it
+if TYPE_CHECKING:
     from PIL import Image
 
-HIRES_SCALE = 3  # sheet texels per stock texel: 1:1 on a 2160-high screen
+HIRES_SCALE = 3
 
-# The row flags and the limits past which the runtime refuses the whole bank, as runtime/shared.h has them.
-HIRES_OVERLAY = DEFINES["HIRES_OVERLAY"]  # scale flag: native plate first, vector lettering over it
-HIRES_RIGHT_GROW = DEFINES["HIRES_RIGHT_GROW"]  # the minimum is growth, preserving an unresolved help right edge
+HIRES_OVERLAY = DEFINES["HIRES_OVERLAY"]
+HIRES_RIGHT_GROW = DEFINES["HIRES_RIGHT_GROW"]
 HIRES_SCALE_MASK = DEFINES["HIRES_SCALE_MASK"]
 HIRES_KEY_ENTRY = DEFINES["HIRES_KEY_ENTRY"]
 HIRES_MAX, HIRES_SHEETS, HIRES_BANKS = DEFINES["HIRES_MAX"], DEFINES["HIRES_SHEETS"], DEFINES["HIRES_BANKS"]
 HIRES_SCALE_MIN, HIRES_SCALE_MAX = DEFINES["HIRES_SCALE_MIN"], DEFINES["HIRES_SCALE_MAX"]
 HIRES_LEVELS = DEFINES["HIRES_LEVELS"]
 HIRES_SIDE_MIN_LOG2, HIRES_SIDE_MAX_LOG2 = DEFINES["HIRES_SIDE_MIN_LOG2"], DEFINES["HIRES_SIDE_MAX_LOG2"]
-HIRES_BAND_MASK = 0xFFFF  # the band field's low half; its high half holds the minimum
-UV_CAP = 4095  # the quad UV field holds 12 texel bits: every far edge stays at or below it
+HIRES_BAND_MASK = 0xFFFF
+UV_CAP = 4095  # 0x5DD950 packs a quad's UV as texel << 4 | 8 in 16 bits, so a texel has 12
 
 
-# The packed bank (HRS4). All lettering is drawn once, at HIRES_SCALE; from it the bank holds packings
-# (HIRES_PACKINGS), each at its own size and with its own levels, each level half the one before. In a packing every
-# row's sheet image (optionally tight-cropped to its ink sub-rect `crop` in stock texels) sits in a shared DXT5 sheet
-# of at most 4096 texels a side, beside the others. Each sheet level is stored as raw RFC 1951 deflate when smaller than
-# its raw DXT5 byte count, else raw; the runtime loads and inflates sheets lazily on first draw for the display's
-# active packing and level. Layout, all u32: magic ("HRS4"), row count, packing count, sheet count; per row entry,
-# item, scale (with flags), w, h, band | minimum << 16, per_col, crop_x | crop_y << 16, crop_w | crop_h << 16; per
-# packing scale | levels << 8; per packing and row the sheet index and origin (x | y << 16, level-0 texels); per sheet
-# log2 w | log2 h << 8 | levels << 16 followed by HIRES_LEVELS (offset, stored_size) pairs.
 HIRES_MAGIC = b"HRS4"
-HIRES_PACKINGS = ((3, 2), (2, 1))  # texels per stock texel and levels: 3x and 1.5x, and 2x for the sizes they miss
+HIRES_PACKINGS = ((3, 2), (2, 1))
 HIRES_ROW = struct.Struct("<9I")
 HIRES_PLACE = struct.Struct("<2I")
 HIRES_SHEET = struct.Struct(f"<I{2 * HIRES_LEVELS}I")
-GUTTER = 8  # transparent texels between images: bilinear taps at level 1 stay inside a 4-texel band of it
+DXT_BLOCK_SIDE = 4
+GUTTER = DXT_BLOCK_SIDE << (max(levels for _, levels in HIRES_PACKINGS) - 1)
 _DEFLATE_LEVEL = 1
 
 
@@ -57,7 +48,7 @@ class HiresRow:
     and per packing its sheet image's DXT5 blocks, level by level (hires_blocks). overlay: the native plate is drawn
     first and the lettering over it. minimum: the narrowest the quad may be; with right_grow, width added on the
     right instead. crop: optional (x, y, w, h) ink sub-rect in stock texels when per_col == 0; (0, 0, 0, 0) means the
-    whole (0, 0, w, h) image."""
+    whole (0, 0, w, h) image. Entry 0 is the sheet of option rows, which the runtime draws itself."""
     entry: int
     item: int
     w: int
@@ -146,7 +137,7 @@ def hires_sheet(art: Image.Image, stock_w: int, band_h: int, per_col: int, scale
         sub = art.crop((cx * scale, cy * scale, (cx + cw) * scale, (cy + ch) * scale))
         canvas.paste(sub, (0, 0))
         return canvas
-    bands = art.height // (band_h * scale)  # rows past the last whole band stay transparent
+    bands = art.height // (band_h * scale)
     canvas = pillow.new("RGBA", hires_extent(scale, stock_w, art.height // scale, band_h, per_col, levels))
     per_col = per_col or bands
     for b in range(bands):
@@ -244,7 +235,7 @@ def _pack(sizes: list[tuple[int, int]]) -> tuple[list[tuple[int, int, int]], lis
         y, x, at = spot
         places[i] = (sheet, x, y)
         used[sheet] = [max(used[sheet][0], x + w), max(used[sheet][1], y + h)]
-        right = x + w + GUTTER  # the image and its gutter become one segment; what they cover is cut away
+        right = x + w + GUTTER
         rest = [[max(sx, right), sy, sx + sw - max(sx, right)] for sx, sy, sw in sky[at:] if sx + sw > right]
         sky[at:] = [[x, y + h + GUTTER, w + GUTTER]] + rest
     return places, [(u[0], u[1]) for u in used]
@@ -252,13 +243,12 @@ def _pack(sizes: list[tuple[int, int]]) -> tuple[list[tuple[int, int, int]], lis
 
 def hires_bank(rows: list[HiresRow], out: BinaryIO) -> None:
     """Write the bank file of rows, in their order, to out. Raises HiresError, before it writes anything, for a row
-    whose blocks are not its image at every level of every packing or whose image passes the UV cap, and for a bank
-    past the runtime's limits. Sheets are encoded and compressed one level at a time so peak memory stays at one
-    sheet level."""
-    _within_limits(len(rows), HIRES_PACKINGS, [])  # first: the image sizes below need levels in bounds
+    whose blocks are not its image at every level of every packing or whose image passes the UV cap, for rows of one
+    texture that overlap (the runtime draws only the first), and for a bank past the runtime's limits. The runtime's
+    hires_bank_read reads the same layout. Sheets are encoded and compressed one level at a time so peak memory stays
+    at one sheet level."""
+    _within_limits(len(rows), HIRES_PACKINGS, [])
     fields = []
-    # Runtime takes the first intersecting row. Disjoint tiles may share a
-    # target, but overlapping replacements would silently hide one another.
     regions = {}
     for row in rows:
         _validate_crop(row.w, row.h, row.per_col, row.crop)
@@ -273,7 +263,7 @@ def hires_bank(rows: list[HiresRow], out: BinaryIO) -> None:
         scale = HIRES_SCALE | HIRES_OVERLAY * row.overlay | HIRES_RIGHT_GROW * row.right_grow
         fields.append(HIRES_ROW.pack(row.entry, row.item, scale, row.w, row.h, row.band | row.minimum << 16,
                                      row.per_col, cx | cy << 16, cw | ch << 16))
-    places, dims, laid = [], [], []  # laid: per sheet, its packing and the (row, size, x, y) images on it
+    places, dims, laid = [], [], []
     for bank, (scale, levels) in enumerate(HIRES_PACKINGS):
         unique_sizes: list[tuple[int, int]] = []
         unique_rows: list[HiresRow] = []
@@ -284,7 +274,7 @@ def hires_bank(rows: list[HiresRow], out: BinaryIO) -> None:
             size = hires_extent(scale, row.w, row.h, row.band, row.per_col, levels, row.crop)
             _require(size[0] <= UV_CAP and size[1] <= UV_CAP,
                      f"{name}: {size[0]}x{size[1]} texels pass the UV cap {UV_CAP}")
-            want = [(size[0] >> k) * (size[1] >> k) for k in range(levels)]  # DXT5: a byte per texel
+            want = [(size[0] >> k) * (size[1] >> k) for k in range(levels)]
             got = [len(b) for b in row.blocks[bank]]
             _require(got == want, f"{name}: levels of {got} bytes, not {want}")
             digest = hashlib.sha256(b"".join(row.blocks[bank])).digest()
@@ -359,7 +349,7 @@ def hires_bank(rows: list[HiresRow], out: BinaryIO) -> None:
 
 def _sheet_level(w: int, h: int, images: list[tuple[bytes, int, int, int, int]]) -> bytearray:
     """A w x h sheet level's DXT5 blocks, transparent but for images: (blocks, w, h, x, y) each, in texels."""
-    level, pitch = bytearray(w * h), w * 4  # bytes per row of 4x4 blocks
+    level, pitch = bytearray(w * h), w * 4
     for blocks, image_w, image_h, x, y in images:
         start, row_pitch = y // 4 * pitch + x * 4, image_w * 4
         for by in range(image_h // 4):
@@ -384,7 +374,6 @@ def read_hires_bank(blob: bytes) -> list[HiresRow]:
     table = [HIRES_SHEET.unpack_from(blob, at + HIRES_SHEET.size * s) for s in range(sheets)]
     _within_limits(count, packings, [(row[0] & 0xFF, row[0] >> 8 & 0xFF) for row in table])
 
-    # Inflate each (sheet, level) at most once
     inflated: dict[tuple[int, int], bytes] = {}
     for s, rec in enumerate(table):
         shape = rec[0]
@@ -419,7 +408,7 @@ def read_hires_bank(blob: bytes) -> list[HiresRow]:
             row_levels = []
             for k in range(levels):
                 lvl_data = inflated[(sheet, k)]
-                pitch, width = (sheet_w >> k) * 4, (w_k >> k) * 4  # bytes per row of 4x4 blocks
+                pitch, width = (sheet_w >> k) * 4, (w_k >> k) * 4
                 start = (y >> k) // 4 * pitch + (x >> k) * 4
                 row_levels.append(b"".join(lvl_data[start + r * pitch:start + r * pitch + width]
                                            for r in range((h_k >> k) // 4)))

@@ -11,8 +11,8 @@ import pytest
 
 
 RATE = 48000
-GAIN_DB, CEILING_DBTP = 5.6, -1.0  # the owner's decision: normal play at -16 LUFS, true peak at most -1 dBTP
-SILENT = 2  # AUDCLNT_BUFFERFLAGS_SILENT
+GAIN_DB, CEILING_DBTP = 5.6, -1.0
+SILENT = 2
 
 
 @pytest.fixture(scope="module")
@@ -91,7 +91,7 @@ def true_peak_db(x: np.ndarray) -> float:
     spectrum = np.fft.rfft(x, n=n, axis=0)
     wide = np.zeros((2 * n + 1, x.shape[1]), complex)
     wide[:n // 2 + 1] = spectrum
-    wide[n // 2] *= 0.5  # the Nyquist bin, split between its two images
+    wide[n // 2] *= 0.5
     return float(20 * np.log10(np.abs(np.fft.irfft(wide, n=4 * n, axis=0) * 4).max()))
 
 
@@ -117,8 +117,8 @@ def test_loud_signals_come_out_at_or_under_the_ceiling(master):
     also sit near the ceiling, not crushed under it (a wrong need, such as one squared, over-limits)."""
     gain = 10 ** (GAIN_DB / 20)
     t = np.arange(RATE) / RATE
-    tone = 10 ** ((CEILING_DBTP + 6) / 20) / gain * np.sin(2 * np.pi * 997 * t)  # 6 dB over the ceiling
-    between = 10 ** (2 / 20) / gain * np.sin(np.pi * np.arange(RATE) / 2 + np.pi / 4)  # +2 dBTP, samples at -1.01
+    tone = 10 ** ((CEILING_DBTP + 6) / 20) / gain * np.sin(2 * np.pi * 997 * t)
+    between = 10 ** (2 / 20) / gain * np.sin(np.pi * np.arange(RATE) / 2 + np.pi / 4)
     bursts = band_limited_noise(1, 20000, 1) * 0.3 / gain * (1 + 3 * (np.arange(RATE)[:, None] % 9000 < 300))
     cases = {
         "997 Hz, 6 dB over, right channel 6 dB under the left": np.stack([tone, tone / 2], 1),
@@ -139,7 +139,7 @@ def test_a_signal_under_the_ceiling_comes_out_as_the_input_times_the_gain_delaye
     x = (band_limited_noise(1, 16000, 2) * 0.05).astype(np.float32)
     y = stream.run(x, block=441)
     assert true_peak_db(x * stream.gain) < -8
-    assert stream.delay * 1000 / RATE < 3  # the lookahead and the detector's span, about 2.6 ms
+    assert stream.delay * 1000 / RATE < 3
     assert np.array_equal(y[stream.delay:], x[:-stream.delay] * np.float32(stream.gain))
     assert not y[:stream.delay].any()
 
@@ -149,10 +149,10 @@ def test_the_gain_returns_to_exactly_one_after_a_peak(master):
     the first loud moment the whole session stays a little quieter than input times gain."""
     stream = Stream(master, wave_format(3, 2, 32))
     gain = 10 ** (GAIN_DB / 20)
-    loud = np.full((480, 2), 2 / gain, np.float32)  # +6 dB over full scale: about 7 dB of reduction
+    loud = np.full((480, 2), 2 / gain, np.float32)
     quiet = (band_limited_noise(4, 16000, 3) * 0.05).astype(np.float32)
     y = stream.run(np.concatenate([loud, quiet]))
-    after = slice(480 + stream.delay + 3 * RATE, None)  # 3 s on: 25 release time constants
+    after = slice(480 + stream.delay + 3 * RATE, None)
     assert np.array_equal(y[after], quiet[3 * RATE:-stream.delay] * np.float32(stream.gain))
 
 
@@ -162,7 +162,7 @@ def test_a_silent_block_still_plays_the_delay_lines_tail(master):
     stream = Stream(master, wave_format(3, 2, 32))
     sound = np.full((480, 2), 0.25, np.float32)
     stream.run(sound)
-    silent = np.full((480, 2), 123.0, np.float32)  # what a silent block's buffer may hold: anything
+    silent = np.full((480, 2), 123.0, np.float32)
     assert stream.release(silent, SILENT) == 0
     tail = np.zeros((480, 2), np.float32)
     tail[:stream.delay] = np.float32(0.25) * np.float32(stream.gain)
@@ -175,15 +175,14 @@ def test_each_sample_format_runs_as_the_same_signal(master):
     swapped. Every format the stage takes gives the float stream's output to within its own rounding; every other
     is not taken, so its stream passes through untouched."""
     gain = 10 ** (GAIN_DB / 20)
-    x = np.sin(2 * np.pi * 440 * np.arange(4800) / RATE)[:, None] * np.array([0.9, -0.5]) / gain  # one peak over
+    x = np.sin(2 * np.pi * 440 * np.arange(4800) / RATE)[:, None] * np.array([0.9, -0.5]) / gain
     reference = Stream(master, wave_format(3, 2, 32)).run(x.astype(np.float32))
-    encodings = {  # format: (bytes, dtype, full scale, error allowed in full-scale units)
-        "float32": (wave_format(3, 2, 32), "<f4", 1, 0),  # the same floats: exactly
+    encodings = {
+        "float32": (wave_format(3, 2, 32), "<f4", 1, 0),
         "float32 extensible": (extensible(3, 2, 32, 32), "<f4", 1, 0),
-        # integers: the input's rounding, times the gain, and the output's
         "int16": (wave_format(1, 2, 16), "<i2", 2 ** 15, 2.5 / 2 ** 15),
         "int24": (wave_format(1, 2, 24), None, 2 ** 23, 2.5 / 2 ** 23),
-        "int32": (wave_format(1, 2, 32), "<i4", 2 ** 31, 2.5 / 2 ** 23),  # the stage runs in 24-bit floats
+        "int32": (wave_format(1, 2, 32), "<i4", 2 ** 31, 2.5 / 2 ** 23),
         "int24-in-32 extensible": (extensible(1, 2, 32, 24), "<i4", 2 ** 31, 2.5 / 2 ** 23),
     }
     worst = {}

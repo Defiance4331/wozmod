@@ -7,13 +7,14 @@ from __future__ import annotations
 
 import re
 import struct
+from typing import NamedTuple
 
 from wozmod import resources
 
 from .shared import SHARED_H, c_integer, defines, without_comments
 
 C_SOURCE = resources.root() / "runtime" / "english_runtime.c"
-SOURCE = SHARED_H.read_text(encoding="utf-8") + C_SOURCE.read_text(encoding="utf-8")  # as the compiler sees it
+SOURCE = SHARED_H.read_text(encoding="utf-8") + C_SOURCE.read_text(encoding="utf-8")
 
 
 def c_array(name: str, source: str = SOURCE) -> list:
@@ -49,6 +50,49 @@ def c_array(name: str, source: str = SOURCE) -> list:
     return values if len(sizes) == 2 else list(values[0])
 
 
+_C_TYPES = {"char": "c", "u8": "B", "u16": "H", "u32": "I", "int": "i", "float": "f"}
+
+
+class CMember(NamedTuple):
+    """Where a member lies in its struct, and its struct-module format."""
+    offset: int
+    format: str
+
+    def read(self, raw: bytes, at: int = 0):
+        """The member of the struct at ``at`` in raw: a number, or a list for an array."""
+        values = struct.unpack_from(self.format, raw, at + self.offset)
+        return values[0] if len(values) == 1 else list(values)
+
+
+class CStruct(NamedTuple):
+    size: int
+    members: dict[str, CMember]
+
+
+def c_struct(name: str, source: str) -> CStruct:
+    """The layout, in the 32-bit DLL, of ``struct name`` or of the variable ``name`` of an unnamed struct. A member
+    it cannot lay out (a nested struct, another type, an array size that is no integer or define) raises ValueError."""
+    source = without_comments(source)
+    struct_body = re.search(rf"\bstruct\s+{name}\s*\{{([^{{}}]*)\}}|\bstruct\s*\{{([^{{}}]*)\}}\s*{name}\b", source)
+    if struct_body is None:
+        raise ValueError(f"{name} is no struct without nested ones")
+    known, members, end, widest = defines(source), {}, 0, 1
+    for declaration in filter(None, map(str.strip, (struct_body[1] or struct_body[2]).split(";"))):
+        kind, declarators = re.fullmatch(r"(?:(?:volatile|const)\s+)*((?:struct\s+)?\w+)\s*(.*)", declaration,
+                                         re.S).groups()
+        for declarator in declarators.split(","):
+            member = re.fullmatch(r"\s*(\*?)\s*(\w+)\s*(?:\[\s*(\w+)\s*\])?\s*", declarator)
+            code = member and ("I" if member[1] else _C_TYPES.get(kind))
+            count = member and (known.get(member[3], c_integer(member[3])) if member[3] else 1)
+            if not code or not count:
+                raise ValueError(f"{name} has a member of unknown layout: {declaration!r}")
+            width = struct.calcsize(f"<{code}")
+            offset = -(-end // width) * width
+            members[member[2]] = CMember(offset, f"<{count}{code}")
+            end, widest = offset + count * width, max(widest, width)
+    return CStruct(-(-end // widest) * widest, members)
+
+
 DEFINES = defines(SOURCE)
 if _twice := sorted(defines(SHARED_H.read_text(encoding="utf-8")).keys() & defines(C_SOURCE.read_text(encoding="utf-8"))):
     raise ValueError(f"runtime/shared.h and english_runtime.c both define {', '.join(_twice)}: keep each in one file")
@@ -63,7 +107,7 @@ def sites(source: str = SOURCE) -> dict:
              known["SCENARIO_TEXT_DRAW"]: (lane("scenario").width, True),
              known["DREAM_SUMMARY_DRAW"]: (lane("dream").width, True),
              known["CAPTION_CUE"]: (lane("caption").width, False), known["HISTORY_DRAW"]: (lane("history").width, False)}
-    found |= {site: (row[6], True) for site, row in text_boxes.page_rows().items()}
+    found |= {site: (row.box, True) for site, row in text_boxes.page_rows().items()}
     found |= {site: (row.width, row.kind == "described") for row in text_lanes.LANES
               if row.kind in ("boxed", "described") for site in row.sites}
     return found | {site: (width, False) for site, width in single_line_sites(source).items()}
@@ -102,7 +146,7 @@ def runtime_writes(source: str = SOURCE) -> list[tuple[str, int, bytes | None, i
         rows.append((name, _address(name, known), stock, len(stock)))
     for name, offset, size in re.findall(r"\bwrite_at\(\s*(\w+)(?:\s*\+\s*(0x[0-9A-Fa-f]+|\d+))?\s*,[^;]*?,\s*(\d+)\s*\)",
                                          code):
-        if name in known or c_integer(name) is not None:  # else a loop variable over the arrays above
+        if name in known or c_integer(name) is not None:
             rows.append((name, _address(name, known) + int(offset or "0", 0), None, int(size)))
     return rows
 

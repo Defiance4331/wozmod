@@ -19,7 +19,7 @@ spec.loader.exec_module(windows_imports)
 def _library(imports: list[str], delayed: list[str] = ()) -> bytes:
     """A 64-bit PE file whose import table names imports and whose delay-load table names delayed: the headers as a
     linker writes them, and one section holding both tables and the names."""
-    base, raw = 0x1000, 0x200  # the section's virtual address and its place in the file
+    base, raw = 0x1000, 0x200
     tables = 20 * (len(imports) + 1) + 32 * (len(delayed) + 1)
     names, body = {}, b""
     for name in (*imports, *delayed):
@@ -39,10 +39,10 @@ def _library(imports: list[str], delayed: list[str] = ()) -> bytes:
 
 
 def test_a_library_gets_every_dll_it_imports_that_windows_lacks_beside_it(tmp_path):
-    # Bug: a library the release carries imports a DLL nobody listed (ONNX Runtime 1.32 imports vcruntime140_1.dll,
-    # which the hand-kept list lacked), an import after the first or in the delay-load table is not read, or what a
-    # bundled DLL itself imports is forgotten: on a PC without the Visual C++ redistributable the library does not
-    # load and the install stops. Or a DLL no source has is passed over in silence.
+    """Bug: a library the release carries imports a DLL nobody listed (ONNX Runtime 1.32 imports vcruntime140_1.dll,
+    which the hand-kept list lacked), an import after the first or in the delay-load table is not read, or what a
+    bundled DLL itself imports is forgotten: on a PC without the Visual C++ redistributable the library does not
+    load and the install stops. Or a DLL no source has is passed over in silence."""
     folder, program = tmp_path / "library", tmp_path / "program"
     folder.mkdir()
     program.mkdir()
@@ -65,19 +65,17 @@ def test_a_library_gets_every_dll_it_imports_that_windows_lacks_beside_it(tmp_pa
 
 
 def test_a_zip_is_told_which_dlls_windows_would_not_find_in_it_first(tmp_path):
-    # Bug: the check of the Windows download passes a library whose import Windows would take from elsewhere: it
-    # counts a DLL in some other folder of the zip, where Windows never looks, or a Visual C++ runtime DLL in the
-    # program's DLL folder, which Windows reaches only after System32 (where a PC's own, older copy wins: ONNX
-    # Runtime then crashes), or it looks only at the first library.
+    """Bug: the check of the Windows download passes a library whose import Windows would take from elsewhere: it
+    counts a DLL in some other folder of the zip, where Windows never looks, or a Visual C++ runtime DLL in the
+    program's DLL folder, which Windows reaches only after System32 (where a PC's own, older copy wins: ONNX
+    Runtime then crashes), or it looks only at the first library."""
     with zipfile.ZipFile(tmp_path / "made.zip", "w") as made:
         made.writestr("wozmod/wozmod.exe", _library(["kernel32.dll", "python314.dll"]))
         made.writestr("wozmod/_internal/python314.dll", _library(["VCRUNTIME140.dll"]))
         made.writestr("wozmod/_internal/vcruntime140.dll", _library([]))
         made.writestr("wozmod/_internal/msvcp140.dll", _library([]))
         made.writestr("wozmod/_internal/libffi-8.dll", _library([]))
-        # found: what Python loaded at the start, and a DLL of ours that only the program's folder holds
         made.writestr("wozmod/_internal/sub/fine.pyd", _library(["python314.dll", "vcruntime140.dll", "libffi-8.dll"]))
-        # not found first: a runtime DLL that only the program's folder holds, behind System32
         made.writestr("wozmod/_internal/sub/shadowed.pyd", _library(["MSVCP140.dll"]))
         made.writestr("wozmod/_internal/voice/windows/runtime.dll", _library(["MSVCP140.dll", "msvcp140_1.dll", "nowhere.dll"]))
         made.writestr("wozmod/_internal/voice/windows/msvcp140_1.dll", _library(["vcruntime140_1.dll"]))
@@ -90,8 +88,8 @@ def test_a_zip_is_told_which_dlls_windows_would_not_find_in_it_first(tmp_path):
 
 
 def test_a_zip_is_told_which_dll_names_it_holds_in_two_versions(tmp_path):
-    # Bug: the download carries an older Visual C++ runtime DLL in one folder and a newer one in another: whichever
-    # the process loads first serves every library, so one built for the newer runs on the older.
+    """Bug: the download carries an older Visual C++ runtime DLL in one folder and a newer one in another: whichever
+    the process loads first serves every library, so one built for the newer runs on the older."""
     with zipfile.ZipFile(tmp_path / "made.zip", "w") as made:
         made.writestr("wozmod/_internal/VCRUNTIME140.dll", _library(["kernel32.dll"]))
         made.writestr("wozmod/_internal/voice/vcruntime140.dll", _library([]))
@@ -104,9 +102,9 @@ def test_a_zip_is_told_which_dll_names_it_holds_in_two_versions(tmp_path):
 
 @pytest.mark.skipif(not os.environ.get("WOZMOD_RELEASE"), reason="set WOZMOD_RELEASE to release zips (os.pathsep list)")
 def test_the_windows_release_holds_every_dll_its_programs_and_libraries_import():
-    # Bug: the Windows download lacks a DLL one of its libraries imports, holds it where Windows looks only after
-    # System32, or holds two versions of it: the library then loads only on PCs that happen to have the right one.
-    # A new version of a bundled library that adds an import, or a packaging step that drops or moves a file.
+    """Bug: the Windows download lacks a DLL one of its libraries imports, holds it where Windows looks only after
+    System32, or holds two versions of it: the library then loads only on PCs that happen to have the right one.
+    A new version of a bundled library that adds an import, or a packaging step that drops or moves a file."""
     zips = [release for release in os.environ["WOZMOD_RELEASE"].split(os.pathsep) if "windows" in Path(release).name]
 
     assert {release: (windows_imports.missing(Path(release)), windows_imports.differing(Path(release))) for release in zips} \

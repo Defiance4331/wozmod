@@ -1,35 +1,8 @@
 #include "soldier_slide.h"
 
-/* ---- Push-apart on walkers ----------------------------
-   push_characters_apart 0x422200 and its yield rule 0x420EF0
-   on every walker of every squad walk_tick moves,
-   bodies included (stock takes officers like soldiers), once a tick after the
-   steps (stock: after the character step and the pose, before the stage
-   collision 0x423A10):
-   - A in order (squad, then walker index; stock: record index), its centre
-     frozen for its neighbour loop; B read fresh, so earlier pushes count;
-   - neighbours B whose position lies in A's box: A.pos +- (rA + 22.0) (f64
-     0x6CE6C0; stock queries the grid 0x9CC040 for that box);
-   - radius r = type record +0x88 (50.0), half-height h = +0x84 * 0.5 (f64
-     0x6CE260); the type record is 0x460A50(type = cast record +6, actor+0xEEE);
-   - overlap: dx^2 + dz^2 <= (rA + rB)^2 and |dy| <= hA + hB, centres at y + h;
-   - one of the pair moves by the full penetration rA + rB - dist along the xz
-     line; within 1.1920929e-5 (0x6CECF0) the direction is not normalised;
-   - who moves (0x420EF0, for two non-player humanoids without the motion keys:
-     walker motions 0-5 carry none, inferred): the higher class byte chr+0x1826
-     moves (7, or min(squad+0x7A, 3) with unit flag 0x200: 0x461BC0), then the
-     lower unit+0x7B (init_squad_member 0x44050C-0x4405BA), then the larger
-     chr+0xEF0, and on a tie A.
-   chr+0xEF0 (rank_characters_for_draw 0x505D00, 0x5064A5-0x50652E) is the xz
-   distance squared, +0x40 to +0x40, to the nearer active player (records 0
-   and 1 with +0x17E8 & 2), 0 with none: the same formula on the walker's
-   position, which no camera enters. Stock takes part only once a character
-   has a model (the camera's ranking); walkers all take part (the
-   camera-independent rule). No LCG: the special contact branches (0x420A20,
-   0x420B30, 0x420C70, 0x420D70) need attack or horse states walkers lack.
-   A body that yields keeps the push as an offset from its squad position
-   (kept.pox/poz). Mounted walkers contribute the horse footprint after the worker join.
-   */
+/** A body in push-apart. x, z is its centre as pushed so far, x0, z0 before, ox, oz from the root; yc is its height, h
+    half the body's. ef0 is the squared distance to the nearer player. keeps: it never yields. hold: its motion holds
+    its ground. live: a character of the game's, which never moves here. */
 struct pusher {
     struct kept_member *m;
     struct kept *k;
@@ -40,11 +13,15 @@ struct pusher {
     float yaw;
 };
 #define PUSH_CAP (SQUADS * 13 + 255)
-#define PUSH_SIDE 256u /* 128 KiB of bucket heads. Aliases are rejected by full cell coordinates. */
+#define PUSH_SIDE 256u
 #define PUSH_HASH (PUSH_SIDE * PUSH_SIDE)
 _Static_assert(PUSH_HASH - 1 <= 0xffffu, "contact bucket must fit in u16");
 static struct pusher pushers[PUSH_CAP];
+/** A cell's chain, from push_head[cell] along push_next, of links to pushers (PUSH_LINKED), up to PUSH_END. */
 static u16 push_head[PUSH_HASH], push_next[PUSH_CAP];
+#define PUSH_END 0
+#define PUSH_LINK(a) ((u16)((a) + 1))
+#define PUSH_LINKED(link) ((link) - 1)
 static unsigned push_ai_eee = 0xff;
 static const u8 *type_record(u32 type, u32 eee)
 {
@@ -52,7 +29,7 @@ static const u8 *type_record(u32 type, u32 eee)
     __asm__ volatile("call *%1" : "=a"(r) : "r"(0x460a50), "a"(type), "c"(eee) : "edx", "cc", "memory");
     return r;
 }
-/* init_squad_member 0x44050C-0x4405BA: unit+0x7B for a non-player member. */
+/** The level the spawn gives a member, unit+0x7B (0x44050C). */
 static u8 unit_level(const u8 *s, const u8 *record)
 {
     int edi = record[0x1a];
@@ -73,9 +50,7 @@ static unsigned push_cell(int cx, int cz)
 {
     return ((unsigned)cx * PUSH_SIDE + (unsigned)cz) & (PUSH_HASH - 1);
 }
-/* Planning has finished. Squad and model tables stay read-only until
-   the join. Each job owns one squad and its slice of the contact list.
-   Busy poses participate in contact even when their step is frozen. */
+/** One squad's share of a tick. Bit j of moving: member j steps on the worker. */
 struct walk_job {
     unsigned squad, first, moving;
     struct facing lead, guard;
@@ -94,17 +69,18 @@ static void advance_walker(struct walk_scratch *scratch, const struct walk_job *
     struct kept_member *m = kept[i].m + j;
     float dt = tr.step;
     if (job->engaged && !m->path && !m->input && !m->state) {
-        /* Face the actual target as a group while standing. No synthetic attack. */
         m->yaw = job->opponent;
     } else
         unit_turn(s, m, &job->lead, &job->guard, dt);
     step_member(scratch, m, dt, m->body);
-    if (m->busy.active && m->state) { /* a walk from an idle variant: the run start takes over */
+    if (m->busy.active && m->state) {
         const u8 *cast = member_cast(s, j);
         pe_busy_finish(&m->busy, PE_BUSY_WALK);
         m->frame_off = cast ? -idle_frame(now, i, j) : 0;
     }
 }
+/** Steps every lanes-th job from lane on, and fills its slice of pushers. It runs on the pool threads, so it writes
+    only its own squads and slice, and must not query the stage: the query workspace is shared. */
 static void walk_range(const struct walk_batch *batch, unsigned lane, unsigned lanes)
 {
     struct walk_scratch *scratch = walkers + lane;
@@ -113,8 +89,6 @@ static void walk_range(const struct walk_batch *batch, unsigned lane, unsigned l
         unsigned i = job->squad, n = job->first;
         const u8 *s = SQUAD(i);
         struct kept *k = kept + i;
-        /* Member 0 and members 1..n share two records (member_record), so their
-           type record, radius, height and level are read once a squad. */
         float rr2[2] = {0, 0}, hh2[2] = {0, 0};
         u8 lv2[2] = {0, 0}, have[2] = {0, 0};
         const u8 *pc2[2] = {NULL, NULL};
@@ -143,9 +117,6 @@ static void walk_range(const struct walk_batch *batch, unsigned lane, unsigned l
             struct pusher *q = pushers + n;
             q->m = m, q->k = k, q->body = m->body, q->npush = 0;
             {
-                /* One pose after movement supplies contact, then the next tick's
-                   planning origin and turn pivot. Contact translates root and body
-                   together, so the offset survives the push. */
                 float c[4] = {m->x, m->y, m->z, 1}, base[4] = {m->x, m->y, m->z, 1}, angles[4] = {0, m->yaw, 0, 0};
                 struct spot at = walker_spot(k, j);
                 unsigned motion = at.busy || at.running ? at.motion : 0;
@@ -156,8 +127,9 @@ static void walk_range(const struct walk_batch *batch, unsigned lane, unsigned l
                 m->pivot_x = c[0] - m->x, m->pivot_z = c[2] - m->z;
                 m->motion_flags = e ? RWORD(e, 0x1c) : 0;
                 q->horse = 0, q->live = 0, q->keeps = 0, q->hold = 0;
+                /* A motion with both flags holds its ground (0x4207D0). */
                 q->hold = e && (RWORD(e, 0x1c) & 0x20) &&
-                          (RWORD(e, 0x1c) & 0x800); /* 0x4207D0: the motion holds its ground */
+                          (RWORD(e, 0x1c) & 0x800);
                 q->ox = c[0] - m->x, q->oz = c[2] - m->z;
                 q->x = q->x0 = c[0], q->z = q->z0 = c[2];
                 q->r = rr2[w], q->h = hh2[w], q->yc = c[1] + q->h, q->lvl = lv2[w];
@@ -177,9 +149,7 @@ static void walk_range(const struct walk_batch *batch, unsigned lane, unsigned l
 }
 #include "soldier_workers.h"
 
-/* 0x42262D and 0x42266B measure the angle to the other body in
-   horse space. 0x421070 supplies the directional radius (45 to 140).
-   Only private infantry can yield to a mount in this pass. */
+/** Fills q with a horse. Its radius depends on the direction, so the horse side resolves every pair with one. */
 static void horse_contact(struct pusher *q, float x, float y, float z, float yaw, float height)
 {
     *q = (struct pusher){.x = x,
@@ -195,6 +165,21 @@ static void horse_contact(struct pusher *q, float x, float y, float z, float yaw
     q->bucket = push_cell(q->cx, q->cz);
 }
 
+/** Chains the first n pushers by cell, horses left out, so that each chain visits them in ascending order. */
+static inline void index_cells_in_ascending_order(unsigned n)
+{
+    memset(push_head, PUSH_END, sizeof push_head);
+    for (unsigned a = n; a-- > 0;) {
+        if (pushers[a].horse)
+            continue;
+        unsigned cell = pushers[a].bucket;
+        push_next[a] = push_head[cell];
+        push_head[cell] = PUSH_LINK(a);
+    }
+}
+
+/** The game's push-apart (0x422200) for a batch, once a tick after the steps. Pairs resolve in record order, and each
+    sees the pushes before it, so the order of pushers and of each cell's chain decides the result. */
 static void walk_push(struct walk_batch *batch)
 {
     for (unsigned r = 0; r < 2; r++)
@@ -215,10 +200,7 @@ static void walk_push(struct walk_batch *batch)
             }
         }
     }
-    /* Live characters take part as stock's pass 1 admits them (0x422246-0x42229D: record active, motion entry without
-       0x200, not carried, +0x17EC & 0x008008C0 clear), without its model test (the camera). A live character never
-       moves here: stock has no walker to push it, and when the squad spawns stock's own push settles that pair.
-       Count each horse once, omitting its linked rider. */
+    /* The characters 0x422200 admits (0x422246 to 0x42229F), less its test for a model, which depends on the camera. */
     for (unsigned k = 0; k < 255 && n < PUSH_CAP; k++) {
         u8 *la = (u8 *)0x9de420 + 0x2200 * k;
         if (!(RWORD(la, 0x17e8) & 2) || !RP(la, 0x18cc) || !RP(la, 0xe9c))
@@ -269,34 +251,19 @@ static void walk_push(struct walk_batch *batch)
         q->bucket = (u16)push_cell(q->cx, q->cz);
         n++;
     }
-    /* Index the original roots. Prepend in reverse so each cell still
-       visits soldiers in ascending order. Zero denotes the end of a chain. */
-    memset(push_head, 0, sizeof push_head);
-    for (unsigned a = n; a-- > 0;) {
-        if (pushers[a].horse)
-            continue; /* Only the horse-led visit can resolve this pair. */
-        unsigned cell = pushers[a].bucket;
-        push_next[a] = push_head[cell];
-        push_head[cell] = (u16)(a + 1);
-    }
+    index_cells_in_ascending_order(n);
     for (unsigned a = 0; a < n; a++) {
         struct pusher *A = pushers + a;
         float ax = A->x, ay = A->yc, az = A->z;
-        /* Stock's query box is around A's +0x40 at A's turn (0x42234D), and the tree walk 0x42F6B0 visits every node
-           whose quadrant (0x42F560), widened by the node's radius (type +0x88, 50: 0x506D0C), meets the box: every B
-           within rA + 22 + 50 = 122 a side, a superset of every overlap (rA + rB = 100). No B is dropped by its centre
-           (0x422200 tests only the circle and the height), so A's cell is where A stands now and the 3x3 cells (128
-           a side) cover every overlap. */
         int acx = push_coord(ax - A->ox),
-            acz = push_coord(az - A->oz); /* +0x40 */
-        /* A horse reaches 140 + 50 across 128-unit cells. Visit the
-           pair from the horse side so ordinary queries stay 3 by 3. */
+            acz = push_coord(az - A->oz);
+        /* A horse reaches up to 140 (0x421070) and a soldier 50, across cells of 128. */
         int reach = A->horse ? 2 : 1;
         for (int gx = -reach; gx <= reach; gx++)
             for (int gz = -reach; gz <= reach; gz++) {
                 unsigned c = push_cell(acx + gx, acz + gz);
-                for (unsigned q = push_head[c]; q; q = push_next[q - 1]) {
-                    unsigned b = q - 1;
+                for (unsigned q = push_head[c]; q != PUSH_END; q = push_next[PUSH_LINKED(q)]) {
+                    unsigned b = PUSH_LINKED(q);
                     struct pusher *B = pushers + b;
                     if (b == a || (A->live && B->live) || B->cx != acx + gx || B->cz != acz + gz)
                         continue;
@@ -312,10 +279,9 @@ static void walk_push(struct walk_batch *batch)
                     }
                     float dist = __builtin_sqrtf(dx * dx + dz * dz), pen = rr - dist, nx = dx, nz = dz;
                     if (dist < (float)*(const double *)0x6cecf8 || dist > (float)*(const double *)0x6cecf0)
-                        nx = dx / dist, nz = dz / dist; /* f64 -/+1.1920929e-5 */
-                    /* push_apart_yield_compare 0x420EF0 (1 = B moves): objects, +0x17F0 & 1, +0x17E8 & 0x800 and
-                       players never move (keeps); then a motion that holds its ground (0x4207D0), the class byte,
-                       unit+0x7B, EF0. */
+                        nx = dx / dist, nz = dz / dist;
+                    /* 0x420EF0's order: who never yields, who holds its ground, the class, the level, the distance to a
+                       player. */
                     int b_moves = A->keeps           ? 1
                                   : B->keeps         ? 0
                                   : A->hold          ? 1
@@ -325,7 +291,7 @@ static void walk_push(struct walk_batch *batch)
                                                      : B->ef0 > A->ef0;
                     if ((b_moves ? B : A)->live) {
                         continue;
-                    } /* stock would move the live one: at the spawn */
+                    }
                     struct pusher *M = b_moves ? B : A;
                     float sx = (b_moves ? pen : -pen) * nx, sz = (b_moves ? pen : -pen) * nz;
                     M->x += sx, M->z += sz;
@@ -351,7 +317,7 @@ static void walk_push(struct walk_batch *batch)
             m->x = P->x - P->ox, m->z = P->z - P->oz;
         if (P->npush)
             m->moved = 1;
-        if (P->body) { /* Carry the resolved offset into the next squad step. */
+        if (P->body) {
             P->k->pox += m->x + P->ox - P->x0;
             P->k->poz += m->z + P->oz - P->z0;
         }

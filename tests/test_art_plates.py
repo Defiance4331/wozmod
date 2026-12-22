@@ -20,36 +20,35 @@ def native_plate() -> Image.Image:
 
 
 def test_erasing_console_letter_core_cannot_leave_its_neutral_dxt_fringe():
+    """Bug: the pale, nearly neutral DXT fringe around a console letter stays behind, the native plate fading
+    beneath the letters at its end. Oracle: the whole unlettered plate, so the halo is gone and row gradients,
+    transparent pixels and bevels stay."""
     original = native_plate()
-    # The native plate can fade beneath the console letters at its end.
     original.putpixel((12, 8), (*original.getpixel((12, 8))[:3], 216))
     baked = original.copy()
     for y in range(4, 11):
         body = original.getpixel((10, y))[0]
         for x in range(7, 15):
-            colour = (body - 12,) * 3 + (255,)  # pale, nearly neutral DXT fringe
+            colour = (body - 12,) * 3 + (255,)
             if 9 <= x < 13 and 6 <= y < 9:
                 colour = (16, 44, 99, 255)
             baked.putpixel((x, y), (*colour[:3], original.getpixel((x, y))[3]))
     before = baked.tobytes()
     clean, mask, metadata = plates.clean_substrate(baked)
-    # Matching the whole unlettered plate proves both complete halo removal
-    # and retention of row gradients, transparent pixels and native bevels.
     assert clean.tobytes() == original.tobytes()
     assert baked.tobytes() == before
 
 
 def test_widening_pc_label_plate_cannot_rescale_or_flatten_its_native_right_end():
+    """Bug: the right end is stretched, repainted, or only its opaque part moves, which drops a faint pixel beyond
+    the visible-art boundary or leaves it in place. Oracle: the decoded slant, bevel and alpha profile move as one
+    block."""
     original = native_plate()
-    # This faint native end pixel lies beyond the normal visible-art boundary.
-    # Moving only the opaque end drops it or leaves it at the old position.
     original.putpixel((32, 15), (170, 170, 170, 8))
     clean, mask, metadata = plates.clean_substrate(
         original, canvas_size=(64, 16), minimum_right=48,
     )
     start, added = 15, 17
-    # The exact decoded slant, bevel and alpha profile moves as one native
-    # block; stretching or repainting it fails even when the box still fits.
     expected = Image.new("RGBA", (64, 16))
     expected.paste(original.crop((0, 0, start, 16)), (0, 0))
     for y in range(16):
@@ -61,6 +60,8 @@ def test_widening_pc_label_plate_cannot_rescale_or_flatten_its_native_right_end(
 
 
 def test_console_letters_over_a_fading_end_cannot_survive_as_alpha_ghosts():
+    """Bug: console text is more opaque than the plate under it, so colour-only erasure leaves a readable
+    silhouette."""
     def fading_plate(extra_width: int = 0) -> Image.Image:
         image = Image.new("RGBA", (40 + extra_width, 16))
         for y in range(16):
@@ -71,8 +72,6 @@ def test_console_letters_over_a_fading_end_cannot_survive_as_alpha_ghosts():
         return image
 
     original = fading_plate()
-    # Console text is more opaque than the plate underneath. Colour-only
-    # erasure leaves a readable silhouette despite removing every blue core.
     baked = original.copy()
     for y in range(5, 11):
         for x in range(23, 28):

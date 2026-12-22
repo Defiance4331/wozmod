@@ -33,8 +33,6 @@ def program(disc: str) -> bytes:
     return path.read_bytes()
 
 
-# Entries MOZ loads through the same handle table as a WO2 X360 entry (MOZ table, WO2 ENS, WO2 table, length): the
-# 4079 icons (accessors MOZ 0x58C960 / WO2 0x822D1DE0) and the 4081 results sheet (MOZ 0x58F390 / WO2 0x822D3A60).
 SHARED_TABLES = {4079: (0x718B60, 13, 0x82047CB8, 158), 4081: (0x719310, 15, 0x820481F8, 38)}
 
 
@@ -50,8 +48,8 @@ def served_pointers(donor: str) -> dict[tuple[int, int], set]:
 
 
 def test_each_wo2_texture_of_a_shared_handle_table_is_the_same_item() -> None:
-    # Bug: a WO2 pointer one item off on a sheet both programs index through one table, so a menu shows the
-    # neighbouring plate or icon. Equal tables make WO2 item k the art MOZ draws as item k.
+    """Bug: a WO2 pointer one item off on a sheet both programs index through one table, so a menu shows the
+    neighbouring plate or icon. Equal tables make WO2 item k the art MOZ draws as item k."""
     exe, wo2 = stock("OROCHI_Z.exe").read_bytes(), program("wo2-x360")
     served, wrong = served_pointers("wo2-x360"), []
     for entry, (moz_va, ens, wo2_va, count) in SHARED_TABLES.items():
@@ -74,16 +72,14 @@ def stage_records(data: bytes) -> list[bytes]:
     return [data[4 + 38 * k:42 + 38 * k] for k in range((len(data) - 4) // 38)]
 
 
-# The record bytes MOZ kept from WO1 for the stages it took over; the others it renumbered (byte 0, the stage-art id,
-# by a constant 85).
 KEPT = (5, 9, 10, *range(12, 26), 34, 35, 36, 37)
 
 
 def test_each_wo1_stage_title_comes_from_the_wo1_stage_with_the_same_stage_data() -> None:
-    # Bug: a title takes the WO1 picture of a neighbouring stage (the old rule took the name's row in the stage-name
-    # font's atlas, an order nothing in the code reads), so the battle intro names the wrong battle. The join reads
-    # the WO1 program's stage-name table (wozmod.art.stage_titles); this checks it against the stage records: the MOZ
-    # stage a title belongs to has the stage data of a WO1 stage whose record byte 0 is the member the title takes.
+    """Bug: a title takes the WO1 picture of a neighbouring stage (the old rule took the name's row in the stage-name
+    font's atlas, an order nothing in the code reads), so the battle intro names the wrong battle. The join reads
+    the WO1 program's stage-name table (wozmod.art.stage_titles); this checks it against the stage records: the MOZ
+    stage a title belongs to has the stage data of a WO1 stage whose record byte 0 is the member the title takes."""
     folder = DONORS / "wo1-x360"
     names = json.loads(MAPPING.read_text(encoding="utf-8"))["stage_names"]["names"]
     members = title_members(names, program("wo1-x360"))
@@ -94,7 +90,7 @@ def test_each_wo1_stage_title_comes_from_the_wo1_stage_with_the_same_stage_data(
     wrong, checked = [], 0
     for title, member in enumerate(members):
         stages = [s for s in range(len(moz)) if moz_title(s) == title]
-        if member is None or title < 68:  # 0-67: WO2 stages; a WO1 name there is the same battle's name, not its data
+        if member is None or title < 68:
             continue
         checked += 1
         if not any(kept(moz[s]) == kept(r) for s in stages for r in wo1 if r[0] == member):
@@ -102,15 +98,6 @@ def test_each_wo1_stage_title_comes_from_the_wo1_stage_with_the_same_stage_data(
     assert (checked, wrong) == (57, [])
 
 
-# WO1 X360 art drawn by the same call in both programs. Each program fetches an entry's textures through raw(item) or
-# handle(h) = raw(table[h]): MOZ 4079 raw 0x58C940, handle 0x58C960 / 0x58E180, table 0x718B60 (158); MOZ 4080 raw
-# 0x58E870, handle 0x58E890 / 0x58EF50, table 0x718F88 (23); WO1 ENS 16 raw 0x82287BB8, handle 0x82287BD0, table
-# 0x8203B078 (113); WO1 ENS 17 raw 0x82288530, handle 0x822885D0, table 0x8203B270 (21). The call sites below pair
-# by code-address order within the shared screen code (the two programs keep their source files in the same order),
-# and 4079.219/220 by the same quad position and size. Each row: MOZ entry, how the call reaches its item ("raw",
-# "handle", "base" for a loop index plus a constant), the VA of the instruction holding the constant; the same for
-# WO1; then the MOZ items the call draws. A base call draws its constant plus a per-screen index whose range the
-# code takes from game data (attributes, list rows): the items listed are those the art data serves.
 MOZ_TABLES = {4079: (0x718B60, 158), 4080: (0x718F88, 23)}
 WO1_TABLES = {16: (0x8203B078, 113), 17: (0x8203B270, 21)}
 SAME_DRAW = [
@@ -153,9 +140,8 @@ def x360_constant(program: bytes, va: int) -> int:
 
 
 def test_chapter_strips_use_the_wo2_member_for_the_same_faction() -> None:
-    # A shifted donor base gives all eight original rows another faction's colour.
-    # Both draws use a faction index plus a base, then select a 35-pixel band.
-    # The fifth strip has no extension but belongs to the same sequence.
+    """Bug: a shifted donor base gives all eight original rows another faction's colour. Both draws add a base to a
+    faction index and select a 35-pixel band; the fifth strip has no extension but belongs to the same sequence."""
     base = moz_constant(stock("OROCHI_Z.exe").read_bytes(), 0x591DD6)
     member = x360_constant(program("wo2-x360"), 0x822D625C)
     served = served_pointers("wo2-x360")
@@ -164,8 +150,8 @@ def test_chapter_strips_use_the_wo2_member_for_the_same_faction() -> None:
 
 
 def test_each_wo1_menu_texture_comes_from_the_wo1_member_the_same_draw_call_fetches() -> None:
-    # Bug: a WO1 pointer one member off (the piecewise shifts -1, -3, -4 rested on one visual audit), so a menu shows
-    # a neighbouring icon or label. Reads the constant each paired call passes in both programs.
+    """Bug: a WO1 pointer one member off (the piecewise shifts -1, -3, -4 rested on one visual audit), so a menu shows
+    a neighbouring icon or label. Reads the constant each paired call passes in both programs."""
     exe, wo1 = stock("OROCHI_Z.exe").read_bytes(), program("wo1-x360")
     moz_table = {e: struct.unpack_from(f"<{n}I", exe, pe.file_offset(pe.layout(exe), va))
                  for e, (va, n) in MOZ_TABLES.items()}
@@ -183,14 +169,13 @@ def test_each_wo1_menu_texture_comes_from_the_wo1_member_the_same_draw_call_fetc
     assert wrong == []
 
 
-# The record bytes WO2 X360 ENS 10 and MOZ 4075 share for WO2's stages (the rest are byte-swapped words).
 WO2_KEPT = (0, 2, 3, 7, *range(9, 26), 34, 35, 36, 37)
 
 
 def test_each_wo2_stage_title_comes_from_the_wo2_stage_with_the_same_stage_data() -> None:
-    # Bug: a WO2 stage's title takes the picture of another WO2 stage (ENS 11 is one title per WO2 stage id), so the
-    # battle intro names the wrong battle. The MOZ stage a title belongs to must have the stage data of the WO2 stage
-    # whose ENS 11 member it takes.
+    """Bug: a WO2 stage's title takes the picture of another WO2 stage (ENS 11 is one title per WO2 stage id), so the
+    battle intro names the wrong battle. The MOZ stage a title belongs to must have the stage data of the WO2 stage
+    whose ENS 11 member it takes."""
     folder = DONORS / "wo2-x360"
     names = json.loads(MAPPING.read_text(encoding="utf-8"))["stage_names"]["names"]
     sources = title_sources(names, program("wo1-x360"))

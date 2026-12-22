@@ -26,22 +26,18 @@ from wozmod.install import step_keys
 from wozmod.install.steps import STEPS as _REGISTRY
 
 PIECES = resources.root() / "data/stock_pieces.json"
-STEPS = tuple(_REGISTRY)  # the installer's build steps, in the order messages name them
+STEPS = tuple(_REGISTRY)
 PURPOSE = {"text": "text", "voices": "voices", "art": "menu art"}
 NEEDED = (EXE, "LINKDATA1.IDX", "LINKDATA1.BIN", "LINKDATA2.IDX", "LINKDATA2.BIN", VOICE)
-# The OROCHI_Z.exe of the 1.01 update, told by its PE header: linked 2010-01-26 07:28:39 UTC, SizeOfImage 0x1194000
-# (1.00's is in the pieces file). The update's LINKDATA4 beside a 1.00 exe changes nothing wozmod reads.
 UPDATE_101 = (0x4B5E99A7, 0x1194000)
 UPDATE_101_FOUND = ("This game has the 1.01 update. wozmod needs version 1.00, and adds the update's sound and menu fixes "
                     "itself. Reinstall the game from its disc without the update, then pick its folder.")
 WRONG_GAME = ("This is not Musou Orochi Z for Windows version 1.00 (the Japanese release). Pick the folder of that "
               "game.")
-SHOWN = 6  # changed pieces named per file; the rest are counted
-# The note for a changed piece that only steps an update keeps read (row 31; wording approved, row 34).
+SHOWN = 6
 KEPT_NOTE = ("Note: {name}: another mod changed {what}, which wozmod reads to build its {purpose}. wozmod kept the "
              "{purpose} it built before. Put back the original {file} before an update needs to build its {purpose} "
              "again.")
-# The same two lines for a file the build reads whole that is not there (wording approved 2026-11-16).
 ABSENT_LINE = ("{name} is missing, and wozmod reads it to build its {purpose}. Put back the original {file} (reinstalling "
                "the game restores it), then install again.")
 ABSENT_NOTE = ("Note: {name} is missing, and wozmod reads it to build its {purpose}. wozmod kept the {purpose} it built "
@@ -52,14 +48,16 @@ ABSENT_NOTE = ("Note: {name} is missing, and wozmod reads it to build its {purpo
 @dataclass(frozen=True)
 class Piece:
     """One stock piece: a span of the exe or another file (at = file offset, length), a LINKDATA entry or a Voice.bin
-    clip (at = number)."""
-    file: str  # EXE, "LINKDATA1", "LINKDATA2", VOICE, or the path of another file in the game folder
+    clip (at = number). file is EXE, "LINKDATA1", "LINKDATA2", VOICE or another file's path in the game folder; steps
+    are the build steps that read it, empty for a piece wozmod only serves its own in place of; decoded_sha256 is set
+    for an entry every step reads unpacked."""
+    file: str
     at: int
     sha256: str
-    steps: frozenset[str]  # the build steps that read it; empty for a piece wozmod only serves its own in place of
+    steps: frozenset[str]
     served: bool = False
     length: int = 0
-    decoded_sha256: str | None = None  # an entry every step reads unpacked
+    decoded_sha256: str | None = None
 
     @property
     def shown_file(self) -> str:
@@ -71,14 +69,18 @@ class Verdict:
     """What check_game found, in its order: missing files, then the exe's version, then files not from version 1.00,
     then exe code wozmod patches that another mod changed, then changed pieces. Each changed piece keeps the steps
     that read it, so an update that reuses some steps can stop only for pieces the steps it rebuilds read (blocking),
-    and name the others (reused). Changed code always stops: the DLL would turn all of wozmod off in game."""
+    and name the others (reused). Changed code always stops: the DLL would turn all of wozmod off in game.
+
+    version is "1.00", "1.01" or "other". guarded holds the DLL's names of the features whose code changed. absent
+    holds the files the build reads whole that are not there; changed holds their pieces too. pieces counts all
+    pieces hashed."""
     missing: tuple[str, ...] = ()
-    version: str = "1.00"  # "1.00", "1.01" or "other"
+    version: str = "1.00"
     wrong_files: tuple[str, ...] = ()
-    guarded: tuple[str, ...] = ()  # the DLL's names of the features whose code (its guards) another mod changed
-    changed: tuple[Piece, ...] = ()  # pieces that differ, including every piece of a file in absent
-    absent: tuple[str, ...] = ()  # files the build reads whole that are not in the game folder
-    pieces: int = 0  # how many pieces were hashed
+    guarded: tuple[str, ...] = ()
+    changed: tuple[Piece, ...] = ()
+    absent: tuple[str, ...] = ()
+    pieces: int = 0
 
     def blocking(self, rebuilt=STEPS) -> tuple[Piece, ...]:
         return tuple(p for p in self.changed if p.steps & set(rebuilt))
@@ -101,7 +103,7 @@ class Verdict:
             return UPDATE_101_FOUND if self.version == "1.01" else WRONG_GAME
         lines = [f"{name} is not from Musou Orochi Z version 1.00. Reinstall the game, then pick its folder."
                  for name in self.wrong_files]
-        if self.guarded and EXE not in self.wrong_files:  # whatever the update rebuilds (row 31 does not apply)
+        if self.guarded and EXE not in self.wrong_files:
             lines.append(_guarded_line(self.guarded))
         blocking = self.blocking(rebuilt)
         for name in dict.fromkeys(p.shown_file for p in blocking):
@@ -157,7 +159,7 @@ def _what(name: str, pieces: list[Piece]) -> str:
     if name == EXE:
         return f"the bytes at {_listed([f'{p.at:#x}' for p in pieces])}"
     if pieces[0].file not in (*ARCHIVES, VOICE):
-        return "this file"  # a file the build reads whole
+        return "this file"
     noun = _noun(name)
     plural = "entries" if noun == "entry" else noun + "s"
     return f"{noun if len(pieces) == 1 else plural} {_listed([str(p.at) for p in pieces])}"
@@ -192,17 +194,18 @@ def _guarded_line(names: tuple[str, ...]) -> str:
 
 @dataclass(frozen=True)
 class Recorded:
-    """data/stock_pieces.json: version 1.00's build stamp, and the pieces."""
+    """data/stock_pieces.json: version 1.00's build stamp, the pieces, and the (size, SHA-256) of each whole stock file
+    they were recorded from."""
     stamp: tuple[int, int]
     pieces: tuple[Piece, ...]
-    recorded_from: dict = field(default_factory=dict)  # (size, SHA-256) of each whole stock file the record was made from
+    recorded_from: dict = field(default_factory=dict)
 
 
 def parse(document: dict) -> Recorded:
     if document.get("format") != 1:
         raise ValueError("unsupported stock pieces format")
     pieces = []
-    for name in [name for name in document["pieces"] if name not in (*ARCHIVES, VOICE)]:  # the exe's, other files'
+    for name in [name for name in document["pieces"] if name not in (*ARCHIVES, VOICE)]:
         for offset, length, digest, steps in document["pieces"][name]:
             pieces.append(Piece(name, offset, digest, frozenset(steps.split()), length=length))
     for name in ARCHIVES:
@@ -320,22 +323,21 @@ def check_game(game: Path, record: Recorded | None = None, dll: Path | None = No
             jobs[name] = lambda name=name: _changed_entries(game, name, indexes[name], by_file[name])
     if indexes["LINKDATA1"] is not None:
         jobs[VOICE] = lambda: _changed_clips(game, indexes["LINKDATA1"], by_file[VOICE])
-    with ThreadPoolExecutor(len(jobs)) as pool:  # hashlib lets go of the GIL: hash the files side by side
+    with ThreadPoolExecutor(len(jobs)) as pool:
         found = dict(zip(jobs, pool.map(lambda job: job(), jobs.values()), strict=True))
     wrong, changed = [], []
     for name in by_file:
         pieces = found.get(name)
         if name in ARCHIVES and indexes[name] is None:
-            wrong.append(f"{name}.BIN")  # its index does not describe it
+            wrong.append(f"{name}.BIN")
         elif name in (EXE, VOICE, *ARCHIVES) and pieces is not None \
                 and 2 * sum(bool(p.steps) for p in pieces) > sum(bool(p.steps) for p in by_file[name]):
-            wrong.append(f"{name}.BIN" if name in ARCHIVES else name)  # most of what the build reads differs: another
-            # release, or another game's file. Pieces wozmod only serves its own in place of do not count.
+            wrong.append(f"{name}.BIN" if name in ARCHIVES else name)
         elif pieces:
             changed += pieces
     guarded = ()
     if dll is not None:
-        from wozmod.runtime.guard_report import refused_features  # here: guards reads the runtime's C at import
+        from wozmod.runtime.guard_report import refused_features
 
         guarded = tuple(refused_features((game / EXE).read_bytes(), Path(dll).read_bytes()))
     absent = tuple(name for name in by_file if name not in (EXE, *ARCHIVES, VOICE) and not (game / name).is_file())

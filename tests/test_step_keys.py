@@ -118,7 +118,7 @@ def test_each_step_key_changes_with_exactly_the_inputs_its_output_depends_on(tmp
     root = _repo(tmp_path)
     install, pieces, table = root / "src/wozmod/install/__init__.py", root / "data/stock_pieces.json", root / "data/text/table.json"
     toolchain = {"python": "3.14.0", "ffmpeg": "8.1"}
-    lettering = tmp_path / "lettering.zip"  # the install's own, which need not be the release's (decision 55)
+    lettering = tmp_path / "lettering.zip"
     lettering.write_bytes(b"bundle")
     edits = {
         "a stock piece only the text reads": ({"text"}, lambda: _edit(pieces, '"aa"', '"ab"')),
@@ -128,12 +128,10 @@ def test_each_step_key_changes_with_exactly_the_inputs_its_output_depends_on(tmp
         "a disc member all three read": (STEPS, lambda: _repin_member(monkeypatch, "wo2-x360", "linkdata_ens.idx")),
         "a dub schedule only the text reads": ({"text"}, lambda: _repin_member(monkeypatch, "wo1-x360", "linkdata_fns/369.bin")),
         "a decrypted program": ({"text", "art"}, lambda: _repin_program(monkeypatch, "wo2-psp")),
-        # The voices pair the Dream stages under WO2's fixed team, from its program (script_alignment.dream_teams).
         "the WO2 X360 program": (STEPS, lambda: _repin_program(monkeypatch, "wo2-x360")),
         "the lettering bundle": ({"art"}, lambda: lettering.write_bytes(b"other bundle")),
         "the DLL and lettering pins, which an install does not check": (set(), lambda: _edit(root / "packaging/pins.json", '"dl"', '"dm"')),
         "the speech model": ({"voices"}, lambda: monkeypatch.setattr(phones, "MODEL", {"en-us/mdef": (1, "other")})),
-        # The voices read the translation for the words a Dream scene line's mouth says (voices.phones.shown_lines).
         "a translation's English": ({"text", "voices"}, lambda: table.write_text(_table([ROWS[0], {**ROWS[1], "en": "Other"}]), encoding="utf-8")),
         "a translation's donor pointer": ({"text", "voices"},
                                           lambda: table.write_text(_table([{**ROWS[0], "ref": ["x"]}, ROWS[1]]), encoding="utf-8")),
@@ -148,7 +146,6 @@ def test_each_step_key_changes_with_exactly_the_inputs_its_output_depends_on(tmp
         "the step function": ({"voices"}, lambda: _edit(install, "run(NICE)", "run(NICE + 1)")),
         "an installer value the step names": ({"voices"}, lambda: _edit(install, "NICE = 10", "NICE = 11")),
         "a setting only the art reads": ({"art"}, lambda: monkeypatch.setenv("WOZMOD_ART_TRACE", "1")),
-        # Named in the code but declared by no step: a step that reads it is stopped by the read gate.
         "a setting no step declares": (set(), lambda: monkeypatch.setenv("WOZMOD_VOICE_KNOB", "1")),
         "the worker count": (set(), lambda: monkeypatch.setenv("WOZMOD_JOBS", "3")),
         "another environment variable": (set(), lambda: monkeypatch.setenv("LANG", "ja_JP.SJIS")),
@@ -182,7 +179,7 @@ def test_every_part_of_a_manifest_is_in_its_steps_key(tmp_path, monkeypatch):
     root = _repo(tmp_path)
     found = manifest.manifests(root)["voices"]
     changes = {
-        "step": None,  # the step itself: its key is its own
+        "step": None,
         "inputs": found.inputs[:-1],
         "installer": {**found.installer, "_other": "0" * 64},
         "modules": (*found.modules, "wozmod.other"),
@@ -355,7 +352,7 @@ def test_repacking_the_python_library_keeps_local_voices_until_a_module_changes(
         return _ship(internal.parent, _outputs(), fingerprint())["voices"]
 
     a, b = ("a.pyc", b"first"), ("pkg/b.pyc", b"second")
-    local = {"wozmod/voices.bin": "2" * 64}  # A GPU produced different bytes from the packaging machine.
+    local = {"wozmod/voices.bin": "2" * 64}
     previous = step_keys.installed_key(release(a, b), local)
     assert step_keys.matches("voices", release(b, a), previous, local)
     for modules in ((a,), (a, ("pkg/b.pyc", b"edited")), (a, ("other.pyc", b"second"))):

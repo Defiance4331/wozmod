@@ -30,21 +30,21 @@ def _done(progress: Progress, *keys: str) -> None:
 
 
 def test_percent_counts_text_voices_and_art_as_one_block_not_one_after_another():
-    # Bug: the three stages' typical times are added up, so the bar passes 100 % too soon or ends under it.
+    """Bug: the three stages' typical times are added up, so the bar passes 100 % too soon or ends under it. The
+    slowest stage stands for the block: half of each stage is half of the block."""
     progress = Progress()
     _done(progress, "check", "discs")
     before = reporting.CHECK + reporting.DISCS
     assert progress.percent() == pytest.approx(before / reporting.TOTAL)
     for key in ("text", "voices", "art"):
         progress.apply((key, "working", 0.5, None))
-    # the slowest stage stands for the whole block: half of each stage is half of the block, not the sum of halves
     assert progress.percent() == pytest.approx((before + reporting.BLOCK * 0.5) / reporting.TOTAL)
     _done(progress, "text", "voices", "art", "build", "place")
     assert progress.percent() == pytest.approx(1.0)
 
 
 def test_time_left_follows_the_rate_so_far(monkeypatch):
-    # Bug: the estimate stays at the typical time however slow or fast this computer is.
+    """Bug: the estimate stays at the typical time however slow or fast this computer is."""
     clock = Clock()
     progress = Progress(clock=clock)
     _done(progress, "check", "discs")
@@ -56,7 +56,7 @@ def test_time_left_follows_the_rate_so_far(monkeypatch):
 
 
 def test_terminal_plain_output_has_one_line_per_step_and_one_per_ten_percent():
-    # Bug: a log file or pipe gets a line per update (thousands), or loses a step.
+    """Bug: a log file or pipe gets a line per update (thousands), or loses a step."""
     out = Screen()
     view = TerminalView(out, ansi=False)
     progress = Progress(view)
@@ -74,7 +74,7 @@ def test_terminal_plain_output_has_one_line_per_step_and_one_per_ten_percent():
 
 
 def test_terminal_redraw_moves_up_exactly_the_lines_it_drew():
-    # Bug: an off-by-one in the cursor move leaves a stale bar line behind, or overwrites a finished step.
+    """Bug: an off-by-one in the cursor move leaves a stale bar line behind, or overwrites a finished step."""
     out = Screen()
     view = TerminalView(out, ansi=True)
     progress = Progress(view)
@@ -85,7 +85,7 @@ def test_terminal_redraw_moves_up_exactly_the_lines_it_drew():
     before = out.getvalue()
     progress.apply(("voices", "converting voice clips", 0.4, (2104, 4050)))
     drawn = out.getvalue()[len(before):]
-    assert drawn.startswith("\x1b[?25l\x1b[4A")  # text, voices, art and the overall line
+    assert drawn.startswith("\x1b[?25l\x1b[4A")
     assert "converting voice clips, 2104 of 4050" in drawn
     assert drawn.count("\n") == 4
 
@@ -104,7 +104,7 @@ def game(tmp_path, monkeypatch):
         for key in ("discs", "text", "voices", "art"):
             progress.begin(key)
             (staging / f"{key}.partial").write_bytes(b"half built")
-            reporting.report(key, "working", 0.5)  # raises Cancelled once the player cancelled
+            reporting.report(key, "working", 0.5)
             progress.finish(key)
         (out / "d3d9.dll").write_bytes(b"dll")
         (out / "wozmod/table.bin").write_bytes(b"table")
@@ -120,8 +120,8 @@ from synthetic import tree_snapshot as _tree
 
 @pytest.mark.parametrize("stage", ["check", "discs", "text", "voices", "art", "place"])
 def test_cancel_at_any_stage_leaves_the_game_folder_as_it_was(game, stage):
-    # Bug: Cancel leaves the .wozmod-build-* folder, a half-placed install or an install.json behind;
-    # or it cuts into the placing of the files, which must finish.
+    """Bug: Cancel leaves the .wozmod-build-* folder, a half-placed install or an install.json behind;
+    or it cuts into the placing of the files, which must finish."""
     before = _tree(game)
 
     def cancel_when(progress):

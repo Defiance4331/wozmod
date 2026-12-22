@@ -35,21 +35,15 @@ from .keys import stock_key
 if TYPE_CHECKING:
     from .resolver import DonorResolver
 
-PAL_TICKS = 25  # a French or German schedule counts 25 ticks a second
-CUE_TICKS = 29.97  # a movie caption schedule counts 29.97 a second (MovieTelop counter 0x5E91F0): the stock ones,
-# the WO2 X360 ones and the WO2 PSP ones
-SCHEDULES = range(146, 177)  # the captioned movies; entry 145 has no cue
+PAL_TICKS = 25
+CUE_TICKS = 29.97  # a second, the rate the game counts captions at (0x70E538)
+SCHEDULES = range(146, 177)
 FNS_ENTRIES = range(369, 373)
 DUB_SCHEDULE_FILES = tuple(f"linkdata_fns/{entry}.bin" for entry in FNS_ENTRIES)
 FOLDER, VOICE_FOLDER = "wozmod/captions", "wozmod/captions/voice"
 
 
-# The donors' movie caption loaders (VA = 0x82000000 + default.pe offset; tests/test_text_movie_schedules.py reads
-# the immediates). WO2 X360 0x822B9EB0, gated at 0x822B9FA8/0x822B9FB0 to movies 1-25 (from the movie start
-# 0x821A072C), loads archive id nn + 0xFDF (0x822B9EEC); its archive loader 0x822F3F70 numbers ENS k as id 0xEEA + k
-# (0x822B9EF0, 0x821871B4-0x821871C4). WO1 X360 0x822754A0, gated at 0x822754B4/0x822754B8 to mev02-05, loads id
-# nn + 0xBC2 (0x822754F8) with ENS k at id 0xA53 + k (0x822754FC; loader 0x822A28C0), and reads it from FNS or GNS
-# on French or German consoles (0x82174744). (movies, caption id, first ENS id) per donor:
+# (movies, schedule id, first ENS id, archive): WO2 X360 0x822B9EEC, 0x822B9EF0; WO1 X360 0x822754F8, 0x822754FC.
 MOVIE_CAPTION_LOADERS = {"wo2-x360": (range(1, 26), 0xFDF, 0xEEA, "ens"), "wo1-x360": (range(2, 6), 0xBC2, 0xA53, "fns")}
 
 
@@ -75,7 +69,7 @@ def x360_schedules(movies: list[dict]) -> dict[int, int]:
     return found
 
 
-MOZ_CAPTION_KEY = 0x112C  # the stock loader 0x56A2C0 reads key index + 0x112C (0x56A319)
+MOZ_CAPTION_KEY = 0x112C  # added to the schedule's index (0x56A319)
 
 
 def movie_slot_entry(slot: str) -> int | None:
@@ -154,7 +148,7 @@ def _rows(data: Path, x360: dict[int, int]) -> tuple[dict, dict]:
 def build_movie_schedules(stock: Path, resolver: DonorResolver, pairs: dict[bytes, bytes], data: Path,
                           dub: Path, out: Path) -> None:
     """Write both schedules of every captioned movie under out. pairs is the text table: stock bytes to English."""
-    x360 = x360_schedules(movie_rows())  # entry -> the WO2 X360 ENS schedule of the movie that plays there
+    x360 = x360_schedules(movie_rows())
     own, voice = _rows(data, x360)
     folder, voice_folder = out / FOLDER, out / VOICE_FOLDER
     voice_folder.mkdir(parents=True, exist_ok=True)
@@ -185,7 +179,7 @@ def build_movie_schedules(stock: Path, resolver: DonorResolver, pairs: dict[byte
                 if not 0 <= at < len(shown[entry]):
                     raise MovieCaptionError(f"voice cue {slot(entry)}.{cue}: no stock cue {at}")
                 texts.append(shown[entry][at])
-            else:  # the words of the cue, which the runtime lays out again in its own lines
+            else:
                 texts.append(encode_english(resolver.resolve(["wo2-x360", "ens", ordinal, "captions", [cue]]))
                              if text.strip() else b"")
         (voice_folder / f"{LINKDATA2_FIRST + entry}.bin").write_bytes(schedule([cue[:2] for cue in cues], texts))

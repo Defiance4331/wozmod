@@ -1,12 +1,6 @@
 #version 460
-// The network's matrix products (native/src/network.rs Step::Products) on a GPU without matrix units. Problem z of
-// the table computes C[m][n] = act(sum over k of A[m][k] * B[n][k] + bias[n]) + R[m][n], then the rotary turn of its
-// first columns; A, B, C are 16-bit floats, B stored [N][K], bias after B in B's buffer, R in C's buffer.
-// Storage is read as uint and unpacked (unpackHalf2x16), so the 32-bit build (F16MATH 0) needs no 16-bit device
-// feature at all (NVIDIA Maxwell and Pascal). F16MATH 1 multiplies in packed 16-bit floats (f16vec2, twice the
-// 32-bit rate on AMD RDNA and the Steam Deck) and folds each 16-term partial sum into a 32-bit one. Outputs are
-// rounded to nearest even by hand: a driver's own conversion may truncate.
-// Tile 128 x 128 x 16, 256 threads, 8 x 8 outputs a thread.
+/** gemm_cm.comp's products on a GPU without matrix units; K is a multiple of 16, N even. A workgroup computes 128 x 128.
+    F16MATH 1 multiplies in 16-bit floats; F16MATH 0 needs no 16-bit device feature. */
 #extension GL_EXT_control_flow_attributes : require
 #ifndef F16MATH
 #define F16MATH 0
@@ -22,13 +16,16 @@ layout(binding = 2) buffer C_ { uvec4 v[]; } c_;
 layout(binding = 2) buffer Cu_ { uint u[]; } cu_;
 layout(binding = 3) readonly buffer Turn_ { uint u[]; } turn_;
 layout(binding = 4) readonly buffer Table_ { uint u[]; } table_;
-layout(push_constant) uniform P { uint probs; } pc;  // where the table starts: 18 uints a problem
+/** probs is where the table starts. A problem in it is 18 uints: A B bias R C M N K lda ldb ldc ldr act cos sin pdiv pmod
+    columns. act is 0 for none, 1 for GELU, 2 for tanh; bias, R and cos may be NONE. Columns below `columns` are turned, row
+    m by position (m / pdiv) % pmod of cos and sin, [position][32]. */
+layout(push_constant) uniform P { uint probs; } pc;
 const uint NONE = 0xffffffffu;
 #define BM 128
 #define BN 128
 #define BK 16
 #if F16MATH
-shared f16vec2 sA[BK / 2][BM], sB[BK / 2][BN];  // k pairs packed: [k / 2][m]
+shared f16vec2 sA[BK / 2][BM], sB[BK / 2][BN];
 #else
 shared float sA[BK][BM + 4], sB[BK][BN + 4];
 #endif
@@ -39,11 +36,13 @@ float erf_(float x) {
               t * (0.27886807 + t * (-1.13520398 + t * (1.48851587 + t * (-0.82215223 + t * 0.17087277)))))))));
     return x >= 0.0 ? y : -y;
 }
-// fp32 -> fp16 bits, round to nearest even (finite inputs)
+// f2h, not packHalf2x16, whose rounding each driver chooses:
+// https://docs.vulkan.org/spec/latest/appendices/spirvenv.html#spirvenv-precision-operation
+/** The bits of the 16-bit float nearest x, ties to even; x is not a NaN. */
 uint f2h(float x) {
     uint b = floatBitsToUint(x), s = (b >> 16) & 0x8000u; int e = int((b >> 23) & 0xffu) - 127 + 15; uint m = b & 0x7fffffu;
     if (e >= 31) return s | 0x7c00u;
-    if (e <= 0) {  // subnormal
+    if (e <= 0) {
         if (e < -10) return s;
         m |= 0x800000u; uint sh = uint(14 - e); uint r = m >> sh, rem = m & ((1u << sh) - 1u), hf = 1u << (sh - 1u);
         if (rem > hf || (rem == hf && (r & 1u) == 1u)) r++;
@@ -53,6 +52,7 @@ uint f2h(float x) {
     if (rem > 0x1000u || (rem == 0x1000u && (r & 1u) == 1u)) r++;
     return s | r;
 }
+#define AS_STORED_F16(value) unpackHalf2x16(f2h(value)).x
 uint pack2(float a, float b) { return f2h(a) | (f2h(b) << 16); }
 #define HGET(block, off) unpackHalf2x16(block.u[(off) >> 1])[(off) & 1u]
 
@@ -66,7 +66,6 @@ void main() {
     uint tid = gl_LocalInvocationID.x, tm = (tid >> 4) * 8, tn = (tid & 15u) * 8;
     float acc[8][8];
     [[unroll]] for (uint i = 0; i < 8; i++) [[unroll]] for (uint j = 0; j < 8; j++) acc[i][j] = 0.0;
-    // loads: 128 rows x 16 k = 256 uvec4 per operand, one each per thread (row tid / 2, k chunk (tid & 1) * 8)
     uint lr = tid >> 1, lk = (tid & 1u) * 8;
     for (uint k0 = 0; k0 < K; k0 += BK) {
         uvec4 a4 = m0 + lr < M ? a_.v[(A + (m0 + lr) * lda + k0 + lk) >> 3] : uvec4(0);
@@ -114,12 +113,12 @@ void main() {
         if (rc != NONE && n < rope_n) {
             uint pos = (m / pdiv) % pmod;
             [[unroll]] for (uint e = 0; e < 8; e += 2) {
-                float x0 = unpackHalf2x16(f2h(x[e])).x, x1 = unpackHalf2x16(f2h(x[e + 1])).x;
+                float x0 = AS_STORED_F16(x[e]), x1 = AS_STORED_F16(x[e + 1]);
                 uint pr = ((n + e) & 63u) >> 1; float c = HGET(turn_, rc + pos * 32 + pr), sn = HGET(turn_, rs + pos * 32 + pr);
                 x[e] = x0 * c - x1 * sn; x[e + 1] = x0 * sn + x1 * c;
             }
         }
         if (n + 8 <= N) c_.v[(Cc + m * ldc + n) >> 3] = uvec4(pack2(x[0], x[1]), pack2(x[2], x[3]), pack2(x[4], x[5]), pack2(x[6], x[7]));
-        else for (uint j = 0; j + 1 < 8 && n + j < N; j += 2) cu_.u[(Cc + m * ldc + n + j) >> 1] = pack2(x[j], x[j + 1]);  // N even
+        else for (uint j = 0; j + 1 < 8 && n + j < N; j += 2) cu_.u[(Cc + m * ldc + n + j) >> 1] = pack2(x[j], x[j + 1]);
     }
 }

@@ -26,9 +26,9 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import controller  # noqa: E402
-import pins  # noqa: E402  packaging/pins.py, beside this file
-from wozmod.atomic import replacing  # noqa: E402
+import controller
+import pins
+from wozmod.atomic import replacing
 
 
 def build_dll(game: Path, folder: Path) -> Path:
@@ -69,7 +69,7 @@ def main() -> int:
         controller.stage(folder, folder)
         for source, target in ((args.dll, dll), (args.lettering, lettering)):
             if source.resolve() != target.resolve():
-                with replacing(target) as temporary:  # a build reading work/release-assets/ sees the old file or the new
+                with replacing(target) as temporary:
                     shutil.copyfile(source, temporary)
     else:
         parser.error("give --dll and --lettering, or --build with --game and --donors")

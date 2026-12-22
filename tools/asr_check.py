@@ -56,12 +56,14 @@ def heard(audio: Path, start: float | None, end: float | None, whisper, language
     import numpy
 
     with tempfile.TemporaryDirectory() as scratch:
-        clip = Path(scratch) / "clip.wav"  # 16 kHz mono, cut to the stretch asked for
+        clip = Path(scratch) / "clip.wav"
         subprocess.run(["ffmpeg", "-v", "error", "-y", *(["-ss", str(start)] if start is not None else []), "-i",
                         str(audio), *(["-t", str(end - (start or 0))] if end is not None else []), "-ac", "1", "-ar",
                         "16000", str(clip)], check=True)
-        with wave.open(str(clip)) as stream:  # the samples, not the path: faster-whisper's own file reading calls av
-            samples = numpy.frombuffer(stream.readframes(stream.getnframes()), numpy.int16)  # with an option av 15 dropped
+        # faster-whisper 1.2.1 cannot open a path itself under PyAV 19:
+        # https://github.com/SYSTRAN/faster-whisper/commit/2ce7f9d7a9fbe315a5804a33bf7224d42e101174
+        with wave.open(str(clip)) as stream:
+            samples = numpy.frombuffer(stream.readframes(stream.getnframes()), numpy.int16)
         segments, info = whisper.transcribe(
             samples.astype(numpy.float32) / 32768, language=language, beam_size=5, temperature=0.0, vad_filter=True,
             condition_on_previous_text=False)

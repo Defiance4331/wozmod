@@ -162,7 +162,6 @@ pub fn nearest_cuts<'py>(
 /// below 255, rounded half to even as Python's round() is, and all of it elsewhere. Opaque pixels stay as they are.
 fn unglow(rgba: &[u8], halo: &[u8], width: usize, height: usize) -> Vec<u8> {
     let opaque: Vec<bool> = rgba.chunks_exact(4).map(|p| p[3] > 200).collect();
-    // the 7x7 window's maximum, each axis on its own; the window stops at the edges (Pillow's MaxFilter(7))
     let mut rows = vec![false; width * height];
     for y in 0..height {
         for x in 0..width {

@@ -23,7 +23,7 @@ from wozmod.text.resolver import DonorResolver
 
 MAPPING = resources.root() / "data/art/menu_textures.json"
 CASES = {"upper": str.upper, "lower": str.lower, "title": str.title}
-LINES = ("texts", "text", "rows")  # the keys a letter map's lines sit under
+LINES = ("texts", "text", "rows")
 DONORS: DonorResolver | None = None
 
 

@@ -22,7 +22,7 @@ def test_every_screen_plans_a_connected_path_to_every_other_and_to_the_menu():
             try:
                 path = routes.plan(start, target)
             except ValueError:
-                if target not in {"title", "attract-demo"}:  # nothing returns to the title or the demo it plays
+                if target not in {"title", "attract-demo"}:
                     wrong.append((start, target, "no route"))
                 continue
             nodes = [start] + [edge[1] for edge in path]
@@ -30,7 +30,6 @@ def test_every_screen_plans_a_connected_path_to_every_other_and_to_the_menu():
                     and (nodes[-1].startswith("menu@") if target == "menu" else nodes[-1] == target)):
                 wrong.append((start, target, nodes))
     assert not wrong, wrong
-    # the tour's own keys: Up Up from STORY MODE, then Return, reach the options
     assert [edge[1] for edge in routes.plan("boot", "options")] == ["title", "menu@story", "menu@option", "options"]
 
 
@@ -40,18 +39,17 @@ def test_fingerprint_matches_textures_callers_and_exclusions():
     seen = {"texts": [{"x": 100, "text": "a", "caller": "0x1"}, {"x": 250, "text": "b", "caller": "0x2"}],
             "textures": [{"texture": "4085.6"}, {"texture": "4080.0"}]}
     assert routes.shows(seen, {"texture": "4085.6"})
-    assert routes.shows(seen, {"texture": "4085.5|4085.6"})  # the other boot's wheel art: the tour must not time out
+    assert routes.shows(seen, {"texture": "4085.5|4085.6"})
     assert not routes.shows(seen, {"texture": "4085.5|4085.7"})
     assert not routes.shows(seen, {"texture": "4085.6", "without": "4080.0"})
-    assert not routes.shows(seen, {"texture": "4085.6", "without": "4081.0|4080.0"})  # any listed texture rules it out
-    assert routes.shows(seen, {"texture": "4085.6", "with": "4080.0"})  # a screen told apart by an extra texture
+    assert not routes.shows(seen, {"texture": "4085.6", "without": "4081.0|4080.0"})
+    assert routes.shows(seen, {"texture": "4085.6", "with": "4080.0"})
     assert not routes.shows(seen, {"texture": "4085.6", "with": "4081.0"})
     assert routes.shows(seen, {"caller": "0x2"}) and not routes.shows(seen, {"caller": "0x9"})
     assert routes.shows(seen, {"x": 250}) and not routes.shows(seen, {"x": 251})
-    # a panel's texture stays drawn once opened; the screen is told from the course screen by a text it hides
     assert routes.shows(seen, {"texture": "4085.6", "without_caller": "0x9"})
     assert not routes.shows(seen, {"texture": "4085.6", "without_caller": "0x2"})
-    assert routes.shows(seen, {"any": [{"texture": "4081.0"}, {"caller": "0x1"}]})  # either fingerprint
+    assert routes.shows(seen, {"any": [{"texture": "4081.0"}, {"caller": "0x1"}]})
 
 
 def test_every_committed_check_names_a_route_screen():
@@ -62,14 +60,12 @@ def test_every_committed_check_names_a_route_screen():
 
 
 def test_route_fingerprints_tell_the_screens_apart_that_share_textures():
-    """Bug: story-select known by the texture of one cursor column times the route out when the cursor sits
-    in the other; the match-settings panel's textures stay drawn after Escape, so only a hidden text ends it."""
+    """Bug: story-select known by the texture of one cursor row times the route out when the cursor sits on
+    another; the match-settings panel's textures stay drawn after Escape, so only a hidden text ends it."""
     def drawn(*textures, callers=()):
         return {"textures": [{"texture": t} for t in textures], "texts": [{"caller": c, "x": 0} for c in callers]}
 
     screens = routes.SCREENS
-    # Bug: story-select is not recognised when the cursor is on a middle row (Wei), which draws 4082.1 and neither
-    # 4082.0 nor 4082.4. Frames read from run 2026-11-19_1245-route-fix-rows (the cursor texture beside the common ones).
     common = ["4082.10", "4082.28", "4082.30", "4079.102"]
     for cursor in ("4082.0", "4082.1", "4082.2", "4082.3", "4082.4"):
         assert routes.shows(drawn(cursor, *common), screens["story-select"]), cursor
@@ -85,13 +81,11 @@ def test_check_visits_the_nearest_screen_next_and_a_dead_end_last(monkeypatch):
     way out (the discard page here, with its way out cut) is visited before screens that still need the menu."""
     monkeypatch.setattr(routes, "EDGES", [e for e in routes.EDGES if e[:2] != ("results-discard", "save-prompt")])
     pick = lambda start, names: [sc["name"] for sc in routes.order_screens([{"name": n, "route": n} for n in names], start)]
-    # from the options: game-settings and options-controller are one or three edges away, vs-course is 5 edges
     assert pick("options", ["vs-course", "game-settings", "options-controller"]) == [
         "game-settings", "options-controller", "vs-course"]
     assert pick("menu@story", ["results-discard", "vs-course", "game-settings"])[-1] == "results-discard"
-    # the discard page is as near as the pause menu here and first in spec order, yet it has no way out (cut above)
     assert pick("battle", ["results-discard", "pause"]) == ["pause", "results-discard"]
-    assert pick(None, ["vs-course", "game-settings"]) == ["vs-course", "game-settings"]  # position unknown: spec order
+    assert pick(None, ["vs-course", "game-settings"]) == ["vs-course", "game-settings"]
     assert pick("options", ["vs-course", "no-such-screen", "game-settings"]) == ["game-settings", "vs-course", "no-such-screen"]
 
 
@@ -100,14 +94,12 @@ def test_check_orders_a_screen_that_needs_a_stage_through_the_scenario_select():
     from inside the battle never passes the scenario select that picks the stage."""
     legs = lambda at, loaded, battle: routes.check_legs(at, loaded, "briefing", battle, None)
     assert legs("pause", 40, 45)[0][0] == "dream-select"
-    assert legs("pause", 45, 45)[0] == ["briefing"] and legs("pause", 40, None)[0] == ["briefing"]  # the stage it has
-    assert legs("menu@dream", None, 45)[3] == 45  # the route plays the stage the screen names
+    assert legs("pause", 45, 45)[0] == ["briefing"] and legs("pause", 40, None)[0] == ["briefing"]
+    assert legs("menu@dream", None, 45)[3] == 45
     assert legs("pause", 40, 45)[3] == 45
-    # a story chapter's battle fires its script itself, rather than through a Dream battle
     assert routes.check_legs("menu@story", None, "story-battle", 35, 56)[0] == ["story-battle"]
     screens = [{"name": "a", "route": "briefing", "battle": 45}, {"name": "b", "route": "pre-battle"},
                {"name": "c", "route": "pre-battle", "battle": 45}]
-    # a loads stage 45; c is next to it on that stage, b (stage 40) goes back to the scenario select, so it comes last
     assert [sc["name"] for sc in routes.order_screens(screens, "menu@dream")] == ["a", "c", "b"]
 
 
@@ -142,7 +134,6 @@ def test_check_visits_the_unlocking_screen_after_the_screens_that_need_the_plain
     """Bug: the fusion weapon list (its route sends `unlock`: four weapons per officer) is visited before a weapon
     screen that is checked against the save's own weapons; and the story chain is visited out of order."""
     pick = lambda start, names: [sc["name"] for sc in routes.order_screens([{"name": n, "route": n} for n in names], start)]
-    # equally near the fusion officers, and first in spec order, yet it unlocks
     assert pick("customize-fusion-officers", ["customize-fusion-weapons", "camp-customize"]) == [
         "camp-customize", "customize-fusion-weapons"]
     assert pick("story-wei-scenario", ["story-victory-still", "story-narration", "story-wei-battle", "story-wei-pre-battle"]) == [

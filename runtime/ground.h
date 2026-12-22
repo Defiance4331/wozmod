@@ -1,12 +1,8 @@
-/* Single-player Full+ ground. The stock builder still selects cells, layers,
-   textures and winding. Reuse its vertex output only while all inputs match. */
 #include "ground_batch.h"
 
 #include "ground_cache.h"
 
-/* 0x524055 submits three terrain layers into six rings (two windings).
-   Cache their output together. Water runs earlier and may already occupy a
-   ring, in which case leave the whole pass to the game. */
+/* 0x523FD0 fills two of these rings for each of three terrain layers, after the water, which may already occupy one. */
 struct ground_ring {
     void *buffer;
     u8 *base, *end, *last, *next;
@@ -14,6 +10,8 @@ struct ground_ring {
 };
 _Static_assert(sizeof(struct ground_ring) == 32, "terrain ring stride");
 _Static_assert(sizeof(struct ground_command) == GROUND_COMMAND_BYTES, "terrain command stride");
+_Static_assert(VISIBILITY_LIMITS >= VISIBILITY_GRID + 2 * sizeof(((struct ground_pass *)0)->grid),
+               "the limits lie past both views' grids");
 
 #define GROUND_SCENE ((u8 *)0xC884E8)
 #define GROUND_BOUNDS (GROUND_SCENE + 0x5384)
@@ -49,9 +47,10 @@ static struct ground_ring *ground_ring(unsigned index)
     return (struct ground_ring *)(GROUND_SCENE + 0x5144) + slot;
 }
 
+/** Hook at a terrain layer's emitter (0x5225D0). Returns 1 when the layer's output was replayed and the game must skip
+    it. Layer 0 decides for all three. */
 static int ground_reuse(struct frame *f)
 {
-    /* Layer zero decides for all three. A hit returns the unmodified second argument. */
     if (f->arg[0])
         return replay;
     recording = replay = 0;
@@ -64,8 +63,7 @@ static int ground_reuse(struct frame *f)
             return 0;
     }
 
-    /* The terrain member stores vertices, materials, UVs, then RGBA colours.
-       Check their contents as well as visibility, including scripted changes. */
+    /* The grid map's vertices, materials, UVs and colours, as 0x5245C0 lays them out. */
     const u8 *source = *(const u8 **)0xC25910;
     const u8 *end = *(const u8 **)0xC25930 + 16 * *(u32 *)0xC2594C;
     if (end <= source || end > *(const u8 **)(*(u32 *)0xC0F7E0 + 8))
@@ -77,7 +75,7 @@ static int ground_reuse(struct frame *f)
     pass.stage = *(u32 *)0x801AA4;
     pass.width = *(u8 *)0xC25960;
     memcpy(pass.lighting, (void *)0x79A8BC, sizeof pass.lighting);
-    memcpy(pass.grid, (u8 *)0x1413200 + view * sizeof pass.grid, sizeof pass.grid);
+    memcpy(pass.grid, (u8 *)VISIBILITY_GRID + view * sizeof pass.grid, sizeof pass.grid);
     memcpy(pass.mask, (u8 *)0xC0FB10 + view * 5 * sizeof pass.mask, sizeof pass.mask);
     if (!terrain) {
         terrain = VirtualAlloc(NULL, sizeof *terrain + size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
@@ -119,6 +117,7 @@ static int ground_reuse(struct frame *f)
     return 1;
 }
 
+/** Hook at the end of layer 2 (0x522A11), while recording. */
 static void ground_store(void)
 {
     u8 *p = terrain->geometry;
@@ -140,8 +139,7 @@ static void ground_store(void)
     terrain->valid = 1;
 }
 
-/* Return zero before the first draw to replay the stock command loop if the
-   device cannot batch this ring. The original texture binder owns shader state. */
+/** Hook at 0x5B2F1B: draws one ring's tiles in batches. Returns 0, having drawn nothing, for the game to draw them. */
 static int ground_draw(struct frame *f)
 {
     const struct ground_ring *ring = (const struct ground_ring *)f->esi;
@@ -156,7 +154,6 @@ static int ground_draw(struct frame *f)
         return 0;
     if (device != ground_device)
         ground_release();
-    /* IDirect3DDevice9::CreateIndexBuffer, dynamic write-only INDEX16, default pool. */
     if (!ground_ib) {
         if (RU_METHOD(ground_create_fn, device, 27)(device, GROUND_CELLS * 12, 0x208, 101, 0, &ground_ib, NULL) < 0)
             return 0;

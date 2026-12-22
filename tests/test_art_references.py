@@ -40,9 +40,9 @@ def test_x360_damaged_run_cannot_return_a_partial_reference_bank(damage):
 
 
 def test_each_catalog_row_gets_its_own_official_reference_or_none():
-    # Bug: a catalog row is paired to the equal archive ordinal (4060.14 row 9) or another ENS member or crop, an
-    # unpaired row acquires an unrelated official reference, or a card row (4095) falls back to ordinary banner
-    # coordinates. Each row is ((texture, row), its official ([ens], [crop]) or None); every failing row is reported.
+    """Bug: a catalog row is paired to the equal archive ordinal (4060.14 row 9) or another ENS member or crop, an
+    unpaired row acquires an unrelated official reference, or a card row (4095) falls back to ordinary banner
+    coordinates. Each row is ((texture, row), its official ([ens], [crop]) or None); every failing row is reported."""
     cards = {64: 105, 86: 118, 87: 119, 88: 120, 89: 121, 90: 122}
     expected = {("4060.14", 9): ([1, 14, 0], [0, 378, 512, 420])}
     expected |= {(texture, row): None for texture, row in
@@ -124,19 +124,19 @@ def _run(*members: bytes) -> bytes:
 
 
 def test_an_entry_read_member_by_member_gives_the_members_x360_members_gives():
-    # Bug: the art build's lazily read donor entries (X360Entry) convert a member from another member's span, or list
-    # one whose texture format the PC build skips, so an edit letters the wrong donor art or stops on a missing one.
+    """Bug: the art build's lazily read donor entries (X360Entry) convert a member from another member's span, or list
+    one whose texture format the PC build skips, so an edit letters the wrong donor art or stops on a missing one."""
     data = _run(xbox_texture(indices=1), xbox_texture(0), xbox_texture(indices=2))
     entry = references.X360Entry(lambda: data)
     assert list(entry) == [0, 2] and dict(entry) == references.x360_members(data)
 
 
 def test_an_entry_read_member_by_member_holds_only_the_members_looked_up():
-    # Bug: every member of each donor entry is converted and kept although the build reads a few (in 2026-11, 15 of
-    # the 244 MiB of WO1 X360 entries it names), which held about 0.35 GB of the art step's peak.
+    """Bug: every member of each donor entry is converted and kept although the build reads a few (in 2026-11, 15 of
+    the 244 MiB of WO1 X360 entries it names), which held about 0.35 GB of the art step's peak."""
     import tracemalloc
 
-    payload = bytes(512 * 512 // 2)  # a 512 x 512 DXT1 texture
+    payload = bytes(512 * 512 // 2)
     member = (b"G1TG0050" + struct.pack(">6I", 44 + len(payload), 32, 1, 2, 0, 0) + struct.pack(">I", 4)
               + struct.pack(">8B", 1, 6, 0x99, 0, 0x11, 0x11, 0x10, 0) + payload)
     data = _run(*[member] * 16)

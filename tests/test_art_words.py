@@ -11,8 +11,8 @@ from wozmod.fonts.word_key import word_key
 
 
 def test_letter_map_rebuilds_each_label_and_refuses_a_shifted_box(tmp_path):
-    # Bug: a space lands after the wrong letter, an unlabelled line gains text, or a letter
-    # moved to another box still gives a word (the fingerprint must catch it).
+    """Bug: a space lands after the wrong letter, an unlabelled line gains text, or a letter
+    moved to another box still gives a word (the fingerprint must catch it)."""
     labels = ["Ab  c", None, "dA"]
     row = {"wo1-x360": [1, 2, 0],
            "letters": {"A": "0:0 2:1", "b": "0:1", "c": "0:2", "d": "2:0"},
@@ -29,8 +29,8 @@ def test_letter_map_rebuilds_each_label_and_refuses_a_shifted_box(tmp_path):
 
 
 def test_pointer_deletes_then_cases_and_must_give_its_word(tmp_path, monkeypatch):
-    # Bug: an edit keeps the deleted span instead of the text around it, or a pointer whose
-    # donor string moved still resolves to some other text.
+    """Bug: an edit keeps the deleted span instead of the text around it, or a pointer whose
+    donor string moved still resolves to some other text."""
     class Donors:
         def resolve(self, ref):
             return {7: "\tAlder Grove", 8: "Harbors"}[ref[2]]
@@ -50,8 +50,8 @@ def test_pointer_deletes_then_cases_and_must_give_its_word(tmp_path, monkeypatch
 
 @pytest.mark.skipif(not os.environ.get("WOZMOD_DONORS"), reason="set WOZMOD_DONORS to extracted donor folders")
 def test_every_lettering_text_resolves_from_the_donors():
-    # Bug: a pointer whose offset, edit or case drifted, or a letter map that lost a letter, so a
-    # recipe text is no longer found (or its fingerprint no longer matches) and the menus can't be built.
+    """Bug: a pointer whose offset, edit or case drifted, or a letter map that lost a letter, so a
+    recipe text is no longer found (or its fingerprint no longer matches) and the menus can't be built."""
     words.use(Path(os.environ["WOZMOD_DONORS"]))
     try:
         requests, _, _ = render._load_requests()

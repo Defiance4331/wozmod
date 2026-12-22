@@ -26,17 +26,17 @@ def broken(stock, ours, rule):
 
 
 def test_a_box_sized_to_its_text_keeps_the_stock_gap_after_english():
-    # Catches a banner sized the Japanese way (bytes times a glyph width), leaving a wide gap after a short name.
+    """Bug: a banner sized the Japanese way (bytes times a glyph width) leaves a wide gap after a short name."""
     stock = frame([text(900, 400, 80)], [box(890, 395, 100, 34)])
     hugging = frame([text(900, 400, 150)], [box(890, 395, 170, 34)])
     padded = frame([text(900, 400, 60)], [box(890, 395, 300, 34)])
-    fixed = frame([text(900, 400, 40)], [box(890, 395, 100, 34)])  # a fixed plate is not sized to its text
+    fixed = frame([text(900, 400, 40)], [box(890, 395, 100, 34)])
     assert broken(stock, hugging, "hug") == [] and broken(stock, fixed, "hug") == []
     assert [v["gap_ours"] for v in broken(stock, padded, "hug")] == [230]
 
 
 def test_a_cursor_box_keeps_its_item_inside():
-    # Catches a highlight placed for art of another size, so it no longer surrounds the artwork.
+    """Bug: a highlight placed for art of another size no longer surrounds the artwork."""
     stock = frame(textures=[quad("4064.5", 104, 104, 92, 92)], boxes=[box(100, 100, 100, 100)])
     ours = frame(textures=[quad("4064.5", 124, 104, 92, 92)], boxes=[box(100, 100, 100, 100)])
     assert [v["box"] for v in broken(stock, ours, "inside")] == ["box@0x500100#0"]
@@ -44,7 +44,7 @@ def test_a_cursor_box_keeps_its_item_inside():
 
 
 def test_a_centred_name_stays_centred_however_long():
-    # Catches a name drawn from the box's left edge instead of its centre once the English is a different width.
+    """Bug: a name is drawn from the box's left edge instead of its centre once the English is a different width."""
     stock = frame([text(470, 300, 60)], [box(400, 290, 200, 40)])
     longer = frame([text(430, 300, 140)], [box(400, 290, 200, 40)])
     left = frame([text(410, 300, 140)], [box(400, 290, 200, 40)])
@@ -53,7 +53,7 @@ def test_a_centred_name_stays_centred_however_long():
 
 
 def test_a_longer_text_may_not_grow_into_something_it_stayed_clear_of():
-    # Catches a banner or label that runs into the minimap or a neighbouring element.
+    """Bug: a banner or label runs into the minimap or a neighbouring element."""
     stock = frame([text(900, 500, 120)], textures=[quad("4060.1", 1100, 480, 160, 160)])
     ours = frame([text(900, 500, 230)], textures=[quad("4060.1", 1100, 480, 160, 160)])
     assert [(v["el"], v["other"]) for v in broken(stock, ours, "clear")] == [("4060.1@0x500200#0", "text@0x500000#0")]
@@ -61,25 +61,25 @@ def test_a_longer_text_may_not_grow_into_something_it_stayed_clear_of():
 
 
 def test_a_resized_element_keeps_a_left_centre_or_right_anchor():
-    # Catches a menu that drifted sideways when it grew, instead of growing from its anchored edge or centre.
+    """Bug: a menu drifts sideways when it grows, instead of growing from its anchored edge or centre."""
     stock = frame(boxes=[box(540, 200, 200, 300)])
     grown_centred = frame(boxes=[box(490, 200, 300, 300)])
     drifted = frame(boxes=[box(700, 200, 300, 300)])
     assert broken(stock, grown_centred, "place") == []
     assert len(broken(stock, drifted, "place")) == 1
-    assert lr.check(drifted, lr.learn(stock), allow={("place", "box@0x500100#0")}) == []  # moved on purpose
+    assert lr.check(drifted, lr.learn(stock), allow={("place", "box@0x500100#0")}) == []
 
 
 def test_an_element_on_screen_stays_on_screen():
-    # Catches a text or plate pushed past the screen edge.
+    """Bug: a text or plate is pushed past the screen edge."""
     stock = frame([text(1100, 50, 100)])
     assert broken(stock, frame([text(1100, 50, 180)]), "on_screen") == []
     assert [v["rect"][2] for v in broken(stock, frame([text(1100, 50, 240)]), "on_screen")] == [1340]
 
 
 def test_a_label_in_a_plate_sized_to_it_keeps_its_place_in_the_plate():
-    # Catches anchoring a child to the screen: the in-battle label plate moves as it grows with its label, and the
-    # label moves with it; the label drifting inside the plate is wrong.
+    """Bug: a child is anchored to the screen. The in-battle label plate moves as it grows with its label, and the label
+    moves with it; the label drifting inside the plate is wrong."""
     stock = frame([text(1056, 277, 72)], [box(1036, 270, 112, 40)])
     grown = frame([text(1080, 277, 123)], [box(1060, 270, 163, 40)])
     drifted = frame([text(1100, 277, 123)], [box(1060, 270, 163, 40)])
@@ -88,8 +88,8 @@ def test_a_label_in_a_plate_sized_to_it_keeps_its_place_in_the_plate():
 
 
 def test_a_panel_and_the_bar_under_it_stay_lined_up():
-    # Catches moving a panel without the bar or arrow drawn along its edge (the gallery description bar left at
-    # the stock x under the moved thumbnail panel).
+    """Bug: a panel moves without the bar or arrow drawn along its edge (the gallery description bar left at the stock x
+    under the moved thumbnail panel)."""
     stock = frame(boxes=[box(484, 136, 584, 360, "0x557553"), box(484, 510, 584, 50, "0x557ab4")])
     moved = frame(boxes=[box(570, 136, 584, 360, "0x557553"), box(570, 510, 584, 50, "0x557ab4")])
     half = frame(boxes=[box(570, 136, 584, 360, "0x557553"), box(484, 510, 584, 50, "0x557ab4")])

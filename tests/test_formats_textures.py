@@ -71,7 +71,7 @@ def _blocks_under_test() -> list[tuple[str, tuple[tuple[int, int, int, int], ...
     rng = random.Random(20261012)
     black, blue, red = (0, 0, 0, 255), (0, 0, 255, 255), (255, 0, 0, 255)
     rows = [("two exact colours", tuple([black, blue] * 8)), ("red, blue, black", tuple([blue, red] + [black] * 14))]
-    for number in range(60):  # a stroke edge: two colours, a ramp between them, antialiased alpha
+    for number in range(60):
         low, high = (rng.randrange(256) for _ in range(3)), (rng.randrange(256) for _ in range(3))
         low, high = tuple(low), tuple(high)
         rows.append((f"edge{number}", tuple(
@@ -87,8 +87,8 @@ def _visible_cost(pixels, ends) -> int:
 
 
 def test_dxt5_colour_search_is_never_worse_than_the_quick_endpoints_and_beats_them() -> None:
-    # Bug: the search keeps a candidate that is worse than its start (error is not compared), or does not
-    # search at all and returns the darkest/brightest-pixel endpoints that the old encoder used.
+    """Bug: the search keeps a candidate that is worse than its start (error is not compared), or does not
+    search at all and returns the darkest/brightest-pixel endpoints that the old encoder used."""
     worse, new_total, old_total = [], 0, 0
     for name, pixels in _blocks_under_test():
         block = textures._encode_color_block(pixels, allow_transparency=False)
@@ -102,8 +102,8 @@ def test_dxt5_colour_search_is_never_worse_than_the_quick_endpoints_and_beats_th
 
 
 def test_dxt5_alpha_search_is_never_worse_than_the_extremes_and_beats_them() -> None:
-    # Bug: alpha endpoints stay at (max, min) although another pair, or the six-level mode with its exact
-    # 0 and 255, fits antialiased edges better; or a worse pair is kept.
+    """Bug: alpha endpoints stay at (max, min) although another pair, or the six-level mode with its exact
+    0 and 255, fits antialiased edges better; or a worse pair is kept."""
     worse, new_total, old_total = [], 0, 0
     for name, pixels in _blocks_under_test():
         alphas = [p[3] for p in pixels]
@@ -122,13 +122,13 @@ def _g1t_dxt5(width: int, height: int, payload: bytes):
 
 
 def test_a_dxt_edit_leaves_every_block_it_did_not_touch_byte_exact() -> None:
-    # Bug: the whole texture is decoded and encoded again, so blocks the edit never touched lose a
-    # generation (each is re-quantised against a fresh endpoint search).
+    """Bug: the whole texture is decoded and encoded again, so blocks the edit never touched lose a
+    generation (each is re-quantised against a fresh endpoint search)."""
     rng = random.Random(7)
-    payload = b"".join(rng.randbytes(16) for _ in range(16))  # 16x16 DXT5, arbitrary valid blocks
+    payload = b"".join(rng.randbytes(16) for _ in range(16))
     texture = _g1t_dxt5(16, 16, payload)
     rgba = bytearray(texture.decode_rgba())
-    for y in range(4, 8):  # one block, row 1 column 1, painted white
+    for y in range(4, 8):
         rgba[(y * 16 + 4) * 4:(y * 16 + 8) * 4] = bytes((255, 255, 255, 255)) * 4
 
     out = texture.encode_rgba(bytes(rgba))
@@ -139,9 +139,9 @@ def test_a_dxt_edit_leaves_every_block_it_did_not_touch_byte_exact() -> None:
 
 
 def test_a_resized_dxt_texture_keeps_the_old_area_byte_exact() -> None:
-    # Bug: enlarging a texture decodes the old art and encodes it again with the new blocks.
+    """Bug: enlarging a texture decodes the old art and encodes it again with the new blocks."""
     rng = random.Random(8)
-    payload = b"".join(rng.randbytes(16) for _ in range(4))  # 8x8
+    payload = b"".join(rng.randbytes(16) for _ in range(4))
     source = _g1t((8, 3, 3, payload))
     g1t = parse_g1t(source)
     canvas = bytearray(16 * 16 * 4)
@@ -199,14 +199,11 @@ def _px(v: int) -> bytes:
     return bytes((v, v + 1, v + 2, 255))
 
 
-# Six 1-mip BGRA textures, 2044 bytes in all: making the last 2x1 makes the G1T exactly 0x800 bytes long.
 _SIX = _g1t((1, 4, 4, bytes(1024)), (1, 4, 3, bytes(512)), (1, 3, 3, bytes(256)), (1, 3, 2, bytes(128)),
             (1, 1, 1, bytes(16)), (1, 0, 0, _px(5)))
-_SAME = lambda v: lambda g: g.with_texture_rgba(0, _px(v))  # noqa: E731  (same size, other bytes)
-_GROW = lambda v: lambda g: g.with_texture_resized(0, 4, 4, _px(v) * 16)  # noqa: E731
-_BACK = lambda v: lambda g: g.with_texture_resized(0, 1, 1, _px(v))  # noqa: E731
-# Each case's state after each edit, from with_g1t as it was when it parsed the whole changed package again
-# (standalone, run, the bytes' sha256 prefix, (identifier, offset, size, empty) per item).
+_SAME = lambda v: lambda g: g.with_texture_rgba(0, _px(v))
+_GROW = lambda v: lambda g: g.with_texture_resized(0, 4, 4, _px(v) * 16)
+_BACK = lambda v: lambda g: g.with_texture_resized(0, 1, 1, _px(v))
 _EDIT_CHAINS = {
     "aligned": (struct.pack("<4I6I", 0x33B59, 3, 16, 0, 7, 48, 1, 0, 9, 48) + bytes(8) + _g1t((1, 0, 0, _px(1)))
                 + _g1t((1, 0, 0, _px(2))), [(0, _SAME(10)), (2, _GROW(20)), (2, _BACK(30)), (0, _SAME(40))], [
@@ -229,9 +226,10 @@ _EDIT_CHAINS = {
 
 @pytest.mark.parametrize("case", _EDIT_CHAINS)
 def test_a_chain_of_replacements_gives_the_package_its_bytes_parse_to(case: str) -> None:
-    # Bug: with_g1t keeps the items it does not replace instead of reading the package again, and an offset,
-    # record word or padding goes stale: a size change that later edits undo keeps the canonical records, a run
-    # of one unpadded G1T stays a run, or a same-size edit loses the stock record words.
+    """Bug: with_g1t keeps the items it does not replace instead of reading the package again, and an offset,
+    record word or padding goes stale: a size change that later edits undo keeps the canonical records, a run
+    of one unpadded G1T stays a run, or a same-size edit loses the stock record words. Oracle: the states with_g1t gave
+    when it parsed the whole changed package again."""
     source, edits, expected = _EDIT_CHAINS[case]
     package, found = parse_texture_package(source), []
     for index, edit in edits:
@@ -279,8 +277,8 @@ def test_x360_conversion_does_not_miss_word_swaps_or_header_nibble_swaps() -> No
 
 
 def test_a_texture_resized_into_bgra8_keeps_every_pixel_and_says_bgra8() -> None:
-    # Bug: the new pixel format is written into the payload but not the texture header (or the reverse),
-    # so the game reads uncompressed pixels as DXT blocks, and every later texture offset moves wrongly.
+    """Bug: the new pixel format is written into the payload but not the texture header (or the reverse),
+    so the game reads uncompressed pixels as DXT blocks, and every later texture offset moves wrongly."""
     g1t = parse_g1t(_g1t((8, 2, 2, bytes(16)), (6, 2, 2, bytes(8))))
     rgba = bytes((i * 7) % 256 for i in range(8 * 8 * 4))
 
@@ -295,8 +293,8 @@ def test_a_texture_resized_into_bgra8_keeps_every_pixel_and_says_bgra8() -> None
 
 
 def test_a_bgra8_replacement_does_not_requantize_a_dxt_texture() -> None:
-    # Bug: the replacement keeps the stock DXT5 format, so every pixel around a cleaned plate's edit is
-    # re-encoded and drifts from the stock art.
+    """Bug: the replacement keeps the stock DXT5 format, so every pixel around a cleaned plate's edit is
+    re-encoded and drifts from the stock art."""
     blocks = b"".join(struct.pack("<BB6sHHI", 204, 201, bytes(6), 0xDEF8 + i, 0xAD55 + i, 0x55555555)
                       for i in range(4))
     g1t = parse_g1t(_g1t((textures.PIXEL_FORMAT_DXT5, 3, 3, blocks)))
@@ -310,11 +308,11 @@ def test_a_bgra8_replacement_does_not_requantize_a_dxt_texture() -> None:
 
 
 def test_a_parsed_g1t_holds_its_bytes_once():
-    # Bug: each texture keeps its payload as a copy beside the G1T's own bytes, so the art step's donor textures and
-    # the entries the hi-res sheets read take twice their size (about 0.5 GB of the art step's peak in 2026-11).
+    """Bug: each texture keeps its payload as a copy beside the G1T's own bytes, so the art step's donor textures and
+    the entries the hi-res sheets read take twice their size (about 0.5 GB of the art step's peak in 2026-11)."""
     import tracemalloc
 
-    source = _g1t(*[(textures.PIXEL_FORMAT_DXT5, 10, 10, bytes(1024 * 1024))] * 8)  # 8 MiB of payloads
+    source = _g1t(*[(textures.PIXEL_FORMAT_DXT5, 10, 10, bytes(1024 * 1024))] * 8)
     tracemalloc.start()
     try:
         g1t = parse_g1t(source)
@@ -322,4 +320,4 @@ def test_a_parsed_g1t_holds_its_bytes_once():
     finally:
         tracemalloc.stop()
     assert [len(texture.payload) for texture in g1t.textures] == [1024 * 1024] * 8
-    assert held < len(source) / 8, held  # the source itself is the caller's: parsing adds next to nothing
+    assert held < len(source) / 8, held

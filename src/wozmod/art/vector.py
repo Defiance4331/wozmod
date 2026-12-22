@@ -14,6 +14,7 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter
 from wozmod.formats.linkdata import parse_lzp2
 from wozmod.donors import WO1_X360, WO2_X360
 from wozmod.progress import report as report_progress
+from wozmod.runtime.shared import DEFINES
 from wozmod.workers import ordered_map
 from . import hires_extra, lettering, words
 from .hires import HIRES_SCALE, HiresRow, hires_bank, hires_blocks
@@ -72,10 +73,6 @@ def _recipe_step(mapping: dict, entry: int, item: int) -> dict:
     return next(step for edit in mapping["textures"] for at, step in expanded(edit)
                 if (at, step.get("item")) == (entry, item))
 
-# The native menu labels: the menu faces' labels (lettering.native), drawn in one batch before the entries are built
-# and served from the donors by (style, role, text). Each family places its labels its own way: the stage-name strips
-# by the label's ink, the Sound rows at their row's pen position, the abilities on their donor's fill, and the officer
-# banners' and Dream cards' name lines centred on their authored baselines.
 
 class _Slot(NamedTuple):
     """One native menu label: where it letters (entry, item, row), what (style, text, role), the window its quad
@@ -90,8 +87,6 @@ class _Slot(NamedTuple):
     place: Callable[[dict], tuple[float, int]]
 
 STAGE_ROW_HEIGHT = 35
-# At native resolution 95% fits the full line (28 px above the baseline including
-# macrons and glow, 7 below). The larger treasure and list sheets keep full size.
 STAGE_STRIP_SCALE = 0.95
 
 def _slots(mapping: dict) -> Iterator[_Slot]:
@@ -156,8 +151,6 @@ def prepare_native_labels(mapping: dict, keep: Path | None = None, entries: set[
                 request["scale"] = STAGE_STRIP_SCALE
             requests.setdefault(_menu_label_key(slot.style, slot.text, slot.role), request)
     labels = dict(zip(requests, lettering.native(list(requests.values()), keep), strict=True))
-    # Centre one line box across all stage names so scrolling never moves the baseline.
-    # Include the glow on both sides of the line, even when different names set the limits.
     ascent = descent = 0
     for (style, _, _), (label, metrics) in labels.items():
         if style == "stage.stage":
@@ -355,7 +348,6 @@ def native_menu_payload(target, edit: dict, donors: dict) -> bytes | None:
     key = edit.get("entry"), edit.get("item")
     if "stage_name" in edit:
         width, height = (432, 42) if key[0] == 4108 else (440, STAGE_ROW_HEIGHT)
-        # MOZ strips: a stage name condenses only where it overflows its own strip.
         label, metrics = _squished_native_label(donors, "stage.stage", edit["stage_name"],
                                                 entry=key[0], item=key[1], room=width - 2, wo2_x360=False)
         image = Image.new("RGBA", (target.width, target.height))
@@ -383,7 +375,6 @@ def native_menu_payload(target, edit: dict, donors: dict) -> bytes | None:
         return target.encode_rgba(image.tobytes())
     return None
 
-# The header sheets: their rows letter in the header face.
 HEADER_HIRES = [(4060, 33, 1024, 1024, 56, 0), (4064, 4, 1024, 392, 56, 0), (4069, 26, 512, 512, 56, 0),
                 (4080, 38, 1024, 1024, 56, 0), (4079, 221, 512, 64, 56, 0), (4079, 222, 512, 64, 56, 0),
                 (4098, 10, 512, 64, 56, 0), (4094, 5, 512, 64, 56, 0), (4081, 18, 512, 224, 56, 0),
@@ -415,15 +406,13 @@ COMPACT_HEADER = {(4060, 33, 3): ("CHARACTER GROWTH", 0.774252, 1.5)}
 
 MAIN = {(4085, 5): "lit", (4085, 6): "dim", (4085, 7): "lit2", (4085, 8): "dim2"}
 _MAIN_RASTER = "wozmod.fonts.mainraster"
-# The main menu (loop 0x568F40) draws sheet row r of 4085.5-8 at r * 84 (imul 0x54 at 0x5694BA), r taken from its
-# slot array (filled at 0x569E2C): so main_rows[r] letters sheet row r. Which mode each row opens is not traced.
+# The stock main menu draws sheet row r at r * 84 (0x5694BA).
 MAIN_PITCH, MAIN_STREAK_END, MAIN_EDGE_FADE = 84, 506, 8
 
 HEADER_TEXTS = {(12, 0, 0): ["NEW CHARACTER", "RESULTS", "ABILITY ACQUIRED", "WEAPON ACQUIRED", "ITEM ACQUIRED",
                               "NEW SCENARIO"]}
 
 PAGE_LABEL = {(4079, 43), (4085, 16)}
-# The page labels are the first rows of the main menu (the art data's main_rows), right-aligned at these x.
 PAGE_RIGHT = [256.8 + 0.15] * 5 + [256.8 + 0.54, 256.8 - 0.69]
 _LABEL_RASTER = "wozmod.fonts.labelraster"
 HIRES_TWIN = {(4080, 45): (4080, 44)}  
@@ -434,9 +423,8 @@ VALUE = {(4069, 14): "value_dim", (4069, 15): "value_lit", (4077, 20): "choice_d
 VALUE_LEVELS = {"value_dim": (156, 49), "value_lit": (253, 49), "choice_dim": (201, 48), "choice_lit": (251, 53),
                 "confirm_dim": (205, 82), "confirm_lit": (254, 82)}
 _VALUE_RASTER = "wozmod.fonts.valueraster"
-# The Options values are lettered in the option labels' face, white art multiplied by the quad colours the
-# runtime tints its own values with (runtime value_dim and value_lit: R, G, B, 0x80 = 1).
-VALUE_TINT = {"value_dim": (0x4E, 0x4E, 0x4E), "value_lit": (0x7F, 0x77, 0x4E)}
+VALUE_TINT = {look: tuple((colour & 0xFFFFFF).to_bytes(3, "little")) for look, colour in
+              (("value_dim", DEFINES["OPTION_VALUE_DIM"]), ("value_lit", DEFINES["OPTION_VALUE_LIT"]))}
 
 DARK = {**{(4080, i): "pause" for i in range(6, 34)}, **{(4060, i): "help" for i in range(2, 14)},
         (4069, 0): "help", (4069, 1): "help", (4074, 10): "help", (4069, 19): "controls"}
@@ -449,27 +437,21 @@ DARK_PLATE = {**{(e, i): "plate" for e, items in {4069: range(27, 30), 4080: ran
                  4064: [22, 23, 24], 4094: [4, 16], 4098: [6, 7, 11, 15], 4081: [40, 41]}.items() for i in items}}
 DARK |= DARK_PLATE | {(4079, i): "attributes" for i in range(83, 97)}
 
-# Attribute labels condense only past this room: the effect plate and the weapon card cell before its value.
 ATTRIBUTE_ROOM = 96
 ATTRIBUTE_QUAD_MINIMUM = {(4079, 83): 76, (4079, 84): 48, (4079, 85): 52, (4079, 86): 72, (4079, 87): 56,
                           (4079, 88): 68, (4079, 89): 92, (4079, 90): 52, (4079, 91): 76, (4079, 92): 80,
                           (4079, 93): 64, (4079, 94): 80, (4079, 95): 72, (4079, 96): 68}
 _MENU_RASTER = "wozmod.fonts.menu"
-# every raster module the sheets letter with
 RASTERS = frozenset({_HEADER_RASTER, _MAIN_RASTER, _LABEL_RASTER, _VALUE_RASTER, _MENU_RASTER})
 MENU_STYLE = {name: f"dark.{name}" for name in
               ("pause", "help", "controls", "plate", "records", "results", "camp", "attributes")}
 
-# The camp pages' hints, which 0x533200 draws over a translucent strip from one x and width (docs/design-language.md,
-# Hint line). Each hint's art sets that width: its ink starts HINT_INSET into the quad, as WO2 X360's hint textures
-# do, and the quad ends HINT_TRAIL past the ink; the runtime hands 0x533200 the row's minimum as the width and puts
-# the quad's end at 1176 (camp_hint), so the strip's 18-texel fade and 4 more texels of its body lie before the ink,
-# its body runs on 24 past the quad, then a 24-texel fade: X360's padding (22 before the ink, 47 after it at 720p).
+# 0x533200 draws a camp hint's strip from its quad's width, so the art's ink sets the strip.
 STRIP_HINTS = {(4060, i) for i in range(2, 14)}
 HINT_INSET = 4
 HINT_TRAIL = 1
-HINT_BASELINE = 23  # the cap baseline below the quad's top: 0x533200's quad at y 88, X360's baseline at 111
-# The quad another hint is drawn in, at its stock width (the weapon discard notice, 0x584670).
+HINT_BASELINE = 23
+# The stock weapon discard notice draws its hint 420 wide (0x58465A).
 HELP_QUAD_WIDTH = {(4074, 10): 420}
 VECTOR_WINDOW = {(4069, 2): (101, 411), (4060, 14): (0, 288), (4064, 5): (100, 412), (4080, 0): (0, 208),
                  (4081, 0): (106, 406), (4079, 223): (0, 232), (4098, 14): (0, 256), (4060, 44): (0, 210),
@@ -479,26 +461,20 @@ VECTOR_WINDOW = {(4069, 2): (101, 411), (4060, 14): (0, 288), (4064, 5): (100, 4
                  (4081, 18): (0, 400), (4082, 31): (0, 372), (4077, 168): (0, 600), (4061, 12): (0, 600),
                  (4061, 14): (0, 600), (4061, 16): (0, 600), (4099, 17): (0, 532), (4074, 0): (0, 504)}
 
-TRACK = {1: 1.070, 17: 1.894, 9: 0.0}  # WO1 X360 entries
+TRACK = {1: 1.070, 17: 1.894, 9: 0.0}
 TRACK_AUTHORED = 0.338  
 CONDENSED, CONDENSED_MIN = 0.75, 4.0
 
-# The rows wozmod adds to Game Settings: one sheet of 42 px bands in the stock label face (the runtime draws
-# them, tinted, where the stock code draws no row). Labels first, then the values; every text is centred in the
-# 310 px quad the stock labels use.
 OPTION_ROWS = ["TEXT LANGUAGE", "VOICE LANGUAGE", "FIELD OF VIEW", "FRAME RATE", "MOVING CAMERA FIX", "VSYNC",
                "ENGLISH", "JAPANESE", "FULLSCREEN", "WINDOWED", "BORDERLESS", "FULL+"]
 OPTION_LABELS = 6
 OPTION_W, OPTION_BAND, OPTION_ROOM = 310, 42, 300
-OPTION_BASELINES = (34, 31)  # labels, and values 3 px higher as the stock values sit against the stock labels
-# Every value's slot is its row's pitch less this one margin, so a word squeezed to its slot stops short of the next.
+OPTION_BASELINES = (34, 31)
 VALUE_MARGIN = 20
-# The display modes step by the runtime's DISPLAY_MODE_PITCH, wide enough for each word at its natural width.
 DISPLAY_MODE_PITCH = 195
 OPTION_NARROW = {text: DISPLAY_MODE_PITCH - VALUE_MARGIN for text in ("FULLSCREEN", "WINDOWED", "BORDERLESS")}
-OPTION_NARROW["FULL+"] = 140 - VALUE_MARGIN  # the Characters row advances 140 pixels per value
+OPTION_NARROW["FULL+"] = 140 - VALUE_MARGIN  # the stock Characters row steps 140 per value (0x56C255)
 
-# Each pause button row: the SHA-256 of the word it letters (a pairing check), then its geometry.
 PAUSE_BUTTON_ROWS = {
     (4080, 0, 0): ("ae75b2880b5b5e401de30cd4b3fbbdcb8a4248f0c0018da2135cf7779a0974d5", 108.342679, 6.657321, 32, None, None),
     (4080, 0, 1): ("cf888f8318b597b573b26a108bb71f0896e998299382dfbe86493046b56a25b6", 122.068536, 4.975078, 32, None, None),
@@ -612,7 +588,7 @@ def donor_texts(mapping: dict) -> dict:
 def hires_texts(edit: dict, mapping: dict, donors: dict) -> list[str | None]:
 
     texts, out = donor_texts(mapping), []
-    named = lambda p: WO1_X360.name in p or WO2_X360.name in p and "row" in p  # a donor piece, or a header band of a WO2 sheet
+    named = lambda p: WO1_X360.name in p or WO2_X360.name in p and "row" in p
     for row in edit.get("rows") or [edit["draw"]]:  
         piece = next((p for p in row if "text" in p or named(p)), row[0])
         if "text" in piece:
@@ -688,7 +664,6 @@ def header_edit(edit: dict, mapping: dict, served: Image.Image) -> dict:
         rows = edit["rows"]
     elif "draw" in edit:  
         sheet, rows = {k: v for k, v in edit["draw"][0].items() if k in (WO1_X360.name, WO2_X360.name)}, []
-        # the sheet's own bands, in order; a line its face leaves unread is lettered by an into piece
         lines = [k for k, text in enumerate(texts[sheet_key(sheet)]) if text is not None]
         for top, bottom in bands:
             into = next((p for p in edit["draw"] if "into" in p and p["into"][1] <= top and bottom <= p["into"][3]), None)
@@ -788,7 +763,7 @@ def vector_art(edit: dict, served: Image.Image, texts: list, scale: int, window=
         look, style = edit.get("look"), edit.get("style")
         geometry = row_geometry(band_1x.crop((split, 0, band_1x.width, band_1x.height)),
                                 header_cover if header else value_cover(look) if look else alpha_cover if style else button_cover)
-        if "slots" in edit and geometry:  # a value keeps its width, squeezed only past its slot, centred in it
+        if "slots" in edit and geometry:
             left, right = edit["slots"][k]
             geometry = (left + VALUE_MARGIN / 2, right - VALUE_MARGIN / 2, geometry[2])
         if not text or not geometry:
@@ -811,7 +786,7 @@ def vector_art(edit: dict, served: Image.Image, texts: list, scale: int, window=
             if "tint" in edit:
                 label = tinted(label, edit["tint"])
             label = _value_tinted(label, look)
-            if look in VALUE_TINT:  # on the baseline the runtime's own values keep
+            if look in VALUE_TINT:
                 geometry = (geometry[0], geometry[1], OPTION_BASELINES[1])
             if style == "attributes":
 
@@ -872,7 +847,7 @@ def vector_art(edit: dict, served: Image.Image, texts: list, scale: int, window=
             track = track if solved is None else solved
         label, metrics = lettering.button(text, scale, track, STYLE.get((edit["entry"], edit["item"]), "501.3"))
         quad = piece.get("window") or window
-        if quad and squeeze:  # buttonraster's ink is the glyphs' box; the drawn outline and glow, squeezed with them, stay in the quad
+        if quad and squeeze:
             fill, drawn = metrics.get("fill") or metrics["ink"][::2], metrics["drawn"]
             factor = min(1.0, (quad[1] - quad[0]) * scale / (drawn[2] - drawn[0]))
             geometry = (max(geometry[0], quad[0] + (fill[0] - drawn[0]) * factor / scale),
@@ -882,7 +857,7 @@ def vector_art(edit: dict, served: Image.Image, texts: list, scale: int, window=
         if (edit["entry"], edit["item"]) in {(4080, 44), (4080, 45)}:
 
             x = max(x, 0)
-        drawn = [round(x + v) for v in (metrics.get("drawn") or metrics["ink"])[::2]]  # the squeezed edges, in pixels
+        drawn = [round(x + v) for v in (metrics.get("drawn") or metrics["ink"])[::2]]
         if quad and (drawn[0] < quad[0] * scale or drawn[1] > quad[1] * scale):
             print(f"{edit['entry']}.{edit['item']} row {k} {text}: ink {drawn[0]}-{drawn[1]} "
                   f"leaves the quad window "
@@ -976,7 +951,7 @@ def plate_art(entry: int, item: int, g1t, edit: dict, text: str, scale: int,
         served = rgba(donors[(WO2_X360.name, ens)][member].textures[index])
     badge = (entry, item) == (4094, 16)
     cover = (lambda r, g, b, a: min(r, g, b) / 255 if a > 204 else 0) if badge else plate_cover
-    geometry = tuple(edit["geometry"]) if "geometry" in edit else row_geometry(served, cover)  # a recipe's own room
+    geometry = tuple(edit["geometry"]) if "geometry" in edit else row_geometry(served, cover)
     if (entry, item) in TIME_LABEL_LAYOUT:
         _, left, baseline = TIME_LABEL_LAYOUT[(entry, item)]
         geometry = (left, left, baseline)
@@ -1067,8 +1042,6 @@ def native_menu_art(entry: int, item: int, layout: dict, served: Image.Image,
 
     vertical_shift = max(0, y + box[3] - sampled_height) if box else 0
     y -= vertical_shift
-    # Our outline can be wider than the room the donor leaves before its fill: move right until it fits, never
-    # past the fill itself.
     horizontal_shift = max(0, -(x + box[0])) if box else 0
     x += horizontal_shift
     if box and (horizontal_shift > metrics["ink"][0] - box[0] or y + box[1] < 0 or y + box[3] > sampled_height):
@@ -1126,14 +1099,14 @@ def _hires_sheets(entries: Path, vector: tuple, squeeze: bool, review: Path | No
     parsed = {}
     extras = list(DARK) + sorted(HIRES_NATIVE_MENU)
     plates = HIRES + [(e, i, 0, 0, 0, 0) for e, i in extras]
-    last = {plate[0]: number for number, plate in enumerate(plates)}  # each entry's last plate
+    last = {plate[0]: number for number, plate in enumerate(plates)}
     for number, (entry, item, w, h, band, per_col) in enumerate(plates):
         scale = HIRES_SCALE
         report_progress("art", "drawing the large menu plates", 0.65 + 0.3 * number / len(plates),
                (number, len(plates)))
-        for done in [e for e in parsed if last[e] < number]:  # an entry no later plate reads is let go of
+        for done in [e for e in parsed if last[e] < number]:
             del parsed[done]
-        if entry not in parsed:  # decode each entry once, however many of its items are used
+        if entry not in parsed:
             data = (entries / f"{entry}.bin").read_bytes()
             parsed[entry] = parse_texture_package(parse_lzp2(data).decoded if data[:4] == b"LZP2" else data)
         package = parsed[entry]
@@ -1169,8 +1142,6 @@ def _hires_sheets(entries: Path, vector: tuple, squeeze: bool, review: Path | No
                 look = VALUE[entry, item]
                 state = _recipe_step(mapping, entry, item)
                 if "layout_offset" in state:
-                    # Measure only the untinted selected plate. Even the gold tint
-                    # changes the edge detection on the compressed donor rows.
                     source = item + state["layout_offset"]
                     served = rgba(package.items[source].g1t.textures[0])
                     edit = rows_edit(entry, source, mapping, served, look=VALUE[entry, source])
@@ -1212,7 +1183,7 @@ def _hires_sheets(entries: Path, vector: tuple, squeeze: bool, review: Path | No
                 minimum = max(minimum, ATTRIBUTE_QUAD_MINIMUM[entry, item])
         yield (dict(entry=entry, item=item, w=w, h=h, band=band, per_col=per_col, overlay=overlay,
                     right_grow=bool(growth), minimum=minimum), art, w, band, per_col)
-    if (4069, 2) in {plate[:2] for plate in plates}:  # entry 0: no stock texture, the runtime draws it
+    if (4069, 2) in {plate[:2] for plate in plates}:
         yield (dict(entry=0, item=0, w=OPTION_W, h=len(OPTION_ROWS) * OPTION_BAND, band=OPTION_BAND, per_col=0),
                option_rows_art(HIRES_SCALE, squeeze), OPTION_W, OPTION_BAND, 0)
     mapping, donors = vector

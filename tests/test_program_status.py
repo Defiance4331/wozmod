@@ -36,7 +36,7 @@ PROGRAM_NOT_NEEDED = {1: FILE_IN_IMAGE,
                       2: "Not needed: your disc images already have the decrypted files. Clear this box."}
 NOT_NEEDED = {"disc": "Not needed: your disc image already has the decrypted file",
               "file": "Not needed: using the decrypted file under Advanced"}
-IMAGES = ("missing", "wrong", "encrypted", "decrypted")  # wrong: not this disc (and so no copy of the file)
+IMAGES = ("missing", "wrong", "encrypted", "decrypted")
 FILES = ("none", "good", "wrong")
 PROGRAMS = ("none", "good", "bad")
 
@@ -67,7 +67,7 @@ def world(tmp_path, monkeypatch):
     release = tmp_path / "release"
     release.write_bytes(b"r")
     monkeypatch.setattr(installer.resources, "ffmpeg", lambda: "ffmpeg")
-    monkeypatch.setattr(cli, "install", lambda game, inputs, **_: installer.check_inputs(game, inputs))  # no build
+    monkeypatch.setattr(cli, "install", lambda game, inputs, **_: installer.check_inputs(game, inputs))
     paths = {"release": str(release), "game": str(tmp_path / "no game"),
              "speech": str(speech_model(tmp_path / "speech", monkeypatch)),
              "separator": str(separator_model(tmp_path / "separator", monkeypatch))}
@@ -99,7 +99,7 @@ def rule(tool: str, discs, program: str) -> tuple[dict[str, str], str | None, bo
     """(each problem on the input that caused it, what covers every disc or None, whether the program made a file)."""
     problems, covered, made = {}, [], False
     for disc, (image, file) in zip(installer.TOOLS[tool], discs, strict=True):
-        if file != "none" and image == "decrypted":  # two sources: the image's copy stands, the file is refused
+        if file != "none" and image == "decrypted":
             problems.setdefault(installer.FILES[disc], FILE_IN_IMAGE)
             covered.append("disc")
         elif file != "none" and program != "none":
@@ -175,7 +175,7 @@ def test_the_install_the_command_line_and_the_window_follow_one_rule_for_each_pr
                     if file != "none":
                         name = installer.FILES[disc]
                         said[f"window {name}"] = (window.check_row(name, given), (problems.get(name), "OK"))
-                if "missing" not in (image for image, _ in discs):  # both front ends ask for every disc image
+                if "missing" not in (image for image, _ in discs):
                     lines = {name: problem for name, problem in problems.items() if name not in installer.DISCS}
                     said["install"] = (install_says(tool, given), lines)
                     asked = "missing" if lines.get(tool) == NEITHER else lines
@@ -183,9 +183,9 @@ def test_the_install_the_command_line_and_the_window_follow_one_rule_for_each_pr
                         code, _, err = cli_says(tool, given, monkeypatch, capsys)
                         said["command line"] = (("missing" if code == 2 and f"--{tool} or" in err else lines_for(tool, err)),
                                                 asked)
-                    elif rule(tool, discs, "none")[0].get(tool) == NEITHER:  # without it, the terminal asks for it
+                    elif rule(tool, discs, "none")[0].get(tool) == NEITHER:
                         _, out, _ = cli_says(tool, {**given, tool: ""}, monkeypatch, capsys, typed=given[tool])
-                        said["terminal"] = (prompt_answer(out), row[0] or "✓ OK")  # what the program row says
+                        said["terminal"] = (prompt_answer(out), row[0] or "✓ OK")
                 failures += [f"{tool} {discs} program={program}: {front} said {got!r}, the rule says {want!r}"
                              for front, (got, want) in said.items() if got != want]
     assert not failures, "\n".join(failures)

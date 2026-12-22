@@ -128,7 +128,7 @@ class X360Entry(Mapping[int, G1tFile]):
         data = read()
         self._read, self._kept, self._lock = read, {}, Lock()
         self._spans = {item: (start, size) for item, start, size in _x360_spans(data)
-                       if _x360_member(data, start, size)}  # the members x360_members gives, none of them kept
+                       if _x360_member(data, start, size)}
 
     def __getitem__(self, item: int) -> G1tFile:
         with self._lock:

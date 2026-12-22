@@ -1,5 +1,3 @@
-/* Windows owns the pool threads. A tick owns its work item and joins it
-   before the game can change the roster, use the stage or draw a pose. */
 struct walk_group {
     const struct walk_batch *batch;
     unsigned lanes;
@@ -13,8 +11,8 @@ walk_worker(PTP_CALLBACK_INSTANCE instance, void *context, PTP_WORK work)
 {
     struct walk_group *group = context;
     unsigned lane = InterlockedIncrement(&group->started);
-    /* Stock motion uses both x87 and SSE. Match the game thread's rounding
-       and precision, then restore the pool thread's floating-point state. */
+    /* The x87 and SSE rounding and precision belong to each thread. Direct3D 9 sets the game thread's x87 to single
+       precision: https://learn.microsoft.com/en-us/windows/win32/direct3d9/d3dcreate */
     unsigned env[7], mxcsr;
     __asm__ volatile("fnstenv %0; stmxcsr %1" : "=m"(env), "=m"(mxcsr) : : "memory");
     __asm__ volatile("fnclex; fldcw %0; ldmxcsr %1" : : "m"(group->control), "m"(group->mxcsr) : "memory");
@@ -22,6 +20,7 @@ walk_worker(PTP_CALLBACK_INSTANCE instance, void *context, PTP_WORK work)
     __asm__ volatile("fldenv %0; ldmxcsr %1" : : "m"(env), "m"(mxcsr) : "memory");
 }
 
+/** Runs the batch on up to WALK_LANES threads, this one included, and returns when all of it is done. */
 static void walk_parallel(const struct walk_batch *batch)
 {
     struct walk_group group = {.batch = batch, .lanes = WALK_LANES};

@@ -1,11 +1,8 @@
 #ifndef WOZMOD_EVENT_LINE_H
 #define WOZMOD_EVENT_LINE_H
 
-/* A subtitle's key with its voice: the text, "@V" and the four-digit voice id (wozmod.text.stock.event_voice_form).
-   A line whose text another line shares, but whose voice says other words, has a row keyed this way; the runtime
-   tries it before the text alone, and under the English voice "@E" with the same id before both (event_line): the
-   row of the words the line's English take says, where they differ from the Japanese take's. Returns key, or 0 when the id has more than four digits or the key would not fit
-   in size bytes. */
+/** Writes a subtitle's key with its voice into key: s, "@V" and the four-digit voice id, as
+    wozmod.text.stock.event_voice_form does. Returns key, or 0 when voice is over 9999 or the key passes size bytes. */
 static inline char *voice_key(const char *s, unsigned int voice, char *key, unsigned int size)
 {
     unsigned int i, n = 0;
@@ -23,11 +20,10 @@ static inline char *voice_key(const char *s, unsigned int voice, char *key, unsi
     return key;
 }
 
-/* An event subtitle's key with its voice. The speak command (0x49E560) points the subtitle at the text inside its
-   line record (u32 -1, u16 voice index, u16 size, text), and the draw and its measure look the text up there. The
-   voice id is the story's base plus the index: 0x8F4 for the WO1 events (voice mode set), else 0xAF3, as the
-   voice start (0x513720) adds them. Returns key, or 0 when s is not the text of a line record or the key would not
-   fit in size bytes. */
+/** voice_key for an event subtitle. s must point where the game's draw reads it, with 8 readable bytes before it;
+    voice_mode is set for the WO1 events. Returns 0 also when s is not the text of a line record. */
+/* The speak command points the subtitle 8 bytes into its line record, past the u16 voice index at +4 (0x49E560). The
+   voice start adds that index to 0x8F4 for the WO1 events, else to 0xAF3 (0x513720). */
 static inline char *event_line_key(const char *s, unsigned int voice_mode, char *key, unsigned int size)
 {
     const unsigned char *record = (const unsigned char *)s - 8;
@@ -40,9 +36,8 @@ static inline char *event_line_key(const char *s, unsigned int voice_mode, char 
     return voice_key(s, (voice_mode ? 0x8F4u : 0xAF3u) + index, key, size);
 }
 
-/* The line a WO1 still event (camp talk, LINKDATA1 4105) voices for line `line` of scene `scene`: the voice start
-   (0x59CB92 to 0x59CBA3) takes one line less for lines 20 to 22 of scene 0x25, so line 20 repeats line 19's voice.
-   Its voice id is 0x59B420(scene) + this. */
+/** The line whose voice a WO1 still event plays at line `line` of scene; its voice id is 0x59B420(scene) + this. */
+/* In scene 0x25 the voice start takes one less for lines 20 to 22 (0x59CB92). */
 static inline unsigned int still_voice_line(unsigned int scene, unsigned int line)
 {
     return scene == 0x25 && line - 20 <= 2 ? line - 1 : line;

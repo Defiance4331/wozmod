@@ -3,25 +3,16 @@
 
 #include "pad_map.h"
 
-/* Which actions of a player's map a removal parked: bit n is action n.
-   Why this and not the fields: the stock map construction never writes the direction or the button index of a
-   binding it does not bind. 0x5E4300 allocates the array through 0x69D130 (malloc, not cleared) and runs 0x5E42A0 on
-   each action, which writes the device and two flag bytes of each binding and nothing at +0x10, +0x14, +0x20 or
-   +0x24. The default maps (0x5E2520, 0x5E27C0, 0x5E2A80) fill a 0x28-byte stack temporary the same way (0x5E42D0
-   and the setters at 0x5E3DD0 to 0x5E3E70) and copy it into the array with 0x5E3CF0, so an action the pad
-   auto-setting (0x5E2D30) does not bind keeps stack residue there. The run 2026-10-27_2255 read a direction that is
-   the address of the fopen mode string. A device-10 binding therefore says nothing about itself: no value in its
-   fields can tell a layout from residue. What tells is where it came from, and this mask is that: the only
-   bindings put back on a new pad are the ones a removal took off the old one. */
+/** The actions a removal took off a player's pad (bit n of mask: action n), and the index that pad had. */
+/* The stock constructors leave a binding's direction and button index unset (0x5E42A0, 0x5E42D0), so on a binding
+   with no pad (device 10) they are residue: only this mask can tell that a pad's removal parked it. */
 struct pad_park {
-    unsigned int mask;  /* bit n: action n was parked */
-    unsigned int pad;   /* the pad index those actions were on, which the saved file keeps for them */
+    unsigned int mask;
+    unsigned int pad;
 };
 
-/* A pad leaves the game's vector when DirectInput no longer enumerates it. Bindings that named it become device 10
-   and keep their button, axis and direction, and `park` gains their actions and the index they were on. Bindings and a player's joy that
-   named a later pad move down with that pad, so a player who is still connected keeps the same device. The player
-   whose pad left is joy 10 until they use another one. Returns 1 when this joy was the pad that left. */
+/** Updates one player's map and joy as the pad at index leaves the game's vector. Its bindings become device 10 and
+    go into park, a joy on it becomes 10, and later pads move down one. Returns 1 when joy was that pad. */
 static inline int pad_index_removed(unsigned char *map, unsigned int *joy, unsigned int index, struct pad_park *park)
 {
     unsigned int i, device, gone, first;
@@ -45,7 +36,7 @@ static inline int pad_index_removed(unsigned char *map, unsigned int *joy, unsig
     return gone;
 }
 
-/* Move every binding that names `from` onto `to`. The button, axis and direction stay. Returns how many moved. */
+/** Points every binding on pad from at pad to. Returns how many moved. */
 static inline unsigned int pad_bindings_move(unsigned char *map, unsigned int from, unsigned int to)
 {
     unsigned int i, moved = 0;
@@ -57,8 +48,7 @@ static inline unsigned int pad_bindings_move(unsigned char *map, unsigned int fr
     return moved;
 }
 
-/* Put exactly the parked actions on `to`, and forget them. An action the player has since bound to a pad is not
-   parked any more (its device is not 10) and stays. Returns how many went back. */
+/** Puts the parked actions that are still on no pad on pad to, and empties park. Returns how many went back. */
 static inline unsigned int pad_parked_back(unsigned char *map, struct pad_park *park, unsigned int to)
 {
     unsigned int i, back = 0;
@@ -82,13 +72,8 @@ static inline int pad_map_on(const unsigned char *map, unsigned int joy)
     return 0;
 }
 
-/* What one poll decides for one player. `acting` is the pad whose press or stick this poll read. `own_live` is
-   whether this player's joy still names a pad in the vector. `other` is the other player's joy, or 10.
-   moved: bindings that named the old joy (a pad index that is no longer in the vector) now name acting.
-   restored: the actions a removal parked are back on acting.
-   defaults: nothing was moved or parked and nothing already names acting, so the caller asks the game for its
-   defaults. That covers a map the game built itself and a map the player cleared.
-   A live pad is left alone. The other player's pad is never taken. Restoring uses up the parked actions. */
+/** What a poll decided for one player: their joy now, how many bindings moved or came back to it, and whether the
+    caller must ask the game for its default bindings. */
 struct pad_claim {
     unsigned int joy;
     unsigned int moved;
@@ -96,6 +81,8 @@ struct pad_claim {
     int defaults;
 };
 
+/** Gives the pad a poll read (acting) to a player whose own joy is no longer live (own_live 0). other is the other
+    player's joy, or 10: that pad is never taken. */
 static inline struct pad_claim pad_claim(unsigned char *map, unsigned int joy, unsigned int other,
                                          unsigned int acting, int own_live, struct pad_park *park)
 {
@@ -115,17 +102,13 @@ static inline struct pad_claim pad_claim(unsigned char *map, unsigned int joy, u
     return c;
 }
 
-/* What the game saves (the input map writer, 0x5E2290, called for player 0 then 1 by save job state 0xE at
-   0x5AC839 and 0x5AC840) is the map in memory and both joys. A parked player is joy 10 with every parked action at
-   device 10 in memory, and written so, the file would hold a layout no pad owns: the next boot has nothing to put
-   back and the first pad gets the defaults. Unplugging never touched the saved map before, so the file must hold
-   what stock would have written had the pad stayed: the player's joy and their parked actions on the pad index
-   they were on. pad_file_begin puts that in memory just before the writer; pad_file_end puts the park back just
-   after. Both are exact state (the park record), never a field value. */
+/** What pad_file_begin changed, for pad_file_end to put back. The game's map writer (0x5E2290) saves maps and joys
+    as they are in memory, so call begin just before it, which puts parked bindings on their old pad, and end just
+    after. */
 struct pad_undo {
     int active;
-    unsigned int joy[2];      /* the live joys, to put back */
-    unsigned int changed[2];  /* per player, the actions begin moved off device 10 */
+    unsigned int joy[2];
+    unsigned int changed[2];
 };
 
 static inline int pad_parked_now(const struct pad_park *park, unsigned int joy)
@@ -133,8 +116,8 @@ static inline int pad_parked_now(const struct pad_park *park, unsigned int joy)
     return joy == 10 && park->mask && park->pad < 8;
 }
 
-/* The joy player p's file holds: the pad they had when parked. Two players never hold one pad in a file: a parked
-   player gives way to a live pad, and player 2 to a parked player 1, by taking the lowest other index. */
+/** The joy to save for player p: the pad a parked player had, or the lowest other index when the other player's file
+    holds that one. */
 static inline unsigned int pad_file_joy(const struct pad_park park[2], const unsigned int joy[2], unsigned int p)
 {
     int mine_parked = pad_parked_now(&park[p], joy[p]), theirs_parked = pad_parked_now(&park[p ^ 1], joy[p ^ 1]);

@@ -13,7 +13,7 @@ from pathlib import Path
 from wozmod import resources
 from wozmod.donors import DONORS, Donor, DonorFile
 
-DATA = "data/movies.json"  # under resources.root(), read at call time: a frozen bundle's root is not the import's
+DATA = "data/movies.json"
 LANGUAGES = ("voice", "text")
 
 

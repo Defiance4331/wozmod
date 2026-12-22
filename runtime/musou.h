@@ -1,10 +1,8 @@
 #ifndef WOZMOD_MUSOU_H
 #define WOZMOD_MUSOU_H
 
-/* Clip indices in the extra tail of the character animation directory.
-   The same weapon model may be worn on several sockets, including twice on
-   one character. Match all active attachments, in the order the game binds
-   them. Never change the action table shared by different actors. */
+/** A private clip for one set of worn attachments. A part is the weapon model's id | its socket << 16, and the parts
+    stand in the order the game binds them. */
 struct grip_fit {
     unsigned short clip, count;
     unsigned int parts[4];
@@ -23,6 +21,8 @@ static int grip_entry(unsigned int key)
     return 0;
 }
 
+/** The clip to play for action with the attachments in parts (four records of 192 bytes), or 0 for the stock clip. Play
+    it for this actor only: other actors share the action table. */
 static unsigned int grip_clip(const struct grip_officer *officer, unsigned int action,
                               const unsigned char *parts)
 {

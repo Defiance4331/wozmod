@@ -15,6 +15,7 @@ import pytest
 from wozmod.formats.voice_ids import EVENT_VOICES, event_voice
 from wozmod.formats.events import event_scenes
 from wozmod.runtime import layout
+from wozmod.runtime.english_runtime import HOOKS, hook_header
 from wozmod.runtime.text_table import table_blob
 from wozmod.text import contexts
 from wozmod.text.movie_captions import movie_schedule, movie_slot_entry
@@ -25,9 +26,9 @@ RUNTIME = Path(__file__).resolve().parents[1] / "runtime"
 
 
 def test_an_event_window_runs_from_its_speak_to_the_next_text_record() -> None:
-    # Bugs: the clock read one tick off (it starts at -1 and clamps to 0), a window ended at the next gate instead of
-    # the next text record, a line read through a shifted offset, a big-endian donor file read little-endian. Oracle:
-    # the record chain built here, with ticks chosen by hand.
+    """Bugs: the clock read one tick off (it starts at -1 and clamps to 0), a window ended at the next gate instead of
+    the next text record, a line read through a shifted offset, a big-endian donor file read little-endian. Oracle:
+    the record chain built here, with ticks chosen by hand."""
     for order in "<>":
         data = event_file([(30.0, 90.0, 7, b"a"), (120.0, 200.0, 9, b"b")], 300.0, order, captions=((100.0, b"c"),))
         scene = event_scenes(data, order)
@@ -35,13 +36,13 @@ def test_an_event_window_runs_from_its_speak_to_the_next_text_record() -> None:
         assert [(c.sub, c.ordinal, c.text) for c in scene.captions] == [(0, 0, b"c")]
         assert scene.lengths == (300.0,)
     last = event_scenes(event_file([(30.0, 400.0, 7, b"a")], 300.0), "<")
-    assert [(w.end, w.end_by) for w in last.windows] == [(301, "end")]  # the scene ends before the clear runs
+    assert [(w.end, w.end_by) for w in last.windows] == [(301, "end")]
 
 
 def test_a_clear_on_the_last_frame_is_the_scene_end() -> None:
-    # Bug: a line cleared on its sub-scene's last frame (the retimer's clamp when the English clip outlasts the
-    # event, 254.1 line 438) read as cleared early, so C2 reports a cut the scene end makes. Oracle: the record
-    # chain built here; a clear one tick before the end is still a clear.
+    """Bug: a line cleared on its sub-scene's last frame (the retimer's clamp when the English clip outlasts the
+    event, 254.1 line 438) read as cleared early, so C2 reports a cut the scene end makes. Oracle: the record
+    chain built here; a clear one tick before the end is still a clear."""
     windows = event_scenes(event_file([(30.0, 300.0, 7, b"a"), (100.0, 299.0, 9, b"b")], 300.0), "<").windows
     assert [(w.end, w.end_by) for w in windows] == [(100, "speak"), (299, "clear")]
     last = event_scenes(event_file([(30.0, 300.0, 7, b"a")], 300.0), "<").windows
@@ -49,11 +50,11 @@ def test_a_clear_on_the_last_frame_is_the_scene_end() -> None:
 
 
 def test_two_cues_with_one_stock_string_are_two_contexts_with_their_own_donor_lines() -> None:
-    # Bug: contexts deduplicated by the stock string (or a cue paired with the wrong donor cue), so movie021 c1,
-    # which repeats c0's Japanese but has its own X360 line, would never be compared with its own line.
-    table = table_blob({b"\x82\xa0": b"First line"})  # what a string-keyed row gives both cues
-    shown = lambda kind, raw: (*contexts.shown_text(table, kind, raw), None)  # noqa: E731
-    english = contexts.shown_text(table, "movie", b"\x82\xa0")[0]  # the cue as the schedule serves it either way
+    """Bug: contexts deduplicated by the stock string (or a cue paired with the wrong donor cue), so movie021 c1,
+    which repeats c0's Japanese but has its own X360 line, would never be compared with its own line."""
+    table = table_blob({b"\x82\xa0": b"First line"})
+    shown = lambda kind, raw: (*contexts.shown_text(table, kind, raw), None)
+    english = contexts.shown_text(table, "movie", b"\x82\xa0")[0]
     cues = [(10, 50, english), (60, 90, english)]
     donor = (("wo2-x360", "ens", 266), [(12, 48, "First line"), (61, 91, "Second line")])
     found = contexts.cue_contexts("movie021", "japanese", cues, donor, shown, "stock")
@@ -63,9 +64,9 @@ def test_two_cues_with_one_stock_string_are_two_contexts_with_their_own_donor_li
 
 
 def test_a_wo1_event_line_finds_its_donor_line_by_voice_record_in_any_ens_entry() -> None:
-    # Bug: the donor line of an event voice looked up in one donor file chosen by a fixed entry shift (EVENTS paired
-    # stock event 283 with ENS 265 only, while its lines are in ENS 249 and 257), so the line its voice speaks is not
-    # found and our text passes. The voice plays record 957 + index whatever file holds the line.
+    """Bug: the donor line of an event voice looked up in one donor file chosen by a fixed entry shift (EVENTS paired
+    stock event 283 with ENS 265 only, while its lines are in ENS 249 and 257), so the line its voice speaks is not
+    found and our text passes. The voice plays record 957 + index whatever file holds the line."""
     files = {265: event_file([(10.0, 20.0, 5, b"Other line")], 50.0, ">"),
              249: event_file([(10.0, 20.0, 150, b"Own line")], 50.0, ">"),
              12: b"\x00\x00\x00\x02not an event file at all"}
@@ -73,17 +74,17 @@ def test_a_wo1_event_line_finds_its_donor_line_by_voice_record_in_any_ens_entry(
     voice = event_voice(283, 150)
     base, first, _ = EVENT_VOICES["wo1-x360"]
     assert voice == base + 150
-    record = first + voice - base  # the WO1 event block maps id to record one to one
+    record = first + voice - base
     assert (lines[("wo1-x360", record)].pointer, lines[("wo1-x360", record)].text) == (
         ("wo1-x360", "ens", 249, "event", 150), "Own line")
 
 
 def test_a_movie_cue_takes_the_caption_schedule_of_the_donor_file_it_plays() -> None:
-    # Bug: the schedule taken from the slot instead of the file data/movies.json plays there, so a slot pointed at
-    # another donor movie keeps the old movie's captions. Expected: WO2 X360 MEVnn's captions are ENS 245 + nn
-    # (ENS 246 to 270 hold MEV01 to MEV25); WO1 X360 mev02 to mev05 have French timing in FNS 369 to 372 and no
-    # English captions; the other donor movies have none.
-    row = lambda slot, donor, name: {"slot": slot, "donor": donor, "source": f"data/movie/{name}.wmv"}  # noqa: E731
+    """Bug: the schedule taken from the slot instead of the file data/movies.json plays there, so a slot pointed at
+    another donor movie keeps the old movie's captions. Expected: WO2 X360 MEVnn's captions are ENS 245 + nn
+    (ENS 246 to 270 hold MEV01 to MEV25); WO1 X360 mev02 to mev05 have French timing in FNS 369 to 372 and no
+    English captions; the other donor movies have none."""
+    row = lambda slot, donor, name: {"slot": slot, "donor": donor, "source": f"data/movie/{name}.wmv"}
     assert movie_schedule(row("movie003", "wo2-x360", "MEV07")) == ("wo2-x360", "ens", 252)
     assert movie_schedule(row("movie001", "wo2-x360", "MEV01")) == ("wo2-x360", "ens", 246)
     assert movie_schedule(row("movie103", "wo1-x360", "mev03")) == ("wo1-x360", "fns", 370)
@@ -92,9 +93,9 @@ def test_a_movie_cue_takes_the_caption_schedule_of_the_donor_file_it_plays() -> 
 
 
 def test_each_movie_slot_reads_the_schedule_entry_the_loader_reads() -> None:
-    # Bug: a slot mapped to its neighbour's schedule entry, or a slot that loads none given one. Expected from the
-    # loader 0x56A2C0 and its gate 0x56A3B0: slot = movie number (movie1NN at 36 + NN, movie2NN at 46 + NN); slots
-    # 0, 26-37, 42-45 and 48 load nothing; entry = 145 + slot, with slots 38-41 at 26-29 and 46 on at slot - 16.
+    """Bug: a slot mapped to its neighbour's schedule entry, or a slot that loads none given one. Expected from the
+    loader 0x56A2C0 and its gate 0x56A3B0: slot = movie number (movie1NN at 36 + NN, movie2NN at 46 + NN); slots
+    0, 26-37, 42-45 and 48 load nothing; entry = 145 + slot, with slots 38-41 at 26-29 and 46 on at slot - 16."""
     expected = {"movie000": None, "movie001": 146, "movie025": 170, "movie026": None, "movie027": None,
                 "movie027_wo1": None, "movie027_wo2": None, "movie035": None,
                 "movie100": None, "movie101": None, "movie102": 171, "movie105": 174, "movie106": None,
@@ -116,16 +117,17 @@ def _c_define(source: str, name: str, value: str = r"\b.*") -> str:
 
 def _case(source: str, hook: int) -> str:
     """A hook's case in english_hook, up to the next case."""
-    start = source.index(f"    case {hook}:", source.index("static u32 english_hook("))
-    body = re.compile(r"(    case \d+:[^\n]*\n)+").match(source, start).end()  # past the labels it shares
-    return source[start:re.compile(r"\n    case \d+:|\n    default:").search(source, body).start()]
+    name = next(h.name for h in HOOKS if h.id == hook)
+    start = source.index(f"    case HOOK_{name}:", source.index("static u32 english_hook("))
+    body = re.compile(r"(    case HOOK_\w+:[^\n]*\n)+").match(source, start).end()
+    return source[start:re.compile(r"\n    case HOOK_\w+:|\n    default:").search(source, body).start()]
 
 
 def test_the_text_hooks_look_up_the_kinds_the_context_model_says() -> None:
-    # Bug: a hook gains or loses its table lookup in C (hook 44 stops looking movie cues up once the installer writes
-    # each cue's English into its schedule) while contexts.LOOKUP_HOOKS still says it looks them up, so the model
-    # shows the player another text than the game does.
-    source = layout.SOURCE  # runtime/shared.h, then english_runtime.c
+    """Bug: a hook gains or loses its table lookup in C (hook 44 stops looking movie cues up once the installer writes
+    each cue's English into its schedule) while contexts.LOOKUP_HOOKS still says it looks them up, so the model
+    shows the player another text than the game does."""
+    source = layout.SOURCE
     calls = {hook: bool(re.search(r"\b(text|voiced_line)\(", _case(source, hook)))
              for hooks in contexts.LOOKUP_HOOKS.values() for hook in hooks}
     assert calls == {hook: True for hook in calls}
@@ -135,19 +137,20 @@ def test_the_text_hooks_look_up_the_kinds_the_context_model_says() -> None:
 
 @pytest.mark.skipif(os.environ.get("WOZMOD_RUNTIME_COMPILE") != "1", reason="set WOZMOD_RUNTIME_COMPILE=1")
 def test_each_text_hook_looks_up_the_key_the_context_model_uses(private_display, tmp_path: Path) -> None:
-    # Bugs: the runtime looks a voiced line up by another key than contexts.lookup_keys (its text without the
-    # suffix first, or the suffix row never tried), or served() picks another loose folder than contexts.served_entry
-    # (the Japanese voice served the English-voice schedule, or the voice folder losing to the other), or a still
-    # event's or WO1 page's draw stops trying its line with the voice key (camp talk then shows the shared row's
-    # English) while VOICE_KEYED_MESC says it does; a spoken stage line's own row (its stage and line) is not tried
-    # first, or is tried for a line parsed outside a speak (a quote), or for the other line of its string; under the
-    # English voice a line's "@E" row (the words its English take says) is not tried first, or is tried under the
-    # Japanese voice too. The C under test is the runtime's own enrt_translate, text, event_line, overridden_part,
-    # spoken_text, voiced_line and served, compiled from english_runtime.c; page_voice, which reads the game's memory,
-    # is a stub.
+    """Bugs: the runtime looks a voiced line up by another key than contexts.lookup_keys (its text without the
+    suffix first, or the suffix row never tried), or served() picks another loose folder than contexts.served_entry
+    (the Japanese voice served the English-voice schedule, or the voice folder losing to the other), or a still
+    event's or WO1 page's draw stops trying its line with the voice key (camp talk then shows the shared row's
+    English) while VOICE_KEYED_MESC says it does; a spoken stage line's own row (its stage and line) is not tried
+    first, or is tried for a line parsed outside a speak (a quote), or for the other line of its string; under the
+    English voice a line's "@E" row (the words its English take says) is not tried first, or is tried under the
+    Japanese voice too. The C under test is the runtime's own enrt_translate, text, event_line, overridden_part,
+    spoken_text, voiced_line and served, compiled from english_runtime.c; page_voice, which reads the game's memory,
+    is a stub. Literal rows are asserted too, since the model and the runtime could agree on no lookup at all, and a
+    name plate drawn inside STILL_CODE must not take a voiced row."""
     if not (shutil.which("i686-w64-mingw32-gcc") and shutil.which("wine")):
         pytest.skip("i686-w64-mingw32-gcc or wine absent")
-    source = layout.SOURCE  # runtime/shared.h, then english_runtime.c
+    source = layout.SOURCE
     rows = {b"line@0012": b"Own wording", b"line": b"Shared wording", b"other": b"Other", b"quote": b"Quote",
             b"line@V0942": b"Voiced wording", b"line@E0942": b"English take's wording",
             b"line@0012@L1.12": b"Line wording"}
@@ -168,16 +171,14 @@ def test_each_text_hook_looks_up_the_key_the_context_model_uses(private_display,
         '#include "voice_slots.h"',
         '#include "event_line.h"' if (RUNTIME / "event_line.h").exists() else "",
         "typedef unsigned int u32; typedef unsigned short u16; typedef unsigned char u8;",
-        "static u32 inner; static const u32 *enrt_table; static u32 voice_saved;",
+        "static u32 inner; static const u32 *enrt_table; static u32 voice_saved;", *hook_header(),
         _c_define(source, "VOICE_DIR"),
-        # the release build's Japanese-voice test in served() (a test build adds a test op's override to it)
         _c_define(source, "VOICES_JAPANESE", " voice_saved"),
         re.search(r"^static struct loose \{.*$", source, re.M).group(0), "static u32 loose_count;",
-        "static struct loose loose_store[64];",  # the runtime may grow its table at run time: loose is then a pointer
+        "static struct loose loose_store[64];",
         _c_function(source, r"struct frame \{").replace("\n}\n", "\n}"), ";",
         *(_c_function(source, rf"static \w+ \**{name}\(") for name in ("fnv", "same", "len", "copy")),
         _c_function(source, r"const char \*enrt_translate\("),
-        # A part override (served by its stock pointer, before the row): none in this table, so no game memory is read.
         *(_c_define(source, macro) for macro in ("NAME_PART", "NAMES", "OVERRIDES", "NAME_PARTS", "WEAPON_PART")),
         _c_function(source, r"static const char \*overridden_part\(const char \*s\)\n\{"),
         "static u32 voice_mode; static struct frame no_frame;", "#define VOICE_MODE voice_mode",
@@ -234,12 +235,12 @@ def test_each_text_hook_looks_up_the_key_the_context_model_uses(private_display,
     assert voiced == [contexts.shown_text(blob, "stage", line[2:])[0].decode() for line in lines]
     assert said == [*(contexts.shown_text(blob, "stage", line[2:], line=at)[0].decode() for line, at in speaks),
                     contexts.shown_text(blob, "quote", b"line@0012")[0].decode()]
-    assert said[:2] == ["Line wording", "Own wording"]  # the model and the runtime could agree on no lookup at all
+    assert said[:2] == ["Line wording", "Own wording"]
     assert drawn == [contexts.shown_text(blob, "event", line[2:])[0].decode() for line in lines]
     assert still == [contexts.shown_text(blob, "mesc", text, voice, english_voice=not japanese)[0].decode()
                      for japanese in (0, 1) for _, _, voice, text in stills]
-    assert plate == "Shared wording"  # STILL_PLATE lies inside STILL_CODE but draws a name plate, never a voiced line
-    assert "English take's wording" in still and "Voiced wording" in still  # each voice reached its own row
+    assert plate == "Shared wording"
+    assert "English take's wording" in still and "Voiced wording" in still
     expected = []
     for held, mode in cases:
         mod = tmp_path / f"mod-{''.join(map(str, held))}"
@@ -253,10 +254,10 @@ def test_each_text_hook_looks_up_the_key_the_context_model_uses(private_display,
 
 
 def test_a_camp_talk_filler_line_the_game_skips_has_no_context() -> None:
-    # Bug: mesc_contexts keeps a camp-talk line the game never draws (stock scene 0x25 line 19, a copy of line 18's
-    # text over line 20's voice), so every context check judges a line no player sees, or the skip catches officer
-    # 0x4E too. Expected by hand from the advance 0x59C8D0: a line whose record names officer 0x4F or above is
-    # never drawn; the others are, in MESC order with their voice ids.
+    """Bug: mesc_contexts keeps a camp-talk line the game never draws (stock scene 0x25 line 19, a copy of line 18's
+    text over line 20's voice), so every context check judges a line no player sees, or the skip catches officer
+    0x4E too. Expected by hand from the advance 0x59C8D0: a line whose record names officer 0x4F or above is
+    never drawn; the others are, in MESC order with their voice ids."""
     def scene(*officers: int) -> bytes:
         return b"".join(bytes([len(officers), officer]) + bytes(14) for officer in officers)
 
@@ -267,9 +268,9 @@ def test_a_camp_talk_filler_line_the_game_skips_has_no_context() -> None:
 
 
 def test_an_officer_quote_slot_no_game_reads_neither_shows_nor_voices(tmp_path: Path) -> None:
-    # Bug: quote contexts and the voice map keep officer slots 16-21, which no game's quote code reads
-    # (script_alignment.QUOTE_SLOTS), so the checks judge lines no player sees and the bank carries clips nothing
-    # plays (137 wordless WO1 X360 ones), or the cut is one slot off at either end. Expected by hand from QUOTE_SLOTS.
+    """Bug: quote contexts and the voice map keep officer slots 16-21, which no game's quote code reads
+    (script_alignment.QUOTE_SLOTS), so the checks judge lines no player sees and the bank carries clips nothing
+    plays (137 wordless WO1 X360 ones), or the cut is one slot off at either end. Expected by hand from QUOTE_SLOTS."""
     from wozmod.formats.voice_ids import WO2_SUFFIX_BASE
     from wozmod.voices.maps import quote_slots
 

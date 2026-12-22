@@ -26,7 +26,7 @@ def packed_lzp2(data: bytes) -> bytes:
         return path.read_bytes()
     encoded = encode_lzp2(data)
     LZP2_CACHE.mkdir(parents=True, exist_ok=True)
-    partial = path.with_suffix(f".{os.getpid()}-{threading.get_ident()}")  # this writer's own: the entries are built on threads
+    partial = path.with_suffix(f".{os.getpid()}-{threading.get_ident()}")
     partial.write_bytes(encoded)
     partial.replace(path)
     return encoded

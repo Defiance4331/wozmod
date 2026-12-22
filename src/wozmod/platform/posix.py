@@ -8,7 +8,7 @@ import subprocess
 from collections.abc import Iterable
 from pathlib import Path
 
-NICE = 10  # how much lower lower_priority() puts this process (the voice step, below the art step)
+NICE = 10
 
 
 def match_folder_access(paths: Iterable[Path]) -> int:
@@ -30,10 +30,10 @@ class ProcessTree(subprocess.Popen):
 
     def kill_tree(self) -> None:
         """Kill the program and everything it started."""
-        try:  # the group outlives its leader while its other members run
+        try:
             os.killpg(self.pid, signal.SIGKILL)
         except (ProcessLookupError, PermissionError):
-            pass  # nothing of it is left
+            pass
         self.kill()
 
     def close(self) -> None:
@@ -86,4 +86,4 @@ def lower_priority() -> None:
     try:
         os.sched_setscheduler(0, os.SCHED_BATCH, os.sched_param(0))
     except (AttributeError, OSError):
-        pass  # not Linux, or the system does not allow it: the voices only take a little longer
+        pass

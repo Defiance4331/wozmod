@@ -35,15 +35,12 @@ from pathlib import Path
 
 import checkout
 
-# Pinned so a rerun gives the same words: the library, the model and its Hugging Face revision, decoding and VAD.
-# No VAD: its speech filter cut whole lines from WO2 PSP and some Xbox 360 clips (268 of the 585 clips that were not a
-# match with it transcribe as their shown line without it; every match under 0.75 stays a match).
 SETTINGS = {"faster_whisper": "1.2.1", "model": "Systran/faster-whisper-large-v3",
             "revision": "edaa852ec7e145841d8ffdb056a99866b5f0a478", "compute_type": "int8_float16", "beam_size": 5,
             "temperature": 0.0, "language": "en", "vad_filter": False, "condition_on_previous_text": False}
-MATCH = 0.6  # the shown English must score this much to match (ratio of matching characters)
-CROSSED_MARGIN = 0.15  # another line must beat the shown English by this much
-CROSSED_FLOOR = 0.5  # and score this much itself: two near-zero scores name no line the clip says
+MATCH = 0.6
+CROSSED_MARGIN = 0.15
+CROSSED_FLOOR = 0.5
 
 
 def _norm(text: str) -> str:
@@ -51,8 +48,8 @@ def _norm(text: str) -> str:
 
 
 def score(heard: str, text: str) -> float:
-    # At 200 characters the default heuristic can discard every common letter as an anchor.
-    # A single early substitution then hides the rest of a nearly identical line.
+    # autojunk ignores every common letter of a text of 200 characters or more:
+    # https://docs.python.org/3/library/difflib.html#difflib.SequenceMatcher
     return SequenceMatcher(None, _norm(heard), _norm(text), autojunk=False).ratio()
 
 
@@ -92,10 +89,12 @@ def _load_cuda() -> None:
     import ctypes
     import importlib
 
+    load_first = "libcublasLt.so.*"
     for name in ("nvidia.cublas.lib", "nvidia.cudnn.lib"):
         folder = Path(next(iter(importlib.import_module(name).__path__)))
-        for library in sorted(folder.glob("lib*.so.*"), key=lambda f: "Lt" not in f.name):  # cublasLt first
-            ctypes.CDLL(str(library), mode=ctypes.RTLD_GLOBAL)
+        for pattern in (load_first, "lib*.so.*"):
+            for library in folder.glob(pattern):
+                ctypes.CDLL(str(library), mode=ctypes.RTLD_GLOBAL)
 
 
 def _samples(riff: bytes):
@@ -125,8 +124,10 @@ def whisper_cli() -> Path:
 
 
 def settings(engine: str, model: Path | None = None) -> dict:
+    """The recipe an engine's transcripts are cached under (transcripts()): any change to it, an added key included,
+    transcribes every clip again."""
     if engine == "cuda":
-        return SETTINGS  # preserve the reviewed transcript cache
+        return SETTINGS
     if engine == "cpu":
         return dict(SETTINGS, compute_type="int8", device="cpu")
     if model is None:
@@ -134,7 +135,6 @@ def settings(engine: str, model: Path | None = None) -> dict:
     program = whisper_cli()
     with model.open("rb") as f:
         digest = hashlib.file_digest(f, "sha256").hexdigest()
-    # A private CLI build may keep the same executable across changes to its adjacent inference libraries.
     build = hashlib.sha256(program.read_bytes())
     for library in sorted({p.resolve() for pattern in ("libwhisper.so*", "libggml*.so*")
                            for p in program.parent.glob(pattern)}):
@@ -234,7 +234,6 @@ def compare(reviewed, candidate, selected):
         rival = old["best"]
         if old["verdict"] != "match" or not rival:
             continue
-        # Only count swaps the reviewed recognizer can distinguish.
         if classify(old["scores"][rival], old["scores"]["shown"]) != "crossed":
             continue
         controls += 1

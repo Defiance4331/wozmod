@@ -29,11 +29,10 @@ from .vector_engine import (
     smart_contour,
 )
 
-# Master Transitional Roman proportions measured directly from donor cards (4110-4250) & callouts (4086-4088)
 CAP = 700.0
-ASC = -24.0         # ascenders slightly above cap (h, l, b, d, f, k)
-XH = 240.0          # y of x-height line -> x-height = 460 (65.7% of CAP)
-DESC = 918.0        # y of descender line -> 218 below baseline (31.1% of CAP)
+ASC = -24.0
+XH = 240.0
+DESC = 918.0
 
 STYLES: dict[str, dict] = {
     "card": dict(
@@ -107,9 +106,6 @@ KERN: dict[str, float] = {
 }
 
 
-# ---------------------------------------------------------------------------
-# Reusable Transitional Roman Typographic Primitives (pure G1 splines + CSG)
-# ---------------------------------------------------------------------------
 def _rect(x0: float, y0: float, x1: float, y1: float) -> Contour:
     return ensure_cw([(x0, y0), ("L", (x1, y0)), ("L", (x1, y1)), ("L", (x0, y1)), ("L", (x0, y0))])
 
@@ -140,7 +136,6 @@ def _lc_stem(x: float, y0: float, y1: float, w: float,
     base = _sstroke(cx, cx, w, w, y0 + (18.0 if flag else 0.0), y1, top=(0.0, 0.0), bot=foot, sh=sh, bk=bk)
     if not flag:
         return [base]
-    # Sharp, compact Times-style slanted top-left flag serif (NO drooping hump!)
     fl = smart_contour([
         (x - 48.0, y0 + 28.0, ("A", 342.0, 38.0, 344.0, 36.0)),
         (x + w * 0.80, y0 - 6.0),
@@ -248,7 +243,6 @@ def _c_shape(x_l: float, x_r: float, y_t: float, y_b: float,
     ry = (y_b - y_t) * 0.5
     xm = x_l + (x_r - x_l) * 0.56
     if is_lc:
-        # Compact, high-tucked classic Transitional teardrop terminal on lowercase c
         return g1_spline([
             (x_r - 12.0, top_beak_y - 10.0, 265.0, 250.0, 22.0, 34.0),
             (xm + 14.0, y_t, 180.0, 180.0, 102.0, 136.0),
@@ -262,7 +256,6 @@ def _c_shape(x_l: float, x_r: float, y_t: float, y_b: float,
             (x_r - beak_w - 22.0, top_beak_y + 2.0, 105.0, 92.0, 26.0, 24.0),
             (x_r - beak_w * 0.52, top_beak_y + 22.0, 0.0, 0.0, 22.0, 22.0),
         ])
-    # Uppercase C/G: smooth concave sweep from slightly-lower top-right beak into dome + graceful tapered bottom tail
     return smart_contour([
         (x_r - 10.0, y_t + 30.0),
         (x_r - 36.0, y_t + 30.0, ("A", 222.0, 44.0, 180.0, 115.0)),
@@ -291,45 +284,37 @@ def _s_shape(x_l: float, x_r: float, y_t: float, y_b: float,
     xm = x_l + w * 0.50
     ym = y_t + h * 0.49
     c = smart_contour([
-        # Top-right beak top -> top outer arch -> upper-left outer belly
         (x_r - 22.0, y_t + 16.0),
         (x_r - 48.0, y_t + 16.0, ("A", 215.0, 32.0, 180.0, w * 0.24)),
         (xm - 8.0, y_t, ("A", 180.0, w * 0.26, 90.0, h * 0.14)),
         (x_l + 20.0, y_t + h * 0.23, ("A", 90.0, h * 0.13, 24.0, w * 0.20)),
-        # Flows along LOWER-LEFT side of diagonal spine into INNER wall of lower-right loop!
         (xm - 24.0, ym + h * 0.06, ("A", 24.0, w * 0.20, 90.0, h * 0.11)),
         (x_r - w_sp - 12.0, y_b - h * 0.23, ("A", 90.0, h * 0.11, 180.0, w * 0.20)),
         (xm - 6.0, y_b - hb, ("A", 180.0, w * 0.20, 264.0, h * 0.12)),
-        # Bottom-left serif inner-top -> outer-top -> bottom-left corner -> bottom outer arch
         (x_l + 40.0, y_b - h * 0.28),
         (x_l + 14.0, y_b - h * 0.28),
         (x_l + 14.0, y_b - 12.0),
         (x_l + 40.0, y_b - 12.0, ("A", 35.0, 32.0, 0.0, w * 0.24)),
         (xm + 2.0, y_b, ("A", 0.0, w * 0.27, 270.0, h * 0.15)),
-        # Lower-right outer belly -> flows along UPPER-RIGHT side of diagonal spine into INNER upper-left loop!
         (x_r - 4.0, y_b - h * 0.23, ("A", 270.0, h * 0.14, 204.0, w * 0.22)),
         (xm + 28.0, ym - h * 0.06, ("A", 204.0, w * 0.20, 270.0, h * 0.11)),
         (x_l + w_sp + 14.0, y_t + h * 0.23, ("A", 270.0, h * 0.10, 0.0, w * 0.19)),
         (xm + 4.0, y_t + ht, ("A", 0.0, w * 0.18, 84.0, h * 0.11)),
-        # Top-right serif inner-bottom -> outer-bottom -> closes back to top-right beak top
         (x_r - 48.0, y_t + h * 0.27),
         (x_r - 22.0, y_t + h * 0.27),
     ])
     return [c]
 
 
-# ---------------------------------------------------------------------------
-# Complete Transitional Roman Alphabet (Regular & Bold weight axis)
-# ---------------------------------------------------------------------------
 def build_glyph(ch: str, bold: bool = True) -> GlyphOps:
+    """The glyph of ch, y down from the cap line (0) to the baseline (CAP)."""
     if ch == " ":
         return GlyphOps((), 210.0)
 
-    # Weight parameters: Bold matches 4110-4250 cards & 4064.7 TYPE 0-9; Regular matches 4086-4092 callouts
-    S = 136.0 if bold else 112.0      # uppercase primary stem
-    H = 44.0 if bold else 36.0        # uppercase hairline / bar
-    SL = 118.0 if bold else 98.0      # lowercase primary stem
-    HL = 40.0 if bold else 33.0       # lowercase hairline
+    S = 136.0 if bold else 112.0
+    H = 44.0 if bold else 36.0
+    SL = 118.0 if bold else 98.0
+    HL = 40.0 if bold else 33.0
     SH = 24.0 if bold else 22.0
     SX = 68.0 if bold else 66.0
     SXL = 58.0 if bold else 56.0
@@ -338,7 +323,6 @@ def build_glyph(ch: str, bold: bool = True) -> GlyphOps:
     def cap_stem(x, y0=0.0, y1=CAP, w=S, tl=SX, tr=SX, bl=SX, br=SX):
         return _sstroke(x + w * 0.5, x + w * 0.5, w, w, y0, y1, top=(tl, tr), bot=(bl, br), sh=SH, bk=BK)
 
-    # ---- Punctuation & Diacritics ----
     if ch == "-":
         return GlyphOps((("+", (_rect(34, 412, 248, 496),)),), 282.0)
 
@@ -376,7 +360,6 @@ def build_glyph(ch: str, bold: bool = True) -> GlyphOps:
         bar = _rect(104, XH - 124, g.advance - 104, XH - 64)
         return GlyphOps((*g.layers, ("+", (bar,))), g.advance)
 
-    # ---- Uppercase A-Z ----
     if ch == "I":
         return GlyphOps((("+", (cap_stem(98, 0, CAP, S, SX, SX, SX, SX),)),), S + 196.0)
 
@@ -567,7 +550,6 @@ def build_glyph(ch: str, bold: bool = True) -> GlyphOps:
         w = 488.0
         return GlyphOps((("+", tuple(_s_shape(28, w - 28, -16, CAP + 16, S + 2, H + 2, H + 4))),), w)
 
-    # ---- Lowercase a-z ----
     if ch == "l":
         return GlyphOps((("+", tuple(_lc_stem(88, ASC, CAP, SL, flag=True, foot=(SXL, SXL)))),), SL + 176.0)
 
@@ -602,7 +584,6 @@ def build_glyph(ch: str, bold: bool = True) -> GlyphOps:
         return GlyphOps((("+", (stem, bar)),), w)
 
     if ch == "f":
-        # Compact, smooth Transitional Roman 'f' (NO bulbous overhang, NO inner neck pinch!)
         w = 326.0
         st = _sstroke(102 + SL * 0.5, 102 + SL * 0.5, SL, SL, 138, CAP, top=(0, 0), bot=(58, 72), sh=22, bk=42)
         arch = g1_spline([
@@ -670,12 +651,10 @@ def build_glyph(ch: str, bold: bool = True) -> GlyphOps:
         return GlyphOps((("+", (c,)),), w)
 
     if ch == "e":
-        # Authentic rounded Transitional Roman 'e' (single smooth oval outer + lower cutout + clean eye counter!)
         w = 448.0
         cx, cy = w * 0.50, (XH - 12 + CAP + 12) * 0.5
         rx, ry = (w - 64) * 0.5, (CAP + 12 - (XH - 12)) * 0.5
         kx, ky = rx * 0.56, ry * 0.57
-        # Outer smooth oval broken cleanly on the lower-right below the crossbar (y_bar = XH + 198)
         y_bar = XH + 198.0
         outer = g1_spline([
             (cx, XH - 12, 0.0, 0.0, kx, kx),
@@ -689,7 +668,6 @@ def build_glyph(ch: str, bold: bool = True) -> GlyphOps:
             (cx + 8, CAP + 12, 180.0, 180.0, 114.0, kx),
             (32, cy, 270.0, 270.0, ky, ky),
         ])
-        # Clean D-shaped upper eye counter
         eye = g1_spline([
             (cx - 2, XH + HL - 8, 0.0, 0.0, 68.0, 66.0),
             (w - 32 - SL * 0.88, y_bar - HL + 2, 90.0, 180.0, 64.0, 0.0),
@@ -722,7 +700,6 @@ def build_glyph(ch: str, bold: bool = True) -> GlyphOps:
         return GlyphOps((("+", (*st, o)), ("-", (i,))), w)
 
     if ch == "a":
-        # Classic two-story Transitional Roman 'a' — high compact teardrop, generous open throat, crisp lower belly!
         w = 452.0
         arch = g1_spline([
             (126, XH + 84, 90.0, 90.0, 30.0, 30.0),
@@ -820,7 +797,6 @@ def build_glyph(ch: str, bold: bool = True) -> GlyphOps:
         diag = _sstroke(w - 90, 90, SL + 8, SL + 8, XH, CAP, top=(0, 0), bot=(0, 0), sh=0, bk=0)
         return GlyphOps((("+", (top, bot, diag)),), w)
 
-    # ---- Lining Digits 0-9 (Times New Roman Bold) ----
     if ch == "0":
         w = 480.0
         o, i = _oval_ring(32, -14, w - 32, CAP + 14, S + 2, S + 2, H + 2, H + 2)

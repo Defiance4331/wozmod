@@ -11,8 +11,8 @@ def _row(context: str, voice_id: str, speaker: str, beside: str, stage: str, eng
 
 
 def test_why_finds_the_rows_every_term_matches():
-    # Bug: terms joined by any() rather than all() (a dropped term), a term matched case-sensitively or in one column
-    # only, or a context id matched as text (stage9.6 picking stage9.61) returns lines the report does not name.
+    """Bug: terms joined by any() rather than all() (a dropped term), a term matched case-sensitively or in one column
+    only, or a context id matched as text (stage9.6 picking stage9.61) returns lines the report does not name."""
     rows = [
         _row("stage9.6", "100", "Alpha One", "Beta Two", "Field Run (Dream: Gamma Three)", "a line"),
         _row("stage9.61", "101", "Beta Two", "Alpha One", "Field Run (Dream: Gamma Three)", "a reply"),

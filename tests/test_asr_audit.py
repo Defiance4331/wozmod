@@ -14,8 +14,8 @@ def _context(where: str, text: str, voice, neighbours=()):
 
 
 def test_a_wordless_neighbour_is_no_rival_but_a_worded_one_is() -> None:
-    # Bug: an empty transcript scored 1.0 against a "..." neighbour (two empty strings), so every clip Whisper heard
-    # nothing in was reported as playing that neighbour's line. A neighbour with words must still be caught.
+    """Bug: an empty transcript scored 1.0 against a "..." neighbour (two empty strings), so every clip Whisper heard
+    nothing in was reported as playing that neighbour's line. A neighbour with words must still be caught."""
     lines = [_context("s.1", "Hold the gate until the scouts return.", ("d", 1), ("s.0", "s.2")),
              _context("s.2", "...", None, ("s.1", "s.3")),
              _context("s.3", "The river crossing is ours, march on.", ("d", 3), ("s.2", "s.4")),

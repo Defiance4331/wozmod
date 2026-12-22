@@ -129,7 +129,7 @@ def separator_problem(system: str, folder: Path) -> str | None:
     return None
 
 
-if __name__ == "__main__":  # packaging/build_windows.sh: the Windows binaries, checked here where the main checkout is
+if __name__ == "__main__":
     if len(sys.argv) == 3 and sys.argv[1] == "voice-encoder":
         print(release_voice_encoder(sys.argv[2]))
     else:

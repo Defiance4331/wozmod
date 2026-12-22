@@ -23,8 +23,13 @@ use crate::separator::{stored_values, Stored, ROWS};
 
 pub const BANDS: usize = 60;
 pub const DIM: usize = 384;
-pub const WIDE: usize = 1536; // the feed-forward's middle, and the mask estimators'
-pub const HEADS: usize = 512; // 8 heads of 64
+/// The width of the feed-forward's middle, and of the mask estimators'.
+pub const WIDE: usize = 1536;
+pub const HEADS: usize = 8;
+/// The width of the queries, keys and values: HEADS of 64.
+pub const ATTENTION_WIDTH: usize = HEADS * 64;
+/// The most queries an attention shader may load at a time, those past a sequence's end too.
+pub const QUERY_TILE: usize = 64;
 pub const EPSILON: f32 = 1e-24;
 
 /// A tensor's place in the list of tensors.
@@ -55,6 +60,16 @@ pub struct Rotary {
     pub columns: usize,
 }
 
+/// What a product's sums go through, by the numbers the kernels know them by.
+#[derive(Clone, Copy, Default)]
+#[repr(u32)]
+pub enum Activation {
+    #[default]
+    None = 0,
+    Gelu = 1,
+    Tanh = 2,
+}
+
 /// One matrix product: c[m][n] = act(sum over k of a[m][k] * b[n][k] + bias[n]) + r[m][n], then the rotary turn.
 #[derive(Clone, Copy)]
 pub struct Product {
@@ -65,12 +80,13 @@ pub struct Product {
     pub c: At,
     pub m: usize,
     pub n: usize,
-    pub k: usize, // a multiple of 32
+    /// A multiple of 32.
+    pub k: usize,
     pub lda: usize,
     pub ldb: usize,
     pub ldc: usize,
     pub ldr: usize,
-    pub act: u32, // 0 none, 1 GELU, 2 tanh
+    pub act: Activation,
     pub rotary: Option<Rotary>,
 }
 
@@ -94,11 +110,15 @@ pub enum Step {
 pub struct Network {
     pub tensors: Vec<Tensor>,
     pub steps: Vec<Step>,
-    pub spec: Id,  // rows 2 * bin + channel, then the frame, then (real, imaginary): 32-bit floats
-    pub masks: Id, // frames x width 32-bit floats, each the nearest 16-bit float's value: what the host hands on
+    /// 32-bit floats: row 2 * bin + channel, then the frame, then (real, imaginary).
+    pub spec: Id,
+    /// frames x width 32-bit floats, each the nearest 16-bit float's value.
+    pub masks: Id,
     pub frames: usize,
-    pub rows: usize,  // frames * 60
-    pub width: usize, // a frame's masks: 7916
+    /// Rows of an activation: frames * BANDS.
+    pub rows: usize,
+    /// Masks a frame.
+    pub width: usize,
 }
 
 fn up32(n: usize) -> usize {
@@ -174,14 +194,12 @@ impl Network {
             return Err(format!("{} bands, not {BANDS}", bands.len()));
         }
         let (t, rows) = (frames, frames * BANDS);
-        let widths: Vec<usize> = bands.iter().map(|&(_, bins)| 4 * bins).collect(); // a band's features, and its masks
+        let widths: Vec<usize> = bands.iter().map(|&(_, bins)| 4 * bins).collect();
         let width: usize = widths.iter().sum();
         let padded = widths.iter().map(|&w| up32(w)).max().unwrap_or(32);
         let mut made = Builder { tensors: Vec::new() };
         let mut steps = Vec::new();
 
-        // The tables: which spectrum rows the bands take, where each band starts, each band's width, and where
-        // each band's last mask layer starts (in 16-bit floats).
         let picked: Vec<i32> = bands.iter().flat_map(|&(first, bins)| (first..first + bins).flat_map(|bin| [2 * bin as i32, 2 * bin as i32 + 1])).collect();
         let edges: Vec<i32> = std::iter::once(0).chain(widths.iter().scan(0, |at, w| { *at += *w as i32; Some(*at) })).collect();
         let band_widths: Vec<i32> = widths.iter().map(|&w| w as i32).collect();
@@ -190,18 +208,14 @@ impl Network {
         let (picked_at, edges_at) = (tables, after(tables, picked.len()));
         let (widths_at, starts_at) = (after(edges_at, edges.len()), after(edges_at, edges.len() + BANDS));
 
-        // The activations.
         let spec = made.empty(ROWS * t * 2 * 4);
         let features = made.empty(BANDS * t * padded * 2);
         let x = made.empty(rows * DIM * 2);
         let normed = made.empty(rows * DIM * 2);
-        let [q, k, v] = [0; 3].map(|_| made.empty(rows * HEADS * 2));
-        // An attention kernel may load its queries a whole tile of 64 positions at a time, the positions past a
-        // sequence's end too (it drops what it computes for them): up to 64 positions of the widest step (60 rows).
-        made.tensors[q.tensor].slack = 64 * BANDS * HEADS * 2;
-        let gates = made.empty(rows * 8 * 4);
-        let attended = made.empty(rows * HEADS * 2);
-        // The feed-forward's middle, in slabs of rows no larger than the limit.
+        let [q, k, v] = [0; 3].map(|_| made.empty(rows * ATTENTION_WIDTH * 2));
+        made.tensors[q.tensor].slack = QUERY_TILE * BANDS * ATTENTION_WIDTH * 2;
+        let gates = made.empty(rows * HEADS * 4);
+        let attended = made.empty(rows * ATTENTION_WIDTH * 2);
         let slabs = (rows * WIDE * 2).div_ceil(limit.max(1)).max(1);
         let slab_rows = rows.div_ceil(slabs);
         let hidden: Vec<(usize, usize, At)> = (0..slabs)
@@ -210,7 +224,6 @@ impl Network {
             .collect();
         let masks = made.empty(t * width * 4);
 
-        // 1. The band split.
         let gammas: Vec<f32> = (0..BANDS).map(|b| weights.floats(&format!("band_split.to_features.{b}.0.gamma"))).collect::<Result<Vec<_>, _>>()?.concat();
         let gammas = made.holding(&gammas);
         steps.push(Step::BandSplit { spec, picked: picked_at, edges: edges_at, gammas, features, padded });
@@ -219,12 +232,11 @@ impl Network {
             let (matrix, bias) = with_bias(&weights, &mut made, &format!("band_split.to_features.{b}.1"))?;
             split.push(Product {
                 a: after(features, b * t * padded), b: matrix.0, bias: Some(bias), r: None, c: after(x, b * DIM),
-                m: t, n: matrix.1, k: matrix.2, lda: padded, ldb: matrix.2, ldc: BANDS * DIM, ldr: 0, act: 0, rotary: None,
+                m: t, n: matrix.1, k: matrix.2, lda: padded, ldb: matrix.2, ldc: BANDS * DIM, ldr: 0, act: Activation::None, rotary: None,
             });
         }
         steps.push(Step::Products(split));
 
-        // 2. The transformers. A row's position in its sequence: its frame over time, its band over the bands.
         let mut turns = Vec::new();
         for which in ["time", "frequency"] {
             let (cos, sin) = (weights.halves(&format!("rotary.{which}.cos"))?, weights.halves(&format!("rotary.{which}.sin"))?);
@@ -239,12 +251,12 @@ impl Network {
                 let matrix = |made: &mut Builder, tensor: String| -> Result<At, String> { Ok(made.holding(&weights.matrix(&tensor)?.0)) };
                 steps.push(Step::Norm { x, gamma: gamma(&mut made, format!("{attention}.norm.gamma"))?, to: normed });
                 let (cos, sin) = turns[over_bands as usize];
-                let rotary = Rotary { cos, sin, pdiv: if over_bands { 1 } else { BANDS }, pmod: if over_bands { BANDS } else { 1 << 30 }, columns: HEADS };
+                let rotary = Rotary { cos, sin, pdiv: if over_bands { 1 } else { BANDS }, pmod: if over_bands { BANDS } else { 1 << 30 }, columns: ATTENTION_WIDTH };
                 let mut parts = Vec::new();
                 for (part, to, turned) in [("q", q, true), ("k", k, true), ("v", v, false)] {
                     parts.push(Product {
                         a: normed, b: matrix(&mut made, format!("{attention}.to_qkv.{part}"))?, bias: None, r: None, c: to,
-                        m: rows, n: HEADS, k: DIM, lda: DIM, ldb: DIM, ldc: HEADS, ldr: 0, act: 0, rotary: turned.then_some(rotary),
+                        m: rows, n: ATTENTION_WIDTH, k: DIM, lda: DIM, ldb: DIM, ldc: ATTENTION_WIDTH, ldr: 0, act: Activation::None, rotary: turned.then_some(rotary),
                     });
                 }
                 steps.push(Step::Products(parts));
@@ -256,36 +268,35 @@ impl Network {
                 steps.push(Step::Attention { q, k, v, to: attended, gates, length, sequences, between, step });
                 steps.push(Step::Products(vec![Product {
                     a: attended, b: matrix(&mut made, format!("{attention}.to_out.0.weight"))?, bias: None, r: Some(x), c: x,
-                    m: rows, n: DIM, k: HEADS, lda: HEADS, ldb: HEADS, ldc: DIM, ldr: DIM, act: 0, rotary: None,
+                    m: rows, n: DIM, k: ATTENTION_WIDTH, lda: ATTENTION_WIDTH, ldb: ATTENTION_WIDTH, ldc: DIM, ldr: DIM, act: Activation::None, rotary: None,
                 }]));
                 steps.push(Step::Norm { x, gamma: gamma(&mut made, format!("{feed}.net.0.gamma"))?, to: normed });
                 let (wider, wider_bias) = with_bias(&weights, &mut made, &format!("{feed}.net.1"))?;
                 let (back, back_bias) = with_bias(&weights, &mut made, &format!("{feed}.net.4"))?;
                 steps.push(Step::Products(hidden.iter().map(|&(first, count, slab)| Product {
                     a: after(normed, first * DIM), b: wider.0, bias: Some(wider_bias), r: None, c: slab,
-                    m: count, n: WIDE, k: DIM, lda: DIM, ldb: DIM, ldc: WIDE, ldr: 0, act: 1, rotary: None,
+                    m: count, n: WIDE, k: DIM, lda: DIM, ldb: DIM, ldc: WIDE, ldr: 0, act: Activation::Gelu, rotary: None,
                 }).collect()));
                 steps.push(Step::Products(hidden.iter().map(|&(first, count, slab)| Product {
                     a: slab, b: back.0, bias: Some(back_bias), r: Some(after(x, first * DIM)), c: after(x, first * DIM),
-                    m: count, n: DIM, k: WIDE, lda: WIDE, ldb: WIDE, ldc: DIM, ldr: DIM, act: 0, rotary: None,
+                    m: count, n: DIM, k: WIDE, lda: WIDE, ldb: WIDE, ldc: DIM, ldr: DIM, act: Activation::None, rotary: None,
                 }).collect()));
                 steps.push(Step::Norm { x, gamma: gamma(&mut made, format!("{name}.norm.gamma"))?, to: x });
             }
         }
 
-        // 3. The mask estimators: per band 384 -> 1536 -> 1536 -> twice its width, then the gated half.
         let third = made.empty(t * 2 * width * 2);
         let mut layers: [Vec<Product>; 3] = Default::default();
         for (b, &band) in widths.iter().enumerate() {
             let layer = |made: &mut Builder, depth: usize| with_bias(&weights, made, &format!("mask_estimators.0.to_freqs.{b}.0.{}", 2 * depth));
             let (first, second) = (made.empty(t * WIDE * 2), made.empty(t * WIDE * 2));
-            let product = |weight: ((At, usize, usize), At), a: At, lda: usize, c: At, act: u32| Product {
+            let product = |weight: ((At, usize, usize), At), a: At, lda: usize, c: At, act: Activation| Product {
                 a, b: weight.0 .0, bias: Some(weight.1), r: None, c,
                 m: t, n: weight.0 .1, k: weight.0 .2, lda, ldb: weight.0 .2, ldc: weight.0 .1, ldr: 0, act, rotary: None,
             };
-            layers[0].push(product(layer(&mut made, 0)?, after(x, b * DIM), BANDS * DIM, first, 2));
-            layers[1].push(product(layer(&mut made, 1)?, first, WIDE, second, 2));
-            let last = product(layer(&mut made, 2)?, second, WIDE, after(third, starts[b] as usize), 0);
+            layers[0].push(product(layer(&mut made, 0)?, after(x, b * DIM), BANDS * DIM, first, Activation::Tanh));
+            layers[1].push(product(layer(&mut made, 1)?, first, WIDE, second, Activation::Tanh));
+            let last = product(layer(&mut made, 2)?, second, WIDE, after(third, starts[b] as usize), Activation::None);
             if last.n != 2 * band {
                 return Err(format!("band {b}'s mask estimator gives {} values, not twice its {band}", last.n));
             }

@@ -21,37 +21,33 @@ from pathlib import Path
 from wozmod.formats.linkdata import archive
 from wozmod.formats.pe import pointer_strings
 
-WIDE = 1024  # wide_text in english_runtime.c
-MESSAGES, MESSAGE_COUNT = 0x6DE4F0, 911  # the message table 0x47D060 reads
+WIDE = 1024
+MESSAGES, MESSAGE_COUNT = 0x6DE4F0, 911
 NAME_TABLE, NAME_PARTS = 0x6F6368, 890
-# LINKDATA1 entry 65: a u32 record count, then 36-byte officer records whose first two words are the surname and
-# given-name parts. The loader 0x4F8D60 (push 0x41; call 0x5D9A70) keeps the entry at 0x9C8FCC and entry + 4, the
-# first record, at 0x9C8FD0: the pointer the name wrapper 0x58CE50 and the runtime's CAST_RECORDS index by 36.
 CAST, CAST_HEADER, CAST_RECORD = 65, 4, 36
-TABLES = {0x6FD310: 15, 0x6FD4E0: 20}  # string tables a format's %s takes an entry of
+TABLES = {0x6FD310: 15, 0x6FD4E0: 20}
 
 
 @dataclass(frozen=True)
 class Room:
-    call: int  # the call that writes the text: sprintf, or the name composer
-    room: int  # bytes for the text and its terminator
-    formats: tuple[int, ...] = ()  # message ids whose English is the format; none: the text is a bare name
-    fills: str | int = "name"  # what a %s receives: an officer's name, or an entry of a string table in TABLES
-    digits: int = 10  # the widest number a %d prints
-    read: int | None = None  # for a WIDE site, the draw call that reads it
+    """``call`` writes a text and its terminator into ``room`` bytes; for a WIDE site, the draw call ``read`` reads it.
+    ``formats``: the message ids whose English is the format, none for a bare name. ``fills``: what a %s receives, an
+    officer's name or an entry of a string table in TABLES. ``digits``: the widest number a %d prints."""
+    call: int
+    room: int
+    formats: tuple[int, ...] = ()
+    fills: str | int = "name"
+    digits: int = 10
+    read: int | None = None
 
 
 ROOMS = (
-    # Ability Acquisition conditions (0x593B20), the allied-force effect line (0x598050), a list name (0x5A1A30) and
-    # a result name (0x585180, through the name wrapper 0x58CE50): Japanese fits, English does not.
     Room(0x593B50, WIDE, tuple(range(0x24B, 0x254)), digits=5, read=0x593B93),
     Room(0x593B75, WIDE, tuple(range(0x242, 0x24B)), digits=5, read=0x593B93),
     Room(0x59816C, WIDE, (0x343, 0x344, 0x345), digits=5, read=0x598186),
     Room(0x5A1A65, WIDE, read=0x5A1ABD),
     Room(0x5851DE, WIDE),
-    # Sites that fit today.
-    # The message box: 0x54D140 copies its text, unbounded, into 0xC2AE30, whose 262 bytes end at the box's cell
-    # (0xC2AF36), x and width; a longer text overwrites them and ends the game. Any message can be its text.
+    # 0x54D140 copies its text, unbounded, to 0xC2AE30; the box's cell size (read at 0x54E1E4) starts at 0xC2AF36.
     Room(0x54D140, 0xC2AF36 - 0xC2AE30, tuple(range(MESSAGE_COUNT))),
     Room(0x5851EA, 256, tuple(range(0x38F))),
     Room(0x527EA4, 256, (0x2FB,), fills=0x6FD310),
@@ -72,7 +68,7 @@ ROOMS = (
     Room(0x594F4B, 32),
 )
 
-_SPEC = re.compile(rb"%(?:\d+\$)?(\d*)(.)", re.S)  # %2$d: the build numbered its argument
+_SPEC = re.compile(rb"%(?:\d+\$)?(\d*)(.)", re.S)
 
 
 def longest(fmt: bytes, digits: int, fill: int) -> int:

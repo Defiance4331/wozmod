@@ -15,7 +15,6 @@ def test_the_recording_starts_at_its_tightest_bound_past_a_header_with_extra_chu
     offset = voice_checks.wav_data_offset(head)
     assert offset == len(head) == 12 + 26 + 12 + 8
     began, rate, frame = 1000.0, 48_000, 8
-    # blocks of 960 samples (20 ms), each written 3 to 30 ms after its last sample was captured; one row before data
     delays = [0.030, 0.012, 0.003, 0.020]
     growth = [[began - 0.5, offset]] + [[began + (n + 1) * 0.02 + d, offset + (n + 1) * 960 * frame]
                                         for n, d in enumerate(delays)]
@@ -39,9 +38,9 @@ def test_a_take_is_found_where_it_plays_under_music_and_another_take_is_not():
     rng = numpy.random.default_rng(7)
     rate = voice_checks.SCAN_RATE
     take, other = rng.standard_normal(rate), rng.standard_normal(rate)
-    recording = 0.5 * rng.standard_normal(6 * rate)  # the music bed
+    recording = 0.5 * rng.standard_normal(6 * rate)
     at = int(2.345 * rate)
-    recording[at:at + rate] += 0.3 * take  # played at the chain's gain
+    recording[at:at + rate] += 0.3 * take
     where, corr = voice_checks.find(recording, take)
     assert where == at / rate and corr > 0.4
     assert voice_checks.find(recording, other)[1] < voice_checks.FOUND
@@ -82,7 +81,6 @@ def _english_and_stock(tmp_path, monkeypatch, english_lags, stock_lags, last_cap
     captions = [1.0, 4.0]
     heard, english = _pass(tmp_path, "english", [(takes[v], c + english_lags[v]) for v, c in zip(takes, captions, strict=True)],
                            captions, last_caption_showing)
-    # The stock pass speaks the lines in the other order, so a pairing by caption order is caught.
     heard["stock"], japanese = _pass(tmp_path, "stock", [(stock[v], c + stock_lags[v])
                                                          for v, c in zip(reversed(stock), captions, strict=True)], captions)
     heard.update(bank=str(tmp_path / "english.wav"), game=str(tmp_path))
@@ -92,7 +90,7 @@ def _english_and_stock(tmp_path, monkeypatch, english_lags, stock_lags, last_cap
         b"RIFF\0\0\0\0WAVEdata\0\0\0\0")])
     monkeypatch.setattr(voice_checks, "bank_takes", lambda bank, ids: {v: b"take %d" % v for v in takes})
     monkeypatch.setattr(voice_checks, "stock_takes", lambda game, ids: {v: b"stock %d" % v for v in stock})
-    english_asr = lambda wav, clips: [{"language": "en", "language_probability": 0.9, "match": 1.0}] * len(clips)  # noqa: E731
+    english_asr = lambda wav, clips: [{"language": "en", "language_probability": 0.9, "match": 1.0}] * len(clips)
     return voice_checks.lines_in_english(heard, "", listen=english_asr)
 
 

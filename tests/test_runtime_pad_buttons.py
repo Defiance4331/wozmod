@@ -26,7 +26,8 @@ unsigned sync(float *held, float *press, float *release, const float *was,
 
 
 def test_held_follows_the_pad_state_and_keeps_the_events_edges(sync) -> None:
-    # Lost release, lost press, held across reads, and a complete tap.
+    """Bugs: a release or a press that was lost is not made up, a button held across reads fires again, a complete tap
+    is dropped, or the tap takes prompt ownership or fires again on the next read."""
     was = Floats(1, 0, 1, 0)
     state = bytes([0, 128, 128, 0])
     edges = Edges(0, 0, 0, 3)
@@ -36,7 +37,6 @@ def test_held_follows_the_pad_state_and_keeps_the_events_edges(sync) -> None:
     assert press[:] == [0, 1, 0, 1]
     assert release[:] == [1, 0, 0, 1]
 
-    # The tap must not take prompt ownership or fire again on the next read.
     assert sync(held, press, release, Floats(*held), state, edges) == 0x102
     assert press[:] == release[:] == [0] * 4
 

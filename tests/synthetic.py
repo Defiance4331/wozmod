@@ -107,7 +107,7 @@ def xdvdfs_image(path: Path, name: bytes, content: bytes) -> Path:
 
 def iso9660_image(path: Path, name: bytes, content: bytes) -> Path:
     """Write a minimal one-file ISO 9660 disc image at path."""
-    both = lambda value, width: value.to_bytes(width, "little") + value.to_bytes(width, "big")  # noqa: E731
+    both = lambda value, width: value.to_bytes(width, "little") + value.to_bytes(width, "big")
 
     def record(raw_name: bytes, sector: int, size: int, flags: int = 0) -> bytearray:
         out = bytearray(33 + len(raw_name) + (len(raw_name) % 2 == 0))
@@ -328,7 +328,7 @@ def event_file(*scenes: list[tuple[int, int, bytes]], order: str = "<", gap: int
     for records in scenes:
         body += bytes(gap)
         base, chain, tail = head + len(body), b"", b""
-        start = 16 * len(records) + 8  # the records, then the 0xFF record that ends the chain
+        start = 16 * len(records) + 8
         for i, (kind, sub, text) in enumerate(records):
             chain += struct.pack(f"{order}I4B2BxxI", 16 * (i + 1), kind, sub, 1, 7, 5, 4, start + len(tail))
             texts.append(base + start + len(tail) + 4)
@@ -356,7 +356,7 @@ def timed_event(lines: list[tuple[float, float, int, bytes]], length: float, ord
     at = [0]
     for kind, _ in chain:
         at.append(at[-1] + sizes[kind])
-    strings = at[-1] + (12 - (base + at[-1]) % 16) % 16  # the first line record, 12 past a 16 boundary
+    strings = at[-1] + (12 - (base + at[-1]) % 16) % 16
     out = bytearray()
     for n, (kind, value) in enumerate(chain):
         following = at[n + 1] if kind != "end" else 0
@@ -478,8 +478,8 @@ def stock_game(folder: Path, exe: dict | None = None, linkdata1: dict | None = N
     from wozmod.formats.linkdata import encode_lzp2
     from wozmod.install.stock import EXE, VOICE, VOICE_INDEX, Piece, Recorded
 
-    sha = lambda data: hashlib.sha256(data).hexdigest()  # noqa: E731
-    stamp = (0x4AF69DF7, 0x101A000)  # 2009-11-08 10:31:19 UTC, version 1.00's
+    sha = lambda data: hashlib.sha256(data).hexdigest()
+    stamp = (0x4AF69DF7, 0x101A000)
     image = bytearray(bytes(range(256)) * 4)
     image[:0x200] = bytes(0x200)
     image[:2], image[0x3C:0x40] = b"MZ", (0x80).to_bytes(4, "little")

@@ -29,7 +29,7 @@ def test_failed_write_leaves_the_old_bundle_whole_for_a_reader(tmp_path, monkeyp
     path = tmp_path / "bundle.zip"
     write_bundle(path, layers(), RECIPE_SHA256, outlines=OUTLINES)
     before = path.read_bytes()
-    members = iter(range(2))  # let the index and one layer reach the archive, then fail
+    members = iter(range(2))
     original = bundle._zip_member
     monkeypatch.setattr(bundle, "_zip_member", lambda name: original(name) if next(members, None) is not None
                         else (_ for _ in ()).throw(OSError("disk full")))
@@ -115,7 +115,7 @@ def test_bundle_corruption_cannot_silently_ship_a_dropped_or_wrong_layer(tmp_pat
         row["mode"] = "RGB"
     elif bug == "wrong_declared_size":
         row["size"][0] += 1
-    elif bug == "truncated_layer":  # a layer one pixel short, under a hash that matches it
+    elif bug == "truncated_layer":
         data = dict(members)[row["path"]][:-1]
         row["sha256"] = hashlib.sha256(data).hexdigest()
         members = [(name, data if name == row["path"] else payload) for name, payload in members]
@@ -142,14 +142,14 @@ def test_bundle_corruption_cannot_silently_ship_a_dropped_or_wrong_layer(tmp_pat
 
 
 def test_metrics_only_layer_cannot_be_drawn_as_blank_pixels(tmp_path):
-    # Bug: a layer shipped without pixels composes silently as a transparent image.
+    """Bug: a layer shipped without pixels composes silently as a transparent image."""
     path = tmp_path / "bundle.zip"
     write_bundle(path, layers(), RECIPE_SHA256, frozenset({"mask/full"}), outlines=OUTLINES)
     restored, _ = read_bundle(path, RECIPE_SHA256)
     stub, metrics = restored["mask/full"]
     assert (stub.mode, stub.size, metrics) == ("L", (3, 2), {"advance": 4.25, "origin": [-2, 3]})
     with zipfile.ZipFile(path) as archive:
-        assert len(archive.namelist()) == 3  # the index, one PNG and the outlines
+        assert len(archive.namelist()) == 3
     for read in (stub.getbbox, stub.tobytes, lambda: Image.new("L", (4, 4)).paste(stub, (0, 0))):
         with pytest.raises(ValueError, match="shipped without pixels"):
             read()

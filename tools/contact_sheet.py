@@ -22,7 +22,7 @@ from PIL import Image
 
 from screen_checks import LAYOUT_W, layout_area
 
-THUMB_WIDTH = 960  # px: the text stays legible at a 1.5x capture
+THUMB_WIDTH = 960
 
 STYLE = """
 :root { --bg: #fafaf8; --fg: #1c1c1a; --muted: #6b6b66; --card: #ffffff; --line: #e2e2dc;

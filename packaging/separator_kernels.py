@@ -17,13 +17,15 @@ them: the CUDA engine is out of every build, and native/src/cuda.rs says how to 
 
 glslang, NVRTC and the headers are build tools: a release carries the SPIR-V, and nothing of a Vulkan SDK or the
 CUDA toolkit. Linux only (the outputs are the same bytes for Windows). The outputs are pinned in
-voices/separation.py (SHADERS, KERNELS), so a build that differs is noticed.
+voices/separation.py (SHADERS, KERNELS_NEWEST_FIRST), so a build that differs is noticed. What one workgroup of a
+products or attention shader computes is read from its source and printed with the pins, as WORKGROUPS there.
 """
 
 from __future__ import annotations
 
 import ctypes
 import hashlib
+import re
 import subprocess
 import sys
 import tarfile
@@ -31,14 +33,12 @@ import zipfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import pins  # noqa: E402
-from separator_runtime import wheel  # noqa: E402
+import pins
+from separator_runtime import wheel
 
 SOURCE = Path(__file__).resolve().parent / "separator/kernels.cu"
 OPTIONS = ["--gpu-architecture=compute_75", "--std=c++17", "-default-device"]
 VULKAN = Path(__file__).resolve().parent / "separator/vulkan"
-# Each SPIR-V file: its source in VULKAN and the names the source is compiled with (voices/separation.py picks among
-# them by what the player's device can do).
 SHADERS = {
     "separator-products-matrix.spv": ("gemm_cm.comp", ()),
     "separator-products-float16.spv": ("gemm_plain.comp", ("F16MATH=1",)),
@@ -72,7 +72,7 @@ def compiled(library: Path, include: Path) -> bytes:
     checked(nvrtc.nvrtcGetPTXSize(program, ctypes.byref(size)), "PTX size")
     ptx = ctypes.create_string_buffer(size.value)
     checked(nvrtc.nvrtcGetPTX(program, ptx), "PTX")
-    return ptx.value  # the text, without the 0 that ends it
+    return ptx.value
 
 
 def shaders(folder: Path) -> dict[str, tuple[int, str]]:
@@ -93,6 +93,14 @@ def shaders(folder: Path) -> dict[str, tuple[int, str]]:
     return made
 
 
+def workgroup(source: str) -> tuple[int, ...]:
+    """What one workgroup of a shader computes: a products shader's (rows, columns), an attention shader's (queries,),
+    () for the others."""
+    text = (VULKAN / source).read_text(encoding="utf-8")
+    sizes = dict(re.findall(r"^#define (BM|BN|QUERIES) (\d+)u?$", text, re.MULTILINE))
+    return tuple(int(sizes[name]) for name in ("BM", "BN", "QUERIES") if name in sizes)
+
+
 def build(folder: Path) -> dict[str, tuple[int, str]]:
     """Write each pinned build's PTX into folder; return each file's (size, SHA-256)."""
     made = {}
@@ -110,5 +118,13 @@ def build(folder: Path) -> dict[str, tuple[int, str]]:
 if __name__ == "__main__":
     arguments = [each for each in sys.argv[1:] if each != "--cuda"]
     into = Path(arguments[0]) if arguments else pins.separator_folder()
-    for name, (size, digest) in (shaders(into) | (build(into) if "--cuda" in sys.argv else {})).items():
+    for name, (size, digest) in shaders(into).items():
         print(f'    "{name}": ({size:_}, "{digest}"),')
+    print()
+    for name, (source, _) in SHADERS.items():
+        if size := workgroup(source):
+            print(f'    "{name}": {size},')
+    if "--cuda" in sys.argv:
+        print()
+        for name, (size, digest) in build(into).items():
+            print(f'    ("{name}", ({size:_}, "{digest}")),')

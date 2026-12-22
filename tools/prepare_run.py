@@ -35,17 +35,15 @@ STOCK_HASHED = ["OROCHI_Z.exe", *(f"LINKDATA{n}.{ext}" for n in "123" for ext in
 
 
 HASH_CACHE = WORK / "hash-cache.json"
-MANIFEST = installer.MANIFEST  # the installer's record of every file it wrote, with its SHA-256
-# the files an art build writes under wozmod/ (wozmod.art.build.build_art with hires, as the installer runs it)
+MANIFEST = installer.MANIFEST
 ART_FILES = re.compile(r"wozmod/(entries/[0-9]+\.bin|glyphs\.bin|hires\.bin|prompts-(xbox|playstation|nintendo)(-hires)?\.bin)")
-# the mod's own settings, as its Settings menu writes them to wozmod/settings.ini: section.key -> allowed values
 SETTINGS = {"language.text": ("english", "japanese"), "language.voice": ("english", "japanese"),
             "camera.fov": None, "camera.moving_fix": ("on", "off"), "display.fps": ("60", "120", "144", "165", "240", "monitor"), "display.vsync": ("on", "off"),
             "display.all_characters": ("1", "0"), "display.long_distance": ("1", "0"),
             "display.mode": ("fullscreen", "windowed", "borderless"),
-            # the runtime's display size list, read from its one source
             "display.size": tuple(f"{w}x{h}" for w, h in c_array(
                 "display_sizes", (REPO / "runtime/display_fit.h").read_text(encoding="utf-8")))}
+NOT_RECORDED = "wozmod/settings.ini"
 OVERLAID = ("prefix",)
 
 
@@ -62,7 +60,7 @@ def file_stamp(path: Path) -> list[int]:
 
 def cached_sha256s(paths: list[Path], cache_file: Path = HASH_CACHE) -> list[str]:
     """sha256 of each file, remembered by path, size, mtime and inode; any change rehashes. The misses are hashed in
-    threads and the cache is written once.
+    threads and the cache is written once. Several processes may use one cache file at the same time.
     Shortcut: a file edited in place with its size and mtime restored is not noticed; keep the stock backup and
     installs read-only."""
     cache = json.loads(cache_file.read_text(encoding="utf-8")) if cache_file.is_file() else {}
@@ -73,7 +71,6 @@ def cached_sha256s(paths: list[Path], cache_file: Path = HASH_CACHE) -> list[str
             for (key, stamp), digest in zip(missing, pool.map(lambda m: sha256(Path(m[0])), missing), strict=True):
                 cache[key] = {"stamp": stamp, "sha256": digest}
         cache_file.parent.mkdir(parents=True, exist_ok=True)
-        # a temporary file of its own: two checks staging at once must not rename each other's
         with tempfile.NamedTemporaryFile("w", dir=cache_file.parent, suffix=".next", delete=False, encoding="utf-8") as temporary:
             temporary.write(json.dumps(cache, indent=1) + "\n")
         Path(temporary.name).replace(cache_file)
@@ -162,6 +159,10 @@ def settings_ini(settings: list[str]) -> str:
     return "".join(f"[{section}]\r\n" + "".join(f"{line}\r\n" for line in lines) for section, lines in sections.items())
 
 
+def write_settings(game: Path, ini: str) -> None:
+    """The settings the run starts with. The game rewrites this file, so a game.sha256 row for it would make verify_copy
+    refuse the run's next launch."""
+    (game / NOT_RECORDED).write_text(ini, newline="", encoding="utf-8")
 
 
 def key_configs(save: str) -> dict[str, bytes]:
@@ -195,7 +196,11 @@ def save_data(save: str, template: Path) -> tuple[bytes | None, str]:
     return data, save
 
 
-# An archive entry an art build may add to the install's: the runtime serves every wozmod/entries/<key>.bin it finds.
+def check_save(save: str) -> None:
+    """Raise unless save is one a run can start with: a fixture whose save.dat still has its recorded hash, or a file."""
+    save_data(save, template=Path())
+
+
 NEW_ENTRY = re.compile(r"wozmod/entries/[0-9]+\.bin")
 
 
@@ -218,7 +223,7 @@ def prepare(name: str, install: Path, dll: Path | None, save: str, cache_file: P
         raise ValueError("run name is a short filename of letters, digits, . _ and -")
     template = wine_template.template(WORK)
     files = installed_files(install, cache_file)
-    replaced = {}  # an installed file swapped for a working build, as --dll does for d3d9.dll; fixtures.json lists them
+    replaced = {}
     for pair in [*replace, *(art_build(art, files) if art else [])]:
         listed, _, source = pair.partition("=")
         if (listed not in files and not NEW_ENTRY.fullmatch(listed)) or listed == "d3d9.dll":
@@ -235,24 +240,20 @@ def prepare(name: str, install: Path, dll: Path | None, save: str, cache_file: P
     if root.exists():
         raise ValueError(f"exists: {root}")
     root.mkdir(parents=True)
-    # The game reads the stock files through links into the read-only backup (it only adds files of its own), so a
-    # run copies none of its 5.5 GB and only the mod's files are checked.
     game = root / "game"
     game.mkdir()
     for entry in sorted(stock.iterdir()):
-        if entry.name not in ("d3d9.dll", "wozmod", "moz-english"):  # moz-english: the old build's folder
+        if entry.name not in ("d3d9.dll", "wozmod", "moz-english"):
             (game / entry.name).symlink_to(entry)
     reflink(dll, game / "d3d9.dll")
     reflink(install / "wozmod", game / "wozmod")
     for listed, source in replaced.items():
-        (game / listed).unlink(missing_ok=True)  # never write through the install's shared extent
+        (game / listed).unlink(missing_ok=True)
         reflink(source, game / listed)
-    if ini:  # the game rewrites it, so game.sha256 leaves it out
-        (game / "wozmod/settings.ini").write_text(ini, newline="", encoding="utf-8")
+    if ini:
+        write_settings(game, ini)
     files |= dict(zip(["d3d9.dll", MANIFEST, *replaced], cached_sha256s([dll, install / MANIFEST, *replaced.values()],
                                                                        cache_file), strict=True))
-    # The prefix is the template's seen through an overlay (game_harness.py run): the run's prefix/ holds only what the
-    # run writes, here the game link and the save.
     for part in OVERLAID:
         (root / part).mkdir()
     link = root / "prefix/drive_c/Games/Musou Orochi Z"

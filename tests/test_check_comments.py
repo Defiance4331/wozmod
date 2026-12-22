@@ -1,4 +1,4 @@
-"""The pre-commit comment check refuses what AGENTS.md (Comments) does not keep, on staged lines only."""
+"""The pre-commit comment check refuses what AGENTS.md (Comments) does not keep."""
 
 from __future__ import annotations
 
@@ -20,6 +20,7 @@ CASES = [
     ("a.py", "import x  # noqa: E402  the wheels\n", []),
     ("a.py", "import x  # noqa\n", [1]),
     ("a.py", "# fmt: off\n# why\nx = 1\n", [2]),
+    ("a.py", "# /// script\n# dependencies = []\n# ///\n# why\nx = 1\n", [4]),
     ("a.py", "# The stock limit is 36\n# slots (0x44C210).\nx = 1\n", []),
     ("a.py", "# The limit (0x44C210).\nx = 1\n# why\n", [3]),
     ("a.py", "x = 1  # 0x44C210\ny = 2  # two\n", [2]),
@@ -48,15 +49,15 @@ def test_only_the_kept_kinds_of_comment_pass() -> None:
     excuses its neighbours, or a kept kind is refused."""
     wrong = []
     for name, source, expected in CASES:
-        every_line = set(range(1, source.count("\n") + 1))
-        lines = [comment.first for comment in check_comments.refused(name, source, every_line)]
+        lines = [comment.first for comment in check_comments.refused(name, source)]
         if lines != expected:
             wrong.append((name, source, lines))
     assert wrong == []
 
 
 def test_a_commit_answers_only_for_the_comments_it_stages(tmp_path) -> None:
-    """Bugs: hunk lines are off by one, an old comment is refused, or the working file is read instead of the index."""
+    """Bugs: the working file is read instead of the index, or a comment that lost its proof passes because its own
+    line did not change."""
     env = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
 
     def git(*arguments: str) -> None:
@@ -69,16 +70,16 @@ def test_a_commit_answers_only_for_the_comments_it_stages(tmp_path) -> None:
 
     path = tmp_path / "a.py"
     git("init", "-q")
-    path.write_text("# old\nx = 1\ny = 2\n# old too\n", encoding="utf-8")
+    path.write_text("# the limit is 36\n# 0x44C210\nx = 1\n", encoding="utf-8")
     git("add", "a.py")
-    git("commit", "-q", "--no-verify", "-m", "old")
+    git("commit", "-q", "--no-verify", "-m", "proven")
 
-    path.write_text("# old\nx = 1\nz = 3\ny = 2\n# old too\n", encoding="utf-8")
+    path.write_text("# the limit is 36\n# 0x44C210\nx = 2\n", encoding="utf-8")
     git("add", "a.py")
     path.write_text("# unstaged\n", encoding="utf-8")
     assert check() == (0, [])
 
-    path.write_text("# old\nx = 1\nz = 3  # new\ny = 2\n# old too\n", encoding="utf-8")
+    path.write_text("# the limit is 36\nx = 2\n", encoding="utf-8")
     git("add", "a.py")
     path.write_text("", encoding="utf-8")
-    assert check() == (1, ["a.py:3: # new"])
+    assert check() == (1, ["a.py:1: # the limit is 36"])

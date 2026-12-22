@@ -22,7 +22,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from windows_vm import receipt  # noqa: E402
+from windows_vm import receipt
 
 WORKFLOW = "windows.yml"
 
@@ -46,7 +46,8 @@ def problems(release: dict, runs: list[dict], passed) -> list[str]:
     found = []
     if not passed((package["digest"] or "").removeprefix("sha256:")):
         found.append(f"{name} has not passed in the Windows machine: uv run python tools/windows_vm.py build/packaging/{name}")
-    # GitHub writes both times in the same form (UTC, whole seconds), so they compare as text
+    # GitHub gives timestamps in UTC, ISO 8601, so they compare as text:
+    # https://docs.github.com/en/rest/using-the-rest-api/timezones-and-the-rest-api
     checks = [r for r in runs if r["display_title"] == run_title(tag) and r["head_sha"] == commit
               and r["created_at"] > package["updated_at"]]
     latest = max(checks, key=lambda r: r["created_at"], default=None)

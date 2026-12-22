@@ -93,10 +93,10 @@ and put the reason for a change in its commit message. A comment stays only as:
 - a constraint from outside our code (the stock game, Windows, a driver, a
   compiler, a file format) with its proof: an `https://` link, or the address in
   the stock or donor program;
-- a tool directive: a shebang, `noqa` with its rule code, `fmt`, `type`, `pragma`.
+- a tool directive: a shebang, script metadata (PEP 723), `noqa` with its rule code,
+  `fmt`, `type`, `pragma`.
 
-A test names the bug it catches in its name or docstring. Older comments stay
-until their code changes.
+A test names the bug it catches in its name or docstring.
 
 ## Commits
 

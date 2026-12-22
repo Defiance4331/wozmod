@@ -1,10 +1,6 @@
-/* A format whose English names the game's arguments in another order than the Japanese: the text build writes each
-   placeholder with the number of the argument it prints (%2$d prints the second; wozmod.text.build
-   _in_argument_order). The game's sprintf reads placeholders only in turn, so before it runs, the format loses its
-   numbers and the arguments move into the order the English prints them. */
-
-/* Into out (size bytes): in without argument numbers, and args (count of them) in the order in prints them.
-   Returns 0, changing nothing, for a format without numbers or one that does not fit. */
+/** Copies format in to out (size bytes) without its argument numbers (%2$d prints the second), and puts args, count
+    of them, in the order in prints them. Returns 0, with args unchanged, for a format without numbers or one that
+    does not fit. */
 static int format_order(const char *in, char *out, unsigned int size, unsigned int *args, unsigned int count)
 {
     unsigned int moved[16], used = 0, i, n;

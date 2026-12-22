@@ -18,7 +18,7 @@ from wozmod.art import build, faces, imaging, lettering, vector
 from wozmod.fonts.word_key import word_key
 
 FILL, OUTLINE = (220, 180, 40, 255), (8, 4, 0, 255)
-DARK_INK, HELP_INK = (41, 40, 41, 255), (38, 38, 38, 255)  # the stock pause and help rows' lettering
+DARK_INK, HELP_INK = (41, 40, 41, 255), (38, 38, 38, 255)
 
 
 def scaled(width: int, height: int, ink: list[int], colour=DARK_INK):
@@ -67,13 +67,13 @@ def test_spacing_fit_does_not_drop_space_contribution():
 
 
 def test_accented_letter_seen_only_after_a_wide_space_keeps_its_base_letter_sides():
-    # Bug: a letter met only after a space fits its left side from the donor's word gap, so a donor
-    # that set that gap wide puts the same wide gap before the letter in every word we draw.
+    """Bug: a letter met only after a space fits its left side from the donor's word gap, so a donor
+    that set that gap wide puts the same wide gap before the letter in every word we draw."""
     row = Image.new("RGBA", (120, 16))
-    boxes = [(2, 4, 7, 14), (9, 4, 17, 14), (19, 4, 24, 14), (26, 4, 31, 14),  # a O a a
-             (41, 4, 46, 14), (48, 4, 56, 14), (58, 4, 63, 14),                    # a O a, 10px word gap
-             (73, 4, 78, 14),                                                     # a, 10px word gap
-             (98, 1, 106, 2), (98, 4, 106, 14), (108, 4, 113, 14)]                 # Ō a after a 20px gap
+    boxes = [(2, 4, 7, 14), (9, 4, 17, 14), (19, 4, 24, 14), (26, 4, 31, 14),
+             (41, 4, 46, 14), (48, 4, 56, 14), (58, 4, 63, 14),
+             (73, 4, 78, 14),
+             (98, 1, 106, 2), (98, 4, 106, 14), (108, 4, 113, 14)]
     for box in boxes:
         row.paste(FILL, box)
     face = faces.Face([(row, "aOaa aOa a Ōa", faces.yellow, 3, None)])
@@ -145,8 +145,8 @@ def test_stage_title_redraws_only_a_condensed_donor():
 
 
 def test_stage_title_takes_wo2_first_and_wo1_when_wo2_is_condensed():
-    # Bug: the donor order is reversed (a WO2 stage shows the WO1 picture), or a condensed WO2 title drops straight
-    # to our lettering although the WO1 picture of the same name fits.
+    """Bug: the donor order is reversed (a WO2 stage shows the WO1 picture), or a condensed WO2 title drops straight
+    to our lettering although the WO1 picture of the same name fits."""
     line = Image.new("RGBA", (30, 20))
     line.paste(FILL, (0, 4, 30, 16))
     face = type("Face", (), {"render": lambda self, text: (line, 16)})()
@@ -163,12 +163,12 @@ def test_stage_title_takes_wo2_first_and_wo1_when_wo2_is_condensed():
         edit = {"stage_title": "Title", "baseline": 22, "wo2-x360": [11, 3, 0], "wo1-x360": [14, 7, 0]}
         return build.payload(Target(Image.new("RGBA", (64, 32))), edit, donors, None)
 
-    assert (served(30), served(24)) == (b"wo2!!", b"wo1!!")  # payloads as long as the target's
+    assert (served(30), served(24)) == (b"wo2!!", b"wo1!!")
 
 
 def test_a_whole_copy_row_refuses_a_donor_of_a_size_neither_the_stock_nor_the_row_declares():
-    # Bug: a pointer shifted onto a neighbouring donor texture of another size is silently re-placed into the stock
-    # art's ink box, so a menu shows the wrong picture and nothing fails.
+    """Bug: a pointer shifted onto a neighbouring donor texture of another size is silently re-placed into the stock
+    art's ink box, so a menu shows the wrong picture and nothing fails."""
     from types import SimpleNamespace
 
     donor = Target(Image.new("RGBA", (128, 32)))
@@ -179,7 +179,6 @@ def test_a_whole_copy_row_refuses_a_donor_of_a_size_neither_the_stock_nor_the_ro
     row = {"entry": 4079, "item": 151, "texture": 0, "wo1-x360": [5, 0, 0]}
     with pytest.raises(ValueError, match=r"4079\.151: donor \[5, 0, 0\] is 128x32"):
         build.payload(stock, row, donors, None)
-    # The row declares the donor's size: the stock texture is enlarged to it and the donor served whole.
     assert build.payload(Target(Image.new("RGBA", (128, 32))), row | {"size": [128, 32]}, donors, None) == b"donor"
 
 
@@ -212,7 +211,7 @@ def test_a_plate_widened_past_its_source_texture_keeps_its_right_end():
     """A skill tag's blank (70 px art in a 128 px texture) widened to 138: the plate was cut at the source's width."""
     source = Image.new("RGBA", (128, 32))
     source.paste((40, 40, 90, 255), (0, 0, 70, 28))
-    source.putpixel((69, 5), (200, 0, 0, 255))  # the plate's right end
+    source.putpixel((69, 5), (200, 0, 0, 255))
     plate = imaging.plated(source, 138, 35, 2)
     assert plate.getchannel("A").getbbox() == (0, 0, 138, 28)
     assert plate.getpixel((137, 5)) == (200, 0, 0, 255)
@@ -221,7 +220,7 @@ def test_a_plate_widened_past_its_source_texture_keeps_its_right_end():
 def test_vector_overflow_fails_instead_of_leaving_native_pixels(letters, hires_sheet):
     served = Image.new("RGBA", (16, 32))
     served.paste(DARK_INK, (2, 8, 14, 25))
-    letters(scaled(30, 24, [0, 0, 30, 24]))  # 30 texels of ink: past the 16-wide texture wherever it is placed
+    letters(scaled(30, 24, [0, 0, 30, 24]))
     mapping = {"faces": {}, "textures": [{"entry": 4080, "item": 7, "rows": [[{"text": "Alder archive"}]]}]}
     with pytest.raises(ValueError, match="full-width ink.*leaves the 16-wide texture"):
         hires_sheet(served, mapping, 4080, 7, dark="pause")
@@ -230,15 +229,15 @@ def test_vector_overflow_fails_instead_of_leaving_native_pixels(letters, hires_s
 def test_vector_dark_row_does_not_take_a_long_crossbar_as_baseline(letters, hires_sheet):
     served = Image.new("RGBA", (64, 32))
     served.paste(DARK_INK, (7, 9, 26, 23))
-    served.paste(DARK_INK, (26, 9, 62, 12))  # a crossbar along the top: the row's baseline stays at 23
+    served.paste(DARK_INK, (26, 9, 62, 12))
     letters(scaled(24, 21, [2, 4, 22, 18]))
     mapping = {"faces": {}, "textures": [{"entry": 4080, "item": 6, "rows": [[{"text": "Menu"}]]}]}
     _, art = hires_sheet(served, mapping, 4080, 6, dark="pause")[4080, 6]
-    assert art.getbbox() == (7 * 3, (23 - 14) * 3, (7 + 20) * 3, 23 * 3)  # 20 texels of ink from the row's left
+    assert art.getbbox() == (7 * 3, (23 - 14) * 3, (7 + 20) * 3, 23 * 3)
 
 
 def test_squeeze_does_not_shrink_fitting_rows_or_default_build(letters, hires_sheet):
-    letters(scaled(24, 21, [2, 4, 22, 18]))  # 20 texels of ink
+    letters(scaled(24, 21, [2, 4, 22, 18]))
     mapping = {"faces": {}, "textures": [{"entry": 4080, "item": 6, "rows": [[{"text": "Menu"}]]}]}
     for official_width in (24, 12, 8):
         left = 0 if official_width == 8 else 7
@@ -258,7 +257,7 @@ def test_squeeze_does_not_shrink_fitting_rows_or_default_build(letters, hires_sh
 def test_serif_renderer_does_not_alias_distinct_donor_references(letters, hires_sheet):
     references = {"1.13": (220, 180, 40, 255), "17.34": (221, 180, 40, 255),
                   "15.9": (201, 100, 40, 255), "15.10": (251, 100, 40, 255)}
-    marks = {"1.13": (255, 0, 0, 255), "17.34": (0, 255, 0, 255),  # a colour per reference, exact in DXT5
+    marks = {"1.13": (255, 0, 0, 255), "17.34": (0, 255, 0, 255),
              "15.9": (0, 0, 255, 255), "15.10": (255, 255, 0, 255)}
 
     def render(request):
@@ -270,8 +269,8 @@ def test_serif_renderer_does_not_alias_distinct_donor_references(letters, hires_
     letters(render)
     faces = {"header": {"rows": [{"wo1-x360": [*map(int, ref.split(".")), 0], "texts": ["Alder"]}
                                  for ref in references]}}
-    for entry, item, ref in [(4060, 33, "1.13"), (4080, 38, "17.34"),  # header sheets
-                             (4077, 20, "15.9"), (4077, 22, "15.10")]:  # value sheets
+    for entry, item, ref in [(4060, 33, "1.13"), (4080, 38, "17.34"),
+                             (4077, 20, "15.9"), (4077, 22, "15.10")]:
         served = Image.new("RGBA", (128, 64))
         served.paste(references[ref], (10, 8, 50, 32))
         mapping = {"faces": faces, "textures": [
@@ -284,7 +283,7 @@ def test_officer_detail_does_not_clip_leading_glow(monkeypatch, letters, hires_s
     def label(request):
         s = request["scale"]
         image = Image.new("RGBA", (64 * s, 40 * s), (255, 255, 255, 255))
-        image.paste((255, 0, 0, 1), (0, 0, s, 40 * s))  # the glow: a faint column left of the ink
+        image.paste((255, 0, 0, 1), (0, 0, s, 40 * s))
         return image, {"ink": [9 * s, 0, 55 * s, 40 * s], "fill": [9 * s, 55 * s], "baseline": 32 * s}
 
     letters(label)
@@ -298,7 +297,7 @@ def test_officer_detail_does_not_clip_leading_glow(monkeypatch, letters, hires_s
     mapping = {"faces": {}, "textures": [{"entry": 4080, "item": 44, "rows": [[{"text": text}] for text in texts],
                                           "bands": [(42 * row, 42 * (row + 1)) for row in range(4)],
                                           "align": "left"}]}
-    for item in (44, 45):  # 45 letters 44's rows
+    for item in (44, 45):
         _, art = hires_sheet(served, mapping, 4080, item, plate=(512, 168, 42, 0))[4080, item]
         assert sum(p == (255, 0, 0, 1) for p in art.get_flattened_data()) == 3 * 40 * 3, item
 
@@ -310,7 +309,7 @@ def test_help_does_not_recenter_a_shorter_label(entry, item, letters, hires_shee
     letters(scaled(16, 21, [2, 4, 12, 18], HELP_INK))
     mapping = {"faces": {}, "textures": [{"entry": entry, "item": item, "rows": [[{"text": "Help"}]]}]}
     _, art = hires_sheet(served, mapping, entry, item, dark="help")[entry, item]
-    assert art.getbbox() == ((50 - 10) * 3, 9 * 3, 50 * 3, 23 * 3)  # 10 texels of ink on the official right edge
+    assert art.getbbox() == ((50 - 10) * 3, 9 * 3, 50 * 3, 23 * 3)
 
 
 def test_a_strip_hint_sets_its_quad_from_its_ink(letters, hires_sheet):
@@ -320,9 +319,9 @@ def test_a_strip_hint_sets_its_quad_from_its_ink(letters, hires_sheet):
     edge 1 before the quad's end, the cap baseline 23 down, and the row's minimum the quad."""
     scale, bad = 3, []
     served = Image.new("RGBA", (1024, 32))
-    served.paste(HELP_INK, (8, 9, 500, 21))  # the stock-size art's own row: its place must not count
+    served.paste(HELP_INK, (8, 9, 500, 21))
     mapping = {"faces": {}, "textures": [{"entry": 4060, "item": 2, "rows": [[{"text": "Hint"}]]}]}
-    for ink in (30, 301, 302, 1635, 1767):  # ink width at 3x: whole, a third and two thirds past a texel
+    for ink in (30, 301, 302, 1635, 1767):
         def draw(request, ink=ink):
             s = request["scale"]
             w = round(ink * s / scale)
@@ -358,6 +357,8 @@ def test_notice_growth_does_not_separate_shared_right_edges(letters, hires_sheet
 
 
 def test_hires_bank_does_not_serialize_a_sheet_smaller_than_its_quad(monkeypatch, tmp_path, letters):
+    """Bugs: the bank holds a sheet smaller than its quad; the threaded encode (native codecs, jobs > 1) hands back an
+    unfinished or different sheet."""
     import struct
 
     from wozmod.art.hires import read_hires_bank
@@ -372,7 +373,7 @@ def test_hires_bank_does_not_serialize_a_sheet_smaller_than_its_quad(monkeypatch
     entries = tmp_path / "wozmod/entries"
     entries.mkdir(parents=True)
     (entries / "4060.bin").write_bytes(source)
-    def label(request):  # 346 x 24 units, ink 0.5 to 344.5 across and 4 to 20 down
+    def label(request):
         scale = request["scale"]
         image = Image.new("RGBA", (346 * scale, 24 * scale))
         ink = [scale // 2, 4 * scale, 689 * scale // 2, 20 * scale]
@@ -389,9 +390,8 @@ def test_hires_bank_does_not_serialize_a_sheet_smaller_than_its_quad(monkeypatch
     blob = hires_bin(entries, (mapping, {}))
     row, = read_hires_bank(blob)
     assert (row.w, row.minimum) == (520, 520)
-    assert len(row.blocks[0][0]) == 520 * 3 * 32 * 3  # the 3x image spans the whole quad: DXT5, a byte per texel
+    assert len(row.blocks[0][0]) == 520 * 3 * 32 * 3
     assert (entries / "4060.bin").read_bytes() == source
-    # Bug: the threaded encode (native codecs, jobs > 1) hands back an unfinished or different sheet.
     assert hires_bin(entries, (mapping, {}), jobs=4) == blob
 
 
@@ -617,13 +617,13 @@ def test_count_neighbor_uses_its_own_donor_item(letters, hires_sheet):
     mapping = {"faces": {"value": {"rows": [{"wo1-x360": [7, 10, 0], "texts": ["Wrong"]},
                                             {"wo1-x360": [7, 11, 0], "texts": ["Right"]}]}},
                "textures": [{"entry": 4079, "item": 20, "wo1-x360": [7, 10, 0], "count": 2}]}
-    hires_sheet(served, mapping, 4079, 21, plate=(64, 32, 32, 0))  # 4079.21 is 4079.20's neighbour
+    hires_sheet(served, mapping, 4079, 21, plate=(64, 32, 32, 0))
     assert lettered == [("Right", "7.11")]
 
 
 def test_help_rows_take_the_treatment_of_their_own_screen(letters, hires_sheet):
     """Bug: a help row letters with another screen's treatment (condensed, wide or condensed-camp)."""
-    widths = {"condensed": 12, "wide": 20, "condensed-camp": 16}  # each treatment's ink, in texels
+    widths = {"condensed": 12, "wide": 20, "condensed-camp": 16}
 
     def rendered_label(request):
         options = request["options"]
@@ -656,10 +656,10 @@ def test_native_ability_bank_does_not_grow_fitting_ink_or_drop_fixed_reserve(mon
     monkeypatch.setattr(vector, "HIRES", [])
     monkeypatch.setattr(vector, "DARK", {})
     fill = Image.new("RGBA", (128, 64))
-    fill.paste((255, 255, 255, 255), (0, 2, 50, 28))  # the donor's fill: the label's pen at left 0, baseline 28
+    fill.paste((255, 255, 255, 255), (0, 2, 50, 28))
     donor = {16: {0: type("G", (), {"textures": [Texture(fill)]})()}}
 
-    def rendered_label(request):  # a label as wide as its text says, at its scale
+    def rendered_label(request):
         width = int(request["text"]) * request.get("scale", 1)
         image = Image.new("RGBA", (width, 64))
         image.paste((220, 180, 40, 255), (0, 2, width, 56))
@@ -681,13 +681,13 @@ def test_native_ability_bank_does_not_grow_fitting_ink_or_drop_fixed_reserve(mon
 
 
 def test_squish_condenses_an_overflowing_pause_row_to_its_official_width(monkeypatch, letters, hires_sheet):
-    # Bug: pause rows skip the squish step and keep full-width lettering past the official width.
-    letters(scaled(24, 21, [2, 4, 22, 18], (200, 200, 200, 255)))  # 20 texels of ink
+    """Bug: pause rows skip the squish step and keep full-width lettering past the official width."""
+    letters(scaled(24, 21, [2, 4, 22, 18], (200, 200, 200, 255)))
     monkeypatch.setattr(vector, "PAUSE_BUTTON_ROWS", {(4080, 0, 0): (word_key("Menu"), 12.0, 7.0, 23, None, None)})
     served = Image.new("RGBA", (64, 32))
     served.paste((200, 200, 200, 255), (7, 9, 19, 23))
     mapping = {"faces": {}, "textures": [{"entry": 4080, "item": 0, "rows": [[{"text": "Menu"}]]}]}
-    for squeeze, right in ((False, 7 + 20), (True, 7 + 12)):  # the official row is 12 wide
+    for squeeze, right in ((False, 7 + 20), (True, 7 + 12)):
         _, art = hires_sheet(served, mapping, 4080, 0, plate=(64, 32, 32, 0), squeeze=squeeze)[4080, 0]
         fill = art.getchannel("A").point(lambda a: 255 if a > 128 else 0)
         assert fill.getbbox() == (7 * 3, 9 * 3, right * 3, 23 * 3), squeeze
@@ -719,8 +719,7 @@ def test_a_hint_wider_than_its_room_condenses_to_it_at_both_sizes(letters, hires
     face = type("Face", (), {"render": lambda self, text: (word, 16)})()
     rows = [[{"face": "help", "text": "Hint", "room": 588}]]
     small = build.composed(stock, rows, {"faces": {"help": face}}, "left", 0, [(0, 32)])
-    assert small.getchannel("A").getbbox()[::2] == (1, 589)  # 800 condensed to 588, from the row's own left
-    # the large art: its official row as wide as the full-width small one, the room still the limit
+    assert small.getchannel("A").getbbox()[::2] == (1, 589)
     served = Image.new("RGBA", (1024, 32))
     served.paste(HELP_INK, (1, 8, 801, 24))
     letters(scaled(804, 24, [2, 4, 802, 20], HELP_INK))
@@ -731,8 +730,8 @@ def test_a_hint_wider_than_its_room_condenses_to_it_at_both_sizes(letters, hires
 
 
 def test_a_lettering_face_survives_the_trip_from_a_worker_with_its_fill_test(monkeypatch):
-    # Bug: the face cannot be pickled (its fill test is a lambda), so the build with workers fails, or the
-    # face comes back with another fill test and finds other pixels.
+    """Bug: the face cannot be pickled (its fill test is a lambda), so the build with workers fails, or the
+    face comes back with another fill test and finds other pixels."""
     import pickle
 
     face = faces.Face.__new__(faces.Face)
@@ -777,24 +776,24 @@ def test_every_official_sheet_a_face_names_is_a_donor_the_recipes_pass() -> None
 
 
 def test_touching_letters_part_at_their_join():
-    # Bug: two letters whose serifs touch in the donor art (one shape) stop the row from segmenting, or are
-    # parted through a letter's body instead of at the thin join.
+    """Bug: two letters whose serifs touch in the donor art (one shape) stop the row from segmenting, or are
+    parted through a letter's body instead of at the thin join."""
     row = Image.new("RGBA", (30, 12))
-    row.paste((255, 255, 0, 255), (2, 1, 12, 11))  # a 10-wide letter
-    row.paste((255, 255, 0, 255), (12, 10, 15, 11))  # serifs meeting along the baseline
-    row.paste((255, 255, 0, 255), (15, 1, 22, 11))  # a 7-wide letter
+    row.paste((255, 255, 0, 255), (2, 1, 12, 11))
+    row.paste((255, 255, 0, 255), (12, 10, 15, 11))
+    row.paste((255, 255, 0, 255), (15, 1, 22, 11))
     first, second = faces.glyph_fills(row, "AB", least=3)
     assert max(x for x, _ in first) < min(x for x, _ in second)
     assert {x for x, _ in first} >= set(range(2, 12)) and {x for x, _ in second} >= set(range(15, 22))
 
 
 def test_plate_room_from_its_recipe_sets_the_squeeze_not_the_1x_word(monkeypatch, letters, hires_sheet):
-    # Bug: a plate whose recipe gives its room still squeezes the hi-res word to the 1x word's ink, which is only a
-    # reference drawn in another face, so the word comes out narrower than the room it was given.
+    """Bug: a plate whose recipe gives its room still squeezes the hi-res word to the 1x word's ink, which is only a
+    reference drawn in another face, so the word comes out narrower than the room it was given."""
     served = Image.new("RGBA", (64, 16), (190, 190, 190, 255))
-    served.paste((40, 40, 40, 255), (4, 4, 14, 12))  # a short 1x reference word
+    served.paste((40, 40, 40, 255), (4, 4, 14, 12))
     monkeypatch.setattr(vector, "DARK_PLATE", {(4069, 99): "plate"})
-    letters(scaled(20, 12, [0, 2, 20, 10], (255, 255, 255, 255)))  # 20 texels: inside the recipe's room of 38
+    letters(scaled(20, 12, [0, 2, 20, 10], (255, 255, 255, 255)))
     mapping = {"faces": {}, "textures": [{"entry": 4069, "item": 99, "rows": [[{"text": "Word"}]],
                                           "geometry": [2, 40, 12]}]}
     _, overlay = hires_sheet(served, mapping, 4069, 99, dark="plate", squeeze=True)[4069, 99]
@@ -822,7 +821,7 @@ def test_header_sheet_bands_keep_their_words_past_a_line_the_face_leaves_unread(
             {"wo2-x360": sheet, "box": [0, 0, 64, 40], "at": [0, 0]},
             {"face": "header", "text": "Birch", "into": [0, 42, 64, 82]},
             {"wo2-x360": sheet, "box": [0, 84, 64, 168], "at": [0, 84]}]}]}
-    hires_sheet(served, mapping, 4074, 0, plate=(64, 168, 168, 0))  # 4074.0: a header sheet
+    hires_sheet(served, mapping, 4074, 0, plate=(64, 168, 168, 0))
     assert lettered == ["Alder", "Birch", "Cedar", "Dogwood"]
 
 
@@ -850,21 +849,16 @@ def test_art_data_names_no_warriors_orochi_pc_art():
     assert found == []
 
 
-# What the full art build reads, traced once with strace: the modules of src/wozmod but these, data/art, this file
-# and conftest.py, the game and donor folders, and both Pythons with what they load (the font Python's fontforge, cairo
-# and freetype are system packages, so the package database counts). Each full run checks the module list again
-# through the bytecode the build leaves behind.
-# 4077 holds dark plates (the RECORD labels); 4069 and 4060 draw the most face lettering (97 and 45 rows).
 PARTIAL = (4077, 4069, 4060)
 
 
 @pytest.mark.skipif(os.environ.get("WOZMOD_ART_COMPOSE") != "1", reason="set WOZMOD_ART_COMPOSE=1 (an art build)")
 def test_a_partial_build_writes_the_entries_the_install_build_writes(tmp_path, built):
-    # Bugs: a stage after the entry build changes an entry (the hires pass once cleaned the dark plates in place), so
-    # the entries a partial build hands a test run (`run_check.py --entries-dir`) differ from the ones players get; or
-    # an entry depends on the worker count (which thread drew it) or on the locale, time zone, hash seed or working
-    # folder. The partial build runs on one worker in another environment; the install build on the installer's
-    # count, in a worker's fixed one.
+    """Bugs: a stage after the entry build changes an entry (the hires pass once cleaned the dark plates in place), so
+    the entries a partial build hands a test run (`run_check.py --entries-dir`) differ from the ones players get; or
+    an entry depends on the worker count (which thread drew it) or on the locale, time zone, hash seed or working
+    folder. The partial build runs on one worker in another environment; the install build on the installer's
+    count, in a worker's fixed one."""
     game, donors = (Path(os.environ.get(name, "")) for name in ("WOZMOD_GAME", "WOZMOD_DONORS"))
     if not (game / "LINKDATA1.BIN").is_file() or not (donors / "wo2-x360/linkdata_ens.idx").is_file():
         pytest.skip("set WOZMOD_GAME and WOZMOD_DONORS (the installer's donors folder)")
@@ -899,14 +893,14 @@ def test_every_spacing_table_key_is_a_word_its_face_draws() -> None:
 
 
 def test_rows_stretched_repeats_the_one_row_and_moves_the_rest_down():
-    # Bug: the repeat starts a row late or the rows below land one row off, so a stretched box shows a seam or loses
-    # its edge line; or a band of rows is stretched past its ends (a ramp that overshoots shows a bright or dark
-    # stripe). Oracle: rows numbered by their value, by hand.
+    """Bug: the repeat starts a row late or the rows below land one row off, so a stretched box shows a seam or loses
+    its edge line; or a band of rows is stretched past its ends (a ramp that overshoots shows a bright or dark
+    stripe). Oracle: rows numbered by their value, by hand."""
     from wozmod.art.imaging import rows_stretched
 
     image = Image.new("L", (2, 12))
     image.putdata([v for y in range(12) for v in (10 * y, 10 * y)])
-    rows = lambda out: [out.getpixel((0, y)) for y in range(12)]  # noqa: E731
+    rows = lambda out: [out.getpixel((0, y)) for y in range(12)]
     assert rows(rows_stretched(image, 3, 3, 2)) == [0, 10, 20, 30, 30, 30, 40, 50, 60, 70, 80, 90]
     out = rows(rows_stretched(image, 2, 5, 4))
     band = out[2:10]

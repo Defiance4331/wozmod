@@ -52,7 +52,6 @@ def draw_contours_transformed(
 ) -> None:
     """Append closed contours after mapping every `(x, y)` control point with `point_fn`."""
     for contour in contours:
-        # Emblems call their all-cubic edge lists "cubics". Compact masters omit the wrapper.
         edges = contour
         if isinstance(contour, dict):
             edges = contour["edges"] if "edges" in contour else contour["cubics"]
@@ -127,12 +126,10 @@ def gaussian_blur(arr: np.ndarray, sigma: float, *, truncate: float = 4.0, mode:
     kernel /= kernel.sum()
     k = kernel.astype(np.float32)
     a = np.asarray(arr, dtype=np.float32)
-    # Convolve along rows (axis=1)
     padded_x = np.pad(a, ((0, 0), (radius, radius)), mode=mode)
     tmp = np.zeros_like(a, dtype=np.float32)
     for idx, weight in enumerate(k):
         tmp += weight * padded_x[:, idx : idx + a.shape[1]]
-    # Convolve along columns (axis=0)
     padded_y = np.pad(tmp, ((radius, radius), (0, 0)), mode=mode)
     out = np.zeros_like(a, dtype=np.float32)
     for idx, weight in enumerate(k):
@@ -210,9 +207,7 @@ def edt_2d(mask: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     h, w = m.shape
     inf = float(h * h + w * w + 1)
     f = np.where(m, inf, 0.0)
-    # Pass 1: along rows (y axis)
     d1, ay = _edt_1d(f)
-    # Pass 2: along columns (x axis)
     d2_t, ax_t = _edt_1d(d1.T)
     dist = np.sqrt(np.maximum(0.0, d2_t.T)).astype(np.float32)
     ax = ax_t.T
@@ -224,9 +219,6 @@ def edt_2d(mask: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
 def subpixel_sdf(cov: np.ndarray, scale: float = 3.0) -> np.ndarray:
     """Subpixel signed distance field in 1x pixels (`<0` inside fill, `>0` outside)."""
     edge = (cov > 0.001) & (cov < 0.999)
-    # A contour exactly on a pixel boundary produces no fractional coverage.
-    # Seed both sides of each such crossing. The coverage correction below
-    # then places the boundary half a pixel from either centre.
     for axis in (0, 1):
         change = np.abs(np.diff(cov, axis=axis)) == 1
         sides = edge.swapaxes(0, axis)

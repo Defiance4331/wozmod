@@ -1,4 +1,4 @@
-"""Automated vector-font verification bench enforcing Wiki/Reference/Font verification.md.
+"""Automated vector-font verification bench.
 
 Checks every rule on any vector face built on `wozmod.fonts.vector_engine`:
   1. Shape: sub-pixel aligned IoU >= 0.90 (or at measured official-vs-official ceiling).
@@ -117,7 +117,6 @@ def score_glyph(ch: str, ops: GlyphOps, target_mask_1x: np.ndarray,
     sy = cap_px / cap_design
     sx = sy * hscale
 
-    # Coarse alignment via centroids
     pad = 8
     probe = rasterize_glyph_ops([(ops, 0.0)], tw + 2 * pad, th + 2 * pad, sx, sy, slant, pad, pad, cap_design, ss=4)
     ys_c, xs_c = np.where(probe >= 0.5)
@@ -129,7 +128,6 @@ def score_glyph(ch: str, ops: GlyphOps, target_mask_1x: np.ndarray,
     oy0 = pad + float(ys_t.mean() - ys_c.mean())
 
     best_iou, best_ox, best_oy = -1.0, ox0, oy0
-    # Integer search then 0.25 px sub-pixel search
     for step, rng in ((1.0, range(-3, 4)), (0.25, range(-3, 4))):
         cx, cy = best_ox, best_oy
         for dy in rng:
@@ -149,7 +147,6 @@ def score_glyph(ch: str, ops: GlyphOps, target_mask_1x: np.ndarray,
     max_b = max_cluster(cbin & (~tbin))
     limit = phase_noise_limit(ops, tw, th, sx, sy, slant, best_ox, best_oy, cap_design)
     notches = count_notches(ops, sy)
-    # Count solid connected components at 4x zoom to catch floating lollipop dots / broken hooks!
     hi = rasterize_glyph_ops([(ops, 0.0)], tw * 4, th * 4, sx * 4, sy * 4, slant, best_ox * 4, best_oy * 4, cap_design, ss=2)
     comps = len([s for s in connected_components(hi >= 0.5) if s >= 4])
     comp_ok = (comps == 1) or (ch in LEGIT_MULTI_PART)
@@ -177,7 +174,6 @@ def render_verify_sheet(title: str, rows: list[tuple[str, np.ndarray, np.ndarray
             g = ((1.0 - np.clip(m, 0, 1)) * 255).astype(np.uint8)
             return Image.fromarray(np.stack([g, g, g], axis=-1), "RGB").convert("RGBA")
 
-        # 8x crisp raw outline zoom
         th, tw = orig_m.shape
         z = max(2, min(8, int(min((cw - 12) / max(1, tw), (cell_h - 12) / max(1, th)))))
         sy = cap_px / cap_design

@@ -24,10 +24,8 @@ LANGUAGES = "Switch the text and voice languages in the game's Options."
 TOOLS_HELP = "Programs you already have."
 HELP_TEXT = "Which programs we tested"
 HELP_URL = "https://github.com/Defiance4331/wozmod#tested-decryption-programs"
-# name, label, kind of picker, what to pick
 ROWS = tuple((name, each.row or each.label, each.kind, each.note) for name, each in INPUTS.items()
              if each.kind and not each.tool)
-# Hidden until "Advanced" is opened: the already decrypted files. A good one replaces its program row.
 ADVANCED = tuple((name, each.label, each.kind, each.note) for name, each in INPUTS.items() if each.tool)
 SECTIONS = {"folder": "1. Your game", "image": "2. Your disc images", "file": "3. Your decryption programs"}
 NOT_NEEDED = {"disc": "Not needed: your disc image already has the decrypted file",
@@ -40,8 +38,8 @@ def check_row(name: str, values: dict[str, str]) -> tuple[str | None, str]:
     try:
         if name in TOOLS:
             status = program_status(name, values)
-            if not values[name]:  # covered, or still needed: then the row counts as missing, and a bad decrypted file
-                return None, NOT_NEEDED.get(status.covered, "")  # shows on its own row
+            if not values[name]:
+                return None, NOT_NEEDED.get(status.covered, "")
             if problem := status.verdict(name):
                 return problem, ""
             if status.made:
@@ -50,7 +48,7 @@ def check_row(name: str, values: dict[str, str]) -> tuple[str | None, str]:
         if name in FILE_PROGRAMS:
             return file_problem(name, values), "OK"
         return check_input(name, values[name]), "OK"
-    except Exception as error:  # a check must never leave a row on "Checking..."
+    except Exception as error:
         return f"Could not check this ({error}).", ""
 
 
@@ -71,7 +69,6 @@ class SetupWindow:
         self.status_row: dict[str, int] = {}
         self.make_styles()
 
-        # The content scrolls when the window is shorter than it: a small screen, a long error, a window shrunk by hand.
         self.canvas = tkinter.Canvas(root, highlightthickness=0, borderwidth=0, yscrollincrement=1)
         self.canvas.grid(row=0, column=0, sticky="nsew")
         self.scrollbar = ttk.Scrollbar(root, command=self.canvas.yview)
@@ -80,7 +77,7 @@ class SetupWindow:
         self.canvas.configure(yscrollcommand=self.scrolled)
         root.rowconfigure(0, weight=1)
         root.columnconfigure(0, weight=1)
-        self.holder = ttk.Frame(self.canvas)  # at least the canvas's size, so a larger window still stretches the content
+        self.holder = ttk.Frame(self.canvas)
         self.holder.rowconfigure(0, weight=1)
         self.holder.columnconfigure(0, weight=1)
         self.canvas.create_window(0, 0, window=self.holder, anchor="nw")
@@ -95,7 +92,7 @@ class SetupWindow:
         self.advanced_widgets: list = []
         row, sections = 2, dict(SECTIONS)
         for name, label, kind, note in ROWS:
-            if kind in sections:  # a heading above the first row of each kind
+            if kind in sections:
                 ttk.Label(frame, text=sections.pop(kind), style="Heading.TLabel").grid(
                     row=row, column=0, columnspan=3, sticky="w", pady=(18, 4))
                 row += 1
@@ -117,7 +114,7 @@ class SetupWindow:
         for name, label, kind, note in ADVANCED:
             self.add_row(row, name, label, kind, note, saved)
             row += 2
-        self.set_advanced(any(saved.get(name) for name, *_ in ADVANCED))  # a returning player sees what is used
+        self.set_advanced(any(saved.get(name) for name, *_ in ADVANCED))
 
         ttk.Label(frame, text="4. Install", style="Heading.TLabel").grid(
             row=row, column=0, columnspan=3, sticky="w", pady=(18, 6))
@@ -133,7 +130,6 @@ class SetupWindow:
                                            command=lambda: self.run("uninstall"))
         self.uninstall_button.grid(row=0, column=2, sticky="e")
 
-        # Nothing here shows until a run starts.
         self.run_frame = ttk.Frame(frame)
         self.run_frame.grid(row=row + 2, column=0, columnspan=3, sticky="nsew", pady=(12, 0))
         self.run_frame.columnconfigure(0, weight=1)
@@ -167,11 +163,13 @@ class SetupWindow:
             self.changed(name, run=True)
         for widget in (self.holder, self.canvas):
             widget.bind("<Configure>", self.fit)
-        for event in ("<MouseWheel>", "<Button-4>", "<Button-5>"):  # buttons 4 and 5 are the wheel on X11 before Tk 9
+        # On X11 the wheel is buttons 4 and 5 before Tk 9: https://core.tcl-lang.org/tips/doc/trunk/tip/474.md
+        for event in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
             root.bind(event, self.wheel)
+        # Tk 8.6 has no such event: https://core.tcl-lang.org/tips/doc/trunk/tip/684.md
         try:
             root.bind("<TouchpadScroll>", self.touchpad)
-        except tkinter.TclError:  # Tk 8.6 has no such event; its touchpads send the wheel events
+        except tkinter.TclError:
             pass
         root.bind("<FocusIn>", self.see)
         self.pump_id = root.after(100, self.pump)
@@ -180,7 +178,7 @@ class SetupWindow:
         """Named fonts and styles derived from the system font, so Windows keeps Segoe UI and Linux its own."""
         base = tkfont.nametofont("TkDefaultFont")
         size = base.cget("size")
-        grow = lambda factor: (1 if size > 0 else -1) * round(abs(size) * factor)  # noqa: E731  (negative means pixels)
+        grow = lambda factor: (1 if size > 0 else -1) * round(abs(size) * factor)
         self.fonts = {
             "title": base.copy(), "heading": base.copy(), "label": base.copy(), "result": base.copy(),
             "link": base.copy()}
@@ -209,9 +207,9 @@ class SetupWindow:
         entry = ttk.Entry(frame, textvariable=self.vars[name], width=40)
         entry.grid(row=row, column=1, sticky="ew", pady=(6, 0))
         self.entries[name] = entry
-        for event in ("<Configure>", "<FocusOut>"):  # show the end of a long path, the file name
+        for event in ("<Configure>", "<FocusOut>"):
             entry.bind(event, lambda _, e=entry: self.show_end(e), add=True)
-        if name in TOOLS:  # a typed path runs only when finished, never on a half-typed name
+        if name in TOOLS:
             for event in ("<Return>", "<FocusOut>"):
                 entry.bind(event, lambda _, n=name: self.check_program(n), add=True)
         browse = ttk.Button(frame, text="Browse...", command=lambda: self.browse(name, kind))
@@ -221,7 +219,6 @@ class SetupWindow:
         self.status[name] = status
         entry.bind("<Configure>", lambda _, s=status, e=entry: s.configure(wraplength=max(e.winfo_width(), 200)),
                    add=True)
-        # room for two lines, so a long reason wraps in place and does not push the rows below
         self.status_row[name] = row + 1
         self.reserve(name, name not in FILES.values())
         if name in FILES.values():
@@ -234,19 +231,15 @@ class SetupWindow:
         lines = 2 * tkfont.nametofont("TkDefaultFont").metrics("linespace") + 2 if on else 0
         self.frame.rowconfigure(self.status_row[name], minsize=lines)
 
-    # --- scrolling
-
     def fit(self, _=None) -> None:
         """Ask for the content's size, as the window did before scrolling, and fill a window larger than the content.
 
         The canvas asks for no more than the screen's height.
         """
         width, height = self.frame.winfo_reqwidth(), self.frame.winfo_reqheight()
-        # shortcut: plain Tk cannot read the taskbar's height, so an inch is left for it and the title bar
         screen = self.root.winfo_screenheight() - self.root.winfo_pixels("1i")
         self.canvas.configure(width=width, height=min(height, screen),
                               scrollregion=(0, 0, self.holder.winfo_reqwidth(), self.holder.winfo_reqheight()))
-        # only a canvas larger than the content holds the holder open, so a shrinking content still shrinks the window
         shown_w, shown_h = self.canvas.winfo_width(), self.canvas.winfo_height()
         self.holder.columnconfigure(0, minsize=shown_w if shown_w > width else 0)
         self.holder.rowconfigure(0, minsize=shown_h if shown_h > height else 0)
@@ -259,16 +252,17 @@ class SetupWindow:
         self.root.minsize(self.frame.winfo_reqwidth() + (self.scrollbar.winfo_reqwidth() if needed else 0), 1)
 
     def wheel(self, event) -> None:
-        if event.widget in (self.details, self.scrollbar):  # they scroll themselves
+        if event.widget in (self.details, self.scrollbar):
             return
-        delta = event.delta or (120 if event.num == 4 else -120)  # one notch is 120; a touchpad sends less
+        delta = event.delta or (120 if event.num == 4 else -120)
         lines = 3 * tkfont.nametofont("TkDefaultFont").metrics("linespace")
         self.canvas.yview_scroll(-round(delta / 120 * lines), "units")
 
     def touchpad(self, event) -> None:
         if event.widget in (self.details, self.scrollbar):
             return
-        low = event.delta & 0xFFFF  # Tk packs the pixel deltas into one number, vertical in the low half
+        # Two signed 16-bit deltas, the vertical one in the low half: https://core.tcl-lang.org/tips/doc/trunk/tip/684.md
+        low = event.delta & 0xFFFF
         self.canvas.yview_scroll(-(low - 0x10000 if low >= 0x8000 else low), "units")
 
     def see(self, event) -> None:
@@ -293,8 +287,6 @@ class SetupWindow:
         """Scroll a path box to its end so the file name shows, unless the player is typing in it."""
         if self.root.focus_get() is not entry:
             entry.xview_moveto(1)
-
-    # --- the input rows
 
     def set_advanced(self, show: bool) -> None:
         for widget in self.advanced_widgets:
@@ -326,12 +318,12 @@ class SetupWindow:
         return {name: var.get().strip() for name, var in self.vars.items()}
 
     def changed(self, name: str, run: bool = False) -> None:
-        self.root.after_idle(self.show_end, self.entries[name])  # after a load or a pick, show the file name
+        self.root.after_idle(self.show_end, self.entries[name])
         save_settings(self.inputs())
-        for file in (FILES[disc] for disc in TOOLS.get(name, ())):  # whether a program is given changes their wording
+        for file in (FILES[disc] for disc in TOOLS.get(name, ())):
             if self.vars[file].get().strip():
                 self.check_later(file)
-        if name in TOOLS and not run:  # typing a program path: wait for Enter, focus-out or Browse
+        if name in TOOLS and not run:
             self.ticket[name] += 1
             self.good[name] = False
             self.status[name].configure(text="Press Enter to check" if self.vars[name].get().strip() else "",
@@ -340,7 +332,7 @@ class SetupWindow:
             return
         for other in dict.fromkeys([name, *(each for disc, (_, tool, file) in PROGRAMS.items() if name in (disc, file)
                                             for each in (tool, file))]):
-            self.check_later(other)  # a disc image changes what its program makes, and whether its file is needed
+            self.check_later(other)
 
     def check_program(self, name: str) -> None:
         if not self.good[name]:
@@ -352,7 +344,7 @@ class SetupWindow:
         ticket, values = self.ticket[name], self.inputs()
         self.good[name] = False
         self.refresh_buttons()
-        if not values[name] and name not in TOOLS:  # an empty program row may still be covered by the image or a file
+        if not values[name] and name not in TOOLS:
             self.show(name, ticket, None, "")
             return
         self.status[name].configure(text="Checking...", foreground=QUIET)
@@ -382,7 +374,7 @@ class SetupWindow:
             return "none", None
 
     def refresh_buttons(self) -> None:
-        unmet = [name for name, good in self.good.items()  # an empty decrypted-file row is optional: its program row stands
+        unmet = [name for name, good in self.good.items()
                  if not good and (name not in FILES.values() or self.vars[name].get().strip())]
         ready = not unmet
         state, found = self.install_state()
@@ -402,8 +394,6 @@ class SetupWindow:
         """Why Install is greyed out: how many rows above are empty or marked with a problem."""
         return ("Pick the missing item above to enable Install." if count == 1
                 else f"Pick the {count} missing items above to enable Install.")
-
-    # --- install and uninstall
 
     action = ""
 
@@ -463,7 +453,7 @@ class SetupWindow:
                          progress.lines(), progress.rows()))
 
     def work(self, action: str, values: dict[str, str], cancel: threading.Event, keep: bool = True) -> None:
-        log = lambda text: self.events.put(("log", text))  # noqa: E731
+        log = lambda text: self.events.put(("log", text))
         progress = Progress(self.post_progress, cancel)
         try:
             if action == "install":
@@ -517,7 +507,7 @@ class SetupWindow:
                     self.left.configure(text="")
                     self.now.configure(text="")
                     self.result.configure(text=message, foreground=GOOD if ok else BAD)
-                    if ok and took and self.rows:  # the final view: every stage done, and the real time
+                    if ok and took and self.rows:
                         self.show_details(self.detail_text([(n, 1.0, DONE) for n, _, _ in self.rows],
                                                            f"Installed in {took}"), True)
                     self.refresh_buttons()
@@ -533,7 +523,8 @@ class SetupWindow:
 
 
 def main() -> int:
-    for name in ("stdout", "stderr"):  # a windowed Windows program has none; libraries still write to them
+    # Both are None in a Windows program without a console: https://docs.python.org/3/library/sys.html#sys.__stderr__
+    for name in ("stdout", "stderr"):
         if getattr(sys, name) is None:
             setattr(sys, name, open(os.devnull, "w", encoding="utf-8"))
     root = tkinter.Tk()

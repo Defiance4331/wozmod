@@ -23,11 +23,13 @@ REVERTS = re.compile(r"This reverts commit ([0-9a-f]{7,40})")
 
 @dataclasses.dataclass(frozen=True)
 class Fix:
-    id: str  # the commit's short id, or the named bug's name
-    reason: str  # "#20", "reverts 1234abc", or what the named bug was
+    """A fix to undo. id: the commit's short id, or the named bug's name. revert: path or path#N,M specs, empty for
+    every path outside tests/. edits: (path, old, new) replacements, for a hand port or a named bug made again."""
+    id: str
+    reason: str
     commit: str | None = None
-    revert: tuple[str, ...] = ()  # path or path#N,M specs; empty: every path outside tests/
-    edits: tuple[tuple[str, str, str], ...] = ()  # (path, old, new): a hand port, or a named bug made again
+    revert: tuple[str, ...] = ()
+    edits: tuple[tuple[str, str, str], ...] = ()
     why: str = ""
 
 
@@ -42,9 +44,6 @@ def read(path: Path) -> str:
 
 def write(path: Path, text: str) -> None:
     path.write_bytes(text.encode("utf-8", "surrogateescape"))
-
-
-# The fixes
 
 
 def fixes(repo: Path, tree: str) -> list[Fix]:
@@ -79,9 +78,10 @@ def _why(row: dict) -> str:
 
 @dataclasses.dataclass
 class FileDiff:
+    """One file of a git diff. head: the lines before its first hunk. hunks: each hunk's lines, its @@ line first."""
     path: str
-    head: list[str]  # the lines before its first hunk
-    hunks: list[list[str]]  # each from its @@ line on
+    head: list[str]
+    hunks: list[list[str]]
     binary: bool = False
 
     @property
@@ -137,9 +137,6 @@ def kept_tests(repo: Path, fix: Fix) -> list[str]:
     return [each.path for each in commit_diff(repo, fix.commit) if each.path.startswith("tests/")] if fix.commit else []
 
 
-# Undoing a fix
-
-
 def _apply(folder: Path, patch: str, check: bool) -> bool:
     return subprocess.run(["git", "apply", "-R", *(["--check"] if check else [])], cwd=folder, input=patch,
                           encoding="utf-8", errors="surrogateescape", capture_output=True).returncode == 0
@@ -151,7 +148,7 @@ def _place(lines: list[str], before: list[str], new: list[str], after: list[str]
     sides = sorted(((b, a) for b in range(len(before) + 1) for a in range(len(after) + 1)), key=lambda p: -sum(p))
     for b, a in sides:
         if not new and not b + a:
-            break  # a deletion to undo needs a place: some context
+            break
         needle = before[len(before) - b:] + new + after[:a]
         hits = [i for i in range(len(lines) - len(needle) + 1) if lines[i:i + len(needle)] == needle]
         if len(hits) == 1:
@@ -166,7 +163,7 @@ def _place(lines: list[str], before: list[str], new: list[str], after: list[str]
 
 def port(text: str, hunk: list[str]) -> str:
     """text with one hunk of a fix undone, block by block (a run of removed and added lines between context)."""
-    segments: list[list] = []  # [" ", context lines] or ["-", old, new]
+    segments: list[list] = []
     for line in hunk[1:]:
         tag, rest = line[:1], line[1:].rstrip("\n")
         if tag == "\\":
@@ -221,9 +218,6 @@ def undo(folder: Path, repo: Path, fix: Fix) -> list[str]:
             write(file, ported)
             done.append(f"{name} ported")
     return done
-
-
-# The scratch tree
 
 
 def restore(folder: Path, tree: str) -> None:

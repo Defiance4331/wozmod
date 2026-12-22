@@ -47,7 +47,7 @@ paths = ["tools/stock_pieces.py", "data/stock_pieces.json", "src/wozmod/game_fil
 run = ["ref text", "ref voices", "ref art",
        "tests/test_stock_pieces.py::test_the_steps_read_exactly_the_committed_pieces"]
 from = """The stale stock-pieces call: tools/stock_pieces.py called _voice_banks with 4 of its 5
-arguments and nothing ran it (work/handbacks/slow-survey.md); the readers hold the record to what the builds read.
+arguments and nothing ran it; the readers hold the record to what the builds read.
 9259ead changed tests/test_stock_pieces.py."""
 
 [[row]]
@@ -83,13 +83,13 @@ paths = ["src/wozmod/voices/separation.py", "native/src/separator.rs", "native/s
          "native/Cargo.*", "native/src/lib.rs", "packaging/separator*"]
 run = ["tests/test_separation_fidelity.py", "tests/test_separation_engines.py", "tests/test_native_features.py"]
 from = """The owner heard
-Japanese in the Dream takes that subtracted the PSP's Japanese track (donors ledger row 12), so they are now separated
+Japanese in the Dream takes that subtracted the PSP's Japanese track, so they are now separated
 by a model: test_separation_fidelity (about 90 s) is the only test that runs the model as shipped, built by
 packaging/separator_model.py, against a known voice. test_separation_engines (about 50 s) is the only one that runs
 the GPU engines: the Vulkan shaders on Mesa's software renderer, and every engine and shader set this machine's GPU
 takes against the CPU on real sound. The plain attention shader first declared 41 KB of shared memory, over the
 32 KB the smallest desktop drivers give, which the software renderer's limit showed. test_native_features compiles
-the CUDA engine, which is kept in the source and out of every build (donors ledger row 25), so a change to the code
+the CUDA engine, which is kept in the source and out of every build, so a change to the code
 it shares cannot break it unseen."""
 
 [[row]]
@@ -122,8 +122,8 @@ run = ["tests/test_text_room.py", "tests/test_text_boxes.py", "tests/test_camp_p
        "tests/test_subtitle_contexts.py"]
 from = """79ae6c0 (long English text crashed the game) and 56af5a5 changed test_text_room; 02611ef changed the battle
 text boxes; 963fc58 changed test_subtitle_contexts. The voice maps decide which lines keep Japanese: officers 92
-and 93's 28 copied battle quotes played Japanese under official subtitles until the copy rule (decisions ledger,
-text row 46), which only the subtitle contexts' Japanese-voice check sees."""
+and 93's 28 copied battle quotes played Japanese under official subtitles until the copy rule,
+which only the subtitle contexts' Japanese-voice check sees."""
 
 
 [[row]]
@@ -131,7 +131,7 @@ name = "every frame-tie candidate has a verdict"
 inputs = ["GAME", "GHIDRA"]
 paths = ["data/true_rate/*", "data/frame_tie/*", "tools/frame_tie.py", "tools/ghidra/*"]
 run = ["tests/test_frame_tie.py::test_every_open_candidate_in_the_stock_exe_has_a_verdict"]
-from = """#20 (4bbb7f9, burning-area damage at 0x4433C6) and the Musou gauge drain (0x467AAE, runtime ledger row 46): two
+from = """#20 (4bbb7f9, burning-area damage at 0x4433C6) and the Musou gauge drain (0x467AAE): two
 frame-tied steps the catalogue missed. The census (tools/frame_tie.py) lists every instruction that can change
 lasting state; a catalogue or census change that leaves an open candidate with no verdict goes red here."""
 

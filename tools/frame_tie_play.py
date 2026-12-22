@@ -63,39 +63,39 @@ import frame_tie_oracle as oracle
 REPO = frame_tie.REPO
 SCENARIOS = REPO / "data" / "frame_tie" / "scenarios.toml"
 OUT = frame_tie.checkout.work() / "frame-tie" / "play"
-SAMPLE = 15  # 60 Hz periods between samples: four a game second
-FACTOR = 2.0  # compare: the gap, as a ratio, between the nearest high-rate and 60 phases that flags an outcome
-LAUNCHES = 3  # tries at a scenario's battle
-MIN_RATE = 1.0  # compare: an outcome that changes less than this a game second in every phase is not judged
-FLOAT_MOVED = 1e-3  # compare: a float slot changing less than this a second is a count read as a float (a denormal)
-MIN_CYCLES = 3  # compare: the whole cycles a record needs to be judged
-ALPHA = 1e-4  # compare: the rank tests' p under which a gap counts (some 600 outcomes a record)
-MIN_CHANGES = 8  # compare: the intervals a side needs in which an intermittent outcome changed
+SAMPLE = 15
+FACTOR = 2.0
+LAUNCHES = 3
+MIN_RATE = 1.0
+FLOAT_MOVED = 1e-3
+MIN_CYCLES = 3
+ALPHA = 1e-4
+MIN_CHANGES = 8
 
-# Game state (unit table: tools/game_harness.py; KO counts: update_hud_ko_flash 0x574AA0; timer: timers.toml)
 UNITS, UNIT_SIZE, UNIT_COUNT = 0x7DDC30, 0xD0, 255
-U_SQUAD, U_ACTOR, U_FLAGS, U_LIFE_MAX, U_LIFE, U_MUSOU_MAX, U_MUSOU = 0x10, 0x14, 0xBC, 0x80, 0x82, 0x86, 0x88
-SQUAD_ARMY = 0x77  # 0 the player's side, 1 the enemy, 2 an ally (runtime SQUAD_ARMY)
+U_SQUAD, U_ACTOR, U_FLAGS, U_LIFE, U_MUSOU_MAX, U_MUSOU = 0x10, 0x14, 0xBC, 0x82, 0x86, 0x88
+SQUAD_ARMY = 0x77
 ACTOR_AT = 0x40
-CHARACTER, CHARACTER_SIZE = 0x9DE420, 0x2200  # player 1's character
-KO_COUNTS = (0x801AD8, 0x801B00, 0x801B28)  # the three team members'
+CHARACTER, CHARACTER_SIZE = 0x9DE420, 0x2200
+KO_COUNTS = (0x801AD8, 0x801B00, 0x801B28)
 TIMER, WEATHER = 0x801ECC, 0xC24480
-TIMER_CAP = 0x34BC0  # 60 minutes; each tick stores it (0x4AFB41) before the stepped value (0x4AFB4D) under it
-STORM = 3  # the weather update_player_area_lights 0x51A740 rolls lightning in
+TIMER_CAP = 0x34BC0
+STORM = 3
 
-
-# ---- the state and its outcome rates (pure: tests/test_frame_tie_play.py)
 
 @dataclass
 class Snapshot:
-    periods: int  # the battle timer's steps since the phase began: 60 Hz periods of battle time
+    """The battle at one moment. `periods`: 60 Hz periods of battle time since the phase began; `units`: the unit table;
+    `army`: used unit -> its side (0 the player's, 1 the enemy, 2 an ally, 9 no squad); `at`: used unit -> its actor's
+    x, y, z; `character`: player 1's character record."""
+    periods: int
     timer: int
     ko: int
     weather: int
-    units: bytes  # the unit table
-    army: dict[int, int]  # used unit -> its squad's army
-    at: dict[int, tuple[float, float, float]]  # used unit -> its actor's x, y, z
-    character: bytes  # player 1's character
+    units: bytes
+    army: dict[int, int]
+    at: dict[int, tuple[float, float, float]]
+    character: bytes
 
     def used(self) -> list[int]:
         return [i for i in range(len(self.units) // UNIT_SIZE)
@@ -119,10 +119,12 @@ def _u16_changes(a: np.ndarray, b: np.ndarray) -> np.ndarray:
 
 
 def _f32_changes(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    """Each slot's absolute change, 0 where either value is no plausible float: not finite, huge, or as tiny as a small
+    integer reads."""
     with np.errstate(invalid="ignore", over="ignore"):
         d = np.abs(a.astype(np.float64) - b.astype(np.float64))
         sane = np.isfinite(d) & (np.abs(a) < 1e6) & (np.abs(b) < 1e6)
-        sane &= ((a == 0) | (np.abs(a) >= 1e-6)) & ((b == 0) | (np.abs(b) >= 1e-6))  # a small count reads as a denormal
+        sane &= ((a == 0) | (np.abs(a) >= 1e-6)) & ((b == 0) | (np.abs(b) >= 1e-6))
     return np.where(sane, d, 0.0)
 
 
@@ -187,15 +189,18 @@ def steps(samples: list[Snapshot]) -> list[list]:
 
 @dataclass
 class Finding:
+    """An outcome compare flags. `at60` and `high`: each cycle's rate a game second in its 60 and its high-rate phase;
+    `pooled60` and `pooled_high`: the same over all phases; `p`: the rank test's chance of such a gap with no rate
+    difference; `events`: the intervals in which it changed, (at 60, at the high rate)."""
     scenario: str
     outcome: str
-    at60: list[float]  # each cycle's 60 phase, a game second
-    high: list[float]  # each cycle's high-rate phase, in the same order
+    at60: list[float]
+    high: list[float]
     rate: int
-    pooled60: float = 0.0  # over every 60 phase's intervals, a game second
+    pooled60: float = 0.0
     pooled_high: float = 0.0
-    p: float = 1.0  # the rank test's chance of a gap this size with no rate difference
-    events: tuple[int, int] = (0, 0)  # intervals in which it changed: at 60, at the high rate
+    p: float = 1.0
+    events: tuple[int, int] = (0, 0)
 
     @property
     def ratio(self) -> float:
@@ -207,7 +212,7 @@ def cycles_of(record: dict) -> tuple[int, list[tuple[dict, dict]]]:
     """(the high rate, each whole cycle's (60 phase, high-rate phase)). A record played at 60 alone (run --rates
     60,60) pairs its two phases of each cycle in the order a real run plays them: the null test, where no rate
     differs."""
-    phases = [p for p in record["phases"] if p.get("outcomes") or p.get("steps")]  # not one ended unsampled
+    phases = [p for p in record["phases"] if p.get("outcomes") or p.get("steps")]
     rate = max((p["rate"] for p in phases), default=60)
     cycles: dict[int, list[dict]] = collections.defaultdict(list)
     for p in phases:
@@ -217,7 +222,7 @@ def cycles_of(record: dict) -> tuple[int, list[tuple[dict, dict]]]:
         ps = cycles[cycle]
         if len(ps) != 2:
             continue
-        if rate == 60:  # the order the real runs take: the "60" phase first in even cycles, last in odd ones
+        if rate == 60:
             out.append((ps[0], ps[1]) if cycle % 2 == 0 else (ps[1], ps[0]))
         elif {p["rate"] for p in ps} == {60, rate}:
             low, high = sorted(ps, key=lambda p: p["rate"])
@@ -301,12 +306,12 @@ def judge(record: dict, factor: float = FACTOR, floor: float = MIN_RATE, cycles:
     if not len(p60) or not len(phi):
         return findings, noise
     seconds60, seconds_hi = p60.sum() / 60, phi.sum() / 60
-    column = lambda changes, k: np.array([c.get(k, 0.0) for c in changes])  # noqa: E731
+    column = lambda changes, k: np.array([c.get(k, 0.0) for c in changes])
     for k in sorted(set().union(*(set(a["outcomes"]) | set(h["outcomes"]) for a, h in both))):
         x, y = column(c60, k), column(chi, k)
         if (slot := float_slot(k)) and all(2 * np.count_nonzero(column(c, slot)) >= np.count_nonzero(v)
                                            for c, v in ((c60, x), (chi, y))):
-            continue  # half of a float that changed with it: its float is judged instead
+            continue
         a60, ahi = [p["outcomes"].get(k, 0.0) for p, _ in both], [h["outcomes"].get(k, 0.0) for _, h in both]
         r60, rhi = x.sum() / seconds60, y.sum() / seconds_hi
         if max(r60, rhi) < floor:
@@ -347,24 +352,24 @@ def coverage(records: list[dict], candidates: list[frame_tie.Candidate], rows: d
     return dict(new), dict(left)
 
 
-# ---- the scenarios
-
 @dataclass
 class Scenario:
+    """A row of scenarios.toml. `setup`: harness actions as text ("spawn 120", "keep life no-defeat"); `moves`: MOVES
+    name -> weight; `scenes`: the stage sub-scenes the scene move plays; `storm`: hold the weather at a storm."""
     name: str
     route: str
     stage: int | None = None
     officers: list[str] = field(default_factory=list)
-    setup: list[str] = field(default_factory=list)  # harness actions, "spawn 120", "keep life no-defeat", ...
-    moves: dict[str, float] = field(default_factory=dict)  # MOVES name -> weight
-    scenes: list[int] = field(default_factory=list)  # the stage sub-scenes the scene move plays
-    storm: bool = False  # hold the weather at a storm
+    setup: list[str] = field(default_factory=list)
+    moves: dict[str, float] = field(default_factory=dict)
+    scenes: list[int] = field(default_factory=list)
+    storm: bool = False
     note: str = ""
 
     @staticmethod
     def load(path: Path = SCENARIOS) -> list[Scenario]:
         out = []
-        for row in tomllib.loads(path.read_text(encoding="utf-8"))["scenario"]:  # [explained]: explained()
+        for row in tomllib.loads(path.read_text(encoding="utf-8"))["scenario"]:
             s = Scenario(**row)
             unknown = set(s.moves) - set(MOVES)
             if unknown:
@@ -391,13 +396,13 @@ class Player:
 
         self.g, self.s, self.h = g, scenario, game_harness
         self.scene = 0
-        self.rng = random.Random(0)  # the moves' own choices (combo length, direction): reset with each phase
+        self.rng = random.Random(0)
         self.refused: collections.Counter = collections.Counter()
 
     def ask(self, request: dict) -> dict | None:
         try:
             return self.h.ask(self.g.root, request, timeout=30)
-        except Exception as error:  # noqa: BLE001 - a refused move is counted, the play goes on
+        except Exception as error:
             self.refused[f"{request['action']}: {str(error)[:80]}"] += 1
             return None
 
@@ -434,18 +439,17 @@ def _aim(p: Player) -> None:
 
 
 def _musou(p: Player, true: bool = False) -> None:
+    """A Musou, or a True Musou: that one needs life low, so the harness's life keep, which refills it, is off for it."""
     p.put16(UNITS + U_MUSOU, p.u16(UNITS + U_MUSOU_MAX))
-    if true:  # True Musou: life under a fifth (the keep on life would refill it)
+    if true:
         p.ask({"action": "keep", "keep": ["no-defeat", "no-victory"]})
-        p.put16(UNITS + U_LIFE, max(p.u16(UNITS + U_LIFE_MAX) // 10, 1))
+        p.put16(UNITS + U_LIFE, oracle.TRUE_MUSOU_LIFE)
     p.hold("l", 2.0)
     if true:
         p.ask({"action": "keep", "keep": ["life", "no-defeat", "no-victory"]})
 
 
 def _switch(p: Player) -> None:
-    # the player's own key (Next Character, on release), not the harness's switch op (the op's 0x6228BB crashes came
-    # from `unlock` sent in those battles, which the runtime now refuses there)
     p.keys("period")
     time.sleep(1.0)
 
@@ -456,7 +460,7 @@ def _horse(p: Player) -> None:
     p.hold("w", 1.5)
     p.keys("j", "j", "j", "i")
     p.hold("w", 1.0)
-    p.keys("m")  # dismount
+    p.keys("m")
 
 
 def _scene(p: Player) -> None:
@@ -467,9 +471,9 @@ def _scene(p: Player) -> None:
 
 
 MOVES = {
-    "aim": _aim,  # set down 150 units from the nearest enemy, facing it
+    "aim": _aim,
     "combo": lambda p: p.keys(*["j"] * p.rng.randint(1, 6)),
-    "string": lambda p: p.keys("j", "j", "j", "i", "i"),  # a charge attack after the third normal one
+    "string": lambda p: p.keys("j", "j", "j", "i", "i"),
     "charge": lambda p: p.keys("i", "i", "i"),
     "special": lambda p: p.keys("o", "j", "o"),
     "musou": _musou,
@@ -488,8 +492,6 @@ MOVES = {
 }
 
 
-# ---- reading the game
-
 def battle_time(g: oracle.Game) -> int:
     """The battle timer, past the cap the tick stores in it for two instructions before the stepped value (a read
     caught it once in a 240 phase, and sampling waited for a battle time 59 minutes on)."""
@@ -497,7 +499,7 @@ def battle_time(g: oracle.Game) -> int:
         if (value := g.u32(TIMER)) != TIMER_CAP:
             return value
         time.sleep(0.0005)
-    return value  # at the cap for good: 60 minutes into the battle
+    return value
 
 def read_state(g: oracle.Game, periods: int = 0) -> Snapshot:
     units = os.pread(g.fd, UNIT_SIZE * UNIT_COUNT, UNITS)
@@ -519,10 +521,11 @@ def read_state(g: oracle.Game, periods: int = 0) -> Snapshot:
 
 
 def phase(g: oracle.Game, player: Player, rate: int, seconds: float, moves: list[str], storm: bool, seed: str) -> dict:
-    """One phase: the rate set, the moves played from the start of the list, the state sampled every SAMPLE periods."""
+    """One phase: the rate set, the moves played from the start of the list, the state sampled every SAMPLE periods, on
+    the battle timer's multiples of SAMPLE, so that two launches sample at the same battle times."""
     g.set_rate(rate)
     player.rng = random.Random(seed)
-    time.sleep(0.5)  # let the first windows settle
+    time.sleep(0.5)
     stop = threading.Event()
     done: list[str] = []
 
@@ -534,14 +537,14 @@ def phase(g: oracle.Game, player: Player, rate: int, seconds: float, moves: list
             done.append(name)
 
     a = g.clock()
-    w0 = [g.u32(g.rates + 32), g.u32(g.rates + 36)]
+    w0 = g.rates["windows"]
     base = battle_time(g)
     worker = threading.Thread(target=play, daemon=True)
     worker.start()
     samples, prints, mark = [], [], base
     while time.monotonic() - a["t"] < seconds:
         now = battle_time(g)
-        if now >= mark:  # on the timer's multiples of SAMPLE, so two launches sample at the same battle times
+        if now >= mark:
             if storm:
                 os.pwrite(g.fd, struct.pack("<I", STORM), WEATHER)
             s = read_state(g, now - base)
@@ -551,7 +554,7 @@ def phase(g: oracle.Game, player: Player, rate: int, seconds: float, moves: list
         time.sleep(0.002)
     stop.set()
     b, timer = g.clock(), battle_time(g)
-    w1 = [g.u32(g.rates + 32), g.u32(g.rates + 36)]
+    w1 = g.rates["windows"]
     worker.join(timeout=15)
     dt = b["t"] - a["t"]
     return {"rate": rate, "start_ns": round(a["t"] * 1e9), "end_ns": round(b["t"] * 1e9), "seconds": round(dt, 3),
@@ -570,8 +573,6 @@ def play(g: oracle.Game, scenario: Scenario, rate: int, cycles: int, seconds: fl
     player = Player(g, scenario)
     record = record if record is not None else {}
     record.update({"label": scenario.name, "run": g.root.name, "drive": "play", "phases": [], "refused": player.refused})
-    # A warm-up at 60 first, with the first cycle's moves: the first run of each armed site traps, and a high-rate
-    # phase that met most of them first lost a third of its ticks (kept_clock then leaves the whole record out).
     record["warmup"] = phase(g, player, 60, seconds, plan(scenario, 0), scenario.storm, f"{scenario.name}/0")
     for cycle in range(cycles):
         moves = plan(scenario, cycle)
@@ -586,13 +587,12 @@ def play(g: oracle.Game, scenario: Scenario, rate: int, cycles: int, seconds: fl
                 record["capture"] = json.loads(done.stdout)
                 if record["capture"]["clock"] != "game":
                     raise ValueError("capture needs the test runtime A/V probe")
-                time.sleep(1)  # pre-roll, verified against the recorded boundaries below
+                time.sleep(1)
             record["phases"].append(phase(g, player, r, seconds, moves, scenario.storm, f"{scenario.name}/{cycle}")
                                     | {"cycle": cycle})
-            record.update({"windows": [g.u32(g.rates + 32), g.u32(g.rates + 36)],
-                           "periods": [g.u32(g.rates + 40), g.u32(g.rates + 44)], "rotating": g.u32(g.rates + 48),
-                           "armings": g.u32(g.rates + 56), "skipped": g.u32(g.rates + 60),
-                           "sites": oracle.snapshot(g) if g.u32(g.rates + 20) == 1 else []})
+            armed = g.rates["state"] == oracle.PROBE["PROBE_RUNNING"]
+            record.update({name: g.rates[name] for name in oracle.RATES_COUNTS}
+                          | {"sites": oracle.snapshot(g) if armed else []})
             shown = {k: v for k, v in record["phases"][-1].items() if k in ("presents_per_s", "timer_per_s", "moves")}
             print(f"{scenario.name}: cycle {cycle} at {r}: {json.dumps(shown)}", flush=True)
     g.set_rate(60)
@@ -614,7 +614,7 @@ def launch(scenario: Scenario, install: Path, rate: int, tag: str = "", capture_
         command += ["--stage", str(scenario.stage)]
     for officer in scenario.officers:
         command += ["--officer", officer]
-    for _ in range(LAUNCHES):  # a route can lose a key while the game loads: a fresh run then
+    for _ in range(LAUNCHES):
         done = subprocess.run(command, capture_output=True, encoding="utf-8", errors="replace", cwd=REPO)
         if found := re.search(r"^run: (\S+)", done.stdout, re.M):
             if done.returncode == 0:
@@ -640,7 +640,7 @@ def one(scenario: Scenario, args) -> Path:
     try:
         g = oracle.Game(run)
         notes = setup(g, scenario)
-        if g.u32(g.rates + 20) == 1:
+        if g.rates["state"] == oracle.PROBE["PROBE_RUNNING"]:
             oracle.stop(argparse.Namespace(run=run))
         if not args.no_oracle:
             oracle.arm(argparse.Namespace(run=run, per_window=args.per_window, only=None, classes="open"))
@@ -672,8 +672,7 @@ def one(scenario: Scenario, args) -> Path:
                     raise ValueError("frame count changed during encoding")
             record["coverage"] = evidence_counts
             print(evidence_counts, flush=True)
-    except (Exception, SystemExit) as error:  # noqa: BLE001 - the game or the battle ended part way (set_rate exits
-        # when no battle takes the rate): keep what it played
+    except (Exception, SystemExit) as error:
         if not record.get("phases"):
             raise
         record["ended"] = f"{type(error).__name__}: {error}"
@@ -710,7 +709,6 @@ def capture_coverage(phase, timing):
         ticks = dict(enumerate(timing["present_ticks"], first))
         counts["submitted_ticks"] = len({ticks[n] for n in calls - failed})
         counts["captured_ticks"] = len({ticks[n] for n in captured - failed})
-        # A tick can straddle the phase boundary. Attribute its first call only to the phase where it began.
         starts = {n for n in calls if n > first and ticks[n] != ticks[n - 1]}
         counts["first_submissions"] = len(starts)
         counts["first_captured"] = len((starts & seen) - failed)
@@ -744,14 +742,12 @@ def cmd_run(args) -> int:
         for f in concurrent.futures.as_completed(futures):
             try:
                 f.result()
-            except (Exception, SystemExit) as error:  # noqa: BLE001 - one scenario's failure leaves the others
+            except (Exception, SystemExit) as error:
                 failed.append(futures[f].name)
                 print(f"{futures[f].name}: failed: {error}", flush=True)
     print(f"{len(chosen) - len(failed)} of {len(chosen)} scenarios played" + (f"; failed: {', '.join(failed)}" if failed else ""))
     return 1 if failed else 0
 
-
-# ---- reports
 
 def load(paths: list[str]) -> list[dict]:
     return [json.loads(Path(p).read_text(encoding="utf-8")) for p in paths]
@@ -790,7 +786,7 @@ def cmd_compare(args) -> int:
 
 def cmd_diverge(args) -> int:
     a, b = load([args.a, args.b])
-    samples = lambda r: [s for p in r["phases"] for s in p["samples"]]  # noqa: E731
+    samples = lambda r: [s for p in r["phases"] for s in p["samples"]]
     print(json.dumps(diverge(samples(a), samples(b))))
     return 0
 
@@ -830,29 +826,26 @@ def cmd_coverage(args) -> int:
     return 0
 
 
-WATCH_EIPS = 512  # runtime/true_rate_probe.h, the watch block
-
-
 def cmd_watch(args) -> int:
     """Which instructions write an address, how often a second at 60 and at the high rate: the debug register watch
     of a --test game (the instruction after each write, as the processor reports it)."""
     g = oracle.Game(args.run)
-    block = g.find(b"ENRT-WATCH-BLK\0\0")
+    watch = g.block(b"ENRT-WATCH-BLK\0\0", "watch", oracle.PROBE_H)
+    start, stop = oracle.PROBE["PROBE_START"], oracle.PROBE["PROBE_STOP"]
     at = int(args.address, 0)
     for rate in (60, args.rate):
         g.set_rate(rate)
-        g.put(block + 16, 2)
+        watch["command"] = stop
         time.sleep(0.3)
-        g.put(block + 24, at), g.put(block + 28, args.len), g.put(block + 40 + 8 * WATCH_EIPS, 1)
-        g.put(block + 16, 1)
+        watch["at"], watch["len"], watch["hardware"] = at, args.len, 1
+        watch["command"] = start
         time.sleep(args.seconds)
-        g.put(block + 16, 2)
+        watch["command"] = stop
         time.sleep(0.3)
-        eips = struct.unpack(f"<{WATCH_EIPS}I", os.pread(g.fd, 4 * WATCH_EIPS, block + 40))
-        counts = struct.unpack(f"<{WATCH_EIPS}I", os.pread(g.fd, 4 * WATCH_EIPS, block + 40 + 4 * WATCH_EIPS))
-        print(f"at {rate}: " + ", ".join(f"after {e:#x}: {c / args.seconds:.1f}/s" for e, c in zip(eips, counts, strict=True)
-                                         if e) or f"at {rate}: no write")
-    g.put(block + 40 + 8 * WATCH_EIPS, 0)
+        writers = zip(watch["eip"], watch["count"], strict=True)
+        print(f"at {rate}: " + ", ".join(f"after {e:#x}: {c / args.seconds:.1f}/s" for e, c in writers if e)
+              or f"at {rate}: no write")
+    watch["hardware"] = 0
     g.set_rate(60)
     return 0
 

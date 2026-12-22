@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
-"""Refuse the staged comments that AGENTS.md (Comments) does not keep. The pre-commit hook runs it.
+"""Refuse the comments that AGENTS.md (Comments) does not keep, in every staged file. The pre-commit hook runs it.
 
-It reads what is staged and judges only comments on lines the commit adds or changes, so older ones stay until their
-code changes. Adjacent comment lines count as one comment: one address or link in it covers all of it. It cannot tell
-whether an address or link proves the claim beside it, or whether a docstring states a contract. That is for review.
+Adjacent comment lines count as one comment: one address or link in it covers all of it. It cannot tell whether an
+address or link proves the claim beside it, or whether a docstring states a contract. That is for review.
 """
 
 from __future__ import annotations
@@ -19,6 +18,7 @@ from typing import NamedTuple
 C_LIKE = {".c", ".h", ".comp", ".cu", ".java", ".rs"}
 PROOF = re.compile(r"https?://\S+|\b0x[0-9A-Fa-f]{5,8}\b|\bSPDX-License-Identifier\b|\bCopyright\b")
 PYTHON_DIRECTIVE = re.compile(r"#\s*(noqa: [A-Z]+\d+|fmt: (on|off|skip)\b|type: ignore\[|pragma: )")
+SCRIPT_METADATA = re.compile(r"^# /// script\n(?:#(?: .*)?\n)+?# ///$", re.MULTILINE)
 RUST_DOC = re.compile(r"///(?!/)|//!|/\*[*!]\s")
 BLOCK_DOC = re.compile(r"/\*\*\s")
 STRING_OR_COMMENT = re.compile(
@@ -26,7 +26,7 @@ STRING_OR_COMMENT = re.compile(
       | "(?:\\.|[^"\\])*"
       | '(?:\\.[^'\n]*|[^'\\\n])'
       | (?P<comment>//[^\n]*|/\*.*?\*/)""", re.DOTALL | re.VERBOSE)
-HUNK = re.compile(r"^--- .*\n\+\+\+ b/(?P<name>[^\t\n]*)|^@@ -\S+ \+(?P<start>\d+)(?:,(?P<count>\d+))? @@", re.MULTILINE)
+CHECKED = C_LIKE | {".py"}
 
 
 class Comment(NamedTuple):
@@ -37,10 +37,13 @@ class Comment(NamedTuple):
 
 
 def _python_comments(source: str) -> list[Comment]:
+    metadata = {source.count("\n", 0, block.start()) + 1 + offset
+                for block in SCRIPT_METADATA.finditer(source) for offset in range(block[0].count("\n") + 1)}
     return [Comment(token.start[0], token.start[0], token.string, not token.line[:token.start[1]].strip())
             for token in tokenize.generate_tokens(io.StringIO(source).readline)
             if token.type == tokenize.COMMENT
             and not PYTHON_DIRECTIVE.match(token.string)
+            and token.start[0] not in metadata
             and not (token.start == (1, 0) and token.string.startswith("#!"))]
 
 
@@ -69,17 +72,13 @@ def _joined(comments: list[Comment]) -> list[Comment]:
     return joined
 
 
-def refused(name: str, source: str, changed: set[int]) -> list[Comment]:
-    """The comments of the file called name that touch a changed line (counted from 1) and that no rule keeps."""
+def refused(name: str, source: str) -> list[Comment]:
+    """The comments of the file called name that no rule keeps. Only the CHECKED suffixes have any."""
     suffix = PurePath(name).suffix
-    if suffix == ".py":
-        comments = _python_comments(source)
-    elif suffix in C_LIKE:
-        comments = _c_comments(source, suffix)
-    else:
+    if suffix not in CHECKED:
         return []
-    return [comment for comment in _joined(comments)
-            if not PROOF.search(comment.text) and not changed.isdisjoint(range(comment.first, comment.last + 1))]
+    comments = _python_comments(source) if suffix == ".py" else _c_comments(source, suffix)
+    return [comment for comment in _joined(comments) if not PROOF.search(comment.text)]
 
 
 def _git(*arguments: str) -> str:
@@ -87,24 +86,11 @@ def _git(*arguments: str) -> str:
                           encoding="utf-8", errors="replace").stdout
 
 
-def _staged_lines() -> dict[str, set[int]]:
-    diff = _git("diff", "--cached", "--unified=0", "--find-renames", "--diff-filter=ACMR", "--no-color", "--no-ext-diff",
-                "--src-prefix=a/", "--dst-prefix=b/")
-    changed: dict[str, set[int]] = {}
-    name = ""
-    for match in HUNK.finditer(diff):
-        if match["name"] is not None:
-            name = match["name"]
-        else:
-            start = int(match["start"])
-            changed.setdefault(name, set()).update(range(start, start + int(match["count"] or 1)))
-    return changed
-
-
 def main() -> int:
+    staged = _git("diff", "--cached", "--name-only", "-z", "--diff-filter=ACMR").split("\0")
     found = [f"{name}:{comment.first}: {comment.text.splitlines()[0]}"
-             for name, changed in _staged_lines().items() if PurePath(name).suffix in C_LIKE | {".py"}
-             for comment in refused(name, _git("show", f":{name}"), changed)]
+             for name in staged if PurePath(name).suffix in CHECKED
+             for comment in refused(name, _git("show", f":{name}"))]
     if not found:
         return 0
     print(*found, sep="\n", file=sys.stderr)

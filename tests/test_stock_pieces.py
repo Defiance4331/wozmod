@@ -25,9 +25,9 @@ INPUTS = ("WOZMOD_GAME", "WOZMOD_DONORS", "WOZMOD_LETTERING", "WOZMOD_SPEECH", "
 @pytest.mark.skipif(os.environ.get("WOZMOD_STOCK_PIECES") != "1" or not all(os.environ.get(name) for name in INPUTS),
                     reason="set WOZMOD_STOCK_PIECES=1, " + ", ".join(INPUTS))
 def test_the_steps_read_exactly_the_committed_pieces(tmp_path, built):
-    # Bug: the build no longer reads a piece the committed record lists (a player whose game differs there is stopped
-    # for nothing), reads an entry in another form or from another step than the record says, or serves its own in
-    # place of other entries or clips: data/stock_pieces.json was not written again with tools/stock_pieces.py.
+    """Bug: the build no longer reads a piece the committed record lists (a player whose game differs there is stopped
+    for nothing), reads an entry in another form or from another step than the record says, or serves its own in
+    place of other entries or clips: data/stock_pieces.json was not written again with tools/stock_pieces.py."""
     folders = [built(step, tmp_path / step) for step in steps.STEPS]
     found = stock_pieces.pieces_document(Path(os.environ["WOZMOD_GAME"]),
                                          [r for folder in folders for r in records(folder / "trace.jsonl")],
@@ -36,7 +36,7 @@ def test_the_steps_read_exactly_the_committed_pieces(tmp_path, built):
         "run tools/stock_pieces.py and commit data/stock_pieces.json:\n" + stock_pieces.summary(found)
 
 
-def _text(game, out):  # what each fake step reads of synthetic.stock_game, as its record says
+def _text(game, out):
     exe = game_files.exe(game)
     exe[0x200:0x220], exe[0x300:0x310]
     game_files.archive(game / "LINKDATA1")[3]
@@ -55,15 +55,15 @@ def _voices(game, out):
 
 
 def test_the_tool_hands_each_step_every_argument_its_function_takes(tmp_path, monkeypatch):
-    # Bug: a step's function gains a parameter that the tool's call of the steps does not pass (the stale stock-pieces
-    # call: the voices step gained speech, and the tool failed only when someone next ran it).
+    """Bug: a step's function gains a parameter that the tool's call of the steps does not pass (the stale stock-pieces
+    call: the voices step gained speech, and the tool failed only when someone next ran it)."""
     import argparse
 
     called = {}
 
     def run(work, progress, log, mode=None, trace=None):
         for step, arguments in work.items():
-            called[step] = steps._taken(steps._function(step), arguments)  # what each step's worker hands it
+            called[step] = steps._taken(steps._function(step), arguments)
 
     monkeypatch.setattr(steps, "run", run)
     named = argparse.Namespace(**{name: tmp_path / name for name in ("game", "donors", "speech", "separator", "lettering")})
@@ -72,10 +72,10 @@ def test_the_tool_hands_each_step_every_argument_its_function_takes(tmp_path, mo
 
 
 def test_a_record_run_writes_the_pieces_the_steps_read(tmp_path, monkeypatch):
-    # Bug: an entry the art reads as stored gets an unpacked hash (a repacked copy would pass, and the art would pack
-    # it again where the stock entry was not packed); exe spans are kept at a shifted offset or not merged per file;
-    # the voice index is listed as a piece (re-laid-out clips would stop the install); a served entry or clip is put
-    # under the wrong archive or number; a step's reads are put under another step.
+    """Bug: an entry the art reads as stored gets an unpacked hash (a repacked copy would pass, and the art would pack
+    it again where the stock entry was not packed); exe spans are kept at a shifted offset or not merged per file;
+    the voice index is listed as a piece (re-laid-out clips would stop the install); a served entry or clip is put
+    under the wrong archive or number; a step's reads are put under another step."""
     import struct
 
     import wozmod.install as installer
@@ -100,11 +100,11 @@ def test_a_stage_lines_own_voice_slot_serves_no_stock_clip(tmp_path):
     taken for a stock clip wozmod serves, and the record looks it up in the stock voice index and stops."""
     import struct
 
-    from wozmod.formats.voice_ids import MOZ_VOICE_IDS
+    from wozmod.formats.voice_ids import STOCK_VOICE_IDS
 
-    count = MOZ_VOICE_IDS + 2
-    sizes = {3: 10, MOZ_VOICE_IDS - 1: 10, MOZ_VOICE_IDS + 1: 10}  # two stock ids served, and one slot
+    count = STOCK_VOICE_IDS + 2
+    sizes = {3: 10, STOCK_VOICE_IDS - 1: 10, STOCK_VOICE_IDS + 1: 10}
     table = b"".join(struct.pack("<II", 0, sizes.get(i, 0)) for i in range(count))
     (tmp_path / "wozmod/voice").mkdir(parents=True)
     (tmp_path / "wozmod/voice/Voice.bin").write_bytes(struct.pack("<I", count) + table)
-    assert stock_pieces.served_pieces([tmp_path])[1] == {3, MOZ_VOICE_IDS - 1}
+    assert stock_pieces.served_pieces([tmp_path])[1] == {3, STOCK_VOICE_IDS - 1}

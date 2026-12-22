@@ -17,11 +17,8 @@ from .script_alignment import (
 )
 
 
-# The WO2 PSP plays the Z Dream scenes (stock events 402-413) as movies GEV_201 to GEV_212 and loads the caption
-# schedule FNS member GEV - 0x2B (EBOOT loader 0x5BA64, vaddr; 0x5BB18), and its movies 30 and 31 load member
-# n + 0xAA - 4 (0x5BB64, 0x5BB68), the scenes of stock schedules 175 and 176 (movie200, movie201). No number links a
-# stock event to a GEV file: the scenes pair by time (every PSP cue starts where a stock line's window starts,
-# tests/test_text_psp_alignment.py), and lines pair with cues by time within a scene (psp_line_cues).
+# The PSP plays the Z Dream scenes as movies GEV_207 to GEV_212, then GEV_201 to GEV_206. GEV_n loads the captions of
+# member n - 0x2B (0x5BB18), and movies 30 and 31 those of member n + 0xAA - 4 (0x5BB64, 0x5BB68).
 PSP_EVENT_CAPTIONS = {**{402 + i: 164 + i for i in range(6)}, **{408 + i: 158 + i for i in range(6)}}
 PSP_MOVIE_CAPTIONS = {175: 196, 176: 197}
 
@@ -87,7 +84,7 @@ def paired_psp_rows(stock_dir: Path, fns_path: Path) -> list[PspPair]:
     linkdata2 = game_files.archive(stock_dir / "LINKDATA2")
     stages = {o: parse_script(data) for o, data in linkdata2.read(PSP_STAGE_MEMBERS).items()}
     joins = stage_joins(stages, {}, {}, {o: parse_script(decoded_member(members[m])) for o, m in PSP_STAGE_MEMBERS.items()})
-    for ordinal, join in joins.items():  # the records a command shows, paired through the commands (stage_join)
+    for ordinal, join in joins.items():
         pairs = join.pairs | join.notices
         for (view, stock_index), donor_index in sorted(pairs.items(), key=lambda p: (p[0][0] == "dialog", p[0][1])):
             add(getattr(stages[ordinal], view).records[stock_index].text_bytes,
@@ -100,7 +97,6 @@ def paired_psp_rows(stock_dir: Path, fns_path: Path) -> list[PspPair]:
         add(briefings[row][0], mesc_blocks(decoded_member(members[member]))[0][0], member, "mesc", [0, 0],
             "Z Dream briefings", ["linkdata1", BRIEFINGS[0], "mesc", row, 0])
 
-    # Stock table t, slot k pairs with PSP table t, slot k (script_alignment.PSP_QUOTE_INSERT and QUOTE_SLOTS).
     paired = paired_quote_tables(text_entries[QUOTES[0]], members[PSP_QUOTES], insert=PSP_QUOTE_INSERT)
     for table, (ours, theirs) in enumerate(paired):
         group = "New officers' quotes" if table - 2 in (94, 95) else "Other quotes"
@@ -115,7 +111,7 @@ def paired_psp_rows(stock_dir: Path, fns_path: Path) -> list[PspPair]:
             for joined in joins if line_id in stock else ():
                 add(stock[line_id], joined_cue_text(donor, joined), member, "captions", [joined], "Event subtitles",
                     ["linkdata2", ordinal, "event", line_id])
-    for ordinal, member in PSP_MOVIE_CAPTIONS.items():  # the same movie: both schedules count CUE_TICKS a second
+    for ordinal, member in PSP_MOVIE_CAPTIONS.items():
         stock, donor = caption_cues(scenes[ordinal]), caption_cues(members[member])
         for cue, joined in enumerate(overlapping_cues(stock, donor)):
             if joined:

@@ -26,28 +26,15 @@ from wozmod.formats.pmf import audio_tracks
 from wozmod.progress import report
 
 DREAM_MOVIES = {"movie200": "PSP_GAME/USRDIR/movie/MEV_201.pmf", "movie201": "PSP_GAME/USRDIR/movie/MEV_202.pmf"}
-ENGLISH, JAPANESE = 0, 1  # the PMF substreams
-RATE = 48_000  # the stock movies' audio, and the samples the offset counts
-WINDOWS, WINDOW, SEARCH = 5, 10 * RATE, RATE  # stretches compared, their length, and the largest offset looked for
-# The least normalised correlation a stretch of the right track reaches: measured 0.85-0.99 for both movies; the
-# other movie's track reaches 0.02-0.06.
+ENGLISH, JAPANESE = 0, 1
+RATE = 48_000
+WINDOWS, WINDOW, SEARCH = 5, 10 * RATE, RATE
 MATCH = 0.5
-# The PSP delay is a fraction of a sample over a whole number, so stretches find one of two neighbouring offsets.
 SPREAD = 1
-# The game plays its audio as 16-bit PCM and so cuts it at full scale. A movie's goes through its WM ASF Reader graph
-# (on Wine every played sample is a whole 16-bit step): the stock movie200's 10 samples over full scale (+0.03 to
-# +0.24 dB) play at exactly 1.0, the rest within -96 dB of ffmpeg's float decode (run 2026-11-15_2145-levels-stock200).
-# A voice clip goes through libvorbisfile's ov_read (0x67CE00, called for 16-bit signed samples by the stream read
-# 0x679680), which rounds each float times 32768 and clamps it to -32768..32767. The PSP English is over full scale in
-# its own decode (movie200 +1.11 dBFS, 49 samples; movie201 +0.53, 3; and 78 of the 94 Dream cutscene takes, see
-# dream_events). The WMA encode moves a movie's peak by -0.3 to +0.3 dB, the Vorbis encode a take's by -1.2 to +0.4
-# (median -0.07). So a finished file is turned down until its decoded peak is the largest 16-bit sample, LIMIT: no
-# sample is cut, and no level is given up past that.
+# The game decodes a voice clip to 16-bit samples and clamps them (ov_read, 0x67CE00): a louder peak is cut.
 LIMIT = 32767 / 32768
-# How close a turned-down file's gain comes to the loudest that keeps its decoded peak at LIMIT: 0.01 dB, a tenth of
-# the smallest level difference a listener can hear. A choice of what is close enough, not a measurement.
 RESOLUTION_DB = 0.01
-AUDIO = ["-c:a", "wmav2", "-b:a", "192k"]  # ffmpeg encodes no WMA Pro, which the stock movies use
+AUDIO = ["-c:a", "wmav2", "-b:a", "192k"]
 
 
 class DreamMovieError(ValueError):
@@ -79,7 +66,7 @@ def offset(stock: bytes, japanese: bytes, movie: str) -> int:
 def placed(english: bytes, lag: int, frames: int) -> bytes:
     """The English track (interleaved stereo 32-bit float at RATE) moved earlier by lag samples and cut or padded
     with silence to frames samples."""
-    frame = 8  # bytes per stereo sample
+    frame = 8
     moved = english[lag * frame:] if lag >= 0 else bytes(-lag * frame) + english
     return moved[:frames * frame] + bytes(max(frames * frame - len(moved), 0))
 
@@ -120,16 +107,16 @@ def under_full_scale[K, T](encode: Callable[[dict[K, float]], dict[K, tuple[T, f
     of encodes the gains bound, all files encoded together each round."""
     finished: dict[K, tuple[T, float]] = {}
     trying = dict.fromkeys(keys, 1.0)
-    passed: dict[K, tuple[T, float]] = {}  # the loudest passing file and its gain
-    failed: dict[K, float] = {}  # the quietest failing gain
-    down: dict[K, float] = {}  # the dB of the next step below a failing gain, while none has passed
+    passed: dict[K, tuple[T, float]] = {}
+    failed: dict[K, float] = {}
+    down: dict[K, float] = {}
     close = 10 ** (RESOLUTION_DB / 20)
     while trying:
         following = {}
         for key, (output, found) in encode(trying).items():
             gain = trying[key]
             if found <= LIMIT:
-                if key not in failed:  # passed at gain 1
+                if key not in failed:
                     finished[key] = output, gain
                     continue
                 passed[key] = output, gain
@@ -144,7 +131,7 @@ def under_full_scale[K, T](encode: Callable[[dict[K, float]], dict[K, tuple[T, f
             elif key in down:
                 following[key] = min(gain * LIMIT / found, gain * 10 ** (-down[key] / 20))
                 down[key] *= 2
-            else:  # over at gain 1: try where the peak would be LIMIT if it followed the gain
+            else:
                 following[key] = gain * LIMIT / found
                 down[key] = RESOLUTION_DB
         trying = following
@@ -162,8 +149,6 @@ def encode_under_full_scale(video: Path, english: Path, target: Path) -> float:
         gain = gains[target]
         attempt = target.with_name(f".{target.name}.{len(tries)}.try")
         tries.append(attempt)
-        # The WMA encoder's first packet (its 2048-sample lead-in) is stamped before zero, and ASF holds no negative
-        # time, so the muxer moves both streams 43 ms later: the frames keep their place against the English.
         _ffmpeg("-y", "-i", str(video), "-f", "f32le", "-ar", str(RATE), "-ch_layout", "stereo", "-i", str(english),
                 "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy",
                 *(["-filter:a", f"volume={gain!r}:precision=float"] if gain != 1 else []), *AUDIO,
@@ -183,7 +168,7 @@ def build_dream_movie(name: str, stock: bytes, pmf: bytes, target: Path) -> floa
     """Write the English Dream movie `name` to target from the stock movie's bytes and its PSP movie's; return the
     gain the English track was given."""
     tracks = audio_tracks(pmf)
-    with tempfile.TemporaryDirectory(prefix="wozmod-movie-", ignore_cleanup_errors=True) as folder:  # see ffmpeg.each
+    with tempfile.TemporaryDirectory(prefix="wozmod-movie-", ignore_cleanup_errors=True) as folder:
         folder = Path(folder)
         (folder / "stock.wmv").write_bytes(stock)
         (folder / "english.wav").write_bytes(tracks[ENGLISH])

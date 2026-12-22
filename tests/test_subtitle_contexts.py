@@ -59,14 +59,14 @@ def _row(context) -> str:
 
 
 def test_every_voiced_subtitle_shows_the_line_its_voice_speaks(contexts) -> None:
-    # Bugs: one string-keyed row shows another context's line (movie021 c1 repeated c0; movie002 c0 showed camp
-    # talk); an event joined to the wrong donor file shows our text over an official voice (event 283); two lines
-    # play each other's voice (stage 107.31/32); a movie whose audio changed keeps text written for the old audio
-    # (movie102-105 at 2d08aa4); a dropped row (Japanese shown). Oracle: what the donor game pairs with what plays
-    # there: under the English voice the donor line that owns the clip the bank holds (its script, event or narration
-    # line), the donor movie's own caption at that time, or the dub transcript; under the Japanese voice the donor
-    # lines of every donor's clip for the line's voice id; for a place caption, the WO2 X360 scenes' caption of the
-    # same string. Never official_pairs, EVENTS or the table.
+    """Bugs: one string-keyed row shows another context's line (movie021 c1 repeated c0; movie002 c0 showed camp
+    talk); an event joined to the wrong donor file shows our text over an official voice (event 283); two lines
+    play each other's voice (stage 107.31/32); a movie whose audio changed keeps text written for the old audio
+    (movie102-105 at 2d08aa4); a dropped row (Japanese shown). Oracle: what the donor game pairs with what plays
+    there: under the English voice the donor line that owns the clip the bank holds (its script, event or narration
+    line), the donor movie's own caption at that time, or the dub transcript; under the Japanese voice the donor
+    lines of every donor's clip for the line's voice id; for a place caption, the WO2 X360 scenes' caption of the
+    same string. Never official_pairs, EVENTS or the table."""
     failing, checked = {}, 0
     for mode, found in contexts.items():
         by_id = {c.id: c for c in found}
@@ -100,10 +100,10 @@ def test_every_voiced_subtitle_shows_the_line_its_voice_speaks(contexts) -> None
 
 
 def test_no_context_shows_our_text_where_a_donor_line_exists(contexts) -> None:
-    # Bugs: a line keeps our wording though a donor holds the line its voice plays (event 283's five authored lines:
-    # the pairing map named one donor file, the voices join all of them), and a donor swap drops a row to our text
-    # (the He Fei Castle gate caption in 1ca522a). Oracle: the candidate search of contexts.py, through each donor's
-    # clip for the voice id, the WO2 X360 scenes' place captions and the donor movie cues, not the pairing tools.
+    """Bugs: a line keeps our wording though a donor holds the line its voice plays (event 283's five authored lines:
+    the pairing map named one donor file, the voices join all of them), and a donor swap drops a row to our text
+    (the He Fei Castle gate caption in 1ca522a). Oracle: the candidate search of contexts.py, through each donor's
+    clip for the voice id, the WO2 X360 scenes' place captions and the donor movie cues, not the pairing tools."""
     failing, checked = {}, 0
     for mode, found in contexts.items():
         for context in found:
@@ -116,14 +116,14 @@ def test_no_context_shows_our_text_where_a_donor_line_exists(contexts) -> None:
 
 
 def test_only_moz_original_lines_keep_their_japanese_voice(world, contexts) -> None:
-    # Bug: a pairing change (a stage join, a quote table or slot, a voice map rule) leaves a line a donor recorded on
-    # its stock Japanese take: officers 92 and 93's battle quotes 2-15 (quote94.2 to quote95.15), MOZ's copies of
-    # officers 105 and 106's, played Japanese under their official X360 subtitles until voices.maps.quote_copies.
-    # Oracle: decisions ledger text row 46, a line keeps Japanese only when MOZ wrote it; a line whose subtitle is a
-    # donor's own line, word for word a line that donor records (World.by_clip), exists in that donor. The donor's
-    # recordings, not the voice maps, are the test; a line our text or an unvoiced PSP line covers passes, and so
-    # does a generic phrase another donor happens to record. The rule is tools/voice_reference.py's verdict, the one
-    # its reference shows when a player's report is checked.
+    """Bug: a pairing change (a stage join, a quote table or slot, a voice map rule) leaves a line a donor recorded on
+    its stock Japanese take: officers 92 and 93's battle quotes 2-15 (quote94.2 to quote95.15), MOZ's copies of
+    officers 105 and 106's, played Japanese under their official X360 subtitles until voices.maps.quote_copies.
+    Oracle: a line keeps Japanese only when MOZ wrote it; a line whose subtitle is a
+    donor's own line, word for word a line that donor records (World.by_clip), exists in that donor. The donor's
+    recordings, not the voice maps, are the test; a line our text or an unvoiced PSP line covers passes, and so
+    does a generic phrase another donor happens to record. The rule is tools/voice_reference.py's verdict, the one
+    its reference shows when a player's report is checked."""
     import voice_reference
 
     recorded = voice_reference.recorded_lines(world)
@@ -139,14 +139,14 @@ def test_only_moz_original_lines_keep_their_japanese_voice(world, contexts) -> N
 
 
 def test_every_subtitle_window_covers_its_voice(world, contexts) -> None:
-    # Bugs: under the English voice a movie runs the stock caption schedule (an English line cut short, a cue split
-    # in two on the Xbox 360 shown joined), the WO1 dub schedule loses its 25-to-29.97 scale, a schedule is served
-    # in the wrong voice mode, an event window ends on the stock frame clock while the English clip still speaks or
-    # lingers long after it. Oracle: the donor's own schedules (X360 caption entries, the French FNS timing of the
-    # dub), the donor event windows Koei retimed (in the donor sub-scene each stock sub-scene was made from), and
-    # each installed English clip's audible end (last 10 ms frame above -30 dB of its peak). Rule (orchestrator, 2026-10-24): a donor-authored schedule is shown exactly; every
-    # other English-voice window covers the clip's audible end, unless the next line or the scene end cuts it, and
-    # ends no later than 0.5 s and one tick after it.
+    """Bugs: under the English voice a movie runs the stock caption schedule (an English line cut short, a cue split
+    in two on the Xbox 360 shown joined), the WO1 dub schedule loses its 25-to-29.97 scale, a schedule is served
+    in the wrong voice mode, an event window ends on the stock frame clock while the English clip still speaks or
+    lingers long after it. Oracle: the donor's own schedules (X360 caption entries, the French FNS timing of the
+    dub), the donor event windows Koei retimed (in the donor sub-scene each stock sub-scene was made from), and
+    each installed English clip's audible end (last 10 ms frame above -30 dB of its peak). Rule: a donor-authored
+    schedule is shown exactly; every other English-voice window covers the clip's audible end, unless the next line or
+    the scene end cuts it, and ends no later than 0.5 s and one tick after it."""
     from wozmod.formats.linkdata import archive
     from wozmod.formats.scripts import caption_cues
     from wozmod.formats.events import EVENT_TICKS
@@ -165,7 +165,7 @@ def test_every_subtitle_window_covers_its_voice(world, contexts) -> None:
             source = movie_schedule(voiced[slot]) if mode == "english" and slot in voiced else None
             if source and source[1] == "ens":
                 expected = [(start, end) for start, end, _ in caption_cues(wo2_ens[source[2]])]
-            elif source:  # French ticks, 25 a second, on the stock 29.97 clock
+            elif source:
                 french = (world.folders.folder(source[0]) / f"linkdata_fns/{source[2]}.bin").read_bytes()
                 expected = [(int(start * 29.97 / 25 + 0.5), int(end * 29.97 / 25 + 0.5))
                             for start, end, _ in caption_cues(french)]
@@ -215,10 +215,10 @@ SUBTITLE_SOURCES = ("captions", "events", "spoken", "officer quotes", "mesc 4071
 
 
 def test_contexts_cover_every_subtitle_and_every_voice_id(world, contexts) -> None:
-    # Bug: the context builder drops a source (events 384-413, camp talk 4073, a movie slot, unvoiced dialog lines),
-    # or the game plays a voice that has no line (the notice clips), so every other test here passes without looking
-    # at it. Oracle: text.inventory (the stock strings and their draw sites), the installer's voice choice and the
-    # stock voice index, three enumerations the contexts do not use.
+    """Bug: the context builder drops a source (events 384-413, camp talk 4073, a movie slot, unvoiced dialog lines),
+    or the game plays a voice that has no line (the notice clips), so every other test here passes without looking
+    at it. Oracle: text.inventory (the stock strings and their draw sites), the installer's voice choice and the
+    stock voice index, three enumerations the contexts do not use."""
     from wozmod.formats.voice_ids import EVENT_VOICES, NARRATION_VOICES, PSP_BRIEFING_VOICES
     from wozmod.formats.scripts import quote_text
     from wozmod.text.inventory import inventory
@@ -231,16 +231,10 @@ def test_contexts_cover_every_subtitle_and_every_voice_id(world, contexts) -> No
                 seen.add(quote_text(b"00" + context.stock))
     stock = inventory(world.stock)
     missing = {f"{source} string {n}" for source in SUBTITLE_SOURCES for n, text in enumerate(stock[source])
-               if text not in seen}  # by its place in the inventory: the text is game text
+               if text not in seen}
     counts = {source: sum(text in seen for text in stock[source]) for source in SUBTITLE_SOURCES}
     print(f"C5 inventory strings with a context: {counts}")
     assert not missing, f"{len(missing)} subtitle strings have no context: " + ", ".join(sorted(missing)[:50])
-    # Every id of the stock voice bank and every clip of the English one plays in some context, or sits in a block
-    # derived from the code or the stock data that says why it has no subtitle. A voice the game plays outside every
-    # context escapes every check above (decisions ledger, text row 48): the notice clips did, until this block list.
-    # Range blocks: select voices, narration, event lines (a whole id run maps by count, and the stock data has no
-    # line at every id). The rest are ids the game never plays, but the notice clips, which every donor records as
-    # the stock take (NOTICE_VOICES).
     from wozmod import game_files
     from wozmod.formats.voice_ids import (
         MOZ_EVENT_LINES, NOTICE_VOICES, WO1_SUFFIX_BASE, WO2_SUFFIX_BASE, event_voice, quote_voice, stage_voice,
@@ -256,7 +250,7 @@ def test_contexts_cover_every_subtitle_and_every_voice_id(world, contexts) -> No
     voiced = {c.voice_id for found in contexts.values() for c in found if c.voice_id is not None}
     table = game_files.voices(world.stock).table
     bank = {v for v in range(len(table) // 8 - 1) if game_files.clip_span(table, v)[1]}
-    played, carried = set(), set()  # the stage and quote ids the game plays; the suffixes some line carries
+    played, carried = set(), set()
     for o, script in world._dialogue.moz.items():
         for i, line in enumerate(script.dialog.records):
             if suffix := voice_suffix(line.value):
@@ -270,9 +264,9 @@ def test_contexts_cover_every_subtitle_and_every_voice_id(world, contexts) -> No
     wo2_events = EVENT_VOICES["wo2-x360"]
     dream = range(wo2_events[0] + wo2_events[2], wo2_events[0] + MOZ_EVENT_LINES["wo2-x360"])
     wordless = {event_voice(o, w.index) for o in DREAM_EVENTS for w in event_scenes(world.linkdata2[o]).windows
-                if not w.text.strip(b" \n\x81\x40")}  # a Z Dream scene's voiced sound: a take with no subtitle
+                if not w.text.strip(b" \n\x81\x40")}
     suffix_ids = range(WO1_SUFFIX_BASE, len(table) // 8 - 1)
-    unplayed = {  # each claims ids no code path plays: checked against every played id below
+    unplayed = {
         "a stage or quote line's id on the base its speak does not play":
             {s - 1 + base for s in carried for base in (WO1_SUFFIX_BASE, WO2_SUFFIX_BASE)} - played,
         "suffix ids no stage or quote line carries":
@@ -306,10 +300,10 @@ def test_contexts_cover_every_subtitle_and_every_voice_id(world, contexts) -> No
 
 @pytest.mark.skipif(os.environ.get("WOZMOD_ASR") != "1", reason="set WOZMOD_ASR=1 (reads tools/asr_audit.py's transcripts)")
 def test_no_reviewed_voice_shows_a_neighbours_line(world, contexts) -> None:
-    # Bug: the voice map plays a neighbour's clip (stage 107.31/32 before the fix) while the text and the donor pairing
-    # agree with each other, which no text-only check can see. Oracle: speech recognition of each English clip, cached
-    # by tools/asr_audit.py in work/asr/ (its transcripts are game text and stay there). The verdicts are recomputed
-    # here against today's contexts, so a changed subtitle is judged anew; a clip with no transcript is stale.
+    """Bug: the voice map plays a neighbour's clip (stage 107.31/32 before the fix) while the text and the donor pairing
+    agree with each other, which no text-only check can see. Oracle: speech recognition of each English clip, cached
+    by tools/asr_audit.py in work/asr/ (its transcripts are game text and stay there). The verdicts are recomputed
+    here against today's contexts, so a changed subtitle is judged anew; a clip with no transcript is stale."""
     import hashlib
 
     import asr_audit

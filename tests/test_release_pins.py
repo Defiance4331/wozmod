@@ -22,7 +22,7 @@ def _load(name: str):
 
 
 pins = _load("pins")
-BUILDS = {  # each pinned file, built fresh into a folder
+BUILDS = {
     "d3d9.dll": lambda folder: _load("release_assets").build_dll(Path(os.environ["WOZMOD_GAME"]), folder),
     "lettering.zip": lambda folder: _load("release_assets").build_lettering(Path(os.environ["WOZMOD_DONORS"]), folder),
 }

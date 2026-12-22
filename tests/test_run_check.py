@@ -30,7 +30,7 @@ def digest(data: bytes) -> str:
 
 def test_cached_hash_is_reused_until_the_file_changes(tools, tmp_path, monkeypatch):
     """Bug: a hash cached for a stock file is reused after the file was replaced, so game.sha256 vouches
-    for bytes nobody hashed."""
+    for bytes nobody hashed. A replacement with the old size and mtime counts as a change."""
     cache, path = tmp_path / "cache.json", tmp_path / "LINKDATA1.BIN"
     path.write_bytes(b"one")
     assert tools.prepare_run.cached_sha256s([path], cache)[0] == digest(b"one")
@@ -38,14 +38,14 @@ def test_cached_hash_is_reused_until_the_file_changes(tools, tmp_path, monkeypat
     assert tools.prepare_run.cached_sha256s([path], cache)[0] == digest(b"one")
     monkeypatch.undo()
     stamp = path.stat()
-    path.write_bytes(b"two")  # same size, and the mtime put back: only the new inode tells
+    path.write_bytes(b"two")
     os.utime(path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
     replaced = tmp_path / "other"
     replaced.write_bytes(b"two")
     os.utime(replaced, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
     os.replace(replaced, path)
     assert tools.prepare_run.cached_sha256s([path], cache)[0] == digest(b"two")
-    path.write_bytes(b"three!")  # a different size
+    path.write_bytes(b"three!")
     assert tools.prepare_run.cached_sha256s([path], cache)[0] == digest(b"three!")
 
 
@@ -81,7 +81,9 @@ def staging(tools, tmp_path, monkeypatch, *, stub_template=True) -> SimpleNamesp
 def test_staged_game_sha256_covers_every_file_launch_checks_and_follows_a_new_dll(tools, tmp_path, monkeypatch):
     """Bugs: game.sha256 drops a wozmod file, or d3d9.dll is hashed from a stale cache entry, so launch.sh verifies a
     stale build; a stock file is copied (or missing) instead of linked to the read-only backup; the prefix or Steam
-    runtime is copied rather than left to the overlay, or the game link or save is missing from it."""
+    runtime is copied rather than left to the overlay, or the game link or save is missing from it. A file swapped into
+    a run is listed and leaves the install's own; a new stock entry is added and listed; any other name the install
+    record lacks is refused."""
     prep, staged = tools.prepare_run, staging(tools, tmp_path, monkeypatch)
     stock, install, template, cache = staged.stock, staged.install, staged.template, staged.cache
     root = prep.prepare("one", install, None, "s", cache)
@@ -104,7 +106,6 @@ def test_staged_game_sha256_covers_every_file_launch_checks_and_follows_a_new_dl
     record(install)
     assert prep.recorded(prep.prepare("two", install, None, "s", cache)) == expected | {"d3d9.dll": digest(b"dll two"), "wozmod/table.bin": digest(b"table 2"),
                                  "wozmod/install.json": digest((install / "wozmod/install.json").read_bytes())}
-    # a working table.bin swapped in: the run holds and lists it, the install keeps its own, and an unlisted name is refused
     (tmp_path / "work.bin").write_bytes(b"working table")
     root = prep.prepare("three", install, None, "s", cache, replace=[f"wozmod/table.bin={tmp_path / 'work.bin'}"])
     assert prep.recorded(root)["wozmod/table.bin"] == digest(b"working table") == digest((root / "game/wozmod/table.bin").read_bytes())
@@ -112,7 +113,6 @@ def test_staged_game_sha256_covers_every_file_launch_checks_and_follows_a_new_dl
     assert json.loads((root / "fixtures.json").read_text(encoding="utf-8"))["replaced"] == {"wozmod/table.bin": str(tmp_path / "work.bin")}
     with pytest.raises(ValueError, match="install record"):
         prep.prepare("four", install, None, "s", cache, replace=[f"wozmod/new.bin={tmp_path / 'work.bin'}"])
-    # an entry the install lacks (an art change that edits one more stock entry) is added, listed and hashed
     root = prep.prepare("five", install, None, "s", cache, replace=[f"wozmod/entries/4102.bin={tmp_path / 'work.bin'}"])
     assert prep.recorded(root)["wozmod/entries/4102.bin"] == digest((root / "game/wozmod/entries/4102.bin").read_bytes())
     assert not (install / "wozmod/entries/4102.bin").exists()
@@ -128,7 +128,7 @@ def test_launch_check_hashes_only_mod_files_whose_stamp_moved_and_refuses_a_chan
     monkeypatch.setattr(prep.hashlib, "file_digest", lambda *a: pytest.fail("an unchanged file was read"))
     prep.verify_copy(root, game)
     monkeypatch.undo()
-    os.utime(game / "wozmod/table.bin")  # touched, same bytes
+    os.utime(game / "wozmod/table.bin")
     prep.verify_copy(root, game)
     (game / "wozmod/table.bin").write_bytes(b"mud")
     with pytest.raises(ValueError, match="changed"):
@@ -256,16 +256,16 @@ def test_install_that_differs_from_its_installer_record_is_refused(tools, tmp_pa
 
 class FakeSupervisor:
     def __init__(self, root: Path, reason: str, game_exit: bool = False):
-        (root / "slot.json").write_text("{}", encoding="utf-8")  # the supervisor took a game slot
+        (root / "slot.json").write_text("{}", encoding="utf-8")
         (root / "evidence").mkdir(parents=True)
         (root / "evidence/exit.json").write_text(json.dumps({"reason": reason}), encoding="utf-8")
-        if game_exit:  # the game's own status, written after the harness recorded its end
+        if game_exit:
             (root / "evidence/game-exit.json").write_text(json.dumps({"returncode": 0}), encoding="utf-8")
 
 
 def args(tmp_path, spec, only=None):
     import game_harness
-    (tmp_path / "d3d9.dll").write_bytes(b"MZ" + game_harness.TEST_MAGIC)  # a --test build
+    (tmp_path / "d3d9.dll").write_bytes(b"MZ" + game_harness.TEST_MAGIC)
     return SimpleNamespace(spec=spec, install=tmp_path, dll=tmp_path / "d3d9.dll", save="s", setting=[], file=[], art=None, pad=None, only=only,
                            name="check")
 
@@ -321,10 +321,10 @@ def test_run_is_never_retried_once_the_game_started(tools, tmp_path, monkeypatch
     code, staged = drive_with(tools, tmp_path, monkeypatch, spec, ["crash"] * 3)
     assert code == 1 and len(staged) == 1
     code, staged = drive_with(tools, tmp_path, monkeypatch, spec, ["unknown"] * 3, game_exit=True)
-    assert code == 1 and len(staged) == 1  # the compositor ended first, but the game had started
+    assert code == 1 and len(staged) == 1
     monkeypatch.setattr(tools.run_check, "wait_up", lambda root, proc: True)
     code, staged = drive_with(tools, tmp_path, monkeypatch, spec, ["unknown"] * 3)
-    assert code == 1 and len(staged) == 1  # the game answered a frame: its end is not a start failure
+    assert code == 1 and len(staged) == 1
 
 
 @pytest.mark.parametrize("routed, stopped", [(0, False), (1, True)])
@@ -408,8 +408,8 @@ def test_settings_land_where_the_runtime_reads_them(tools):
 
 
 def test_contact_sheet_shows_each_screens_capture_beside_its_own_rows(tmp_path, monkeypatch):
-    # Bug: rows grouped under the wrong screen, or a capture shown for a screen that was never captured,
-    # makes a FAIL look like it belongs to a screen that passed.
+    """Bug: rows grouped under the wrong screen, or a capture shown for a screen that was never captured,
+    makes a FAIL look like it belongs to a screen that passed."""
     import contact_sheet
     from PIL import Image
 
@@ -429,7 +429,7 @@ def test_contact_sheet_shows_each_screens_capture_beside_its_own_rows(tmp_path, 
 
 
 def test_wait_up_keeps_waiting_while_the_run_starts_but_fails_at_once_on_a_symlinked_run_path(tools, tmp_path):
-    # Bug: every ValueError counted as "not ready", so a bad run path waited out the whole boot timeout.
+    """Bug: every ValueError counted as "not ready", so a bad run path waited out the whole boot timeout."""
     running = SimpleNamespace(poll=lambda: None)
     root = tmp_path / "run"
     (root / "control").mkdir(parents=True)
@@ -466,7 +466,7 @@ def test_boot_clock_starts_once_the_run_holds_a_slot_and_the_wait_names_the_hold
     """Bugs: the wait for a busy slot counts against the boot limit, so a launch behind another game fails as never
     started; or the waiting launch cannot say who holds the slots (a free one listed, or a holder left out)."""
     monkeypatch.setattr(tools.run_check.harness, "work", lambda: tmp_path / "work")
-    monkeypatch.setattr(tools.run_check.harness.machine_lock, "work", lambda: tmp_path / "work")  # the slots' files
+    monkeypatch.setattr(tools.run_check.harness.machine_lock, "work", lambda: tmp_path / "work")
     (tmp_path / "work").mkdir()
     held = tools.run_check.harness.take_slot("their-run")[0]
     assert tools.run_check.harness.slot_holders() == ["their-run (0 min)"]
@@ -476,7 +476,7 @@ def test_boot_clock_starts_once_the_run_holds_a_slot_and_the_wait_names_the_hold
     began = time.monotonic()
     assert tools.run_check.wait_up(root, SimpleNamespace(poll=lambda: None), 0.5) is False
     os.close(held)
-    assert time.monotonic() - began >= 1.7  # 1.2 s for the slot, then the whole 0.5 s boot limit
+    assert time.monotonic() - began >= 1.7
     assert tools.run_check.harness.slot_holders() == []
 
 
@@ -498,7 +498,7 @@ def test_a_launch_waiting_behind_a_measuring_run_names_the_machine_lock_and_who_
     time.sleep(0.2)
     threading.Thread(target=lambda: install.append(lock.hold("measure", "bench run 2", 0.01)), daemon=True).start()
     time.sleep(0.2)
-    launch = subprocess.Popen([sys.executable, "-c", (  # the game harness's run(): in line for the machine
+    launch = subprocess.Popen([sys.executable, "-c", (
         f"import sys, time; sys.path.insert(0, {str(Path(lock.__file__).parent)!r}); import machine_lock; "
         f"machine_lock.work = lambda: __import__('pathlib').Path({str(tmp_path / 'work')!r}); "
         "machine_lock.hold('game', 'the game', 0.01); time.sleep(30)")], env={k: v for k, v in os.environ.items() if k != lock.HELD})
@@ -507,7 +507,7 @@ def test_a_launch_waiting_behind_a_measuring_run_names_the_machine_lock_and_who_
         root.mkdir(parents=True)
         reads, waits = [], lock.waits
 
-        def ends_on_the_second_read(pid):  # the launch gives up just as run_check looks; wait_slot has no limit
+        def ends_on_the_second_read(pid):
             reads.append(pid)
             if len(reads) == 2:
                 launch.kill()
@@ -520,7 +520,7 @@ def test_a_launch_waiting_behind_a_measuring_run_names_the_machine_lock_and_who_
         launch.kill()
         launch.wait()
         os.close(heavy)
-        for waiter in (shared, install):  # each goes in once the one before it leaves
+        for waiter in (shared, install):
             deadline = time.monotonic() + 5
             while not waiter and time.monotonic() < deadline:
                 time.sleep(0.01)
@@ -583,8 +583,8 @@ def test_ab_sheet_pairs_each_screens_a_and_b_captures_by_name_cropped_in_layout_
     from PIL import Image
 
     def capture(path: Path, corner: str) -> str:
-        image = Image.new("RGB", (2560, 1440), "red")  # a 2x capture of the 1280x720 layout
-        image.paste(corner, (0, 0, 1280, 720))  # the layout's top-left quarter
+        image = Image.new("RGB", (2560, 1440), "red")
+        image.paste(corner, (0, 0, 1280, 720))
         image.save(path)
         return str(path)
 
@@ -610,9 +610,9 @@ def test_ab_sheet_pairs_each_screens_a_and_b_captures_by_name_cropped_in_layout_
 
     early, late = page.split("<section>")[1:]
     assert "<h2>early</h2>" in early and "this run did not reach the screen" in early.split("<figure>")[1]
-    [(size, pixel)] = images(early)  # B only, uncropped: the centre is outside the corner
+    [(size, pixel)] = images(early)
     assert size == (960, 540) and near(pixel, (255, 0, 0))
-    (a_size, a_pixel), (b_size, b_pixel) = images(late)  # the crop: the corner alone, A before B
+    (a_size, a_pixel), (b_size, b_pixel) = images(late)
     assert a_size == b_size == (960, 540) and near(a_pixel, (0, 128, 0)) and near(b_pixel, (0, 0, 255))
 
 
@@ -679,11 +679,10 @@ drive = Path(os.environ['WINEPREFIX']) / 'drive_c'
     return staged
 
 
-# Keep the historical regression IDs. Existing checkouts can still have all of these
-# old template files. A Wine launch must not reuse or modify any of them.
 @pytest.mark.parametrize("drift", ["self-updating launcher", "proton updated", "set up by another proton",
                                    "steam updated", "unpatched proton"])
 def test_template_a_launch_would_rebuild_is_refused(tools, wine_staging, drift):
+    """Bug: a Wine launch reuses or modifies an old template file that an existing checkout can still have."""
     staged = wine_staging
     legacy = staged.template / {
         "self-updating launcher": "launch.sh",

@@ -1,6 +1,5 @@
-/* Unbuffed character material tint from stock 0x46D422..0x46D5EE and 0x5B7EA0:
-   stage flags 0x1680000 force neutral 1.0, otherwise each zone RGB channel
-   scales around 128 by the stage brightness scalar (0x78EDC4) into 0..2. */
+/** The tint the game gives an unbuffed character's material (0x46D2C0): 0 to 2, 1 being neutral. zone is the zone's
+    RGB, 0 to 255, or NULL. */
 #define STAGE_LIGHT_NEUTRAL_FLAGS 0x1680000u
 
 static void stage_base_tint(unsigned flags, const float *zone, float bright, float out[3])
@@ -11,8 +10,7 @@ static void stage_base_tint(unsigned flags, const float *zone, float bright, flo
                      : ((zone[h] - 128.0f) * bright + 128.0f) * (1.0f / 128.0f);
 }
 
-/* Apply a character tint to diffuse (0..2) and ambient (4..6) material RGB,
-   leaving alpha (3, 7) and specular (8..11) intact, matching 0x5B7EA0. */
+/** Tints a material as 0x5B7EA0 does: the RGB of diffuse (0 to 2) and ambient (4 to 6). The rest passes through. */
 static void apply_surface_tint(float out[12], const float surface[12], const float tint[3])
 {
     for (int i = 0; i < 12; i++)

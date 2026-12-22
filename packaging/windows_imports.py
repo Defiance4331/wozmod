@@ -15,16 +15,17 @@ import sys
 import zipfile
 from pathlib import Path
 
-# What Windows 10 and later provide by themselves, lower case: the API sets by prefix, the rest by name. A name that
-# is neither is the release's to carry.
-PROVIDED_PREFIXES = ("api-ms-win-", "ext-ms-win-")
-PROVIDED = frozenset({
+PROVIDED_BY_WINDOWS_10_PREFIXES = ("api-ms-win-", "ext-ms-win-")
+PROVIDED_BY_WINDOWS_10 = frozenset({
     "advapi32.dll", "bcrypt.dll", "bcryptprimitives.dll", "comctl32.dll", "comdlg32.dll", "crypt32.dll", "dbghelp.dll",
     "dxgi.dll", "gdi32.dll", "imm32.dll", "iphlpapi.dll", "kernel32.dll", "msvcrt.dll", "netapi32.dll", "ntdll.dll",
     "ole32.dll", "oleaut32.dll", "propsys.dll", "psapi.dll", "rpcrt4.dll", "secur32.dll", "setupapi.dll",
     "shell32.dll", "shlwapi.dll", "user32.dll", "userenv.dll", "version.dll", "winmm.dll", "winspool.drv",
     "ws2_32.dll",
 })
+
+PE32, PE32_PLUS = 0x10B, 0x20B
+IMPORT_TABLE, DELAY_LOAD_TABLE = (1, 20, 12), (13, 32, 4)
 
 
 def imports(data: bytes) -> list[str]:
@@ -34,11 +35,11 @@ def imports(data: bytes) -> list[str]:
         raise ValueError("not a PE file")
     sections, optional_size = struct.unpack_from("<H", data, pe + 6)[0], struct.unpack_from("<H", data, pe + 20)[0]
     optional = pe + 24
-    directories = optional + {0x10B: 96, 0x20B: 112}[struct.unpack_from("<H", data, optional)[0]]  # PE32, PE32+
+    directories = optional + {PE32: 96, PE32_PLUS: 112}[struct.unpack_from("<H", data, optional)[0]]
     count = struct.unpack_from("<I", data, directories - 4)[0]
     table = [struct.unpack_from("<IIIII", data, optional + optional_size + 40 * k + 8) for k in range(sections)]
 
-    def offset(rva: int) -> int:  # where a virtual address lies in the file
+    def offset(rva: int) -> int:
         for size, address, raw_size, raw, _ in table:
             if address <= rva < address + max(size, raw_size):
                 return raw + rva - address
@@ -49,8 +50,7 @@ def imports(data: bytes) -> list[str]:
         return data[start:data.index(b"\0", start)].decode("ascii")
 
     names = []
-    # directory 1: import descriptors of 20 bytes, the name's address fourth; 13: delay-load ones of 32, it second
-    for directory, step, field in ((1, 20, 12), (13, 32, 4)):
+    for directory, step, field in (IMPORT_TABLE, DELAY_LOAD_TABLE):
         rva = struct.unpack_from("<I", data, directories + 8 * directory)[0] if directory < count else 0
         at = offset(rva) if rva else None
         while at is not None and any(data[at:at + step]):
@@ -62,7 +62,8 @@ def imports(data: bytes) -> list[str]:
 def needed(data: bytes) -> list[str]:
     """The imports of a PE file that Windows does not provide, lower case."""
     found = dict.fromkeys(each.lower() for each in imports(data))
-    return [each for each in found if each not in PROVIDED and not each.startswith(PROVIDED_PREFIXES)]
+    return [each for each in found
+            if each not in PROVIDED_BY_WINDOWS_10 and not each.startswith(PROVIDED_BY_WINDOWS_10_PREFIXES)]
 
 
 def bundle(library: Path, wheel: Path, also: Path | None = None) -> list[str]:
@@ -81,7 +82,8 @@ def bundle(library: Path, wheel: Path, also: Path | None = None) -> list[str]:
                     continue
                 if each not in members:
                     raise SystemExit(f"{needs.name} imports {each}, which Windows does not provide (packaging/"
-                                     f"windows_imports.py PROVIDED), is not in the release and is not in {wheel.name}")
+                                     f"windows_imports.py PROVIDED_BY_WINDOWS_10), is not in the release and is not in "
+                                     f"{wheel.name}")
                 (library.parent / each).write_bytes(archive.read(members[each]))
                 there.add(each)
                 written.append(each)
@@ -89,9 +91,6 @@ def bundle(library: Path, wheel: Path, also: Path | None = None) -> list[str]:
     return written
 
 
-# The Visual C++ runtime's DLLs, by how their names start. Many PCs hold an older copy of them in System32, and
-# Windows looks there before the program's own DLL folder, so one of these counts as the release's only where Windows
-# looks before System32.
 RUNTIME_PREFIXES = ("vcruntime", "msvcp", "concrt", "vccorlib", "vcomp", "vcamp")
 
 
@@ -115,7 +114,7 @@ def missing(zip_path: Path) -> dict[str, list[str]]:
         top = names[0].split("/", 1)[0]
         internal = f"{top}/_internal"
         own = folders.get(top, set()) | folders.get(internal, set())
-        loaded = set()  # in the process from its start: the Python library and what it imports from beside it
+        loaded = set()
         for name in names:
             folder, _, file = name.rpartition("/")
             if folder == internal and file.lower().startswith("python") and file.lower().endswith(".dll"):

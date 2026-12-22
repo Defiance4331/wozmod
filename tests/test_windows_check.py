@@ -22,8 +22,8 @@ def _problems(folder: Path, cases: dict[str, str]) -> list[str]:
 
 
 def test_a_windows_run_passes_only_when_the_tests_meant_for_windows_ran(tmp_path):
-    # Bug: the runner is taken for Wine, or a tool a test needs is missing there, so the tests that only real Windows
-    # can run are skipped and the run is green all the same.
+    """Bug: the runner is taken for Wine, or a tool a test needs is missing there, so the tests that only real Windows
+    can run are skipped and the run is green all the same."""
     expected = {"plain": "", "posix": '<skipped message="Linux only: fcntl"/>',
                 "game": '<skipped message="set WOZMOD_GAME to the stock game folder"/>'}
     assert _problems(tmp_path, {**expected, "acl": RAN}) == []

@@ -32,5 +32,4 @@ def test_programs_the_tests_start_cannot_reach_the_desktop(private_display):
     if not shutil.which("Xvfb"):
         assert "DISPLAY" not in os.environ
         return
-    # The run's own X server: a child of the process that started the run (this one, or xdist's controller).
     assert os.environ.get("DISPLAY") and (_xvfb_children(os.getpid()) or _xvfb_children(os.getppid()))

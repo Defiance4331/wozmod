@@ -30,12 +30,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::Instant;
 
-use crate::network::{At, Network, Product, Step, BANDS, EPSILON, HEADS};
+use crate::network::{At, Network, Product, Step, ATTENTION_WIDTH, BANDS, EPSILON, HEADS, QUERY_TILE};
 use crate::separator::{Stored, ROWS};
 
 const NONE: u32 = 0xffff_ffff;
 const BINDINGS: usize = 5;
-const STAGE: u64 = 64 << 20; // the staging buffer: a chunk's spectrum at its start, its masks at MASKS_AT
+/// Bytes of the staging buffer: a chunk's spectrum at its start, its masks at MASKS_AT.
+const STAGE: u64 = 64 << 20;
 const MASKS_AT: u64 = 32 << 20;
 const COOPERATIVE_MATRIX_2: &CStr = c"VK_NV_cooperative_matrix2";
 
@@ -71,18 +72,27 @@ fn said<T>(result: Result<T, vk::Result>, what: &str) -> Result<T, String> {
 /// What a Vulkan device says of itself.
 struct Facts {
     name: String,
-    kind: &'static str, // "discrete", "integrated", "virtual", "cpu" or "other"
+    /// "discrete", "integrated", "virtual", "cpu" or "other".
+    kind: &'static str,
     vendor: u32,
     driver: String,
     version: (u32, u32, u32),
-    subgroup: (u32, u32, u32),     // the subgroup size, and the least and the most a compute pipeline may ask for instead
-    matrices: Vec<(u32, u32, u32)>, // cooperative matrix shapes (M, N, K) of 16-bit floats summed in 32-bit, a subgroup's
-    matrix2: bool,                 // VK_NV_cooperative_matrix2 with reductions, conversions and per-element operations
-    float16: bool,                 // 16-bit float arithmetic and 16-bit storage
-    full_subgroups: bool,          // a pipeline may ask for full subgroups, which every shader here counts on
-    buffer_limit: u64,             // maxStorageBufferRange
-    shared_limit: u32,             // maxComputeSharedMemorySize
-    memory: u64,                   // bytes of its largest device-local heap still free (its size where the driver does not say)
+    /// The subgroup size, and the least and the most a compute pipeline may ask for instead.
+    subgroup: (u32, u32, u32),
+    /// Cooperative matrix shapes (M, N, K) of 16-bit floats summed in 32-bit, a subgroup's.
+    matrices: Vec<(u32, u32, u32)>,
+    /// VK_NV_cooperative_matrix2 with reductions, conversions and per-element operations.
+    matrix2: bool,
+    /// 16-bit float arithmetic and 16-bit storage.
+    float16: bool,
+    /// A pipeline may ask for full subgroups, which every shader here counts on.
+    full_subgroups: bool,
+    /// Bytes: maxStorageBufferRange.
+    buffer_limit: u64,
+    /// Bytes: maxComputeSharedMemorySize.
+    shared_limit: u32,
+    /// Bytes of its largest device-local heap still free (its size where the driver does not say).
+    memory: u64,
 }
 
 struct Loaded {
@@ -93,7 +103,7 @@ struct Loaded {
 
 impl Drop for Loaded {
     fn drop(&mut self) {
-        unsafe { self.instance.destroy_instance(None) }; // on every path out, after whatever was made of it
+        unsafe { self.instance.destroy_instance(None) };
     }
 }
 
@@ -122,7 +132,8 @@ struct Features {
 }
 
 impl Features {
-    /// Ask the device, boxed so the chain's pointers stay good.
+    /// Ask the device, boxed so the chain's pointers stay good. Robust buffer access is left off, so no shader may read
+    /// past a buffer's end.
     fn of(vulkan: &Loaded, device: vk::PhysicalDevice, matrix: bool, matrix2: bool) -> Box<Features> {
         let mut found = Box::new(Features {
             base: Default::default(), v11: Default::default(), v12: Default::default(), v13: Default::default(),
@@ -139,7 +150,7 @@ impl Features {
         chain.v11.p_next = (&mut chain.v12 as *mut vk::PhysicalDeviceVulkan12Features).cast();
         chain.base.p_next = (&mut chain.v11 as *mut vk::PhysicalDeviceVulkan11Features).cast();
         unsafe { vulkan.instance.get_physical_device_features2(device, &mut chain.base) };
-        chain.base.features.robust_buffer_access = vk::FALSE; // its checks cost time, and no shader reads past a buffer
+        chain.base.features.robust_buffer_access = vk::FALSE;
         found
     }
 }
@@ -216,12 +227,18 @@ pub struct Kernels {
     files: HashMap<String, PathBuf>,
     /// The cooperative matrix shape the products shader is specialised to; None for the shader without matrices.
     matrix: Option<(u32, u32, u32)>,
-    matrix2: bool,          // the attention shader needs VK_NV_cooperative_matrix2
-    tile: (u32, u32),       // the products shader's tile: rows and columns a workgroup computes
-    queries: u32,           // the attention shader's queries a workgroup
-    subgroup: u32,          // the subgroup size every pipeline is made with
-    required: bool,         // each pipeline asks for that size: a device with a choice of sizes gives any of them otherwise
-    limit: Option<u64>,     // a smaller buffer size than the device's, for tests
+    /// The attention shader needs VK_NV_cooperative_matrix2.
+    matrix2: bool,
+    /// The products shader's tile: rows and columns a workgroup computes.
+    tile: (u32, u32),
+    /// The attention shader's queries a workgroup.
+    queries: u32,
+    /// The subgroup size every pipeline is made with.
+    subgroup: u32,
+    /// Each pipeline asks for that size: a device with a choice of sizes gives any of them otherwise.
+    required: bool,
+    /// A smaller buffer size than the device's, for tests.
+    limit: Option<u64>,
 }
 
 struct Dispatch {
@@ -231,9 +248,11 @@ struct Dispatch {
     grid: [u32; 3],
 }
 
+/// An open device and what was made on it, freed with it. Threads may share it only through its Mutex.
 struct Gpu {
     vulkan: Loaded,
-    index: usize, // the device's place in vulkan.devices
+    /// The device's place in vulkan.devices.
+    index: usize,
     device: ash::Device,
     queue: vk::Queue,
     pool: vk::CommandPool,
@@ -247,8 +266,8 @@ struct Gpu {
     modules: Vec<vk::ShaderModule>,
 }
 
-unsafe impl Send for Gpu {} // its handles are the driver's; the Mutex that holds it orders their use
-unsafe impl Sync for Gpu {} // reached only through that Mutex, whose holder may lend it to the thread that runs a chunk
+unsafe impl Send for Gpu {}
+unsafe impl Sync for Gpu {}
 
 impl Gpu {
     fn buffer(&mut self, size: u64, host: bool) -> Result<(vk::Buffer, vk::DeviceMemory), String> {
@@ -256,7 +275,6 @@ impl Gpu {
         let buffer = said(unsafe { self.device.create_buffer(&vk::BufferCreateInfo::default().size(size).usage(usage), None) }, "a device buffer")?;
         let needs = unsafe { self.device.get_buffer_memory_requirements(buffer) };
         let types = unsafe { self.vulkan.instance.get_physical_device_memory_properties(self.physical()) };
-        // The staging buffer is read back, so it wants the host's cache: memory without it reads at a crawl.
         let visible = vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT;
         let wanted: &[vk::MemoryPropertyFlags] = if host { &[visible | vk::MemoryPropertyFlags::HOST_CACHED, visible] } else { &[vk::MemoryPropertyFlags::DEVICE_LOCAL] };
         let kind = wanted
@@ -347,12 +365,25 @@ impl Gpu {
 
 /// The bytes of shared memory (variables of the Workgroup storage class) a SPIR-V module declares, counted the way
 /// Vulkan bounds a driver's own count: each variable at the next offset its type allows under the standard buffer
-/// layout.
+/// layout. An error where a shared variable has a type this count does not know.
 fn shared_memory(words: &[u32]) -> Result<u64, String> {
+    const OP_TYPE_BOOL: u32 = 20;
+    const OP_TYPE_INT: u32 = 21;
+    const OP_TYPE_FLOAT: u32 = 22;
+    const OP_TYPE_VECTOR: u32 = 23;
+    const OP_TYPE_MATRIX: u32 = 24;
+    const OP_TYPE_ARRAY: u32 = 28;
+    const OP_TYPE_STRUCT: u32 = 30;
+    const OP_TYPE_POINTER: u32 = 32;
+    const OP_CONSTANT: u32 = 43;
+    const OP_VARIABLE: u32 = 59;
+    const WORKGROUP: u32 = 4;
     #[derive(Clone, Copy)]
     enum Type {
-        Sized(u64, u64), // bytes, alignment
-        Pointer(u32),    // to a type
+        /// Bytes, alignment.
+        Sized(u64, u64),
+        /// The type pointed to.
+        Pointer(u32),
     }
     let (mut types, mut constants): (HashMap<u32, Type>, HashMap<u32, u64>) = Default::default();
     let mut total = 0u64;
@@ -364,30 +395,25 @@ fn shared_memory(words: &[u32]) -> Result<u64, String> {
             return Err("not a SPIR-V module".into());
         }
         let w = &words[at..at + count];
-        // A type this count does not know (a matrix unit's, an array sized by a specialization constant) is left
-        // out, and so are the types made of it; it is an error only where a shared variable has one.
         let sized = |id: u32| match types.get(&id) {
             Some(Type::Sized(bytes, alignment)) => Some((*bytes, *alignment)),
             _ => None,
         };
         match op {
-            20 => drop(types.insert(w[1], Type::Sized(4, 4))),                                // OpTypeBool
-            21 | 22 => drop(types.insert(w[1], Type::Sized(w[2] as u64 / 8, w[2] as u64 / 8))), // OpTypeInt, OpTypeFloat
-            23 => {
-                // OpTypeVector: three components align as four
+            OP_TYPE_BOOL => drop(types.insert(w[1], Type::Sized(4, 4))),
+            OP_TYPE_INT | OP_TYPE_FLOAT => drop(types.insert(w[1], Type::Sized(w[2] as u64 / 8, w[2] as u64 / 8))),
+            OP_TYPE_VECTOR => {
                 if let Some((bytes, _)) = sized(w[2]) {
                     types.insert(w[1], Type::Sized(bytes * w[3] as u64, bytes * if w[3] == 3 { 4 } else { w[3] as u64 }));
                 }
             }
-            24 | 28 => {
-                // OpTypeMatrix (columns), OpTypeArray (elements, their count a constant)
-                let length = if op == 24 { Some(w[3] as u64) } else { constants.get(&w[3]).copied() };
+            OP_TYPE_MATRIX | OP_TYPE_ARRAY => {
+                let length = if op == OP_TYPE_MATRIX { Some(w[3] as u64) } else { constants.get(&w[3]).copied() };
                 if let (Some((bytes, alignment)), Some(length)) = (sized(w[2]), length) {
                     types.insert(w[1], Type::Sized(up(bytes, alignment) * length, alignment));
                 }
             }
-            30 => {
-                // OpTypeStruct
+            OP_TYPE_STRUCT => {
                 let (mut bytes, mut most) = (0, 1);
                 let members: Option<Vec<(u64, u64)>> = w[2..].iter().map(|&member| sized(member)).collect();
                 if let Some(members) = members {
@@ -398,10 +424,9 @@ fn shared_memory(words: &[u32]) -> Result<u64, String> {
                     types.insert(w[1], Type::Sized(up(bytes, most), most));
                 }
             }
-            32 => drop(types.insert(w[1], Type::Pointer(w[3]))), // OpTypePointer
-            43 => drop(constants.insert(w[2], w[3] as u64)),     // OpConstant
-            59 if w[3] == 4 => {
-                // OpVariable of the Workgroup storage class
+            OP_TYPE_POINTER => drop(types.insert(w[1], Type::Pointer(w[3]))),
+            OP_CONSTANT => drop(constants.insert(w[2], w[3] as u64)),
+            OP_VARIABLE if w[3] == WORKGROUP => {
                 let Some(Type::Pointer(to)) = types.get(&w[1]).copied() else { return Err("a variable without a pointer type".into()) };
                 let (bytes, alignment) = sized(to).ok_or("a shared variable of a type this count does not know")?;
                 total = up(total, alignment) + bytes;
@@ -464,7 +489,8 @@ pub struct SeparatorVulkan {
     /// The device buffers the network lies in.
     #[pyo3(get)]
     buffers: usize,
-    device_nanos: AtomicU64, // how long the GPU had the last chunk: its command buffer, from submit to done
+    /// How long the GPU had the last chunk: its command buffer, from submit to done.
+    device_nanos: AtomicU64,
 }
 
 unsafe impl Send for SeparatorVulkan {}
@@ -472,6 +498,9 @@ unsafe impl Sync for SeparatorVulkan {}
 
 impl SeparatorVulkan {
     fn build(index: usize, weights: &[u8], tensors: &[Stored], bands: &[(usize, usize)], frames: usize, kernels: &Kernels) -> Result<SeparatorVulkan, String> {
+        if kernels.queries as usize > QUERY_TILE {
+            return Err(format!("the attention shader takes {} queries at a time, and the network leaves room for {QUERY_TILE}", kernels.queries));
+        }
         let vulkan = loaded()?;
         let physical = *vulkan.devices.get(index).ok_or("the Vulkan device is no longer listed")?;
         let known = facts(&vulkan, physical)?;
@@ -494,7 +523,6 @@ impl SeparatorVulkan {
         let mut create = vk::DeviceCreateInfo::default().queue_create_infos(&queues).enabled_extension_names(&names);
         create.p_next = (&features.base as *const vk::PhysicalDeviceFeatures2).cast();
         let device = said(unsafe { vulkan.instance.create_device(physical, &create, None) }, "opening the Vulkan device")?;
-        // The device's handles are the Gpu's from here: whatever stops the build, its Drop gives them back.
         let queue = unsafe { device.get_device_queue(family, 0) };
         let mut gpu = Gpu {
             vulkan, index, device, queue,
@@ -520,7 +548,6 @@ impl SeparatorVulkan {
         let mapped = said(unsafe { gpu.device.map_memory(stage.1, 0, STAGE, vk::MemoryMapFlags::empty()) }, "mapping the staging buffer")?;
         gpu.stage = (stage.0, stage.1, mapped.cast());
 
-        // The pipelines, each shader's shared memory held against the device's first.
         let lanes = kernels.subgroup;
         if !known.full_subgroups || lanes < known.subgroup.1 || lanes > known.subgroup.2 || (!kernels.required && known.subgroup.1 != known.subgroup.2) {
             return Err(format!("the device cannot run its shaders in full subgroups of {lanes}, or was not asked to"));
@@ -536,7 +563,6 @@ impl SeparatorVulkan {
         let attention = pipeline(&mut gpu, "attention", &[])?;
         let (norm, gates, bandsplit, glu) = (pipeline(&mut gpu, "norm", &[])?, pipeline(&mut gpu, "gates", &[])?, pipeline(&mut gpu, "bandsplit", &[])?, pipeline(&mut gpu, "glu", &[])?);
 
-        // The tensors, in buffers no larger than the device lets a binding hold.
         let limit = kernels.limit.unwrap_or(u64::MAX).min(known.buffer_limit);
         let network = Network::new(weights, tensors, bands, frames, limit as usize)?;
         let (places, sizes) = placed(&network, limit);
@@ -550,12 +576,11 @@ impl SeparatorVulkan {
             }
         }
         let buffer_of = |at: At| places[at.tensor].0;
-        let halves = |at: At| (places[at.tensor].1 / 2) as u32 + at.offset as u32; // a place counted in 16-bit floats
-        let words = |at: At| (places[at.tensor].1 / 4) as u32 + at.offset as u32; // in 32-bit floats or integers
+        let halves = |at: At| (places[at.tensor].1 / 2) as u32 + at.offset as u32;
+        let words = |at: At| (places[at.tensor].1 / 4) as u32 + at.offset as u32;
 
-        // The steps as dispatches. Products go a group per set of buffers; every group's table lies in one last buffer.
         let (rows, t) = (network.rows as u32, network.frames as u32);
-        let per_workgroup = 256 / lanes; // rows a workgroup of the small shaders takes: one a subgroup
+        let per_workgroup = 256 / lanes;
         let tables = gpu.buffers.len();
         let mut table: Vec<u32> = Vec::new();
         let mut dispatches = Vec::new();
@@ -592,7 +617,7 @@ impl SeparatorVulkan {
                         for p in &group {
                             table.extend([
                                 halves(p.a), halves(p.b), p.bias.map_or(NONE, halves), p.r.map_or(NONE, halves), halves(p.c),
-                                p.m as u32, p.n as u32, p.k as u32, p.lda as u32, p.ldb as u32, p.ldc as u32, p.ldr as u32, p.act,
+                                p.m as u32, p.n as u32, p.k as u32, p.lda as u32, p.ldb as u32, p.ldc as u32, p.ldr as u32, p.act as u32,
                                 p.rotary.map_or(NONE, |turn| halves(turn.cos)), p.rotary.map_or(NONE, |turn| halves(turn.sin)),
                                 p.rotary.map_or(1, |turn| turn.pdiv as u32), p.rotary.map_or(1, |turn| turn.pmod as u32),
                                 p.rotary.map_or(0, |turn| turn.columns as u32),
@@ -627,8 +652,8 @@ impl SeparatorVulkan {
                 Step::Attention { q, k, v, to, gates, length, sequences, between, step } => dispatches.push(Dispatch {
                     pipeline: attention,
                     buffers: [buffer_of(*q), buffer_of(*k), buffer_of(*v), buffer_of(*to), buffer_of(*gates)],
-                    push: vec![halves(*q), halves(*k), halves(*v), halves(*to), words(*gates), *length as u32, *between as u32, *step as u32, HEADS as u32, HEADS as u32],
-                    grid: [(*length as u32).div_ceil(kernels.queries), (sequences * 8) as u32, 1],
+                    push: vec![halves(*q), halves(*k), halves(*v), halves(*to), words(*gates), *length as u32, *between as u32, *step as u32, ATTENTION_WIDTH as u32, ATTENTION_WIDTH as u32],
+                    grid: [(*length as u32).div_ceil(kernels.queries), (sequences * HEADS) as u32, 1],
                 }),
                 Step::Glu { hidden, starts, widths, offsets, masks } => {
                     if buffer_of(*starts) != buffer_of(*widths) || buffer_of(*starts) != buffer_of(*offsets) {
@@ -647,7 +672,6 @@ impl SeparatorVulkan {
         gpu.buffers.push(made);
         gpu.write(tables, 0, unsafe { std::slice::from_raw_parts(table.as_ptr().cast(), 4 * table.len()) })?;
 
-        // A chunk's commands: its spectrum in, the dispatches, its masks out.
         let mut bound: HashMap<[usize; BINDINGS], vk::DescriptorSet> = HashMap::new();
         for dispatch in &dispatches {
             if bound.contains_key(&dispatch.buffers) {
@@ -723,7 +747,6 @@ impl SeparatorVulkan {
         if chunks != 1 || frames != self.frames || spec.len() != ROWS * frames * 2 * 4 {
             return Err(PyValueError::new_err("the GPU network takes one chunk of the frames it was made for"));
         }
-        // One chunk at a time: the staging buffer holds one spectrum and one chunk's masks.
         let gpu = self.gpu.try_lock().map_err(|_| PyRuntimeError::new_err("this network is running another chunk, or a run of it panicked"))?;
         let gpu = &*gpu;
         py.detach(|| -> Result<(), String> {
@@ -734,7 +757,6 @@ impl SeparatorVulkan {
             Ok(())
         })
         .map_err(PyRuntimeError::new_err)?;
-        // the masks are the 32-bit floats the last shader wrote: handed on as they lie in the staging buffer
         Ok(PyBytes::new(py, unsafe { std::slice::from_raw_parts(gpu.stage.2.add(MASKS_AT as usize), self.frames * self.width * 4) }))
     }
 

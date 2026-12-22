@@ -1,5 +1,6 @@
-/* Read the test runtime's eight BGRx slots. The producer never waits for the encoder.
-   A slot stays busy until the last GStreamer reference goes away, including on wrap. */
+/** tick_capture WIDTH HEIGHT RATE RING SECONDS PIPELINE...: feed the test runtime's eight BGRx slots in the file RING
+    to the pipeline's appsrc named input. A slot is FREE again only once GStreamer drops its last reference, so the
+    writer must skip a busy one. Frames are stamped at RATE; av_sync.py puts the Present times in. */
 #include <fcntl.h>
 #include <stdio.h>
 #include <sys/mman.h>
@@ -55,7 +56,6 @@ int main(int argc, char **argv)
         guint8 *data = (guint8 *)ring + HEADER + slot * size;
         GstBuffer *frame = gst_buffer_new_wrapped_full(GST_MEMORY_FLAG_READONLY, data, size, 0, size,
                                                         ring + slot, release_slot);
-        /* av_sync replaces these temporary timestamps with the actual Present times. */
         GST_BUFFER_PTS(frame) = gst_util_uint64_scale(frames, GST_SECOND, rate);
         if (gst_app_src_push_buffer(source, frame) != GST_FLOW_OK)
             break;

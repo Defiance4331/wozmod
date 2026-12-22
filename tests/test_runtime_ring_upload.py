@@ -6,10 +6,10 @@ import ctypes
 
 import pytest
 
-RING = 0x48000  # the engine's ring size (288 KiB)
+RING = 0x48000
 DYNAMIC, WRITEONLY, DISCARD = 0x200, 0x8, 0x2000
 VERTEX = 36
-FILL = 0xEE  # the fake buffer's bytes before any upload
+FILL = 0xEE
 
 
 class Fake(ctypes.Structure):
@@ -80,7 +80,8 @@ class Slot:
             tile = data[at:at + 4 * VERTEX]
             self.fields[3] = self.fields[4]
             ctypes.memmove(self.fields[4], tile, len(tile))
-            assert ctypes.string_at(self.fields[4], len(tile)) == tile  # the bounding box reads them straight back
+            # The engine reads its vertices back from the ring it is writing (0x5B7A00).
+            assert ctypes.string_at(self.fields[4], len(tile)) == tile
             self.fields[4] += len(tile)
 
     def unlock(self, buffer):

@@ -16,7 +16,8 @@ from typing import TypeVar
 
 T = TypeVar("T")
 R = TypeVar("R")
-_END = object()  # what next() gives once items has no more
+SEPARATOR_WORKER = "--separator-worker"
+_END = object()
 
 
 def ordered_map(fn: Callable[[T], R], items: Iterable[T], jobs: int,
@@ -34,10 +35,10 @@ def ordered_map(fn: Callable[[T], R], items: Iterable[T], jobs: int,
     if type(jobs) is not int or jobs < 1:
         raise ValueError(f"jobs must be a whole number of 1 or more, not {jobs!r}")
     taking = iter(items)
-    with ThreadPoolExecutor(jobs) as pool:  # it starts a thread only for an item that finds none idle
-        given: deque[Future] = deque()  # taken and not yet yielded, in items' order
-        running: dict[Future, tuple[int, T]] = {}  # taken and not yet seen to finish: its place in items, the item
-        taken, failed = 0, None  # failed: the place of the first item in items' order seen to fail
+    with ThreadPoolExecutor(jobs) as pool:
+        given: deque[Future] = deque()
+        running: dict[Future, tuple[int, T]] = {}
+        taken, failed = 0, None
         try:
             while True:
                 if failed is None and len(running) <= jobs and (item := next(taking, _END)) is not _END:
@@ -48,13 +49,13 @@ def ordered_map(fn: Callable[[T], R], items: Iterable[T], jobs: int,
                 elif not given:
                     return
                 elif given[0] not in running:
-                    yield given.popleft().result()  # raises its error
+                    yield given.popleft().result()
                 else:
                     finished, _ = wait(running, return_when=FIRST_COMPLETED)
                     for future in sorted(finished, key=lambda f: running[f][0]):
                         n, item = running.pop(future)
                         if future.cancelled() or failed is not None and n > failed:
-                            continue  # past the first failure: its error is what is raised, and no progress after
+                            continue
                         if future.exception() is not None:
                             failed = n
                             for later in list(given)[given.index(future) + 1:]:

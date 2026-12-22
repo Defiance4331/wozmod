@@ -18,7 +18,7 @@ from synthetic import pe_image
 from wozmod.formats import pe
 from wozmod.runtime import camp_plate, guard_report, guards, layout
 from wozmod.runtime.build import build_dll, edit_lists
-from wozmod.runtime.english_runtime import ALWAYS_HOOKS, HOOKS, MOVING_FIX_HOOKS, TEST_HOOKS, hook_sites
+from wozmod.runtime.english_runtime import HOOKS, hook_sites
 from wozmod.runtime.guards import Feature, Guard
 
 REPO = Path(__file__).resolve().parents[1]
@@ -26,19 +26,17 @@ spec = importlib.util.spec_from_file_location("windows_probe", REPO / "packaging
 windows_probe = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(windows_probe)
 ALL_DEFINES = ("ENRT_LOG", "ENRT_BOOTLOG", "ENRT_TEST", "ENRT_MOVING_FIX")
-TEXT = (0x401000, 0x6CB000)  # version 1.00's .text, from its section table
-V101 = (0x4B5E99A7, 0x1194000)  # the 1.01 update's OROCHI_Z.exe: stamp 2010-01-26 07:28:39 UTC, SizeOfImage
+TEXT = (0x401000, 0x6CB000)
+V101 = (0x4B5E99A7, 0x1194000)
 RANGE = "range bound: compares a return address with a whole code region, which no span can guard"
-# .text addresses the runtime names that no guard covers, each with its reason.
 UNGUARDED = {
     0x401000: "the whole of .text, made writable for the coverage probe's breakpoints (true_rate_probe.h, test build)",
-    0x520000: RANGE,  # menu_word: a caller in the menus' code, 0x520000 to 0x5B0000
-    layout.DEFINES["NARRATION_CODE"]: RANGE, layout.DEFINES["NARRATION_CODE_END"]: RANGE,  # a glyph count's caller
+    0x520000: RANGE,
+    layout.DEFINES["NARRATION_CODE"]: RANGE, layout.DEFINES["NARRATION_CODE_END"]: RANGE,
     layout.DEFINES["STILL_CODE"]: RANGE, layout.DEFINES["STILL_CODE_END"]: RANGE,
     0x6A46B6: "the C runtime's failed buffer check, which the crash test op calls to end the run (test build)",
 }
 FORWARDED = "an import slot: the DLL keeps what it held and calls through it, so another mod's hook there works"
-# Stock bytes the runtime rewrites that no guard covers, each with its reason.
 UNGUARDED_WRITES = {0x6CC1B8: FORWARDED, 0x6CC248: FORWARDED, 0x6CC25C: FORWARDED, 0x6CC278: FORWARDED,
                     0x6CC28C: FORWARDED}
 
@@ -121,7 +119,7 @@ def _branches(code: bytes, start: int) -> list[tuple[int, int]]:
             if (mnemonic == "call" or mnemonic.startswith("j")) and operand.startswith("0x"):
                 found.append((address, int(operand, 16)))
             end = address + size - start
-        at = end if end > at else at + 1  # past a byte capstone cannot decode
+        at = end if end > at else at + 1
     return found
 
 
@@ -140,7 +138,7 @@ def test_no_stock_branch_lands_inside_an_instruction_a_hook_or_edit_replaces() -
     branches = _branches(image[pe.file_offset(where, TEXT[0]):pe.file_offset(where, TEXT[1])], TEXT[0])
     edits = [(name, va, before, after) for _, name, group in edit_lists(
         camp_plate.STOCK_WIDTH, moving_fix=True) for va, before, after in group]
-    hooks = [(f"hook {hook_id}", va, prologue) for va, prologue, hook_id, _, _ in hook_sites(ALL_DEFINES)]
+    hooks = [(f"hook {h.id}", h.va, h.prologue) for h in hook_sites(ALL_DEFINES)]
     rewritten = {a for _, va, before, _ in edits for a in range(va, va + len(before))}
     rewritten |= {a for _, va, prologue in hooks for a in range(va, va + len(prologue))}
 
@@ -148,7 +146,7 @@ def test_no_stock_branch_lands_inside_an_instruction_a_hook_or_edit_replaces() -
         import capstone
         return {a: s for a, s, _, _ in capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_32).disasm_lite(code, va)}
 
-    moved = {}  # each address inside a hook or edit where a branch may not land: (list name, its VA)
+    moved = {}
     for name, va, before, after in edits:
         stock, edited = sizes(before, va), sizes(after, va)
         moved |= {a: (name, va) for a in range(va + 1, va + len(before)) if stock.get(a) != edited.get(a)}
@@ -161,14 +159,13 @@ def test_no_stock_branch_lands_inside_an_instruction_a_hook_or_edit_replaces() -
 def test_each_hook_and_edit_list_belongs_to_exactly_one_feature() -> None:
     """Bug: a hook or edit list in two features is installed by the later one only, so a refusal of the first
     leaves it written; one in none fails the build (guards.GuardError)."""
-    hooks = [h[2] for h in HOOKS + ALWAYS_HOOKS + MOVING_FIX_HOOKS + TEST_HOOKS]
+    hooks = [h.id for h in HOOKS]
     names = {name for _, name, _ in edit_lists(camp_plate.STOCK_WIDTH)}
     claims = {h: [f.key for f in guards.FEATURES if h in f.hooks] for h in hooks}
     claims |= {name: [f.key for f in guards.FEATURES if name in f.edits] for name in names}
     assert {thing: keys for thing, keys in claims.items() if len(keys) != 1} == {}
 
 
-# A synthetic guard list of three features, one with two guards.
 SECTION, RAW, BASE = 0x79B000, 0x200, 0x700000
 SYNTHETIC = [Feature("base", "base"), Feature("mid", "mid"), Feature("top", "top")]
 SYNTHETIC_GUARDS = [Guard(0, SECTION + 0x10, b"abc"), Guard(1, SECTION + 0x20, b"de"), Guard(2, SECTION + 0x30, b"fghij"),
@@ -285,7 +282,7 @@ def test_guard_list_reads_each_kind_of_guard_from_the_stock_bytes_it_names() -> 
     hooks = [(SECTION + 0x130, b"hook!", 7, None, True)]
     _, found = guards.guard_list(bytes(image), edits, hooks, (), chosen)
     assert found == sorted([Guard(0, SECTION + 0x130, b"hook!"), Guard(0, SECTION + 0x140, b"ed"),
-                            Guard(0, SECTION + 0xAC0, bytes(4)),  # the width pointer, English text's
+                            Guard(0, SECTION + 0xAC0, bytes(4)),
                             Guard(1, SECTION + 0x110, b"routine!"), Guard(1, SECTION + 0x100, b"\xe8\x01\x02\x03\x04"),
                             Guard(1, SECTION + 0x120, b"span")], key=lambda g: (g.feature, g.va, len(g.stock)))
     shifted = [chosen[0], Feature("other", "other", returns=(SECTION + 0x106,))]
@@ -328,9 +325,6 @@ def test_another_mods_edit_names_only_the_feature_whose_code_it_changed(release)
     assert reports == {None: [], 0x5CA36D: ["frame rate"], 0x5C9FD0: ["core"]}
 
 
-# A stand-in for the game: version 1.00's build stamp and image size (stand_in gives it them), and an image that reaches past
-# every address a guard names (zeros, so every guard differs). It loads the DLL as the game does, beside it, then runs
-# the test's own code (0 for success).
 STAND_IN = r"""
 #include <windows.h>
 static volatile unsigned char image[0x400000];
@@ -355,7 +349,7 @@ def run_stand_in(dll: bytes, folder: Path, test: str = "return 0;") -> Path:
     (folder / "game.c").write_text(STAND_IN % test, encoding="utf-8")
     windows_probe.stand_in(folder / "game.c", game / "OROCHI_Z.exe")
     env = {**os.environ, "WINEPREFIX": str(folder / "prefix"), "WINEDEBUG": "-all",
-           "WINEDLLOVERRIDES": "mscoree,mshtml=;d3d9=n,b"}  # ours beside the game, Wine's own in the system folder
+           "WINEDLLOVERRIDES": "mscoree,mshtml=;d3d9=n,b"}
     subprocess.run(["wine", str(game / "OROCHI_Z.exe")], cwd=game, env=env, check=True, capture_output=True)
     return game
 

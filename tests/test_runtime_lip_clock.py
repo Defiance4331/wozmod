@@ -7,16 +7,15 @@ import ctypes
 
 import pytest
 
-ID, FLAGS = 0xC + 0x10, 0xC + 0x1C  # buffer 0 (0x40 bytes a buffer) of the voice manager
+ID, FLAGS = 0xC + 0x10, 0xC + 0x1C
 NO_VOICE, NOBODY = 0xFFFFFFFF, 0xFFFFFFFF
-NO_WAITS = (NO_VOICE, NO_VOICE)  # voice_waits: the id whose play waits on each buffer, none here
-# A buffer's flags, as the stock voice manager leaves them: loaded (bits 1 and 3), played (bit 3 cleared, bit 4 set),
-# started by the voice frame (bit 1 cleared, bit 2 set), quiet (bit 2 cleared, id -1), loaded again with stale bits.
+NO_WAITS = (NO_VOICE, NO_VOICE)
+# Buffer flags as the stock voice manager leaves them at each stage (0x5D8160, 0x5D8590).
 LOADED, PLAYED, STARTED, QUIET, LOADED_STALE = 0x0A, 0x12, 0x14, 0x10, 0x1E
-STOPPED, PLAYING = 0, 1  # the stream player's state
+STOPPED, PLAYING = 0, 1
 LINE, OTHER, OLD = 0xB75, 0xB76, 0xB74
-RATE, LENGTH = 48000, 241  # the clip's sample rate; the block's frame count
-SCENE, LATER_SCENE = 0x1000, 0x2000  # the scene's lip time array
+RATE, LENGTH = 48000, 241
+SCENE, LATER_SCENE = 0x1000, 0x2000
 
 GLUE = r'''
 #include "lip_clock.h"
@@ -105,14 +104,16 @@ class Scene:
         ctypes.c_uint.from_buffer(self.m, ID + 0x40 * b).value = voice
         ctypes.c_uint.from_buffer(self.m, FLAGS + 0x40 * b).value = flags
 
-    def stream(self, b, state, played, rate=RATE):  # rate: as the runtime reads it from the engine
+    def stream(self, b, state, played, rate=RATE):
         self.lib.set_stream(b, state, played, rate)
 
-    def speak(self, slot, voice):  # hook 71 at the hand-off; voice NO_VOICE for a block no voice goes with
+    def speak(self, slot, voice):
+        """voice is NO_VOICE for a block no voice goes with."""
         self.lib.hand(self.m, slot, SCENE, voice, *self.waits)
         self.times[slot] = 0.0  # 0x4A1710 zeroes the slot's lip time
 
-    def pass_(self, ticks=1, scene=SCENE, seconds=None):  # seconds of wall clock, when not those of the ticks
+    def pass_(self, ticks=1, scene=SCENE, seconds=None):
+        """seconds is the wall clock that passed, when not that of the ticks."""
         for s in range(8):
             self.times[s] += 0.5 * ticks
         self.lib.wait(ctypes.c_double(ticks / 60 if seconds is None else seconds))
@@ -126,17 +127,16 @@ def test_mouths_hold_until_the_voice_is_heard_then_follow_its_samples(lips):
     stops, run past the block's last frame, or keep being written once the buffer's channel falls quiet (a stuck
     mouth)."""
     lips.buffer(1, LINE, PLAYED)
-    lips.stream(1, STOPPED, 90000)  # the previous clip's total, until the stream opens this one
+    lips.stream(1, STOPPED, 90000)
     lips.speak(3, LINE)
-    #   buffer flags, stream state, samples played, ticks this pass, slot 3's lip time after the pass
     rows = [
-        (PLAYED,  STOPPED, 90000,   1, 0.0),    # the voice frame has not started it
-        (STARTED, STOPPED, 90000,   1, 0.0),    # handed to the engine; the channel thread still opens the stream
+        (PLAYED,  STOPPED, 90000,   1, 0.0),
+        (STARTED, STOPPED, 90000,   1, 0.0),
         (STARTED, PLAYING, 480,     1, 0.3),
-        (STARTED, PLAYING, 10080,   6, 6.3),    # a slow pass: the event clock gained 3 lip frames, the voice 6
+        (STARTED, PLAYING, 10080,   6, 6.3),
         (STARTED, PLAYING, 24000,   1, 15.0),
-        (STARTED, STOPPED, 432000,  1, 240.0),  # the clip ended at 9 s, past the block: its last frame
-        (QUIET,   STOPPED, 432000,  1, 240.5),  # the line is over: the stock stepper carries on
+        (STARTED, STOPPED, 432000,  1, 240.0),
+        (QUIET,   STOPPED, 432000,  1, 240.5),
         (QUIET,   STOPPED, 432000,  1, 241.0),
     ]
     got = []
@@ -147,9 +147,6 @@ def test_mouths_hold_until_the_voice_is_heard_then_follow_its_samples(lips):
     assert got == [row[-1] for row in rows]
 
 
-# Each row: the voice buffers at the speak's hand-off (id, flags), the ids whose play waits on each buffer (voice_waits),
-# the voice the hand-off names. Expected: whether slot 3 then follows that voice (its lip time held at 0 while the voice
-# is not heard) or the event clock (0.5).
 HANDS = [
     ("played, the voice frame to start it", [(LINE, PLAYED), (OLD, STARTED)],  NO_WAITS,   LINE,     True),
     ("played on the other buffer",          [(OLD, STARTED), (LINE, PLAYED)],  NO_WAITS,   LINE,     True),
@@ -182,7 +179,7 @@ def test_a_line_whose_clip_loads_after_its_play_waits_through_the_load(lips):
     lips.buffer(1, OLD, STARTED)
     lips.waits = (NO_VOICE, LINE)
     lips.speak(3, LINE)
-    lips.buffer(1, LINE, LOADED)  # the load made once the old clip fell quiet; the kept play not made yet
+    lips.buffer(1, LINE, LOADED)
     assert lips.pass_()[3] == 0.0
     lips.waits = NO_WAITS
     lips.buffer(1, LINE, PLAYED)
@@ -200,16 +197,16 @@ def test_a_slot_handed_another_block_leaves_the_voice_it_followed(lips):
     lips.buffer(0, LINE, STARTED)
     lips.stream(0, PLAYING, 48000)
     assert lips.pass_()[3] == 30.0
-    lips.speak(5, NO_VOICE)  # a face block on slot 5
+    lips.speak(5, NO_VOICE)
     lips.buffer(1, OTHER, PLAYED)
-    lips.speak(3, OTHER)     # the next line, on slot 3 again
+    lips.speak(3, OTHER)
     lips.stream(0, PLAYING, 52800)
     times = lips.pass_()
     assert (times[3], times[5]) == (0.0, 0.5)
     lips.buffer(1, OTHER, STARTED)
     lips.stream(1, PLAYING, 2400)
     assert lips.pass_()[3] == 1.5
-    lips.speak(3, NO_VOICE)  # a face block replaces that line too: the event clock again
+    lips.speak(3, NO_VOICE)
     lips.stream(1, PLAYING, 4800)
     assert lips.pass_()[3] == 0.5
 
@@ -225,7 +222,6 @@ def test_a_line_writes_only_into_its_own_scene(lips):
     assert lips.pass_()[3] == 3.0
 
 
-# Each row: the rate the runtime reads for the clip, whether the clock drives the slot, the report expected.
 DRIFTS = [
     ("in time through a stall",             RATE,     True,  None),
     ("rate read twice the clip's",          2 * RATE, True,  "start gap 0.0, end drift -18.5"),
@@ -243,7 +239,7 @@ def test_a_line_is_reported_only_when_its_mouths_ended_off_its_voice(lips, rate,
     lips.speak(2, LINE)
     lips.buffer(0, LINE, STARTED)
     played = 0
-    for k in range(1, 61):  # 800 samples of the 48 kHz voice a tick; pass 30 stalls 0.25 s on one tick
+    for k in range(1, 61):
         stall = 0.25 if k == 30 else 0.0
         played += 800 + int(RATE * stall)
         lips.stream(0, PLAYING, played, rate)
@@ -272,10 +268,10 @@ def test_a_line_is_measured_while_its_voice_plays(lips):
     lips.buffer(0, LINE, PLAYED)
     lips.speak(2, LINE)
     lips.buffer(0, LINE, STARTED)
-    for k in range(1, 40):  # in step: the stepper's half lip frame a pass, 800 samples a pass of the voice
+    for k in range(1, 40):
         lips.stream(0, PLAYING, 800 * k)
         lips.pass_()
-    for _ in range(20):  # the clip has ended; the channel falls quiet a few passes later
+    for _ in range(20):
         lips.stream(0, STOPPED, 800 * 39)
         lips.pass_()
     lips.buffer(0, NOBODY, QUIET)

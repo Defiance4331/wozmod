@@ -1,14 +1,12 @@
-/* A live follower can retain a high slot after casualties. A swap can
-   select slot 13, and two followers can select the same slot. */
+/* A slot can reach 13: 0x44C210 swaps 12 for it. */
+/** Where the followers of one leader go. Bit n of ready marks aim[n] as computed, and bit 0 the plan itself. */
 struct follow_plan {
     u32 ready, generation, leader, troop, size, lead_n;
     float anchor[4], yaw;
     float aim[14][2];
 };
 
-/* Freeze the original formation key before step_body moves the leader.
-   Keep the sweep height from that snapshot even for a slot first used
-   later. Bit zero denotes the anchor, which needs no slot query. */
+/** Fixes the leader position (base) and facing that follow_target uses. Call it before step_body moves the leader. */
 static void plan_followers(struct follow_plan *p, const u8 *s, const float base[4], float yaw, u32 gen)
 {
     u32 lead_n = *(const u16 *)(s + 0x4e);
@@ -26,7 +24,7 @@ static void plan_followers(struct follow_plan *p, const u8 *s, const float base[
     p->yaw = yaw;
 }
 
-/* Called inside walk_tick's query batch, after any slot swap. */
+/** The world x and z a follower in slot goes to. Call it inside a query batch (begin_batch), after any slot swap. */
 static const float *follow_target(struct follow_plan *p, const u8 *s, unsigned slot)
 {
     unsigned bit = 1u << slot;

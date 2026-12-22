@@ -24,8 +24,6 @@ import subprocess
 import sys
 
 REPORTED = re.compile(r"^Reported in (#\d+.*)$", re.MULTILINE)
-# A wozmod release's tag. Any other release on the page (a test build, a tool) holds no wozmod fix, so publishing it
-# closes nothing.
 VERSION_TAG = re.compile(r"v\d+\.\d+\.\d+")
 
 

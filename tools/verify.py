@@ -21,19 +21,15 @@ import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-if os.name == "posix":  # watch uses fresh Python processes on other systems
+if os.name == "posix":
     import fcntl
 
 MAIN = "main"
 STEPS = ("text", "voices", "art")
-# The slow switches (tests/*.py skipif). A switch a tree adds and this list lacks makes release fail as narrowed.
 SWITCHES = ("ART_COMPOSE", "ART_WORDS", "ASR", "AUDIO", "CONTEXTS", "EVENT_TIMING", "FONT_GEOMETRY", "FRAME_TIE",
             "INSTALL_E2E", "LIPS", "MOVIE_CAPTIONS", "RELEASE_PINS", "RUNTIME_COMPILE", "SHOUT_BANKS", "STOCK_PIECES",
             "TEXT_ROOM")
-WINDOWS = "WOZMOD_WINDOWS"  # "1": run the Windows suite and make main need its verdict (opt-in; module docstring)
-# What release runs alone, as a measuring run: the timed first install, and the battle the game plays at 60 and 240
-# FPS, whose oracle counts its presents a second. Beside the parallel slow suite (a load average of 49), the 240 FPS
-# phase drew 173 and 215 of the 228 it needs, and passed alone.
+WINDOWS = "WOZMOD_WINDOWS"
 ALONE = ("tests/test_install_e2e.py",
          "tests/test_frame_tie_play.py::test_a_played_battle_lands_hits_and_keeps_its_clock_at_both_rates")
 PYTEST = ("-o", "addopts=", "-q", "-p", "no:cacheprovider", "-rs")
@@ -58,7 +54,7 @@ def tree_id(repo: Path) -> str:
     with tempfile.TemporaryDirectory() as folder:
         copy = Path(folder) / "index"
         if index.is_file():
-            shutil.copyfile(index, copy)  # its file stats spare hashing every file again
+            shutil.copyfile(index, copy)
         env = {**os.environ, "GIT_INDEX_FILE": str(copy)}
         git(repo, "add", "-A", env=env)
         return git(repo, "write-tree", env=env)
@@ -92,7 +88,8 @@ def outcome(junit: Path, code: int, *, strict: bool = True) -> dict:
     for case in report.iter("testcase"):
         seen[f"{case.get('classname')}::{case.get('name')}"] += 1
         test, at, group = case.get("name").rpartition("@")
-        # xdist's loadgroup names a grouped test test@group (tests/conftest.py groups those sharing a module fixture)
+        # xdist's loadgroup appends @group to a test's name:
+        # https://github.com/pytest-dev/pytest-xdist/blob/v3.8.0/src/xdist/remote.py
         name = f"{case.get('classname')}::{test if at and ']' not in group else case.get('name')}"
         kind = next((child.tag for child in case if child.tag in ("failure", "error", "skipped")), "passed")
         kind = {"failure": "failed", "error": "errors"}.get(kind, kind)
@@ -224,7 +221,6 @@ def prepare_reference(repo: Path, folder: Path, names) -> dict:
         if program.is_file() and program.stat().st_size == pin["size"]:
             data = program.read_bytes()
             if hashlib.sha256(data).hexdigest() == pin["sha256"]:
-                # A private copy keeps the executable stable across a concurrent asset refresh.
                 target = folder / "ffmpeg/bin/ffmpeg"
                 target.parent.mkdir(parents=True)
                 target.write_bytes(data)
@@ -245,7 +241,7 @@ def prepare_reference(repo: Path, folder: Path, names) -> dict:
     return env | export_env(repo, folder) | exported_path(folder)
 
 
-LETTERING_RECIPE = "data/art/lettering.json"  # the requests a lettering bundle holds; compose refuses another's
+LETTERING_RECIPE = "data/art/lettering.json"
 
 
 def bundle_recipe(bundle: Path) -> str | None:
@@ -275,7 +271,7 @@ def side_lettering(repo: Path, folder: Path, python: list[str], env: dict) -> st
         return None
     made.parent.mkdir(parents=True, exist_ok=True)
     with made.with_suffix(".lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)  # another run that needs the same recipe waits and reuses it
+        fcntl.flock(lock, fcntl.LOCK_EX)
         if not made.is_file():
             partial, log = made.with_suffix(".partial.zip"), made.with_suffix(".log")
             with log.open("w", encoding="utf-8") as out:
@@ -331,7 +327,7 @@ def _build(python: list[str], folder: Path, step: str, key: str, tree: str, env:
                 os.utime(made)
                 return made, "reused"
         except (KeyError, ValueError, OSError, TypeError):
-            pass  # Interrupted, legacy or damaged. Keep it in place until a complete replacement is ready.
+            pass
     partial, failed = made.with_suffix(".partial"), made.with_suffix(".failed")
     for stale in (partial, failed):
         shutil.rmtree(stale, ignore_errors=True)
@@ -432,7 +428,6 @@ def select(policy, paths, files, requested=(), dependencies=None):
                 reasons=reasons, unknown=unknown, windows=not requested and os.environ.get(WINDOWS) == "1")
 
 
-# Run main's installer in isolation. Both trees below are data, never imports from a candidate.
 DEPENDENCIES = """
 import json, sys
 from pathlib import Path
@@ -449,7 +444,7 @@ for step in manifest.steps.STEPS:
         if path:
             paths.add(path.relative_to(root).as_posix())
     paths.update(p.relative_to(root).as_posix() for p in (root / 'native').rglob('*') if p.is_file()
-                 and step_keys.PRIVATE_NATIVE.get(p.relative_to(root / 'native').as_posix(), step) == step)
+                 and step_keys.ONLY_STEP_USING_NATIVE_FILE.get(p.relative_to(root / 'native').as_posix(), step) == step)
     for path in sorted(paths):
         edges.setdefault(path, []).append(step)
 print(json.dumps(edges, sort_keys=True))
@@ -555,7 +550,6 @@ def baseline(repo, base, temp):
         env = environment(repo) | export_env(repo, folder) | exported_path(folder)
         env["WOZMOD_TRACKED_TREE"] = git(repo, "rev-parse", f"{base}^{{tree}}")
         nodes = temp / "nodes.json"
-        # Use the same collector as the candidate, including for the first run on a pre-inventory base.
         with (temp / "collection.log").open("w", encoding="utf-8") as log:
             code = subprocess.run([*python, "-m", "pytest", *PYTEST, "-p", "_wozmod_cases",
                                    f"--record-cases={temp / 'cases.json'}", "--collect-only", "tests"],
@@ -602,7 +596,6 @@ def execute(repo, tree, selection, *, replay=False, base=None):
     strict = capacity - ordinary if overlap else capacity
 
     def run(phase):
-        # Fixtures, temporary files and the release encoder stay private to the phase.
         folder = export(repo, tree, Path(temp) / phase)
         python = venv(repo, tree, folder, native=bool(selection["slow"]) or selection["fast"] != [HYGIENE])
         env = environment(repo, phase == "slow") | export_env(repo, folder) | exported_path(folder)
@@ -771,11 +764,11 @@ def gate(repo, updates):
             continue
         tree = git(repo, "rev-parse", f"{new}^{{tree}}")
         if tree == git(repo, "rev-parse", "-q", "--verify", f"refs/heads/{MAIN}^{{tree}}", check=False):
-            continue  # a re-stamp or an amended message: main's content stays what it was
+            continue
         if git(repo, "for-each-ref", "--count=1", "--contains", new, "--format=%(refname)", "refs/remotes/") or any(
                 subprocess.run(["git", "merge-base", "--is-ancestor", new, tip], cwd=repo).returncode == 0
                 for tip in pending):
-            continue  # upstream's commit: a pull or a fast-forward to it
+            continue
         base = git(repo, "rev-parse", MAIN)
         if git(repo, "merge-base", base, new, check=False) != base:
             problems.append("rebase onto main before landing")
@@ -786,17 +779,22 @@ def gate(repo, updates):
     return problems
 
 
+def _run_mains_verifier(repo: Path, argv: list[str]) -> None:
+    """Replace this process with main's verify.py when this file differs from it, so a candidate cannot relax the
+    verifier that grants its own receipt."""
+    base = git(repo, "rev-parse", MAIN)
+    source = git(repo, "show", f"{base}:tools/verify.py")
+    if source != Path(__file__).read_text(encoding="utf-8").strip():
+        os.execv(sys.executable, [sys.executable, "-c", source, *argv])
+
+
 def main(argv):
     repo = Path(git(Path.cwd(), "rev-parse", "--show-toplevel"))
     if argv[:1] == ["watch"]:
         os.chdir(repo)
         os.execvp("uv", ["uv", "run", "--extra", "native", "--locked", "python", "tools/watch.py", *argv[1:]])
     if "__file__" in globals() and (argv == ["_gate"] or any(a.split("=")[0] == "--commit" for a in argv)):
-        # The candidate cannot relax the verifier that grants its own receipt.
-        base = git(repo, "rev-parse", MAIN)
-        source = git(repo, "show", f"{base}:tools/verify.py")
-        if source != Path(__file__).read_text(encoding="utf-8").strip():
-            os.execv(sys.executable, [sys.executable, "-c", source, *argv])
+        _run_mains_verifier(repo, argv)
     if argv == ["_gate"]:
         problems = gate(repo, sys.stdin.read().splitlines())
         for problem in problems:

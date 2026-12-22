@@ -31,7 +31,7 @@ def test_source_member_is_written_to_its_manifest_destination(tmp_path):
 
 
 def test_two_slices_of_one_disc_file_are_written_from_their_offsets(tmp_path):
-    # Bug: a slice is copied from the file's start, or the whole-file size check refuses a slice of a longer file.
+    """Bug: a slice is copied from the file's start, or the whole-file size check refuses a slice of a longer file."""
     image = _disc(tmp_path, b"0123456789")
     slices = {"first.bin": (1, b"12"), "second.bin": (6, b"678")}
     donor = Donor("synthetic", "xdvdfs", tuple(

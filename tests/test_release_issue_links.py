@@ -39,17 +39,17 @@ from synthetic import git_commit as _commit, git_run as _git
 
 @pytest.mark.linux_only("the Windows run has no git on its path; releases are built on the Linux host")
 def test_the_release_check_names_each_issue_the_changelog_and_the_commits_disagree_on(tmp_path: Path) -> None:
-    # Bug: an issue the changelog links as fixed has no `Reported in` line (it stays open, as #26 and #2 did in
-    # 0.3.0), or a `Reported in` line has no changelog link (it closes unannounced); or the previous release is the
-    # wrong tag (#5, reported before v1.0.0 and linked by its section, is counted for this release, or the commits of
-    # an earlier release hide a missing line), or the older section's links count for this one.
+    """Bug: an issue the changelog links as fixed has no `Reported in` line (it stays open, as #26 and #2 did in
+    0.3.0), or a `Reported in` line has no changelog link (it closes unannounced); or the previous release is the
+    wrong tag (#5, reported before v1.0.0 and linked by its section, is counted for this release, or the commits of
+    an earlier release hide a missing line), or the older section's links count for this one."""
     _git(tmp_path, "init", "-q", "-b", "main")
     _commit(tmp_path, "Fix the first crash\n\nReported in #5")
     _git(tmp_path, "tag", "v1.0.0")
-    _commit(tmp_path, "Fix a crash\n\nSee #7.\n\nReported in #3")  # #4 and #6 have no line, #7 only a mention
-    _commit(tmp_path, "Fix a hang\n\nReported in #6 and #8")  # #8 is not in the changelog
-    _git(tmp_path, "tag", "tools")  # not a version tag
-    _git(tmp_path, "tag", "v2.0.0")  # the release's own tag may already exist: never its own previous release
+    _commit(tmp_path, "Fix a crash\n\nSee #7.\n\nReported in #3")
+    _commit(tmp_path, "Fix a hang\n\nReported in #6 and #8")
+    _git(tmp_path, "tag", "tools")
+    _git(tmp_path, "tag", "v2.0.0")
 
     problems = closing.link_problems("2.0.0", CHANGELOG, cwd=str(tmp_path))
     missing_line = [n for n in (3, 4, 6, 9, 5, 7, 8) if any(p.startswith(f"#{n}: the changelog links") for p in problems)]

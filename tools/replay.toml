@@ -43,7 +43,7 @@ why = "kept: the DLL pin"
 [[fix]]
 name = "stale-stock-pieces-call"
 reason = "the stale stock-pieces call"
-why = """work/handbacks/slow-survey.md and design-brief.md: tools/stock_pieces.py called the voices step without the
+why = """tools/stock_pieces.py called the voices step without the
 speech argument it had gained, and nothing that runs by default ran the tool. Made again: the inputs it hands the
 steps leave out speech."""
 

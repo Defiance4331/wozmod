@@ -40,7 +40,6 @@ BEARINGS = {
 SPACE = 7.37
 
 
-# Keyed by word_key(word), the word's SHA-256, so the official word is not stored.
 ROWS = {
     "5a93503c1ee64215de74d5196e20c8da883582fea73bffde05b9aab9c85b034a": (+0.22, 7.45),
     "5ddcad9c51246326705eeab710470ffb4181b75a44e5769971ef05d61068e74d": (+0.46, 5.36),
@@ -52,7 +51,6 @@ ROWS = {
 }
 
 
-# Keyed by word_key(word), the word's SHA-256, so the official word is not stored.
 SETS = {
     "5a93503c1ee64215de74d5196e20c8da883582fea73bffde05b9aab9c85b034a": (0.0, 16.1298, 32.2219, 50.6363, 65.538, 90.6399, 110.9152, 130.1772, 148.6132),
     "5ddcad9c51246326705eeab710470ffb4181b75a44e5769971ef05d61068e74d": (0.0, 15.7694, 33.6331, 49.631, 71.6095, 91.9183, 111.2278, 129.6263),

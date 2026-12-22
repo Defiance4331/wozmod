@@ -37,11 +37,11 @@ def test_a_measuring_run_waits_for_another_worktrees_build_and_the_build_keeps_i
         while not (tmp_path / "started").exists():
             assert first.poll() is None and time.monotonic() < deadline, "the first run never started its work"
             time.sleep(0.02)
-        second = subprocess.Popen([sys.executable, "-c", (  # a benchmark's run, from the worktree's copy
+        second = subprocess.Popen([sys.executable, "-c", (
             f"import sys; sys.path.insert(0, {str(worktree / 'tools')!r}); import machine_lock; "
             "sys.exit(machine_lock.run(['sh', '-c', 'test -e first-done'], 'measure')[0])")], cwd=tmp_path, env=env)
         assert first.wait(10) == 3
-        assert second.wait(10) == 0  # within 10 s, though the orphan sleeps 30 s holding the run's descriptors
+        assert second.wait(10) == 0
         assert (tmp_path / "nested").exists()
     finally:
         first.kill()
@@ -77,12 +77,12 @@ def test_builds_games_and_test_runs_share_the_machine_and_a_measuring_run_waits_
     measured = []
     bench = _start(lambda: measured.append(lock.hold("measure", "a benchmark", 0.01)))
     for fd in held:
-        assert not bench.wait(0.2)  # it waits while any of them is on the machine
+        assert not bench.wait(0.2)
         os.close(fd)
     assert bench.wait(2)
     games = []
     game = _start(lambda: games.append(lock.hold("game", "a game", 0.01)))
-    assert not game.wait(0.3)  # and nothing goes in beside it
+    assert not game.wait(0.3)
     os.close(measured[0])
     assert game.wait(2)
     os.close(games[0])
@@ -96,10 +96,10 @@ def test_runs_started_one_after_another_do_not_keep_a_waiting_measuring_run_out(
     first = lock.hold(later, "the first", 0.01)
     claimed = []
     run = _start(lambda: claimed.append(lock.hold("measure", "bench", 0.01)))
-    time.sleep(0.2)  # the measuring run is waiting for the first
+    time.sleep(0.2)
     after = []
     second = _start(lambda: after.append(lock.hold(later, "the next", 0.01)))
-    assert not second.wait(0.3)  # the next queues behind the waiting measuring run
+    assert not second.wait(0.3)
     os.close(first)
     assert run.wait(2) and not second.is_set()
     os.close(claimed[0])
@@ -114,9 +114,9 @@ def test_a_run_that_began_waiting_first_goes_in_first(monkeypatch, tmp_path):
     run_1 = lock.hold("measure", "bench r1", 0.01)
     games, benches = [], []
     game = _start(lambda: games.append(lock.hold("game", "a game", 0.01)))
-    time.sleep(0.2)  # the game is in line
+    time.sleep(0.2)
     bench = _start(lambda: benches.append(lock.hold("measure", "bench r2", 0.01)))
-    time.sleep(0.2)  # the benchmark's next run is in line behind it
+    time.sleep(0.2)
     os.close(run_1)
     assert game.wait(2) and not bench.wait(0.3)
     os.close(games[0])
@@ -129,7 +129,7 @@ def test_a_run_that_died_waiting_does_not_hold_up_the_line(monkeypatch, tmp_path
     lock = _machine(monkeypatch, tmp_path)
     line = tmp_path / "work" / lock.LINE
     line.mkdir(parents=True)
-    (line / f"{0:020d}-1-measure").write_text("a killed benchmark", encoding="utf-8")  # no process holds it
+    (line / f"{0:020d}-1-measure").write_text("a killed benchmark", encoding="utf-8")
     got = []
     assert _start(lambda: got.append(lock.hold("build", "an install", 0.01))).wait(2)
     os.close(got[0])
@@ -147,12 +147,12 @@ def test_a_waiting_heavy_run_of_a_checkout_on_the_old_lock_is_not_passed_over(mo
     line.mkdir(parents=True)
     ticket = line / f"{0:020d}-1-heavy"
     ticket.write_text("an install on the old lock", encoding="utf-8")
-    with ticket.open("rb") as waiting:  # its run is alive and waiting: it holds its ticket
+    with ticket.open("rb") as waiting:
         fcntl.flock(waiting, fcntl.LOCK_EX)
         got = []
         build = _start(lambda: got.append(lock.hold("build", "a build", 0.01)))
         assert not build.wait(0.3)
-        ticket.unlink()  # its run went in, and has since ended
+        ticket.unlink()
     assert build.wait(2)
     os.close(got[0])
 
@@ -173,7 +173,7 @@ def test_an_option_before_the_command_is_answered_at_once_and_never_waits_in_lin
     """Bug: `machine_lock.py --help`, or an option the tool does not take, is read as the command to run, so it waits
     in the machine's line behind every measuring run and only then fails to start."""
     lock = _machine(monkeypatch, tmp_path)
-    held = lock.hold("measure", "a benchmark", 0.01)  # whatever waits for the machine now waits until the test ends
+    held = lock.hold("measure", "a benchmark", 0.01)
     rows = [(["--help"], 0, "out", "tools/machine_lock.py COMMAND"), (["-h"], 0, "out", "tools/machine_lock.py COMMAND"),
             (["--runs", "5", "true"], 2, "err", "--runs")]
     wrong = []
@@ -204,15 +204,15 @@ def test_a_test_run_goes_ahead_of_a_waiting_measuring_run_until_that_runs_turn_c
 
     bench_1 = lock.hold("measure", "bench run 1", 0.01)
     bench_2 = _start(lambda: run("bench 2", lambda: lock.hold("measure", "bench run 2", 0.01)))
-    time.sleep(0.2)  # bench run 2 waits for run 1
+    time.sleep(0.2)
     test_1 = _start(lambda: run("test 1", lambda: lock.hold("test", "test run 1", 0.01), first_done))
-    time.sleep(0.2)  # test run 1 arrives behind it, while bench run 1 still runs
+    time.sleep(0.2)
     os.close(bench_1)
     deadline = time.monotonic() + 2
     while not order and time.monotonic() < deadline:
         time.sleep(0.01)
     test_2 = _start(lambda: run("test 2", lambda: lock.hold("test", "test run 2", 0.01)))
-    time.sleep(0.3)  # test run 2 arrives while test run 1 runs: bench run 2's turn has come
+    time.sleep(0.3)
     first_done.set()
     assert all(done.wait(2) for done in (test_1, bench_2, test_2))
     assert order == ["test 1", "bench 2", "test 2"]
@@ -222,12 +222,12 @@ def test_a_run_ahead_that_leaves_while_a_waiting_run_names_it_does_not_end_the_w
     """Bug: the run ahead in line goes in, or ends, between a waiting run's look at the line and its read of that
     run's ticket for the wait message, and the read's FileNotFoundError ends the waiting run."""
     lock = _machine(monkeypatch, tmp_path)
-    game = lock.hold("game", "a game", 0.01)  # on the machine, shared, so the message names a run in line
+    game = lock.hold("game", "a game", 0.01)
     ahead = tmp_path / "work" / lock.LINE / f"{0:020d}-1-game"
     ahead.write_text("a game ahead", encoding="utf-8")
     alive = lock._alive
 
-    def leaves_once_seen(ticket):  # the run ahead is in line when the waiting run looks, gone a moment later
+    def leaves_once_seen(ticket):
         if ticket != ahead:
             return alive(ticket)
         ticket.unlink()
@@ -236,7 +236,7 @@ def test_a_run_ahead_that_leaves_while_a_waiting_run_names_it_does_not_end_the_w
     monkeypatch.setattr(lock, "_alive", leaves_once_seen)
     got = []
     bench = _start(lambda: got.append(lock.hold("measure", "a benchmark", 0.01)))
-    time.sleep(0.2)  # the benchmark has named who it waits for, and waits for the game
+    time.sleep(0.2)
     os.close(game)
     assert bench.wait(2)
     os.close(got[0])

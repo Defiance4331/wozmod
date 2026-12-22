@@ -16,7 +16,7 @@ def fake_ffmpeg(path, text):
 
 
 def test_source_tree_root_holds_the_files_the_install_reads():
-    # Bug: the root points one folder too high or too low, so every data file is "missing" when run from the source.
+    """Bug: the root points one folder too high or too low, so every data file is "missing" when run from the source."""
     for name in ("data/text/table.json", "data/art/lettering.json", "runtime/english_runtime.c"):
         assert (resources.root() / name).is_file(), name
 
@@ -27,9 +27,9 @@ def test_source_tree_root_holds_the_files_the_install_reads():
     pytest.param(False, False, None, id="neither"),
 ])
 def test_ffmpeg_is_the_bundled_one_else_the_one_on_path_else_none(tmp_path, monkeypatch, bundled, on_path, found):
-    # Bugs: shutil.which("ffmpeg") or a bare "ffmpeg" in the command finds the player's own ffmpeg before the bundled
-    # one; developers (no bundle) lose their PATH ffmpeg; or a fallback name instead of None, so check_inputs never
-    # says that ffmpeg is missing. The fakes write their own name, so the output says which one ran.
+    """Bugs: shutil.which("ffmpeg") or a bare "ffmpeg" in the command finds the player's own ffmpeg before the bundled
+    one; developers (no bundle) lose their PATH ffmpeg; or a fallback name instead of None, so check_inputs never
+    says that ffmpeg is missing. The fakes write their own name, so the output says which one ran."""
     fakes = {}
     if bundled:
         fakes["bundled"] = fake_ffmpeg(tmp_path / "bundle/ffmpeg/bin/ffmpeg", "bundled")
@@ -38,7 +38,8 @@ def test_ffmpeg_is_the_bundled_one_else_the_one_on_path_else_none(tmp_path, monk
         fakes["path"] = fake_ffmpeg(tmp_path / "path/ffmpeg", "path")
     monkeypatch.setenv("PATH", str(tmp_path / "path"))
     path = resources.ffmpeg()
-    assert (path and Path(path)) == (found and fakes[found])  # as paths: Windows finds a name in any case (ffmpeg.EXE)
+    # Windows file names ignore case: https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file
+    assert (path and Path(path)) == (found and fakes[found])
     if found:
         assert list(ffmpeg.each([([], b"clip", [])], 1)) == [f"{found}\n".encode()]
 
@@ -49,8 +50,8 @@ def test_ffmpeg_is_the_bundled_one_else_the_one_on_path_else_none(tmp_path, monk
     pytest.param(False, False, None, id="absent"),
 ])
 def test_voice_encoder_prefers_the_bundled_library_then_one_beside_ffmpeg(tmp_path, monkeypatch, bundled, beside_path, expected):
-    # Bug: a bundled release picks up a library from PATH before its own, a checkout with a voice library beside its
-    # ffmpeg fails to find it, or an absent library returns a fake path instead of None (breaking ffmpeg.each fallback).
+    """Bug: a bundled release picks up a library from PATH before its own, a checkout with a voice library beside its
+    ffmpeg fails to find it, or an absent library returns a fake path instead of None (breaking ffmpeg.each fallback)."""
     from wozmod import platform
 
     lib_name = platform.shared_library("wozmod_voice")
@@ -69,7 +70,7 @@ def test_voice_encoder_prefers_the_bundled_library_then_one_beside_ffmpeg(tmp_pa
 
 
 def test_lzp2_cache_key_needs_no_source_file(monkeypatch):
-    # Bug: the key read the codec's .py file, which a packaged program does not have (FileNotFoundError mid-install).
+    """Bug: the key read the codec's .py file, which a packaged program does not have (FileNotFoundError mid-install)."""
     from wozmod.art import packing
 
     namespace = {}
@@ -83,8 +84,8 @@ def test_lzp2_cache_key_needs_no_source_file(monkeypatch):
 
 
 def test_packaged_install_takes_the_dll_and_lettering_from_inside_the_bundle(tmp_path, monkeypatch, capsys):
-    # Bug: the defaults still point beside the program (where players no longer see the files), resolve against
-    # the working folder, or leak into source runs; or --dll and --lettering show up in --help.
+    """Bug: the defaults still point beside the program (where players no longer see the files), resolve against
+    the working folder, or leak into source runs; or --dll and --lettering show up in --help."""
     from wozmod import __main__ as cli
     seen = {}
     monkeypatch.setattr(cli, "install", lambda game, inputs, **_: seen.update(inputs))

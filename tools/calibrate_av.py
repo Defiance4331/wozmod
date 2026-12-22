@@ -11,23 +11,23 @@ import video_encoder
 
 
 def calibration(folder: Path, offset_ms: int, cycle: int, pipeline: tuple[str, ...]) -> float:
-    """A flash 100 ms into the picture, an impulse offset_ms later on the same clock."""
+    """A flash 100 ms into the picture, an impulse offset_ms later on the same clock. The audio track starts 20 ms late,
+    so a retime that ignores its mux timestamp fails."""
     folder.mkdir(parents=True, exist_ok=True)
     video, sink, log, out = (folder / n for n in ("raw.mkv", "audio.f32", "probe.log", "out.mkv"))
     frames = np.zeros((30, 144, 256, 4), dtype=np.uint8)
-    frames[6, 8:] = 255
+    frames[6, av_sync.CELL:] = 255
     rows = []
     for i, frame in enumerate(frames):
         n = i + 1
-        for cell in range(13):
+        for cell in range(av_sync.CELLS - 1):
             if not cell or n & (1 << (cell - 1)):
-                frame[:8, 8 * cell:8 * cell + 8] = 255
+                frame[:av_sync.CELL, av_sync.CELL * cell:av_sync.CELL * (cell + 1)] = 255
         rows.append(f"P {n} 0 {10_000_000 + i * 10_000_000 // 60:x}")
     log.write_text("\n".join(rows), encoding="utf-8")
     subprocess.run(["gst-launch-1.0", "-q", "fdsrc", "!", "rawvideoparse", "format=bgrx", "width=256",
                     "height=144", "framerate=60/1", "!", *pipeline, "!", "matroskamux", "!", "filesink",
                     f"location={video}"], input=frames.tobytes(), check=True, timeout=15)
-    # Start the audio track 20 ms later, so ignoring its mux timestamp fails the check.
     samples = np.zeros((24000, 2), dtype="<f4")
     samples[(80 + offset_ms) * 48] = .75
     samples.tofile(sink)
@@ -50,7 +50,7 @@ def calibration(folder: Path, offset_ms: int, cycle: int, pipeline: tuple[str, .
     if pixels.max() < 200 or sound.max() < .7:
         raise ValueError("missing flash or impulse")
     measured = (audio + sound.argmax() / 48000 - picture[pixels.argmax()]) * 1000
-    if abs(measured - offset_ms) > 1:  # Matroska timestamps here have millisecond resolution.
+    if abs(measured - offset_ms) > 1:
         raise ValueError(f"expected {offset_ms} ms, measured {measured:.3f} ms")
     return measured
 

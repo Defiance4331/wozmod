@@ -110,7 +110,7 @@ def extract_donor(
     destination = Path(destination)
     targets = tuple(_target(destination, member.path) for member in selected)
     destination.parent.mkdir(parents=True, exist_ok=True)
-    staging = staging_folder(destination.parent, ".donor-")  # the members are moved out: tempfile would lock them
+    staging = staging_folder(destination.parent, ".donor-")
     try:
         with _open_disc(image, donor) as disc:
             available = {member.path.casefold(): member for member in disc.files()}
@@ -138,5 +138,5 @@ def extract_donor(
                 target.parent.mkdir(parents=True, exist_ok=True)
                 os.replace(staged[member.path], target)
     finally:
-        shutil.rmtree(staging, ignore_errors=True)  # a virus scanner can hold a new file; a leftover folder is harmless
+        shutil.rmtree(staging, ignore_errors=True)
     return targets

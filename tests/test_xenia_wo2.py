@@ -17,7 +17,7 @@ def test_launch_sh_hands_xenia_the_disc_path_whole(tmp_path):
 
     xenia = tmp_path / "xenia"
     (xenia / "usr/bin").mkdir(parents=True)
-    fake = xenia / "usr/bin/xenia_canary"  # prints what it was given, one argument a line
+    fake = xenia / "usr/bin/xenia_canary"
     fake.write_text('#!/bin/bash\nprintf "%s\\n" "$LD_LIBRARY_PATH" "$@"\n', encoding="utf-8")
     fake.chmod(0o755)
     iso = tmp_path / "donor discs/it's wo2.iso"

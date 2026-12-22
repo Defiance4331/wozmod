@@ -22,23 +22,16 @@ from wozmod.formats.scripts import (
 from .narration_voices import container
 from .stage_moments import StageMoments
 
-# WO1 X360 ENS ordinals, as are the other WO1 X360 entries below. Its loader 0x822A28C0 reads ENS k as archive id 0xA53 + k;
-# 0x8219D948 loads the stage script ENS 88 + stage id.
+# Stage s loads ENS 88 + s (0x8219D978).
 WO1_SCRIPTS = range(88, 148)
 
 
-WO2_SCRIPTS = range(2796, 2864)
+WO2_SCRIPT_MEMBERS = range(2796, 2864)
 
 
-# Both games load a stage's script by its stage id: MOZ 0x4F06D0 reads LINKDATA2 entry s (key 0x109B + s), WO2 X360
-# 0x821B9BF0 ENS 103 + s (PS2 member 2796 + s, X360_ENS). The Dream stages are 40-67 in both. MOZ has 144 stages
-# (the stage table, LINKDATA1 4075, counts them), so its scripts are LINKDATA2 0-143.
+# Stage s loads LINKDATA2 entry s (0x4F06E7).
 MOZ_SCRIPTS = range(144)
 DREAM_SCRIPTS = tuple(zip(range(40, 68), range(2836, 2864), strict=True))
-# WO2 X360 plays each Dream stage with a fixed team, which its Dream scripts never test: default.pe offset 0x8EC8 (VA
-# 0x82008EC8, .rdata) holds 28 rows of 6 bytes, one per Dream stage 40-67, whose bytes 0-2 are the three officers.
-# In all 28 they are the team under which MOZ's team-gated events best reproduce WO2's scenes (WO2's reader of the
-# rows is untraced). MOZ holds the same officers at VA 0x6D62F2, where 0x476E00 reads them to unlock the stages.
 DREAM_TEAMS = 0x8EC8
 
 
@@ -48,40 +41,29 @@ def dream_teams(program: bytes) -> dict[int, frozenset[int]]:
             for k, (o, _) in enumerate(DREAM_SCRIPTS)}
 
 
-# WO2 PSP LINKDATA_NA.FNS members by stock Z Dream stage ordinal. The PSP loads a stage script as member stage id + 198
-# (0x1524C8: 0x1066C(5, [0x126FE64] + 0xC6) at 0x1524E4), so these are PSP stages 72-83; that MOZ stage s is PSP stage
-# s - 60 rests on the scripts alone (their voices fall in each PSP stage's range, table 0x25386C).
+# PSP stage s loads member s + 198 (0x1524E4); stock stage s is PSP stage s - 60.
 PSP_STAGE_MEMBERS = {ordinal: ordinal + 138 for ordinal in range(132, 144)}
 
 
 MIN_SHARED_VOICES = 0.9
 
 
-# Each narration entry's donor entry: WO1 X360 loads its still pages ENS 6 (0x8226F09C) and camp talk ENS 18
-# (0x822912DC), WO2 X360 its Z pages ENS 8 (id 0xEF2, 0x822B05A8) and Z stills ENS 32 (0xF0A, 0x822DDE28): ids from
-# 0xEEA read the English archive (0x8217B4B4), as ids from 0xA53 do on WO1. Their lines pair through narration_places.
+# (stock LINKDATA1 entry, donor, the ENS entry it loads, by PS2 member id for WO2): 0x822B05A8, 0x8226F09C,
+# 0x822DDE28, 0x822912DC.
 NARRATION = ((4071, WO2_X360.name, 60), (4073, WO1_X360.name, 6), (4103, WO2_X360.name, 59), (4105, WO1_X360.name, 18))
 
 
-# The briefing of Dream stage s. MOZ shows LINKDATA1 4190 block s - 0x28 for stages 0x28-0x43 and s - 0x68 for
-# 0x84-0x8F (0x548C4A). WO2 X360 shows ENS s + 0xF0D - 0xEEA (0x822B05D0, the stage at [0x82575DD8 + 0x55E0]), PS2
-# member s + 61, for the stages 40-67, which it numbers as MOZ does (DREAM_SCRIPTS). WO2 PSP shows LINKDATA_NA.FNS
-# member s - 7 for 0x28-0x43 and s - 11 for its own Z Dream stages 0x48-0x53 (0x2111CC to 0x2111E0, the stage at
-# 0x126FE64), which MOZ numbers 0x84-0x8F (the PSP loads stage script s + 198 at 0x1524E4, PSP_STAGE_MEMBERS); so
-# block e is PSP member e + 33. Each block, entry and member holds one string, which each draw shows whole (PSP
-# 0x2115B0). So block e pairs with PS2 member BRIEFINGS[1][e] (WO2 X360), and the blocks after them with the PSP
-# members BRIEFINGS[2], which only the PSP holds.
+# The stock entry, then its blocks' PS2 and PSP members in order. Stage s shows block s - 0x28, or s - 0x68 from 0x84
+# (0x548C4A); WO2 X360 shows ENS s + 35 (0x822B05D0), and the PSP its own stage's member s - 11 (0x2111DC).
 BRIEFINGS = (4190, range(101, 129), range(61, 73))
 
 
-# A WO1 event slot s loads the entry 0x82293F60 gives it, and MOZ slot s + 68 (0x49A9B0) loads the stock one.
+# WO1 event slot s loads the entry 0x82293F60 gives it; stock slot s + 68 loads the one 0x49A9B0 gives it.
 EVENTS = ((range(177, 239), WO2_X360.name, 2692), (range(245, 283), WO1_X360.name, -96),
           (range(283, 384), WO1_X360.name, -18), (range(401, 402), WO1_X360.name, -35))
 
 
-# Every WO1 X360 event file: 0x82293F60 gives each slot one of ENS 149 to 366. Slot 0x25 loads ENS 187 + b, b the
-# player's officer (0 to 78), a variant per officer of one scene; MOZ plays one fixed file there (stock 283) that
-# holds lines of several variants.
+# 0x82293F60 loads ENS 149 to 366, where slot 0x25 has a file per officer of the player's (ENS 187 to 265).
 WO1_EVENT_ENTRIES = range(149, 367)
 
 
@@ -94,41 +76,24 @@ def donor_event_entries(source: str) -> list[int]:
 QUOTES = (4084, 21, 45)
 
 
-# Stock officer tables a donor lacks, as (first stock officer, count). The quote table index is the officer's
-# id in all three games (MOZ 0x4F6317, WO2 X360 0x821BE828, WO1 X360 0x821A2208). X360 lacks MOZ officers 94 and 95;
-# WO1 has officers 0-78 then its generic officers, which are MOZ 96-104, so it lacks MOZ 79-95.
+# (first stock officer the donor lacks, how many). A quote table's index is its officer's id in every game (0x4F6317,
+# WO2 X360 0x821BE828, WO1 X360 0x821A2208, PSP 0x15AAE0).
 QUOTE_INSERT = (94, 2)
 WO1_QUOTE_INSERT = (79, 17)
-# The WO2 PSP has every stock table: its loader 0x15AD9C reads LINKDATA_NA.FNS member 0x1B (PSP_QUOTES) into 0x6B
-# officer tables after the two format tables, as MOZ 0x4F7160 does, and its pickers index them by the officer
-# record's byte +5 as MOZ does (PSP 0x15AAE0, MOZ 0x4F6317), so none is inserted.
+# the FNS member the PSP loads (0x15ADB4)
 PSP_QUOTES = 27
 PSP_QUOTE_INSERT = (0, 0)
-# Inside a paired table, stock slot k pairs with donor slot k: the three games turn a battle event into a slot the
-# same way. One switch on the event word dispatches each (MOZ 0x4F85D0, WO2 X360 0x821C0B18, WO1 X360 0x821A4230; the
-# cases pair one to one) to the same slots, such as slot 7 (MOZ 0x4F685C, X360 0x821BE830, WO1 0x821A2210), or to the
-# same base plus 3 times the place of the met officer in the speaker's list (MOZ 0x4F6220, X360 0x821BE360, WO1
-# 0x821A1D60), and the pickers read that slot of the officer's table (MOZ 0x4F6160, X360 0x821BE2F8). Format entries
-# pair the same way (event 1: MOZ 0x4F6FAD, X360 0x821BEF20, WO1 0x821A290C). WO1 lacks the events WO2 added, so it
-# has slots 0-66 and format entries 0-13. No code in any of the games reads slots 16-21 or format table 1's entries 2
-# and 10. The WO2 PSP's switch 0x15A5A8 (jump table 0x23A7A0) has the same cases and slots (slot 7: 0x159110; the
-# rival step 0x157C08 adds 3 times the place; format event 1 reads entry 3 at 0x15A4D8), except that its event 12 has
-# the event officer say slot 1 (0x158A98) where MOZ 0x4F7AA0 picks 1, 2, 3 or 22 + 3i; the PSP data still labels
-# each line of those slots with its slot (@SVnnn_kk, kk = k). The PSP voices only a line ending @NNNN (slots 0, 1 and
-# 70): 0x1568C4 reads NNNN - 1 and 0x1BE014 plays it (formats.voice_ids.RECORD_BASE).
+# The slots each game's quote switch picks (0x4F85D0, WO2 X360 0x821C0B18, WO1 X360 0x821A4230, PSP 0x15A5A8).
 QUOTE_SLOTS = (*range(16), *range(22, 71))
 
 
 def quote_slot_read(table: int, slot: int) -> bool:
-    """Whether the quote code of any of the games reads slot of quote table (the join above): every entry of the two
+    """Whether the quote code of any of the games reads slot of quote table: every entry of the two
     format tables, and an officer table's QUOTE_SLOTS. A line in another slot is never shown, so never voiced."""
     return table < 2 or slot in QUOTE_SLOTS
 
 
-# WO2 X360 ENS ordinals by PS2 member id; ENS k is archive id 0xEEA + k. A stage script is ENS 103 + stage id
-# (0x821B9BF0 asks for archive id 0xF51 + stage), PS2 member 2796 + stage id. The officer quotes are ENS 17 (0xEFB,
-# 0x821BF0B0, once at start), the Z stills ENS 32 and the Z pages ENS 8 (NARRATION), and the Dream briefings ENS 75-102
-# (BRIEFINGS).
+# By PS2 member id. ENS k is archive id 0xEEA + k, and stage s loads id 0xF51 + s (0x821B9C24).
 X360_ENS = {45: 17, 59: 32, 60: 8, **{m: m - 26 for m in range(101, 129)},
             **{m: m - 2693 for m in range(2796, 2969)}}
 
@@ -162,7 +127,7 @@ class Wo2Donor:
     source: str
 
     def scripts(self) -> dict[int, Script]:
-        return {m: parse_script(d, self.order) for m, d in self.members(list(WO2_SCRIPTS)).items()}
+        return {m: parse_script(d, self.order) for m, d in self.members(list(WO2_SCRIPT_MEMBERS)).items()}
 
 
 def x360_members(ens: Path, members) -> dict[int, bytes]:
@@ -187,13 +152,6 @@ def pair_scripts(moz: dict[int, Script], donors: list[Script]) -> dict[int, Scri
         if len(voices & best[0]) / len(voices | best[0]) >= MIN_SHARED_VOICES:
             pairs[ordinal] = best[1]
     return pairs
-
-
-# A stage script's records pair with a donor script's through the commands that show them, not through their places
-# in the tables, as MOZ inserts, drops and moves records and events. The command dispatchers are MOZ 0x4F3AB0, WO2 X360
-# 0x821BC1E4 and WO1 X360 0x8219FD28; scripts.NOTICE and SPEAK cite the handlers and the words they read. The speaker word of a speak
-# command names a person; MOZ numbers its persons with insertions (measured: WO2 X360 persons 0-90 are MOZ 0-90,
-# 97-567 are +16, 631-789 are +53), so person_map learns the numbering from the scripts themselves.
 
 
 def _commands(script: Script, speaker: Callable[[int], object] | None = None) -> list[tuple[tuple, tuple | None]]:
@@ -286,9 +244,9 @@ def _record_keys(script: Script, table: str, key: Callable[[tuple], object]) -> 
 
 def stage_join(moz: Script, donor: Script, persons: dict[int, int], team: frozenset[int] | None = None,
                wo1: bool = False) -> tuple[dict[tuple[str, int], int], dict[int, int]]:
-    """Pair a stock stage script's spoken lines with its donor script's: ("dialog", stock line) to donor line
-    (decisions ledger text row 49). persons are the stock persons' donor persons, team the donor's fixed team (Dream
-    stages 40-67, dream_teams), wo1 whether the donor is WO1 X360 (its condition types are numbered apart).
+    """Pair a stock stage script's spoken lines with its donor script's: ("dialog", stock line) to donor line.
+    persons are the stock persons' donor persons, team the donor's fixed team (Dream stages 40-67, dream_teams), wo1
+    whether the donor is WO1 X360 (its condition types are numbered apart).
 
     A line pairs by its moments (stage_moments): the donor line each matched stock event, or chain, speaks where the
     line is spoken. A line no moment reaches, or whose moments speak different donor lines, pairs by its table
@@ -307,7 +265,7 @@ def stage_join(moz: Script, donor: Script, persons: dict[int, int], team: frozen
     matching = StageMoments(moz, donor, persons, notices, team, wo1)
     moments = matching.line_moments()
     pairs = {r: d for r, (d, *more) in moments.items() if not more}
-    spoken = defaultdict(set)  # donor line: the stock lines its moments speak it at
+    spoken = defaultdict(set)
     for r, lines in moments.items():
         for d in lines:
             spoken[d].add(r)
@@ -361,22 +319,8 @@ def stage_joins(moz: dict[int, Script], wo1: dict[int, Script], wo2: dict[int, S
     return joins
 
 
-# A notice pairs with the donor notice its command's counterpart shows. The counterparts come from an optimal
-# alignment of the two command streams (each event's commands, then an end mark), not from the notice tables or a
-# greedy stream match: MOZ reorders commands inside an event, splits, moves and copies events, and runs of notices
-# share a format, so both of those drift (round 1 left 118 shown notices unpaired between them).
-# - Two commands can be the same command when their opcodes agree, a speak's speaker maps (person_map), and a notice's
-#   words 3 and 4 agree (NOTICE_WORDS). All three notice handlers read word 1 as the record, word 2 as a unit of the
-#   stage's own table, word 3 as the variable the text shows and word 4 as its format (cases 0-4): MOZ 0x4F1890
-#   (0x4F18A4, 0x4F18B6, 0x4F1903, 0x4F190E), WO2 X360 0x821BA268 (0x821BA280, 0x821BA288, 0x821BA2D8, 0x821BA2EC),
-#   WO1 X360 0x8219DFD0 (0x8219DFE8, 0x8219DFF0, 0x8219E048, 0x8219E03C). MOZ renumbers the units, so word 2 is left
-#   out. A notice MOZ edited (other words 3 and 4) pairs with nothing: the format says what the text holds (1 adds
-#   the unit's officer name), and 29 of the 30 Dream notices MOZ gave another format gained a name.
-# - A pair of commands scores 1 plus the likeness of their two events: the share of commands they have in common,
-#   a speak counted with the donor line its own line pairs with (stage_join). A pair of commands that show text
-#   scores more than all other pairs together, so likeness decides between the places a notice could go.
-# - Where several alignments score the same, a notice pairs only where the earliest and the latest give it the same
-#   donor notice, and a stock notice whose commands' counterparts show different donor notices pairs with none.
+# A notice command's text variable and format (0x4F1903, 0x4F190E). Its word 2, the unit, is numbered apart in each
+# game's stage tables (0x4F18B6, WO2 X360 0x821BA288).
 NOTICE_WORDS = (3, 4)
 
 
@@ -398,16 +342,17 @@ def _command_rows(script: Script, speaker: Callable[[int], object], line: Callab
     return rows, events
 
 
+LIKENESS_SCALE = 1000
+
+
 def _alignment(stock: Script, donor: Script, persons: dict[int, int], lines: dict[int, int]
                ) -> tuple[dict[int, set[int]], dict[int, set[int]]]:
-    """The earliest and the latest optimal alignment of two stage scripts' command streams (see above; lines are the
+    """The earliest and the latest optimal alignment of two stage scripts' command streams (lines are the
     stock lines' donor lines so far, persons the stock persons' donor persons), each as the donor notices the
     counterparts of each stock notice's commands show."""
     ours, oe = _command_rows(stock, lambda p: persons.get(p, ("stock", p)), lambda r: lines.get(r, ("stock", r)))
     theirs, te = _command_rows(donor, lambda p: p, lambda r: r)
 
-    # Two events' likeness: the commands they have in common (likeness tokens, by count) over the larger event's
-    # count, in thousandths, so that the scores are exact and ties compare equal.
     holders: dict[tuple, Counter] = defaultdict(Counter)
     for (_, bag, _), f in zip(theirs, te, strict=True):
         holders[bag][f] += 1
@@ -417,12 +362,11 @@ def _alignment(stock: Script, donor: Script, persons: dict[int, int], lines: dic
         for f, their_count in holders[bag].items():
             likeness[e][f] += min(count, their_count)
     for e, row in enumerate(likeness):
-        row[:] = [k * 1000 // max(sizes[e], their_size) for k, their_size in zip(row, their_sizes, strict=True)]
-    # The table and its traces are native (streams.rs): each row as (token number, what a pair of it scores before
-    # likeness), their rows as (token number, event).
-    heavy = 2000 * (len(ours) + len(theirs)) + 1
+        row[:] = [k * LIKENESS_SCALE // max(sizes[e], their_size) for k, their_size in zip(row, their_sizes, strict=True)]
+    shows_text_score = 2 * LIKENESS_SCALE * (len(ours) + len(theirs)) + 1
     numbers: dict[tuple, int] = {}
-    our_rows = [(numbers.setdefault(token, len(numbers)), heavy if c and c[0] in (NOTICE, SPEAK) else 1000, e)
+    our_rows = [(numbers.setdefault(token, len(numbers)),
+                 shows_text_score if c and c[0] in (NOTICE, SPEAK) else LIKENESS_SCALE, e)
                 for (token, _, c), e in zip(ours, oe, strict=True)]
     their_rows = [(numbers.setdefault(token, len(numbers)), f) for (token, _, _), f in zip(theirs, te, strict=True)]
     if not hasattr(native.module, "stream_alignments"):
@@ -441,7 +385,8 @@ def _alignment(stock: Script, donor: Script, persons: dict[int, int], lines: dic
 
 def notice_join(join: StageJoin) -> dict[int, int]:
     """Each shown stock notice of a stage join's stock script with its donor notice: the one its commands'
-    counterparts show (see above)."""
+    counterparts show. A notice is left out when its commands show different donor notices, or when the earliest and the
+    latest best alignment disagree."""
     return _notice_pairs(join.stock, join.donor, join.persons, {r: d for (_, r), d in join.pairs.items()})
 
 
@@ -456,22 +401,13 @@ def _decoded(pairs) -> list[tuple[bytes, str]]:
             if jp.strip(b" \n\x81\x40") and en and (text := donor_text(en)) and text.strip()]
 
 
-# A narration line pairs with the donor line the donor's draw shows for the same page, scene, record or command
-# (tests/test_voice_blocks.py reads the places of both programs and joins the voices the same way):
-# - 4073 / WO1 ENS 6, pages: page p shows line j of MESC block p (MOZ 0x5610DF; WO1 X360 0x8226F038 keeps the page at
-#   [obj+0xB4] and the line at [obj+0xB9]).
-# - 4105 / WO1 ENS 18, camp talk: line j of scene s is MESC line j plus the line counts of the scenes before s (MOZ
-#   0x59B3D0, WO1 X360 0x8228F8F8); container entry s starts with its scene's line count, and the MESC is the last.
-# - 4071 / WO2 ENS 8, Z pages: record k of stage s shows MESC line word 1; the stage's records are container entry
-#   s + 1 (MOZ 0x55FB0E) or s + 4 (WO2 X360 0x822B09C8).
-# - 4103 / WO2 ENS 32, Z stills: the i-th text command (kind 2) of scene n shows the MESC line in its u32 word 3
-#   (MOZ 0x59AEC0, WO2 X360 0x822DC8DC); scene n is entry n + 2 (MOZ 0x599A75) or n + 5 (WO2 X360 0x822DCB24).
+# The first stage's or scene's container entry, stock and donor: 0x55FB07, 0x822B09C8; 0x599A75, 0x822DCB24.
 NARRATION_ENTRIES = {4071: (1, 4), 4103: (2, 5)}
 
 
 def narration_places(entry: int, moz: bytes, donor: bytes) -> list[tuple[tuple[int, int], tuple[int, int]]]:
     """Each shown stock narration line's (MESC block, line) with the donor's for the same page, scene, record or
-    command (see above)."""
+    command."""
     if entry == 4073:
         return [((p, j), (p, j)) for p, (a, b) in enumerate(zip(mesc_blocks(moz), mesc_blocks(donor), strict=False))
                 for j in range(min(len(a), len(b)))]

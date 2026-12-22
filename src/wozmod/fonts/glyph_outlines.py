@@ -21,12 +21,12 @@ from pathlib import Path
 
 MAGIC = b"WZGO"
 VERSION = 2
-CELL = 1200  # font units to the game's 24-unit glyph cell
-TOLERANCE = 1.0  # font units a flattened curve may stray from the true one
-EDGE = 1.0  # font units a stem side may lean and still count as vertical
-STEM_RANGE = (60, 260)  # font units a stem may be wide (the face's stems are 105 to 133)
-STEM_LENGTH = 100  # font units a straight side must run to count as a stem
-SAME_WIDTH = 2  # font units between stem widths that are one width
+CELL = 1200
+TOLERANCE = 1.0
+EDGE = 1.0
+STEM_RANGE = (60, 260)
+STEM_LENGTH = 100
+SAME_WIDTH = 2
 
 
 def flatten(contour: list) -> list[tuple[float, float]]:
@@ -76,7 +76,7 @@ def stems(contours: list[list[tuple[float, float]]]) -> list[tuple[int, int]]:
     """Vertical stems as (left x, right x): pairs of a left side (ink to its right) and the nearest right side
     across ink, overlapping in height. Sides are straight vertical runs at least STEM_LENGTH long, or the
     leftmost/rightmost points of a contour (the sides of o, c, O)."""
-    sides = []  # (x, y low, y high)
+    sides = []
     for pts in contours:
         n = len(pts)
         for i in range(n):
@@ -95,14 +95,14 @@ def stems(contours: list[list[tuple[float, float]]]) -> list[tuple[int, int]]:
             lefts.append((x, lo, hi))
         elif ink_left and not ink_right:
             rights.append((x, lo, hi))
-    found = []  # (height, left, right)
+    found = []
     for x, lo, hi in sorted(set(lefts)):
         across = [r for r in rights if STEM_RANGE[0] <= r[0] - x <= STEM_RANGE[1] and r[1] <= hi and lo <= r[2]
                   and _inside(contours, (x + r[0]) / 2, (max(lo, r[1]) + min(hi, r[2])) / 2)]
         if across:
             r = min(across, key=lambda r: r[0])
             found.append((min(hi, r[2]) - max(lo, r[1]), round(x), round(r[0])))
-    out = []  # the tallest of stems that overlap across x (the stem of i, not its dot)
+    out = []
     for _, left, right in sorted(found, reverse=True):
         if all(right <= a or left >= b for a, b in out):
             out.append((left, right))
@@ -174,7 +174,8 @@ def encode(glyphs: dict[int, dict], zone: dict[str, int], base: int) -> bytes:
 
 def extract() -> bytes:
     """The face as JSON for `from_json`, each glyph placed in its advance as the game's width table spaces it
-    (side_spacing: room for each side by the side's shape). Lengths are rounded as `encode` stores them."""
+    (side_spacing: room for each side by the side's shape). Lengths are rounded as `encode` stores them.
+    It holds the popups' typesetting but no donor words: those reach `from_json` as reports."""
     from . import raster, side_spacing, wo1vec
 
     spacing = side_spacing.font_spacing()
@@ -195,7 +196,6 @@ def extract() -> bytes:
     stored = {number: {"offset": round(g["offset"]), "stems": g["stems"], "bars": g["bars"],
                        "contours": [[[round(v) for v in p] for p in c] for c in g["contours"]]}
               for number, g in glyphs.items()}
-    # Keep the face and typesetting separate from the player's donor words.
     menu = json.loads(Path(__file__).with_name("ff_outlines").joinpath("menusans_ff.json").read_text(encoding="utf-8"))
     reports = {"glyphs": menu["cuts"]["message"], "units": menu["units_per_design_unit"],
                "lines": {str(i): menu["assets"][f"4079.{i}"]["lines"][0] for i in range(172, 175)}}
@@ -240,7 +240,7 @@ def _report_glyphs(reports: dict, words: dict[int, str]) -> dict:
     """Sixteen glyph slots per popup beyond the Latin table. Keep fractional
     origins until the runtime fits each stem to the actual display pixels."""
     result = {}
-    unit = CELL / 32  # a 128 x 32 strip
+    unit = CELL / 32
     for item, text in words.items():
         line = reports["lines"][str(item)]
         if len(line["origins"]) > 16:

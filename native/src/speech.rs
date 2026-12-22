@@ -16,6 +16,8 @@ use std::sync::Once;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
+const ERR_FATAL: c_int = 4;
+
 /// Samples a second of the speech PocketSphinx's en-us model is made for.
 pub const RATE: usize = 16_000;
 
@@ -70,8 +72,7 @@ unsafe extern "C" {
     fn err_set_loglevel(level: c_int) -> c_int;
 }
 
-// The C maths library, for PocketSphinx (csrc/ps_math.h): the libm crate's functions are IEEE arithmetic only, so they
-// give the same bits on every platform.
+/// The maths functions csrc/ps_math.h sends PocketSphinx to. Each must give the same bits on every platform.
 macro_rules! maths {
     ($($c:ident $cf:ident = $f:ident $ff:ident;)*) => {$(
         #[unsafe(no_mangle)]
@@ -154,7 +155,7 @@ impl Recogniser {
         let failed = || format!("PocketSphinx could not load the speech model {}", model.hmm.to_string_lossy());
         static QUIET: Once = Once::new();
         QUIET.call_once(|| unsafe {
-            err_set_loglevel(4); // ERR_FATAL: once, as PocketSphinx keeps the level in a global
+            err_set_loglevel(ERR_FATAL);
         });
         unsafe {
             let config = ps_config_init(std::ptr::null());
@@ -177,7 +178,7 @@ impl Recogniser {
                 ps_config_set_float(config, c("pbeam").as_ptr(), 1e-20);
             }
             let ps = ps_init(config);
-            ps_config_free(config); // the decoder keeps its own reference
+            ps_config_free(config);
             if ps.is_null() { Err(failed()) } else { Ok(Recogniser(ps)) }
         }
     }

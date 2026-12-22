@@ -6,17 +6,17 @@ import pytest
 
 from wozmod.formats.voice_ids import EVENT_VOICES
 from wozmod.voices.lips import (
-    SPEECH_RATE, TAG, X360_TAG, Speech, donor_lips, english_lips, learned_shapes, lip_bank, mouthed, retimed, shapes,
-    stock_lips, wo1_fits, x360_fits,
+    TAG, X360_TAG, Speech, donor_lips, english_lips, learned_shapes, lip_bank, mouthed, retimed, shapes, stock_lips,
+    wo1_fits, x360_fits,
 )
-from wozmod.voices.phones import PHONE_RATE
 from synthetic import kovs
 
-pytest.importorskip("wozmod_native")
+native = pytest.importorskip("wozmod_native")
 
 
 REST = b"\x00\x37\x64\x00"
-SHUT = 55  # track B's rest: the mouth closed
+SHUT = 55
+SPEECH_RATE = native.LIP_SPEECH_RATE
 FRAME = SPEECH_RATE // 30
 
 
@@ -70,18 +70,18 @@ def _tracks(block):
 
 
 def test_each_english_clip_gets_the_block_its_donor_plays_with_it_or_one_made_from_its_speech():
-    # Catches: a block read from the wrong offset, X360 lengths, counts or the header words after them left
-    # big-endian, a line with no text dropped, a donor line paired with the wrong clip, one donor's fit rule applied
-    # to the other, a made block that misses the clip length or keeps the Japanese mouth, and the clips of the lines
-    # with their own block left out of what the mouths are learned from.
+    """Catches: a block read from the wrong offset, X360 lengths, counts or the header words after them left
+    big-endian, a line with no text dropped, a donor line paired with the wrong clip, one donor's fit rule applied to
+    the other, a made block that misses the clip length or keeps the Japanese mouth, and the clips of the lines with
+    their own block left out of what the mouths are learned from."""
     tracks = [[(0, 127, 10)], [(55, 127, 4), (60, 127, 6)], [(100, 127, 10)]]
-    face = [[(0, 127, 20)], [(100, 127, 20)]]  # tracks A and C stretched to the clip
+    face = [[(0, 127, 20)], [(100, 127, 20)]]
     x360 = _event(">", [(3, b"donor", _block(">", 20, tracks)), (4, b"", _block(">", 10, tracks))])
     wo1 = _event(">", [(3, b"donor", _block(">", 20, tracks))])
     stock = _event("<", [(5, b"stock", _block("<", 10, tracks))])
     clips = {100: _clip(20), 101: _clip(20), 200: _clip(30), 201: _clip(20)}
     sources = {100: "wo2-x360", 101: "wo2-x360", 200: "wo1-x360", 201: "wo1-x360"}
-    speech = " " * 4 + "#" * 26  # speech from frame 4, where the blocks of 100 and 200 open the mouth
+    speech = " " * 4 + "#" * 26
     decoded = []
 
     def decode(some, rate):
@@ -93,22 +93,21 @@ def test_each_english_clip_gets_the_block_its_donor_plays_with_it_or_one_made_fr
         "wo1-x360": ({200: 960, 201: 961}, donor_lips([wo1], ">", *EVENT_VOICES["wo1-x360"][1:]), wo1_fits),
     }, decode, {}, Deaf())
 
-    assert lips[100] == _block("<", 20, tracks)  # X360 line 3 plays clip 1398 + 3 and runs the whole clip
-    assert lips[200] == _block("<", 20, tracks)  # WO1 line 3 plays record 957 + 3; its block ends with the speech
-    # X360 line 4 shipped a block half the clip's length; no WO1 line plays record 961, so 201 has the stock block
+    assert lips[100] == _block("<", 20, tracks)
+    assert lips[200] == _block("<", 20, tracks)
     for voice in (101, 201):
         made = _tracks(lips[voice])
         assert (struct.unpack_from("<I", lips[voice], 12)[0], made[0], made[2]) == (20, *face)
-        assert shapes(lips[voice]) == bytes([0] * 4 + [5] * 16)  # what speech was keyed with in 100 and 200
+        assert shapes(lips[voice]) == bytes([0] * 4 + [5] * 16)
     every = [100, 101, 200, 201]
-    assert (tiers, decoded) == ({"donor": 2, "generated": 2}, [(every, SPEECH_RATE), (every, PHONE_RATE)])
+    assert (tiers, decoded) == ({"donor": 2, "generated": 2}, [(every, SPEECH_RATE), (every, native.PHONE_RATE)])
     bank = lip_bank(lips)
     for voice, block in lips.items():
         offset, size = struct.unpack_from("<II", bank, 4 + 8 * voice)
         assert bank[offset:offset + size] == block
 
 
-TONES = {1: 300.0, 2: 700.0, 3: 1500.0, 4: 3200.0}  # a synthetic shape's sound: one tone each, silence for shut
+TONES = {1: 300.0, 2: 700.0, 3: 1500.0, 4: 3200.0}
 
 
 def _runs(seed, frames, allowed):
@@ -145,13 +144,13 @@ def _split(line):
 
 
 def test_a_line_without_its_own_block_gets_the_shapes_its_sound_had_in_the_lines_with_one():
-    # Bugs: features or labels a lip frame off from the speech, so every change of shape lands a frame early or late;
-    # a value of the second or third set read as the wrong shape, or dropped, when learning (most known lines here use
-    # those sets, and only they show shapes 3 and 4); the mouth written in the first set under a face of the third;
-    # a silent frame given an open mouth.
+    """Bugs: features or labels a lip frame off from the speech, so every change of shape lands a frame early or late;
+    a value of the second or third set read as the wrong shape, or dropped, when learning (most known lines here use
+    those sets, and only they show shapes 3 and 4); the mouth written in the first set under a face of the third;
+    a silent frame given an open mouth."""
     lines = {voice: _runs(voice, 120, [0, 1, 2] if voice < 4 else [0, 1, 2, 3, 4]) for voice in range(12)}
     unseen = _runs(99, 150, [0, 1, 2, 3, 4])
-    face = _block(">", 40, [[(0, 127, 40)], [(85, 127, 1), (88, 127, 39)], [(100, 127, 40)]])  # set 2
+    face = _block(">", 40, [[(0, 127, 40)], [(85, 127, 1), (88, 127, 39)], [(100, 127, 40)]])
     blocks = {voice: _block(">", 120, [[(0, 127, 120)], _keyed(line, voice % 3 if voice >= 4 else 0), [(100, 127, 120)]])
               for voice, line in lines.items()} | {99: face}
     speech = {voice: _sound(line, voice) for voice, line in lines.items()} | {99: _sound(unseen, 99)}
@@ -166,14 +165,14 @@ def test_a_line_without_its_own_block_gets_the_shapes_its_sound_had_in_the_lines
 
 
 def test_a_sound_shorter_than_any_run_of_the_known_mouths_does_not_change_the_mouth():
-    # Bug: the path changes shape wherever a frame or two sound like another shape, so the mouth twitches inside a
-    # held shape, though every mouth it learned from (Koei's, here runs of 4 frames or more) holds a shape longer.
+    """Bug: the path changes shape wherever a frame or two sound like another shape, so the mouth twitches inside a
+    held shape, though every mouth it learned from (Koei's, here runs of 4 frames or more) holds a shape longer."""
     lines = {voice: _runs(voice, 120, [0, 1, 2, 3, 4]) for voice in range(8)}
     known = {voice: (_said(_sound(line, voice)), _block("<", 120, [[(0, 127, 120)], _keyed(line, 0), [(100, 127, 120)]]))
              for voice, line in lines.items()}
     held, heard = _runs(99, 150, [0, 1, 2, 3, 4]), []
     for run in _split(held):
-        if run[0] and len(run) >= 8:  # 1 or 2 frames of another open shape, 3 frames into the run
+        if run[0] and len(run) >= 8:
             blip = [1 + run[0] % 4] * (1 + len(run) % 2)
             run = run[:3] + blip + run[3 + len(blip):]
         heard += run
@@ -187,9 +186,9 @@ def _phoned(line, phone_of):
 
 
 def test_the_phones_choose_between_shapes_that_sound_alike():
-    # Bugs: the phone table left out of the scores, or added with the wrong sign; the table of phones heard with no
-    # words used for a line aligned to its words, or the other way round; a line's phones read for another line.
-    # Here shapes 3 and 5 sound the same, so only the phones tell them apart, and the two kinds of phone disagree.
+    """Bugs: the phone table left out of the scores, or added with the wrong sign; the table of phones heard with no
+    words used for a line aligned to its words, or the other way round; a line's phones read for another line.
+    Here shapes 3 and 5 sound the same, so only the phones tell them apart, and the two kinds of phone disagree."""
     def line(seed):
         rng = random.Random(seed)
         return [s for _ in range(20) for s in [0] * 6 + [rng.choice((3, 5))] * 6]
@@ -213,8 +212,8 @@ def test_the_phones_choose_between_shapes_that_sound_alike():
 
 
 def test_every_track_runs_the_whole_of_a_long_line():
-    # Bug: a key's frames are a byte, so a stretch longer than 255 frames was cut short: the track then ended early
-    # (its frames no longer add up to the block's length) and the mouth or face jumped to its last pose too soon.
+    """Bug: a key's frames are a byte, so a stretch longer than 255 frames was cut short: the track then ended early
+    (its frames no longer add up to the block's length) and the mouth or face jumped to its last pose too soon."""
     line = bytes([0] * 10 + [3] * 30 + [0] * 560)
     face = _block("<", 10, [[(0, 127, 1), (20, 127, 9)], [(60, 127, 10)], [(100, 127, 1), (100, 127, 9)]])
     for block in (mouthed(face, line), retimed(face, 600)):

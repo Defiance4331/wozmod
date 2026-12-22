@@ -12,8 +12,6 @@ from wozmod.progress import report
 from wozmod.workers import ordered_map
 
 
-# Clips per ffmpeg process: starting ffmpeg costs more than encoding one short clip, but each clip in a process
-# keeps its own encoder alive, and 32 of them cost 12 % more CPU than 8 (measured, same output).
 BATCH = 8
 
 
@@ -32,7 +30,6 @@ def each(jobs: Iterable[tuple[list[str], bytes, list[str]]], count: int, workers
     finished = [0]
 
     def batch(part: tuple[tuple[list[str], bytes, list[str]], ...]) -> list[bytes]:
-        # On Windows a virus scanner can hold a new file, so the folder delete fails; a leftover folder is harmless.
         with tempfile.TemporaryDirectory(prefix="wozmod-ffmpeg-", ignore_cleanup_errors=True) as folder:
             command = [resources.ffmpeg() or "ffmpeg", "-hide_banner", "-loglevel", "error", "-filter_threads", "1"]
             for k, (before, data, _) in enumerate(part):
@@ -40,10 +37,11 @@ def each(jobs: Iterable[tuple[list[str], bytes, list[str]]], count: int, workers
                 command += [*before, "-i", str(Path(folder, f"{k}.in"))]
             for k, (_, _, after) in enumerate(part):
                 command += ["-map", f"{k}:a", *after, str(Path(folder, f"{k}.out"))]
-            platform.run_hidden(command, capture_output=True, check=True, stdin=subprocess.DEVNULL)  # never read the terminal
+            # ffmpeg reads commands from standard input: https://ffmpeg.org/ffmpeg.html#Main-options
+            platform.run_hidden(command, capture_output=True, check=True, stdin=subprocess.DEVNULL)
             return [Path(folder, f"{k}.out").read_bytes() for k in range(len(part))]
 
-    def progress(part: tuple) -> None:  # report() raises Cancelled when the player cancelled: no batch starts after
+    def progress(part: tuple) -> None:
         finished[0] += len(part)
         report("voices", label, span[0] + (span[1] - span[0]) * finished[0] / count, (finished[0], count))
 

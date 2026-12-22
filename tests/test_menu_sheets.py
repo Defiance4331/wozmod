@@ -23,7 +23,7 @@ def test_pickup_sheets_cover_whole_cells(built, tmp_path):
     image = exe.read_bytes()
     start = pe.file_offset(pe.layout(image), 0x79E710)
     cells = [struct.unpack_from("<4H", image, start + i * 16) for i in range(17)]
-    # The last record describes the first of eleven equal cells for amounts and signs.
+    # The table's last record (0x79E710) is the first of eleven equal cells.
     x, y, w, h = cells[-1]
     cells.extend((x + i * w, y, w, h) for i in range(1, 11))
     art = built("art", tmp_path) / "out/wozmod"
@@ -37,14 +37,14 @@ def test_pickup_sheets_cover_whole_cells(built, tmp_path):
 
 @installed_art
 def test_each_digit_strip_has_one_source(built, tmp_path):
+    """Abilities draws 21x28 cells: a replacement is closer to its original than a one-pixel placement error along either
+    axis, rim included."""
     art = built("art", tmp_path) / "out/wozmod"
     rows = read_hires_bank((art / "hires.bin").read_bytes())
     for key in ((4060, 28), (4079, 52), (4079, 53), (4079, 78), (4080, 50),
                 (4080, 51), (4080, 52), (4081, 6), (4085, 166)):
         assert sum((r.entry, r.item) == key for r in rows) == 1, key
 
-    # Abilities draws 21x28 cells. A replacement should be closer to its original
-    # than a one-pixel placement error along either axis, including the rim.
     from PIL import Image, ImageChops, ImageStat
 
     from wozmod.art.hires import HIRES_PACKINGS, hires_extent
@@ -93,7 +93,7 @@ def test_menu_copies_share_coverage_and_selection_keeps_the_same_ink(built, tmp_
         data = path.read_bytes()
         try:
             package = parse_texture_package(parse_lzp2(data).decoded if data.startswith(b"LZP2") else data)
-        except TextureCodecError:  # standalone textures
+        except TextureCodecError:
             continue
         for item, member in enumerate(package.items):
             if not member.g1t or len(member.g1t.textures) != 1:
@@ -142,6 +142,8 @@ def test_field_report_ko_digits_and_suffix_fit_their_source_rectangles(built, tm
 
 @installed_art
 def test_field_report_words_reach_the_runtime_font(built, tmp_path):
+    """Bug: at 1080p a stem of 89 units rounds to four pixels among threes. Equal design widths stay equal at every
+    display scale."""
     import struct
 
     data = (built("art", tmp_path) / "out/wozmod/glyphs.bin").read_bytes()
@@ -155,8 +157,6 @@ def test_field_report_words_reach_the_runtime_font(built, tmp_path):
         base = 128 + 16 * row
         word = set(range(base, base + letters))
         assert slots.keys() & set(range(base, base + 16)) == word
-        # At 1080p a stem of 89 units rounded to four pixels among threes.
-        # Equal design widths stay equal at every display scale.
         assert len({r - l for slot in word for l, r in slots[slot]}) == 1
 
 
@@ -177,12 +177,12 @@ def test_cleaning_a_shadow_preserves_portrait_detail_and_sky_transparency():
 
 
 def test_shadow_crossing_a_silhouette_keeps_the_edge_and_nearby_detail():
+    """Bug: removing the shadow damages the silhouette's edge or the detail beside it, by as much as a visible one-texel
+    displacement of the portrait."""
     from PIL import Image, ImageChops, ImageDraw, ImageStat
 
     from wozmod.art.imaging import restore_banner_shadow
 
-    # Both versions have lettering across the same diagonal. Keep a clean
-    # copy to measure reconstruction on the two sides of the silhouette.
     clean = Image.new("RGBA", (336, 112), (255, 245, 201, 200))
     ImageDraw.Draw(clean).polygon([(0, 0), (150, 0), (262, 112), (0, 112)], fill=(42, 35, 30, 255))
     label = Image.new("RGBA", clean.size)
@@ -198,5 +198,4 @@ def test_shadow_crossing_a_silhouette_keeps_the_edge_and_nearby_detail():
         diff = ImageChops.difference(image, clean).crop((205, 73, 242, 89))
         return sum(ImageStat.Stat(diff).mean)
 
-    # A one-texel displacement of the portrait is already visible.
     assert error(result) < error(ImageChops.offset(clean, 1, 0))

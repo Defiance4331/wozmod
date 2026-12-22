@@ -23,9 +23,9 @@ HERE = {"linux_only": (sys.platform == "linux", "Linux only"),
 
 @pytest.mark.parametrize("mark", HERE)
 def test_a_system_mark_runs_on_its_system_skips_elsewhere_with_its_reason_and_needs_one(tmp_path, mark):
-    # Bugs: the mark skips on its own system too, so its tests never run anywhere (real_windows: also when Wine is
-    # taken for Windows, so a check Wine cannot make passes there without meaning anything); it skips elsewhere
-    # without saying why; or a mark with no reason (or a blank one) is accepted, so nobody can tell why it never runs.
+    """Bugs: the mark skips on its own system too, so its tests never run anywhere (real_windows: also when Wine is
+    taken for Windows, so a check Wine cannot make passes there without meaning anything); it skips elsewhere
+    without saying why; or a mark with no reason (or a blank one) is accepted, so nobody can tell why it never runs."""
     from concurrent.futures import ThreadPoolExecutor
 
     def check(name: str) -> tuple:
@@ -33,7 +33,7 @@ def test_a_system_mark_runs_on_its_system_skips_elsewhere_with_its_reason_and_ne
         folder.mkdir()
         shutil.copy(REPO / "tests/conftest.py", folder / "conftest.py")
         (folder / "test_case.py").write_text(CASE.format(mark=mark, arguments=ARGUMENTS[name]), encoding="utf-8")
-        # A config of its own: else pytest takes this checkout's (tmp_path is inside it) and walks folders outside.
+        # Else pytest climbs to this checkout's config: https://docs.pytest.org/en/stable/reference/customize.html
         (folder / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
         env = {k: v for k, v in os.environ.items() if not k.startswith("WOZMOD_")}
         env |= {"WOZMOD_HARNESS_CONFIG": str(folder / "harness.toml"),
@@ -45,10 +45,10 @@ def test_a_system_mark_runs_on_its_system_skips_elsewhere_with_its_reason_and_ne
         refusal = "test_case.py::test_it" in run.stderr and f"{mark} needs a reason" in run.stderr
         return run.returncode, summary, refusal
 
-    with ThreadPoolExecutor(len(ARGUMENTS)) as pool:  # each case is its own pytest process
+    with ThreadPoolExecutor(len(ARGUMENTS)) as pool:
         seen = dict(zip(ARGUMENTS, pool.map(check, ARGUMENTS), strict=True))
     here, label = HERE[mark]
     runs = (0, ["PASSED test_case.py::test_it" if here
                 else f"SKIPPED [1] test_case.py:3: {label}: drives a Linux-only tool"], False)
-    refused = (4, [], True)  # pytest's usage error, naming the test, before anything runs
+    refused = (4, [], True)
     assert seen == {"given": runs, "keyword": runs, "missing": refused, "empty": refused}

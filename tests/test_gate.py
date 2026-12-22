@@ -27,7 +27,7 @@ from wozmod.install.stock import Piece
 from wozmod.progress import Progress
 from wozmod.text.keys import stock_key
 
-BOUND = os.environ  # bound before any step is watched, as a module that did `from os import environ` holds it
+BOUND = os.environ
 
 
 def _manifest(**changes) -> Manifest:
@@ -56,13 +56,12 @@ def folders(tmp_path):
     return arguments, files, ffmpeg
 
 
-# Each read, and what the gate makes of it: (kind, item) when undeclared, None when declared or not checked.
 CASES = {
-    "game exe": ("game", "OROCHI_Z.exe"),  # opened around game_files, which serves the game's pieces
+    "game exe": ("game", "OROCHI_Z.exe"),
     "beside the game folder": None,
     "donor member": None,
     "other donor member": ("donor", "wo1-x360/linkdata_ens.lnk"),
-    "its own output": None,  # in the build folder, inside the game folder
+    "its own output": None,
     "bundled": None,
     "other bundled": ("bundled", "data/stock_pieces.json"),
     "ffmpeg on a declared file": None,
@@ -111,7 +110,7 @@ def test_an_undeclared_read_raises_in_enforce_and_is_logged_once_in_observe(fold
         capfd.readouterr()
         with gate.watch("text", _manifest(), gate.OBSERVE, arguments):
             _do(case, files, ffmpeg)
-            _do(case, files, ffmpeg)  # one line per undeclared item
+            _do(case, files, ffmpeg)
         logged[case] = [line for line in capfd.readouterr().err.splitlines() if line.startswith(gate.LINE)]
     assert raised == CASES
     expected = {case: [f"{gate.LINE}{gate.UndeclaredRead('text', *found)}"] if found else [] for case, found in CASES.items()}
@@ -144,8 +143,6 @@ def stock(tmp_path):
     return game, _manifest(stock=pieces)
 
 
-# Each read through game_files, and the piece the gate refuses (None: a declared piece). The manifest declares exe
-# bytes 0x200 to 0x220 and 0x300 to 0x310, LINKDATA1 2 (as stored) and 3 (only unpacked), LINKDATA2 0, clips 0 and 3.
 STOCK_CASES = {
     "an exe span in a piece": (lambda game: game_files.exe(game)[0x204:0x208], None),
     "an exe span past its piece": (lambda game: game_files.exe(game)[0x21C:0x224], "OROCHI_Z.exe bytes 0x21c to 0x224"),
@@ -160,7 +157,7 @@ STOCK_CASES = {
                                                "LINKDATA1 entry 3 (as stored)"),
     "an entry as stored": (lambda game: game_files.archive(game / "LINKDATA1").read([2], unpack=False), None),
     "an entry no piece names": (lambda game: game_files.archive(game / "LINKDATA2")[1], "LINKDATA2 entry 1 (unpacked)"),
-    "a clip": (lambda game: game_files.voices(game).clips([0, 3]), None),  # located through 4058, not a piece
+    "a clip": (lambda game: game_files.voices(game).clips([0, 3]), None),
     "a clip only served": (lambda game: game_files.voices(game).clips([1]), "data/Sound/Voice/Voice.bin clip 1"),
     "a file read whole": (lambda game: game_files.whole(game / "movie/movie200.wmv"), None),
 }
@@ -186,7 +183,7 @@ def test_a_stock_byte_outside_the_steps_pieces_raises_in_enforce_and_is_logged_o
         capfd.readouterr()
         with gate.watch("text", found, gate.OBSERVE, {"game": game}):
             read(game)
-            read(game)  # one line per undeclared piece
+            read(game)
         logged[case] = [line.removeprefix(gate.LINE) for line in capfd.readouterr().err.splitlines()]
     assert raised == {case: piece for case, (_, piece) in STOCK_CASES.items()}
     assert logged == {case: [str(gate.UndeclaredRead("text", "stock", piece))] if piece else []
@@ -227,7 +224,7 @@ def test_record_writes_every_read_down_and_says_what_was_never_read(folders, tmp
     read = {(r["kind"], r["item"], r["declared"]) for r in gate.records(trace) if r["kind"] != "module"}
     assert read == {("game", "OROCHI_Z.exe", False), ("game", "LINKDATA1.BIN", False),
                     ("bundled", "data/stock_pieces.json", False), ("program", "ffmpeg", True),
-                    ("donor", "wo1-x360/linkdata_ens.idx", True),  # in ffmpeg's arguments
+                    ("donor", "wo1-x360/linkdata_ens.idx", True),
                     ("setting", "WOZMOD_NATIVE", True), ("setting", "WOZMOD_KNOB", False)}
     unread = gate.unread(found, gate.records(trace))
     assert {kind: names for kind, names in unread.items() if kind != "module"} == {
@@ -258,15 +255,12 @@ def test_our_builds_enforce_and_a_frozen_release_only_observes(monkeypatch):
     assert (checkout, gate.default_mode()) == (gate.ENFORCE, gate.OBSERVE)
 
 
-# In the worker, as an install runs a step
-
-
 def _read_the_voice_clips(game, out):
     game_files.voices(game).clips([0])
 
 
 def _load_a_module(out):
-    importlib.import_module("wozmod.formats.textures")  # the art's, not the text's
+    importlib.import_module("wozmod.formats.textures")
 
 
 def test_the_worker_holds_its_step_to_its_manifest(tmp_path, monkeypatch):
@@ -274,7 +268,7 @@ def test_the_worker_holds_its_step_to_its_manifest(tmp_path, monkeypatch):
     the step key leaves out goes unseen in our own builds."""
     monkeypatch.setattr(installer, "_text_table", _read_the_voice_clips)
     stock_game(tmp_path / "game")
-    assert not any(p.file == game_files.VOICE for p in manifest.manifests()["text"].stock)  # the voices' clips
+    assert not any(p.file == game_files.VOICE for p in manifest.manifests()["text"].stock)
     with pytest.raises(gate.UndeclaredRead, match="Voice.bin clip 0"):
         steps.run({"text": {"game": tmp_path / "game", "out": tmp_path / "out"}}, Progress(), None)
 

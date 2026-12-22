@@ -60,16 +60,16 @@ def tail(vs, pos, nrm):
 
 def evaluated():
     vs = head() + op(31, 0x90000000, dst(S, 0))
-    vs += op(MOV, dst(R, 8), src(C, 5, Y))  # skinned position
-    vs += op(MOV, dst(R, 9), src(C, 5, Y))  # skinned normal
+    vs += op(MOV, dst(R, 8), src(C, 5, Y))
+    vs += op(MOV, dst(R, 9), src(C, 5, Y))
     for sw in (X, Y, Z, W):
         vs += op(
             ADD, dst(R, 10, 1), src(V, 5, sw), src(C, 5, Y)
-        )  # u of the entry's first texel
+        )
         vs += op(
             ADD, dst(R, 10, 2), src(V, 4, W), src(V, 8, sw)
-        )  # v of the entry's line in the figure's pose
-        vs += op(MOV, dst(R, 10, 12), src(C, 5, Y))  # lod 0
+        )
+        vs += op(MOV, dst(R, 10, 12), src(C, 5, Y))
         for k in range(3):
             vs += op(TEXLDL, dst(R, 4), src(R, 10), src(S, 0))
             vs += op(DP4, dst(R, 5, 1 << k), src(V, 0), src(R, 4))

@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 pytestmark = pytest.mark.linux_only("tools/windows_suite.py drives Wine from the Linux host and locks with fcntl")
-if sys.platform == "linux":  # it imports fcntl, so elsewhere it cannot load
+if sys.platform == "linux":
     import windows_suite
 
 
@@ -21,8 +21,8 @@ def _tree(root: Path) -> Path:
 
 
 def test_the_environment_is_rebuilt_exactly_when_what_it_is_built_from_changes(tmp_path, monkeypatch):
-    # Bug: the key leaves out a file the environment is built from, so a run tests the old codecs against the new
-    # Python (the stale 0.3.0 wheel); or it hashes the build output in native/target/, so every build rebuilds it.
+    """Bug: the key leaves out a file the environment is built from, so a run tests the old codecs against the new
+    Python (the stale 0.3.0 wheel); or it hashes the build output in native/target/, so every build rebuilds it."""
     compiler = {"version": "rustc 1.0"}
     monkeypatch.setattr(windows_suite, "rustc", lambda tree: compiler["version"])
     tree = _tree(tmp_path)
@@ -45,7 +45,7 @@ def test_the_environment_is_rebuilt_exactly_when_what_it_is_built_from_changes(t
 
 
 def test_a_run_counts_errors_and_failures_as_broken_and_lists_each_skip_reason(tmp_path):
-    # Bug: an error (a fixture or collection that broke) is not counted, so the run reports success.
+    """Bug: an error (a fixture or collection that broke) is not counted, so the run reports success."""
     junit = tmp_path / "junit.xml"
     junit.write_text(
         '<testsuites><testsuite><testcase classname="t" name="ok"/>'
@@ -60,8 +60,8 @@ def test_a_run_counts_errors_and_failures_as_broken_and_lists_each_skip_reason(t
 
 
 def test_a_list_of_release_zips_reaches_windows_python_as_one_path_each(tmp_path):
-    # Bug: WOZMOD_RELEASE goes into Wine joined by the host's ":", which Windows Python does not split, so the release
-    # scan of both zips opens one missing file (the 0.3.0 release run).
+    """Bug: WOZMOD_RELEASE goes into Wine joined by the host's ":", which Windows Python does not split, so the release
+    scan of both zips opens one missing file (the 0.3.0 release run)."""
     zips = [tmp_path / "wozmod-linux.zip", tmp_path / "wozmod-windows.zip"]
     found = windows_suite.path_lists({"WOZMOD_RELEASE": ":".join(map(str, zips)), "WOZMOD_GAME": str(tmp_path)})
     assert list(found) == ["WOZMOD_RELEASE"]
@@ -69,8 +69,8 @@ def test_a_list_of_release_zips_reaches_windows_python_as_one_path_each(tmp_path
 
 
 def test_environment_caps_retained_environments_and_clears_pycache_on_rebuild(tmp_path, monkeypatch):
-    # Bug: pruning only drops environments older than 7 days and only on a new build, so rapid builds accumulate
-    # ~2 GiB environments without bound and stale pycache entries never clear.
+    """Bug: pruning only drops environments older than 7 days and only on a new build, so rapid builds accumulate
+    ~2 GiB environments without bound and stale pycache entries never clear."""
     import os
     import time
 
@@ -112,8 +112,8 @@ def test_environment_caps_retained_environments_and_clears_pycache_on_rebuild(tm
 
 
 def test_run_puts_wine_temp_in_tmp_and_disables_bytecode_writes(tmp_path, monkeypatch):
-    # Bug: Wine pytest writes tmp_path trees into the NVMe run prefix and dumps gigabytes of throwaway .pyc files
-    # into work/windows-env/pycache instead of using /tmp and skipping bytecode writes.
+    """Bug: Wine pytest writes tmp_path trees into the NVMe run prefix and dumps gigabytes of throwaway .pyc files
+    into work/windows-env/pycache instead of using /tmp and skipping bytecode writes."""
     import contextlib
     import subprocess
 

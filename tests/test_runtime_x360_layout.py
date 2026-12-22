@@ -12,7 +12,6 @@ from wozmod.runtime import layout, runtime_edits
 
 X360_BASE = 0x82000000
 
-# Our edit VA -> the X360 instruction (or data word) that holds the same value.
 EDITS = {
     0x59C728: 0x822DDCE8, 0x59C71C: 0x822DDCFC,
     0x53A631: 0x82294AEC, 0x53A62C: 0x82294AE8, 0x53A625: 0x82294ADC, 0x53A663: 0x82294B24,
@@ -21,10 +20,8 @@ EDITS = {
     0x53A7AC: 0x82294CBC, 0x53A7A7: 0x82294CB8, 0x53A7A0: 0x82294CA8, 0x53A79E: 0x82294CA0,
     0x49EABF: 0x822EA288, 0x49EAFE: 0x822EA2C8, 0x49EB39: 0x822EA330,
     0x54F363: 0x822A4E0C, 0x54F398: 0x822A4E30, 0x54F3AB: 0x822A4E40}
-# Edits whose X360 value is a cell width: ours is 24/20 of it.
 CELL_EDITS = {0x49EAA1: 0x822EA2E8, 0x538C4E: 0x822935C0, 0x550821: 0x822A622C}
 
-# Panel edits (X360_PANELS) -> the X360 instruction that holds the same value.
 PANEL_EDITS = {
     0x59A712: 0x822DDCE8, 0x59A706: 0x822DDCFC,
     0x595AC1: 0x822D91B8, 0x595B3D: 0x822D924C, 0x595B6E: 0x822D9278,
@@ -51,40 +48,29 @@ PANEL_EDITS = {
     0x5368F3: 0x8229078C, 0x536984: 0x8229087C,
     0x535E6C: 0x8228FD74, 0x535E5D: 0x8228FD64, 0x535EDB: 0x8228FDB8, 0x538CB0: 0x8229362C,
     0x538CA3: 0x82293614, 0x538C9C: 0x8229360C, 0x56A160: 0x822B9C14, 0x56A1A8: 0x822B9C1C}
-# Panel values computed from X360 values; x reads an X360 immediate.
 DERIVED = {
-    0x529587: lambda x: x(0x82282094) + x(0x822D91B8),  # slide travel = resting x + panel width
-    0x55BC0A: lambda x: x(0x822AC004) + x(0x822AB3BC) + 43,  # weapon panel after the list, stock 43 px gap
-    0x55BBE7: lambda x: 1280 - x(0x822AC004) - x(0x822AB3BC) - 43,  # its travel from the right edge
-    # the pre-battle army list at the X360 x, moved inside the safe area (runtime_edits.ARMY_LIST_X)
+    0x529587: lambda x: x(0x82282094) + x(0x822D91B8),
+    0x55BC0A: lambda x: x(0x822AC004) + x(0x822AB3BC) + 43,
+    0x55BBE7: lambda x: 1280 - x(0x822AC004) - x(0x822AB3BC) - 43,
     0x53699B: lambda x: max(x(0x82290888), runtime_edits.SAFE_LEFT),
     0x536970: lambda x: max(x(0x82290888), runtime_edits.SAFE_LEFT) - x(0x8229087C),
-    0x595B71: lambda x: x(0x822D9278) + runtime_edits.TEXT_INSET,  # officer names 10 in their plates (X360: 7)
-    0x54FE19: lambda x: x(0x822A5990) - 0x800,  # banner backing corner without the X360 pack bias
-    # The art viewer's selection frame, description bar, its text and page arrow keep their stock place under
-    # the thumbnail panel moved to the X360 x: the panel's x, and the thumbnails' column-0 x 24 px in.
+    0x595B71: lambda x: x(0x822D9278) + runtime_edits.TEXT_INSET,
+    0x54FE19: lambda x: x(0x822A5990) - 0x800,
     **{va: (lambda x: x(0x822A9C3C)) for va in (0x5579F7, 0x557AAF, 0x557B6D)},
     **{va: (lambda x: x(0x822A9C3C) + 24) for va in (0x5577C0, 0x557AE8, 0x557B92, 0x557BA9)},
-    # Upgrade Skills: the three lists left of the X360 x by the shift that fits the wider weapon row, and the
-    # slides from the right edge longer by as much.
     **{va: (lambda x, at=at: x(at) - runtime_edits.UPGRADE_SKILLS_SHIFT)
        for va, at in ((0x527719, 0x822830E4), (0x527722, 0x822830EC), (0x52776D, 0x82283154), (0x527882, 0x82283298))},
     **{va: (lambda x, at=at: x(at) + runtime_edits.UPGRADE_SKILLS_SHIFT)
        for va, at in ((0x5277C7, 0x822831C0), (0x527890, 0x822832A4))},
 }
-# Detour sites -> cave, and the cave values: (offset in the cave, size, value).
 DETOURS = {0x55B58C: 0x5F5E00, 0x55BBA3: 0x5F5E20, 0x49EAE4: 0x5F5F00, 0x49EB1F: 0x5F5F40}
 CAVES = {
     0x5F5E00: [(1, 1, lambda x: x(0x822AB404)), (5, 4, lambda x: x(0x822AB408))],
     0x5F5E20: [(1, 4, lambda x: x(0x822AC0D4)), (7, 4, lambda x: x(0x822AC09C))],
     0x5F5F00: [(6, 1, lambda x: round(x(0x822EA258) * 24 / 20))],
     0x5F5F40: [(6, 1, lambda x: round(x(0x822EA2E8) * 24 / 20))]}
-# The officer card's reading-line call, which the X360 card does not make.
 NOPS = {0x535EC1}
 
-# Site: the X360 wrap width, which our box keeps (True), or that width grown as its info box grew to the card's width
-# (CARD: docs/design-language.md, Panels on a page). Lines break at our box (wozmod.runtime.text_lanes), not where the
-# X360's smaller cell broke them.
 CARD = runtime_edits.CARD_WIDTH - runtime_edits.STOCK_CARD_WIDTH
 BOXES = {
     0x595F93: (0x822D974C, True), 0x593B98: (0x822DB318, True), 0x595679: (0x822D8D30, CARD),
@@ -115,8 +101,6 @@ def ours(edit: tuple) -> int:
 
 
 def test_layout_values_do_not_drift_from_the_x360_screens(x360: bytes) -> None:
-    # (the attributes page's skill list rests PANEL_GAP left of the card column, runtime_edits.ATTRIBUTES_PAGE, and
-    # the fusion's attribute list PANEL_GAP left of the fusion card, runtime_edits.FUSION_PAGE)
     panels = {edit[0]: edit for edit in runtime_edits.X360_LAYOUT + runtime_edits.X360_PANELS
               + runtime_edits.UPGRADE_SKILLS_PANELS}
     edits = {va: ours(edit) for va, edit in panels.items()}

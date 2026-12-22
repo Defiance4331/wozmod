@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 pytestmark = pytest.mark.linux_only("tools/cleanup.py is a Linux developer tool that locks with fcntl")
-if sys.platform == "linux":  # cleanup imports fcntl, so elsewhere it cannot load
+if sys.platform == "linux":
     import cleanup
     import verify
 
@@ -53,8 +53,8 @@ def _clean(repo: Path, *args: str) -> int:
     ({"old": 40, "older": 50, "newest": 20, "second": 30}, "2", ["newest", "second"]),
 ], ids=["day-cut", "keep-newest"])
 def test_runs_go_past_keep_days_except_the_newest_keep_runs(repo, ages, keep_runs, kept):
-    # Bugs: an off-by-one in the 7-day cut-off (N - 1 or N + 1 days) deletes a 6.9-day run or keeps a 7.1-day one; or
-    # the newest-K cut sorts the wrong way (keeps the oldest K) or keeps one too few or too many.
+    """Bugs: an off-by-one in the 7-day cut-off (N - 1 or N + 1 days) deletes a 6.9-day run or keeps a 7.1-day one; or
+    the newest-K cut sorts the wrong way (keeps the oldest K) or keeps one too few or too many."""
     runs = repo / "work/runtime-tests"
     for name, days in ages.items():
         _folder(runs / name, days)
@@ -63,7 +63,7 @@ def test_runs_go_past_keep_days_except_the_newest_keep_runs(repo, ages, keep_run
 
 
 def test_a_run_a_process_uses_is_kept(repo, monkeypatch):
-    # Bug: the live-process check is skipped or matches the wrong path, and a running game's run is deleted.
+    """Bug: the live-process check is skipped or matches the wrong path, and a running game's run is deleted."""
     runs = repo / "work/runtime-tests"
     live, dead = runs / "live", _folder(runs / "dead", 30)
     _folder(live / "game", 30)
@@ -74,8 +74,9 @@ def test_a_run_a_process_uses_is_kept(repo, monkeypatch):
 
 
 def test_protected_paths_are_never_deleted(repo):
-    # Bug: a path named in harness.toml or compose.yml, or one that holds or sits inside one, is deleted because
-    # only exact matches are checked; or the run template goes with the old runs.
+    """Bug: a path named in harness.toml or compose.yml, or one that holds or sits inside one, is deleted because
+    only exact matches are checked; or the run template goes with the old runs. The newest round and the newest player
+    round stay."""
     work = repo / "work"
     old = {name: _folder(work / name, 60) for name in (
         "runtime-tests/_template", "runtime-tests/named-inside", "runtime-tests/holds-input",
@@ -92,11 +93,11 @@ def test_protected_paths_are_never_deleted(repo):
         "services:\n  win11:\n    volumes:\n      - ../package/zips-r2/w.zip:/shared/in/w.zip:ro\n", encoding="utf-8")
     assert _clean(repo, "--keep-runs", "0") == 0
     gone = sorted(name for name, path in old.items() if not path.exists())
-    assert gone == ["package/zips"]  # zips-r3 is the newest round; player-r2 the newest player round
+    assert gone == ["package/zips"]
 
 
 def test_older_package_rounds_go_by_round_number(repo):
-    # Bug: rounds are ordered by name, so r10 sorts before r9 and the newest round is deleted.
+    """Bug: rounds are ordered by name, so r10 sorts before r9 and the newest round is deleted."""
     package = repo / "work/package"
     for name in ("player", "player-r9", "player-r10", "player-win", "vm-r5"):
         _folder(package / name, 1)
@@ -105,7 +106,7 @@ def test_older_package_rounds_go_by_round_number(repo):
 
 
 def test_caches_keep_the_newest_renderer_folder(repo):
-    # Bug: the oldest renderer folder is kept, or the install test's game copy is left.
+    """Bug: the oldest renderer folder is kept, or the install test's game copy is left."""
     work = repo / "work"
     for path, days in (("lettering-cache/k1", 2), ("lettering-cache/k2", 4), ("install-e2e", 1)):
         _folder(work / path, days)
@@ -115,7 +116,7 @@ def test_caches_keep_the_newest_renderer_folder(repo):
 
 
 def test_delete_removes_folders_overlayfs_left_unreadable(repo):
-    # Bug: the delete does not give mode-000 overlay work folders u+rwx first and fails on every new-style run.
+    """Bug: the delete does not give mode-000 overlay work folders u+rwx first and fails on every new-style run."""
     run = _folder(repo / "work/runtime-tests/run", 30)
     locked = run / "overlay-work/prefix/work"
     locked.mkdir(parents=True)
@@ -127,7 +128,7 @@ def test_delete_removes_folders_overlayfs_left_unreadable(repo):
 
 
 def test_a_dry_run_lists_candidates_and_deletes_nothing(repo, capsys):
-    # Bug: the default deletes, or a candidate is deleted without being listed.
+    """Bug: the default deletes, or a candidate is deleted without being listed."""
     run = _folder(repo / "work/runtime-tests/old", 30)
     assert cleanup.main(["--repo", str(repo), "--keep-runs", "0"]) == 0
     assert run.is_dir() and "work/runtime-tests/old" in capsys.readouterr().out
@@ -148,9 +149,10 @@ print(json.dumps({"text": hashlib.sha256(data).hexdigest(), "art": hashlib.sha25
 
 
 def test_only_reference_builds_no_live_tree_keys_are_listed(repo, monkeypatch):
-    # Bug: a live linked checkout's reference build is listed for deletion: its key is worked out from its HEAD instead
-    # of its files as they are now, or the linked checkouts are left out and only main's keys are kept; or an old build, an
-    # environment no tree uses, or what a stopped run left is never listed.
+    """Bug: a live linked checkout's reference build is listed for deletion: its key is worked out from its HEAD instead
+    of its files as they are now, or the linked checkouts are left out and only main's keys are kept; or an old build, an
+    environment no tree uses, or what a stopped run left is never listed. The linked tree's Python runs without site, so
+    the project's own wozmod cannot shadow the tree's."""
     import hashlib
 
     for name, text in {"tools/reference.py": REFERENCE, "uv.lock": "lock\n", "data.txt": "main\n"}.items():
@@ -159,7 +161,7 @@ def test_only_reference_builds_no_live_tree_keys_are_listed(repo, monkeypatch):
     _git("add", ".", cwd=repo)
     _git("commit", "-q", "-m", "keys", cwd=repo)
     edited = _linked(repo, "edited")
-    (edited / "data.txt").write_text("edited\n", encoding="utf-8")  # not committed
+    (edited / "data.txt").write_text("edited\n", encoding="utf-8")
     (edited / "data/art").mkdir(parents=True)
     (edited / "data/art/lettering.json").write_text("alternate", encoding="utf-8")
     machine = repo / "work/default.zip"
@@ -168,11 +170,11 @@ def test_only_reference_builds_no_live_tree_keys_are_listed(repo, monkeypatch):
     monkeypatch.delenv("WOZMOD_LETTERING", raising=False)
     environment = verify.venv_folder(repo, _git("rev-parse", "main^{tree}", cwd=repo).strip())
     (environment / "bin").mkdir(parents=True)
-    python = environment / "bin/python"  # without site: the project's own wozmod would shadow the tree's
+    python = environment / "bin/python"
     python.write_text(f'#!/bin/sh\nexec "{sys.executable}" -S "$@"\n', encoding="utf-8")
     python.chmod(0o755)
     builds = repo / "work/verify/builds/text"
-    key = lambda text: hashlib.sha256(text.encode("utf-8")).hexdigest()  # noqa: E731
+    key = lambda text: hashlib.sha256(text.encode("utf-8")).hexdigest()
     bundles = builds.parent / "lettering"
     bundles.mkdir(parents=True)
     (bundles / f"{key('alternate')}.zip").write_text("render", encoding="utf-8")
@@ -190,8 +192,8 @@ def test_only_reference_builds_no_live_tree_keys_are_listed(repo, monkeypatch):
 
 
 def test_what_verify_left_is_kept_while_a_run_holds_the_machine_shared(repo):
-    # Bug: cleanup probes the machine lock shared, so it sees only measuring runs, and deletes an export or an
-    # environment a build, a test run or the background Windows run (which hold it shared) is using.
+    """Bug: cleanup probes the machine lock shared, so it sees only measuring runs, and deletes an export or an
+    environment a build, a test run or the background Windows run (which hold it shared) is using."""
     import fcntl
 
     _folder(repo / "work/verify/trees/0123456789abcdef.4242", 30)
@@ -204,8 +206,8 @@ def test_what_verify_left_is_kept_while_a_run_holds_the_machine_shared(repo):
 
 
 def test_windows_env_keeps_newest_two_and_respects_active_locks(repo):
-    # Bug: windows-env cleanup deletes an active build/run environment, deletes shared dl/cargo-target caches,
-    # or leaves excess environments, .partial folders, and stale pycache behind.
+    """Bug: windows-env cleanup deletes an active build/run environment, deletes shared dl/cargo-target caches,
+    or leaves excess environments, .partial folders, and stale pycache behind."""
     import fcntl
 
     root = repo / "work/windows-env"

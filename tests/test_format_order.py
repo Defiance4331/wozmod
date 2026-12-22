@@ -38,14 +38,14 @@ def printed(order, stock: bytes, row: dict, args: list[int]) -> bytes:
     ("%d, %02d, %d", "c%d a%d b%02d", [3, 1, 2], [1, 2, 3], b"c3 a1 b02"),
 ])
 def test_the_game_s_arguments_land_where_the_english_names_them(order, stock, english, row_order, args, line) -> None:
-    # Bug: English that names the numbers in another order than the Japanese prints them swapped ("defeat 12
-    # officers in 3 minutes"), the runtime moves them the wrong way, or a %% next to a placeholder is lost.
+    """Bug: English that names the numbers in another order than the Japanese prints them swapped ("defeat 12
+    officers in 3 minutes"), the runtime moves them the wrong way, or a %% next to a placeholder is lost."""
     row = {"ja": stock, "en": english, "order": row_order}
     assert printed(order, stock.encode(), row, args) == line
 
 
 def test_a_numbered_placeholder_the_game_does_not_pass_leaves_the_format_alone(order) -> None:
-    # Bug: a number past the arguments reads beyond them; a format without numbers is rewritten anyway.
+    """Bug: a number past the arguments reads beyond them; a format without numbers is rewritten anyway."""
     out, passed = ctypes.create_string_buffer(64), (ctypes.c_uint * 2)(7, 8)
     assert order(b"%3$d %1$d", out, 64, passed, 2) == 0 and list(passed) == [7, 8]
     assert order(b"plain %d %d", out, 64, passed, 2) == 0 and list(passed) == [7, 8]

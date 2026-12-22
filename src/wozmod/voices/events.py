@@ -20,15 +20,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from wozmod.formats.events import CLEAR, EVENT_TICKS, SPEAK, Record, record_chain, tick_of
+from wozmod.formats.linkdata import LINKDATA2_FIRST
 
-# Seconds a subtitle stays after the English clip stops being audible: Koei's own median margin over the Japanese
-# clip in the WO2 events (0.48 s), and it covers a voice that starts up to 0.3 s after its speak record.
 SUBTITLE_PAD = 0.5
-AUDIBLE_RATE = 16_000  # Hz of the mono s16le PCM audible_end reads
-AUDIBLE_FLOOR_DB = -30.0  # a 10 ms frame is audible when its peak is within this of the clip's peak
+AUDIBLE_RATE = 16_000
+AUDIBLE_FLOOR_DB = -30.0
 
-GATE = bytes([0, 0, 1, 6, 5, 0, 0, 0])  # type 0 sub 0, one float field at +12: 16 bytes with the float
-CLEAR_RECORD = bytes([5, 1, 0, 0])  # type 5 sub 1, no fields: 8 bytes with the link
+GATE = bytes([0, 0, 1, 6, 5, 0, 0, 0])
+CLEAR_RECORD = bytes([5, 1, 0, 0])
 
 
 def audible_end(pcm: bytes, rate: int = AUDIBLE_RATE) -> float:
@@ -66,11 +65,12 @@ def subtitle_window(stock: tuple[int, int], donor: tuple[int, int] | None, audib
 
 @dataclass
 class Retimed:
-    """What retime_event changed, by (sub-scene, line index) of each visible spoken line."""
-    moved: dict[tuple[int, int], tuple[int, int]] = field(default_factory=dict)  # (stock end, new end), in ticks
-    kept: dict[tuple[int, int], str] = field(default_factory=dict)  # why a line keeps its stock window
-    started: dict[tuple[int, int], tuple[int, int]] = field(default_factory=dict)  # (stock start, donor start)
-    # why a line Koei retimed in the donor cannot start at the donor's tick: it keeps its start and ends with its clip
+    """What retime_event changed, by (sub-scene, line index) of each visible spoken line. moved is (stock end, new end)
+    and started (stock start, donor start), in ticks. kept is why a line keeps its stock window; unshown is why a line
+    Koei retimed in the donor keeps its stock start (it still ends with its clip)."""
+    moved: dict[tuple[int, int], tuple[int, int]] = field(default_factory=dict)
+    kept: dict[tuple[int, int], str] = field(default_factory=dict)
+    started: dict[tuple[int, int], tuple[int, int]] = field(default_factory=dict)
     unshown: dict[tuple[int, int], str] = field(default_factory=dict)
 
 
@@ -173,7 +173,7 @@ def _retime_scene(data: bytes, base: int, sub: int, holds: dict[int, float], don
     order = record_chain(data, base)
     length = _length(order)
     stock = _windows(data, base, order, length)
-    spoken = []  # (speak, line index, stock window, shows text) of each line the English voice retimes
+    spoken = []
     for speak in [r for r in order if r.kind == 5 and r.sub == SPEAK]:
         index, text = _line(data, base, speak)
         texts = [r for r in order[order.index(speak) + 1:] if r.text]
@@ -183,9 +183,6 @@ def _retime_scene(data: bytes, base: int, sub: int, holds: dict[int, float], don
             spoken.append((speak, index, (speak.tick, texts[0].tick if texts else tick_of(length)), visible(text)))
         elif visible(text):
             done.kept[(sub, index)] = why
-    # Starts first, of every English-voiced line (the speak also starts the voice, so a blank line's moves too): a
-    # line Koei moved in the donor moves to the donor's tick when no other line or caption of ours lies between the
-    # two ticks (a clear between them then belongs to the moved line, and goes with its end).
     for speak, index, window, shows in spoken:
         theirs = donor.get((sub, index)) if stock.get(index) == window else None
         start = subtitle_window(window, theirs, holds[index], length)[0]
@@ -205,8 +202,6 @@ def _retime_scene(data: bytes, base: int, sub: int, holds: dict[int, float], don
             why = "its donor start falls inside a conditional block"
         if shows:
             done.unshown[(sub, index)] = why
-    # Then ends: each line's clears (those between its speak and the next line or caption) give way to one clear at
-    # its end, unless the next line or caption ends it there.
     for speak, index, window, shows in spoken:
         if not shows:
             continue
@@ -219,7 +214,7 @@ def _retime_scene(data: bytes, base: int, sub: int, holds: dict[int, float], don
             done.kept[(sub, index)] = "clear inside a conditional block"
             continue
         if [r.tick for r in clears] == [end] or (not clears and end >= (limit.tick if limit else tick_of(length))):
-            continue  # it already ends there
+            continue
         rest = [r for r in order if all(r is not c for c in clears)]
         clear = clears[0] if clears else Record(None, 5, CLEAR, (), end, 0, struct.pack("<I", 0) + CLEAR_RECORD)
         if not _move(rest, clear, end, rest.index(limit) if limit else len(rest)):
@@ -252,9 +247,7 @@ def retime_event(stock: bytes, holds: dict[int, float], donor: dict[tuple[int, i
     return bytes(data), done
 
 
-EVENT_KEY = 4251  # the runtime key of LINKDATA2 entry n is 4251 + n
-FOLDER = "captions/voice"  # below wozmod/: served in place of the stock entry only while the voices are English
-# (event files here, stage scripts in build.guarded_stages)
+FOLDER = "captions/voice"
 
 
 def clip_pcm(clips: dict[int, bytes], jobs: int | None = None) -> dict[int, bytes]:
@@ -298,7 +291,6 @@ def build_event_schedules(stock_events: dict[int, bytes], clips: dict[int, bytes
         for index in event_line_indices(data):
             if bases[o] + index in clips:
                 spoken.setdefault(bases[o] + index, None)
-    # each clip read as its decode starts
     ends = {i: audible_end(pcm) for i, pcm in clip_pcm(OnDemand(list(spoken), clips.__getitem__), jobs).items()}
     parsed = {source: {e: scenes(data, byte_order) for e, data in files.items()}
               for source, (files, byte_order) in (donors or {}).items()}
@@ -312,7 +304,7 @@ def build_event_schedules(stock_events: dict[int, bytes], clips: dict[int, bytes
         changes[o] = done
         if retimed != data:
             folder.mkdir(parents=True, exist_ok=True)
-            (folder / f"{EVENT_KEY + o}.bin").write_bytes(retimed)
+            (folder / f"{LINKDATA2_FIRST + o}.bin").write_bytes(retimed)
     return changes
 
 

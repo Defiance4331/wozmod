@@ -7,11 +7,11 @@
 build writes reference/voice-lines.tsv in the main checkout: one row per voiced line of src/wozmod/text/contexts.py
 (stage lines, battle quotes, cutscene lines, narration) with what plays under the English voice and the stock and
 donor text, and the speaker and stage a player's report names. It holds game text, so it is git-ignored and never
-published (decisions ledger, text row 45). why prints the rows every term matches: a term that is a context id or voice
+published. why prints the rows every term matches: a term that is a context id or voice
 id picks that line, any other term matches as case-folded text in the context id, speaker, with, stage or text. It first
 rebuilds the file when what the build reads (BUILD_INPUTS) changed since the commit it was built from.
 
-Verdicts (decisions ledger, text rows 22 and 46):
+Verdicts:
 - english: a donor take plays. Its number column says whether the take is filed under the stock line's own number
   (same) or another (other: MOZ moved or replaced the line, so its words may differ from the Japanese; dream: a
   Dream stage line, which MOZ numbers anew).
@@ -45,12 +45,9 @@ import checkout
 REFERENCE = checkout.main_checkout() / "reference/voice-lines.tsv"
 COLUMNS = ("context", "speaker", "with", "stage", "kind", "voice_id", "verdict", "take", "number", "after", "row",
            "japanese", "english", "take_says")
-SEARCHED = ("context", "speaker", "with", "stage", "japanese", "english", "take_says")  # the columns a why term's words match
-# What build reads, as git paths: a change to any of them since the file's commit makes why rebuild it first.
+SEARCHED = ("context", "speaker", "with", "stage", "japanese", "english", "take_says")
 BUILD_INPUTS = ("src/wozmod/text", "src/wozmod/voices", "src/wozmod/formats", "src/wozmod/runtime/text_table.py",
                 "data/text", "tools/voice_reference.py")
-# MOZ's Dream teams: one 6-byte row per Dream record k, bytes 0-2 its three officers (script_alignment.DREAM_TEAMS),
-# 28 rows for stages 40-67 then 12 for the Z Dream stages 132-143 (0x5471F7: stage k + 40 below 28, else k + 104).
 DREAM_TEAMS, DREAM_ROW = 0x6D62F2, 6
 
 
@@ -68,7 +65,7 @@ def verdict(context, recorded: dict[str, set[str]]) -> str:
     if context.voice is not None:
         return "english"
     row = context.row or {}
-    donor = row["ref"][0] if row.get("source") == "edited" else row.get("source")  # an authored row may cite a line
+    donor = row["ref"][0] if row.get("source") == "edited" else row.get("source")
     return f"japanese REPLACED: {donor} records this line" if context.text in recorded.get(donor, ()) \
         else "japanese moz-original"
 
@@ -89,9 +86,11 @@ def _number(context) -> str:
 
 
 class Speech(NamedTuple):
-    after: str  # the line the stage script speaks just before this one's first speak, or -
-    speakers: tuple[int, ...]  # the cast ids that speak it
-    beside: tuple[int, ...]  # the cast ids that speak the lines just before and after its first speak
+    """Who speaks a stage line, as cast ids. after is the line the stage script speaks just before this one's first
+    speak, or -; beside is who speaks the lines just before and after that speak."""
+    after: str
+    speakers: tuple[int, ...]
+    beside: tuple[int, ...]
 
 
 def stage_speech(moz: dict) -> dict[str, Speech]:
@@ -260,7 +259,6 @@ def _built() -> str:
 
 def why(terms: list[str]) -> int:
     if REFERENCE.is_file() and _stale(built := _built()):
-        # The build needs the native extra, which a plain uv run of why leaves out.
         done = subprocess.run(["uv", "run", "--extra", "native", "python", str(Path(__file__).resolve()), "build"],
                               cwd=checkout.REPO, capture_output=True, text=True, encoding="utf-8")
         if done.returncode:

@@ -54,8 +54,8 @@ int outline(const unsigned char *blob, unsigned int size, unsigned int number, i
 
 
 def test_the_runtime_reads_back_every_field_the_build_writes(reader):
-    # Catches a field written in one place and read from another (a shifted offset in the table or the data),
-    # which the runtime would draw as garbage glyphs or none.
+    """Catches a field written in one place and read from another (a shifted offset in the table or the data),
+    which the runtime would draw as garbage glyphs or none."""
     glyphs = {33: {"offset": 37.5, "stems": [(76, 199), (576, 699)], "bars": [(546, 654)],
                    "contours": [rect(76, 0, 199, 655), rect(576, 0, 699, 655)]},
               71: {"offset": -12, "stems": [], "bars": [(-35, 72), (558, 665)],
@@ -73,11 +73,11 @@ def test_the_runtime_reads_back_every_field_the_build_writes(reader):
                                  len(points) // 2, *[v for s in g["stems"] for v in s],
                                  *[v for b in g["bars"] for v in b], *ends, *points]
     assert reader.outline(data, len(blob), 34, out) == 0
-    assert reader.outline(data, len(blob) - 4, 71, out) == 0  # cut short: refused, not read past the end
+    assert reader.outline(data, len(blob) - 4, 71, out) == 0
 
 
 def test_the_glyph_sheet_header_and_its_pixels_make_one_blank_texture(tmp_path):
-    # Catches a header the game's texture loader would misread: a wrong file size, count or texture size.
+    """Catches a header the game's texture loader would misread: a wrong file size, count or texture size."""
     textures = [G1T_TEXTURE_HEADER.pack(1 << 4, PIXEL_FORMAT_BGRA8, 0x33, 0) + bytes(8 * 8 * 4) for _ in range(2)]
     table = struct.pack("<II", 8, 8 + len(textures[0]))
     body = table + b"".join(textures)
@@ -90,8 +90,8 @@ def test_the_glyph_sheet_header_and_its_pixels_make_one_blank_texture(tmp_path):
 
 
 def test_stems_are_the_straight_and_round_sides_once_each():
-    # Catches a stem missed (that letter's strokes are not fitted and read soft or bold), or the dot of i taken
-    # as a second stem over the first, which bends the outline two ways.
+    """Catches a stem missed (that letter's strokes are not fitted and read soft or bold), or the dot of i taken
+    as a second stem over the first, which bends the outline two ways."""
     n = [rect(76, 0, 199, 655), rect(576, 0, 699, 655), rect(199, 540, 576, 655)]
     ring = [[(300, -30), (600, 330), (300, 690), (0, 330)], [(300, 90), (120, 330), (300, 570), (480, 330)]]
     i = [rect(176, 0, 299, 655), rect(160, 760, 315, 900)]
@@ -102,8 +102,8 @@ def test_stems_are_the_straight_and_round_sides_once_each():
 
 
 def test_stem_widths_a_unit_apart_become_one_width_and_design_widths_stay_apart():
-    # Catches outline rounding (122 against 123 units) splitting one stroke into 5 and 6 px at some sizes, and the
-    # opposite: the deliberately thin stems of m merged into the regular ones.
+    """Catches outline rounding (122 against 123 units) splitting one stroke into 5 and 6 px at some sizes, and the
+    opposite: the deliberately thin stems of m merged into the regular ones."""
     glyphs = {0: {"stems": [(76, 198), (576, 699)]}, 1: {"stems": [(78, 201)]}, 2: {"stems": [(85, 200)]}}
     even_stems(glyphs)
     widths = {g: [r - l for l, r in glyphs[g]["stems"]] for g in glyphs}
@@ -111,8 +111,8 @@ def test_stem_widths_a_unit_apart_become_one_width_and_design_widths_stay_apart(
 
 
 def test_outlines_shipped_as_json_keep_the_glyphs_in_number_order():
-    # Bug: glyph numbers come back from JSON as strings, so glyph 10 sorts before glyph 3 and the runtime's table,
-    # which it searches in number order, misses glyphs.
+    """Bug: glyph numbers come back from JSON as strings, so glyph 10 sorts before glyph 3 and the runtime's table,
+    which it searches in number order, misses glyphs."""
     square = {"offset": 5, "stems": [[0, 100]], "bars": [[0, 100]], "contours": [[[0, 0], [100, 0], [100, 100]]]}
     data = from_json(json.dumps({"zone": ZONE, "base": 950, "glyphs": {"10": square, "3": square}}).encode())
     head = struct.calcsize("<4sI7hHH")

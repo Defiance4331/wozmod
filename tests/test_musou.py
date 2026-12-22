@@ -14,7 +14,6 @@ from wozmod.runtime.musou import grip_index
 
 
 def sample():
-    # Two entries share a source clip. The next sections are unrelated to the pose.
     clip = bytearray(208)
     clip[:4] = b"_A1G"
     struct.pack_into("<I", clip, 8, len(clip) // 16)
@@ -107,6 +106,7 @@ unsigned int select_clip(unsigned int who, unsigned int act, unsigned char *part
 
 @pytest.mark.skipif(os.environ.get("WOZMOD_ART_COMPOSE") != "1", reason="set WOZMOD_ART_COMPOSE=1 for the installed art build")
 def test_installed_grips_extend_only_the_animation_directory(tmp_path, built):
+    """Unused clips and duplicate offsets stay intact."""
     game = Path(os.environ.get("WOZMOD_GAME", ""))
     if not (game / "LINKDATA1.BIN").is_file():
         pytest.skip("set WOZMOD_GAME")
@@ -120,7 +120,6 @@ def test_installed_grips_extend_only_the_animation_directory(tmp_path, built):
         count = musou.word(bank, base)
         assert first == musou.word(original, base)
         assert count == max(clip for _, clip, _ in choices) + 1
-        # Even unused clips and duplicate offsets must remain intact.
         for pos in range(base + 4, base + 4 + 4 * first, 4):
             assert musou.word(bank, pos) == musou.word(original, pos) + 4 * (count - first)
         end = base + musou.word(bank, base + 4 + 4 * first)

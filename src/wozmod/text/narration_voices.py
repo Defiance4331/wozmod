@@ -34,14 +34,12 @@ import struct
 from wozmod.formats import pe
 from wozmod.formats.scripts import mesc_blocks
 
-PAGE_TABLE = (0x560615, 0xC, 60, 0x60)  # 4073: first table store, its esp offset of entry 0, entries, added base
-SCENE_TABLE = (0x59B426, 0x0, 56, 0x250)  # 4105
-STILL_LINES = (0x25, range(20, 23))  # 4105: the scene whose lines 20-22 take the voice of the line before
-FILLER_OFFICER = 0x4F  # 4105: a line whose record names this officer or above is never drawn (0x59C8D0)
+PAGE_TABLE = (0x560615, 0xC, 60, 0x60)
+SCENE_TABLE = (0x59B426, 0x0, 56, 0x250)
+STILL_LINES = (0x25, range(20, 23))
+FILLER_OFFICER = 0x4F
 Z_STILL_BASE, Z_NARRATION_BASE = 0x4C4, 0x15A
-BRIEFING_VOICES = ((0x548C1D, range(0x28, 0x44), 0x28), (0x548C10, range(0x84, 0x90), 0x68))  # add, stages, entry
-# The entries whose lines the runtime looks up with their voice id first (runtime page_voice): the WO1 pages and
-# both still events, whose draws read the state their voice starts read. The Z pages (4071) by their text alone.
+BRIEFING_VOICES = ((0x548C1D, range(0x28, 0x44), 0x28), (0x548C10, range(0x84, 0x90), 0x68))
 VOICE_KEYED = (4073, 4103, 4105)
 
 
@@ -108,7 +106,7 @@ def briefing_voices(exe: bytes) -> dict[int, int]:
     found = {}
     for at, stages, entry_shift in BRIEFING_VOICES:
         code = exe[pe.file_offset(image, at):pe.file_offset(image, at) + 5]
-        if code[0] != 0x05:  # add eax, imm32
+        if code[0] != 0x05:
             raise NarrationVoiceError(f"{at:#x} is not the briefing voice's add")
         found |= {s - entry_shift: s + struct.unpack_from("<I", code, 1)[0] for s in stages}
     return found

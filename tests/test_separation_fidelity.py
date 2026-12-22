@@ -21,23 +21,20 @@ import pytest
 np = pytest.importorskip("numpy")
 pytest.importorskip("wozmod_native")
 
-from dream_inputs import scene_tracks, stock_clips  # noqa: E402
-from wozmod.voices import separation  # noqa: E402
-from wozmod.voices.dream_events import DREAM_EVENTS, RATE, placed  # noqa: E402
+from dream_inputs import scene_tracks, stock_clips
+from wozmod.voices import separation
+from wozmod.voices.dream_events import DREAM_EVENTS, RATE, placed
 
 pytestmark = pytest.mark.skipif(
     os.environ.get("WOZMOD_AUDIO") != "1" or not shutil.which("ffmpeg")
     or not all(os.environ.get(name) for name in ("WOZMOD_GAME", "WOZMOD_DONORS", "WOZMOD_SEPARATOR")),
     reason="set WOZMOD_AUDIO=1, WOZMOD_GAME, WOZMOD_DONORS and WOZMOD_SEPARATOR, with ffmpeg")
 
-BANDS = (0, 1000, 3000, 6000, 10000, separation.RATE // 2)  # Hz: the five bands the error is measured in
-# The error of the model as trained on these mixes, per band, in dB of the voice (the network with 32-bit float
-# weights, run by this module's measured(); 2026-11-21, nine mixes). One mix's music carries a tune between 1 and
-# 3 kHz that the model takes for voice, which is why that band reads so much worse than the others.
-REFERENCE = (-12.90, -4.57, -13.93, -12.60, -12.74)  # the shipped model on the CPU: -12.86 -4.56 -13.84 -12.51 -12.39
+BANDS = (0, 1000, 3000, 6000, 10000, separation.RATE // 2)
+REFERENCE = (-12.90, -4.57, -13.93, -12.60, -12.74)
 GATE_DB = 0.5
-MIX = 0.75  # the PSP's gain on a voice
-MARGIN = separation.RATE // 2  # music kept before and after a laid voice
+MIX = 0.75
+MARGIN = separation.RATE // 2
 
 
 @pytest.fixture(scope="module")
@@ -100,10 +97,15 @@ def measured(mixes, model: Path, gpu: bool) -> tuple[list[float], dict[str, obje
 
 
 def test_the_shipped_model_gives_a_known_voice_back_as_well_as_the_model_as_trained(mixes, capfd):
-    # Bug: the 4-bit weights are unpacked wrongly (a nibble order, a block's scale, a transposed matrix), the graph
-    # differs from the model (a norm, the rotary turn, a band's bins), the STFT or the join is off, or a chunk is
-    # separated without its context: the voice comes back with more error than the model as trained makes, which is
-    # what the players would hear in every Dream line.
+    """Bug: the 4-bit weights are unpacked wrongly (a nibble order, a block's scale, a transposed matrix), the graph
+    differs from the model (a norm, the rotary turn, a band's bins), the STFT or the join is off, or a chunk is
+    separated without its context: the voice comes back with more error than the model as trained makes, which is
+    what the players would hear in every Dream line.
+
+    Bug: another engine (a GPU) passes its first-chunk check and then gives a voice that is not the CPU's: a kernel
+    that is wrong only for some input, a copy that races its kernel.
+
+    REFERENCE is the network with 32-bit float weights, run through measured()."""
     errors, cpu = measured(mixes, Path(os.environ["WOZMOD_SEPARATOR"]), gpu=False)
 
     names = [f"{low}-{high} Hz" for low, high in zip(BANDS, BANDS[1:], strict=False)]
@@ -111,15 +113,13 @@ def test_the_shipped_model_gives_a_known_voice_back_as_well_as_the_model_as_trai
              if error > reference + GATE_DB}
     assert not worse, f"error against the model as trained, dB: {worse} (all bands: {[round(e, 2) for e in errors]})"
 
-    # Bug: another engine (a GPU) passes its first-chunk check and then gives a voice that is not the CPU's: a
-    # kernel that is wrong only for some input, a copy that races its kernel. Measured -57 to -72 dB.
     capfd.readouterr()
     _, other = measured(mixes, Path(os.environ["WOZMOD_SEPARATOR"]), gpu=True)
     log = capfd.readouterr().err
     if "used from here" not in log:
         pytest.skip("no engine but the CPU ran here: " + "; ".join(
             line.removeprefix(separation.LOG) for line in log.splitlines() if "not tried" in line or "not used" in line))
-    with np.errstate(divide="ignore"):  # a scene whose chunks the CPU ran both times differs by nothing
+    with np.errstate(divide="ignore"):
         apart = {name: round(float(10 * np.log10(((other[name] - cpu[name]) ** 2).sum() / (cpu[name] ** 2).sum())), 1)
                  for name in cpu}
     assert all(db < -40 for db in apart.values()), f"the other engine's voice against the CPU's, dB by scene: {apart}"

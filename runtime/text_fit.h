@@ -1,11 +1,13 @@
 #ifndef WOZMOD_TEXT_FIT_H
 #define WOZMOD_TEXT_FIT_H
 
+/** How a line is condensed: its width by factor, then moved right by shift, in the units of its width. */
 struct text_fit {
     double factor, shift;
 };
 
-/* The widest line of the run sets the factor; this line's own width sets its alignment shift. */
+/** The fit of a line own wide in a box (0: no limit), run being the widest line that shares its factor. align: 1
+    centred, 2 right. */
 static inline struct text_fit text_fit(unsigned int run, unsigned int own, unsigned int box, unsigned int align, int enabled)
 {
     struct text_fit fit = {1.0, 0.0};
@@ -16,9 +18,7 @@ static inline struct text_fit text_fit(unsigned int run, unsigned int own, unsig
     return fit;
 }
 
-/* Whether a glyph carries on the pen of the glyph before it: in the same text draw, on its row at its cell, at or past
-   its end and no more than four cells on (a gap the game left for spaces). A glyph of another draw starts where the
-   game put it, even on the same row: carried on, it would start where the last draw's (perhaps condensed) text ended. */
+/** Whether a glyph continues the one before it: in the same text draw, row and cell, from its end to four cells on. */
 static inline int text_fit_carries(unsigned int draw, unsigned int last_draw, unsigned int y, unsigned int last_y,
                                    unsigned int w, unsigned int last_w, unsigned int h, unsigned int last_h,
                                    unsigned int x, unsigned int last_end)
@@ -26,8 +26,8 @@ static inline int text_fit_carries(unsigned int draw, unsigned int last_draw, un
     return draw == last_draw && y == last_y && w == last_w && h == last_h && x >= last_end && x - last_end <= 4 * w;
 }
 
-/* Where to put a pen so the ink it draws sits centred in a box: the ink runs from first to last (from the pen, along
-   one axis); past room it condenses by *factor about the pen until it fills room. */
+/** The pen position that centres ink in a box of size at box. The ink runs from first to last, measured from the
+    pen, and past room it condenses by *factor about the pen. */
 static inline double text_fit_centre(double box, double size, double room, double first, double last, double *factor)
 {
     double ink = last - first;
@@ -35,8 +35,7 @@ static inline double text_fit_centre(double box, double size, double room, doubl
     return box + (size - ink * *factor) / 2 - first * *factor;
 }
 
-/* The factor for names that share a lane with parts of fixed width (gaps, icons, names that cannot be
-   condensed): only the names shrink, so the whole line ends inside room. */
+/** The factor for names that share a line with parts of fixed width, so that the whole line fits room. */
 static inline double text_fit_names(unsigned int names, unsigned int fixed, unsigned int room)
 {
     if (!names || names + fixed <= room || fixed >= room)
@@ -44,8 +43,7 @@ static inline double text_fit_names(unsigned int names, unsigned int fixed, unsi
     return (double)(room - fixed) / names;
 }
 
-/* A corner's X is a whole dword, (x + 2048) * 16 (stock 0x54A5A4): past 2048 px it is just larger. Y and depth
-   share the next word. */
+/* The game packs a corner's X as a whole dword, (x + 2048) * 16 (0x54A5A4), so it does not wrap past 2048 px. */
 static inline unsigned int text_fit_x(unsigned int packed, double anchor, struct text_fit fit, double pixels)
 {
     if (fit.factor == 1.0)
@@ -80,8 +78,8 @@ static inline int text_fit_latin(const char *s)
     return 1;
 }
 
-/* Icon codes the stock text draw (jump table at 0x549F48) handles; any other code writes through
-   an uninitialised quad pointer. F0 48 takes two more bytes as its argument. */
+/* The icon codes the stock text draw handles (0x549AE0, jump table 0x549F48). Any other code reaches 0x549F13 and
+   writes through a pointer nothing has set. */
 static inline int text_icon_drawable(unsigned char code)
 {
     return code >= 0x40 && code <= 0x59 && code != 0x49 && code != 0x4b && code != 0x56;
@@ -101,7 +99,7 @@ static inline int text_bad_icon(const unsigned char *p)
     return *p == 0xf0 && p[1] != 0x48 && !text_icon_drawable(p[1]);
 }
 
-/* s without the icons the stock draw cannot handle, copied to out; s itself when it has none. */
+/** s without the icons the stock draw cannot handle, copied to out and cut to its size; s itself when it has none. */
 static inline const char *text_drop_bad_icons(const char *s, char *out, unsigned int size)
 {
     const unsigned char *p = (const unsigned char *)s;

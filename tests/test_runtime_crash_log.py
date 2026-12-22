@@ -11,7 +11,6 @@ import pytest
 
 RUNTIME = Path(__file__).resolve().parents[1] / "runtime"
 
-# Long enough that the exit line sits past the first 64 bytes, as in a real log.
 RUN = b"started 2026-10-22 08:59:59 UTC\r\n" + b"installed: English text, hooks 0x00000067\r\n" * 4
 CLEAN, CRASHED = RUN + b"process exit 0x00000002\r\n", RUN
 
@@ -32,14 +31,14 @@ def wine(private_display, tmp_path_factory: pytest.TempPathFactory) -> dict[str,
 @pytest.mark.skipif(os.environ.get("WOZMOD_RUNTIME_COMPILE") != "1", reason="set WOZMOD_RUNTIME_COMPILE=1")
 def test_only_a_crashed_runs_log_is_kept(tmp_path: Path, wine: dict[str, str]) -> None:
     """Bugs: the tail is read from the start of the file (a clean log looks crashed), a clean log is kept too, or an
-    older runtime.crash.log blocks the rename (no MOVEFILE_REPLACE_EXISTING), so the newest crash is lost."""
+    older runtime.crash.log blocks the rename (no MOVEFILE_REPLACE_EXISTING), so the newest crash is lost.
+    RUN is longer than 64 bytes, as a real log is, so the exit line lies past the first 64."""
     if not (shutil.which("i686-w64-mingw32-gcc") and shutil.which("wine")):
         pytest.skip("i686-w64-mingw32-gcc or wine absent")
     (tmp_path / "keep.c").write_text('#include "crash_log.h"\n'
                                      'int main(void) { keep_crash_log(L"runtime.log", L"runtime.crash.log"); return 0; }\n', encoding="utf-8")
     subprocess.run(["i686-w64-mingw32-gcc", "-std=c11", "-O2", "-Wall", "-Werror", "-I", str(RUNTIME),
                     str(tmp_path / "keep.c"), "-o", str(tmp_path / "keep.exe")], check=True)
-    # (last run's log, an older crash log) -> (runtime.log, runtime.crash.log) after the launch; None: no file
     cases = {
         "clean": ((CLEAN, None), (CLEAN, None)),
         "crashed": ((CRASHED, None), (None, CRASHED)),
@@ -106,9 +105,8 @@ def _crash(tmp_path: Path, wine: dict[str, str], *args: str) -> tuple[int, list[
                                                  capture_output=True, text=True, encoding="utf-8").stdout.splitlines()]
     text = [(int(a, 16), n) for a, kind, n in (s for s in symbols if len(s) == 3) if kind in "Tt"]
     base = next(int(a, 16) for a, _, n in (s for s in symbols if len(s) == 3) if n == "___ImageBase")
-    # each function ends at the next symbol past its start (a section symbol can share its address)
     spans = {n: range(a - base, next(b for b, _ in text if b > a) - base) for a, n in text if a < text[-1][0]}
-    run = subprocess.run(["wine", str(exe), *args], cwd=tmp_path, env=wine, capture_output=True, timeout=60)  # Wine waits on a crash dialog
+    run = subprocess.run(["wine", str(exe), *args], cwd=tmp_path, env=wine, capture_output=True, timeout=60)
     crash = tmp_path / "runtime.crash.log"
     return (run.returncode, (tmp_path / "runtime.log").read_text(encoding="utf-8").splitlines(),
             crash.read_bytes() if crash.exists() else None, spans)
@@ -128,7 +126,6 @@ def test_a_crash_is_logged_and_kept_as_it_happens(tmp_path: Path, wine: dict[str
     code, lines, crash, spans = _crash(tmp_path, wine)
     value = _values(lines)
     stack = [int(l.rsplit(" 0x", 1)[1], 16) for l in lines if l.startswith("crash: stack holds boom.exe, offset")]
-    # a module from outside the game's folder keeps its folder (Windows' own d3d9.dll beside the game's)
     others = [l for l in lines if l.startswith("crash: stack holds ") and "boom.exe" not in l]
     assert (code, value.get("crash: exception"), value.get("crash: access (0 read, 1 write, 8 run)"),
             value.get("crash: of address"), value.get("crash: in boom.exe, offset") in spans["_boom"],

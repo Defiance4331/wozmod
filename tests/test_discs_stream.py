@@ -27,8 +27,8 @@ def test_extent_past_image_end_is_rejected_instead_of_silent_short_read(tmp_path
 
 @pytest.mark.parametrize("kernel", [True, False])
 def test_copy_into_writes_only_the_extents_in_order_with_or_without_kernel_copy(tmp_path, monkeypatch, kernel):
-    # Catches a copy that starts each extent at the wrong image offset, takes the gap bytes, or loses its place when
-    # the kernel copy is unavailable (Windows, two filesystems) and plain reads take over.
+    """Bug: the copy starts an extent at the wrong image offset, takes the gap bytes, or loses its place when the kernel
+    copy is unavailable (Windows, two filesystems) and plain reads take over."""
     if not kernel:
         monkeypatch.delattr("os.copy_file_range", raising=False)
     source = tmp_path / "image"

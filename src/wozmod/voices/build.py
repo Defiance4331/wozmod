@@ -37,15 +37,14 @@ VOICE_DONOR_FILES = (
     "link_sebank.hdx", "link_sebank.bdx",
 )
 PSP_TEXT, PSP_VOICES = "PSP_GAME/USRDIR/LINKDATA_NA.FNS", "PSP_GAME/USRDIR/sound/voice_na.bns"
-PSP_SHOUTS, PSP_ENGLISH_SHOUTS = "PSP_GAME/USRDIR/LINKDATA.ENS", 1  # the English sound pack (EBOOT 0x1BEE48)
-# The PSP movies whose English soundtracks the voices cut: the Dream movies, and the Z Dream scenes (events 402-413).
+PSP_SHOUTS, PSP_ENGLISH_SHOUTS = "PSP_GAME/USRDIR/LINKDATA.ENS", 1
 PSP_MOVIES = (*DREAM_MOVIES.values(), *DREAM_EVENTS.values())
 PSP_VOICE_FILES = (PSP_TEXT, PSP_VOICES, PSP_SHOUTS, *PSP_MOVIES)
 
 
 def psp_text_voice_map(moz: dict[int, Script], quotes: bytes, fns: Path) -> dict[int, int]:
     """Stock voice id to WO2 PSP clip, from the stock scripts and quote tables and the PSP text archive."""
-    psp = ps2_members(fns, [PSP_QUOTES, *PSP_STAGE_MEMBERS.values()])  # the quotes are stored unpacked
+    psp = ps2_members(fns, [PSP_QUOTES, *PSP_STAGE_MEMBERS.values()])
     return psp_voice_map(moz, {o: parse_script(decoded_member(psp[m])) for o, m in PSP_STAGE_MEMBERS.items()},
                          paired_quote_tables(quotes, psp[PSP_QUOTES], insert=PSP_QUOTE_INSERT))
 
@@ -53,12 +52,13 @@ def psp_text_voice_map(moz: dict[int, Script], quotes: bytes, fns: Path) -> dict
 @dataclass(frozen=True)
 class VoiceMaps:
     """The installer's dialogue voice maps, stock voice id (or voice slot) to donor record per donor, and the stock
-    scripts and stage joins they come from. Everything that asks which take a line plays reads these (voice_maps)."""
+    scripts and stage joins they come from. Everything that asks which take a line plays reads these (voice_maps).
+    triggers is what maps.stage_triggers gives, slots what maps.voice_slots does."""
 
     moz: dict[int, Script]
     joins: dict[int, StageJoin]
-    triggers: dict[tuple[int, int], tuple[tuple[int, ...], str, int]]  # maps.stage_triggers
-    slots: dict[tuple[int, int], VoiceSlot]  # maps.voice_slots
+    triggers: dict[tuple[int, int], tuple[tuple[int, ...], str, int]]
+    slots: dict[tuple[int, int], VoiceSlot]
     wo1: dict[int, int]
     wo2: dict[int, int]
     psp: dict[int, int]
@@ -86,8 +86,6 @@ def voice_maps(stock: Path, donors: Path) -> VoiceMaps:
                                    paired_quote_tables(quotes, wo1_ens[wo1_quotes], ">", insert=WO1_QUOTE_INSERT),
                                    wo2_tables)
     triggers = stage_triggers(moz, joins)
-    # A line that shares its voice id with a line whose trigger plays another take, or that keeps its stock take
-    # (maps.STOCK_TAKES), gets an id of its own.
     slots = voice_slots(moz, triggers, one, two)
     one, two = one | slot_records(slots, WO1_X360.name), two | slot_records(slots, WO2_X360.name)
     three = psp_text_voice_map(moz, quotes, psp / PSP_TEXT)
@@ -105,9 +103,9 @@ def voice_maps(stock: Path, donors: Path) -> VoiceMaps:
 
 def guarded_stages(stages: dict[int, bytes], joins: dict[int, StageJoin]) -> dict[str, bytes]:
     """Each stock stage script in stages (by LINKDATA2 entry) with its stand-ins closed once the event each stands in
-    for has run (decisions ledger text row 51; StageJoin.stand_ins, formats.scripts.guarded), by its path below the
-    mod folder: the runtime serves it in place of the stock script only while the voices are English, so the Japanese
-    voice keeps every stock event."""
+    for has run (StageJoin.stand_ins, formats.scripts.guarded), by its path below the mod folder:
+    the runtime serves it in place of the stock script only while the voices are English, so the Japanese voice keeps
+    every stock event."""
     return {f"{FOLDER}/{LINKDATA2_FIRST + o}.bin": guarded(data, joins[o].stand_ins) for o, data in sorted(stages.items())}
 
 
@@ -133,7 +131,10 @@ def build_voice_banks(stock: Path, donors: Path, speech: Path, separator: Path, 
     movie/voice, and the retimed event files and guarded stage scripts (guarded_stages) in captions/voice, below the
     supplied mod folder; speech is the PocketSphinx model folder (phones.MODEL) the generated
     mouths' phones come from, separator the model folder (separation.MODEL) that takes the Z Dream scenes' English
-    voice out of the PSP's movies; jobs caps the ffmpeg processes and the speech and separator threads."""
+    voice out of the PSP's movies; jobs caps the ffmpeg processes and the speech and separator threads.
+
+    The Z Dream takes get the PSP dialogue's gain (voice_gains) as its stereo clips do: with it they play about as far
+    over their stock takes as the Xbox 360 English does."""
     stock, donors, speech, output_dir = Path(stock), Path(donors), Path(speech), Path(output_dir)
     folders = DonorsFolder(donors)
     wo1, wo2, psp = folders.folder("wo1-x360"), folders.folder("wo2-x360"), folders.folder("wo2-psp")
@@ -148,42 +149,31 @@ def build_voice_banks(stock: Path, donors: Path, speech: Path, separator: Path, 
         dialogue_banks(wo1=wo1, wo2=wo2, psp=psp / PSP_VOICES), stock_clips, jobs,
         stock_ids={s.slot: s.voices[0] for s in slots.values()},
     )
-    # The Z Dream scenes have no donor clip: their lines are cut from the PSP's movies of them, at the stock ids.
     dream_events = linkdata2.read(list(DREAM_EVENTS))
     dream_takes = build_dream_events(stock_clips, psp, dream_events, Path(separator), jobs)[0]
     for voice, record in dream_takes.items():
         if voice in clips:
             raise VoiceBankError(f"voice id {voice} has both a {sources[voice]} clip and a Z Dream scene's take")
         clips[voice], sources[voice] = record, WO2_PSP.name
-    # The PSP's stereo dialogue takes its gain (formats.audio.PSP_DIALOGUE_GAIN_MB), and so do the Z Dream takes. They
-    # are the PSP dub's English too, mixed into the movies, and with the gain they sit +0.8 dB over their stock takes
-    # per id, against +0.6 for the Xbox 360 English (investigation 2026-11-22 psp-briefing-gain-overshoot; text
-    # ledger row 54 keeps their level). Their movies' two channels do not decide it: those are the music mix's, and
-    # the take is the voice cut out of it.
     destination = output_dir / "voice"
     destination.mkdir(parents=True, exist_ok=True)
     with open(destination / "Voice.bin", "wb") as out:
         english_voice_bank(clips, out)
     (destination / "Gains.bin").write_bytes(voice_gains(clips, stereo | dream_takes.keys()))
-    # The bank written, its clips are read back from it as needed: what follows reads the event lines' clips, and
-    # holding all of them (about 1 GB) to the end set the step's peak.
     with BankClips(destination / "Voice.bin") as clips:
         (destination / "Slots.bin").write_bytes(slot_table(slots))
         stock_events = linkdata2.read([o for ordinals, _, _ in EVENTS for o in ordinals])
         wo1_events = wo1_ens.read(donor_event_entries(WO1_X360.name))
         wo2_events = wo2_donor.members(donor_event_entries(WO2_X360.name))
-        # Under the English voice each event subtitle ends with its English line: retimed event files, served by voice.
         build_event_schedules(stock_events, clips, output_dir, jobs,
                               {WO1_X360.name: (wo1_events, ">"), WO2_X360.name: (wo2_events, wo2_donor.order)})
-        # A line with no donor block gets its stock block stretched to the English clip: the Z Dream ones too (0xAF3 +
-        # index, formats.voice_ids.event_voice).
         stock_bases = ([(EVENT_VOICES[source][0], stock_events[o]) for ordinals, source, _ in EVENTS for o in ordinals]
                        + [(EVENT_VOICES[WO2_X360.name][0], data) for _, data in sorted(dream_events.items())])
         lips, _ = english_lips(clips, sources, stock_lips(stock_bases), {
             "wo1-x360": (one, donor_lips(wo1_events.values(), ">", *EVENT_VOICES[WO1_X360.name][1:]), wo1_fits),
             "wo2-x360": (two, donor_lips(wo2_events.values(), wo2_donor.order, *EVENT_VOICES[WO2_X360.name][1:]),
                          x360_fits),
-            "wo2-psp": (three, {}, x360_fits),  # the PSP plays its scenes as movies: no voiced line has a lip block
+            "wo2-psp": (three, {}, x360_fits),
         }, lambda some, rate: decoded_clips(some, rate, jobs, "reading voices for lip sync", (0.85, 0.85)),
             said(clips, sources, {WO1_X360.name: (one, wo1_events.values(), ">"),
                                   WO2_X360.name: (two, wo2_events.values(), wo2_donor.order)},

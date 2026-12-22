@@ -17,9 +17,7 @@ from wozmod.runtime import english_runtime as runtime
 from wozmod.runtime.layout import DEFINES
 from wozmod.runtime.runtime_edits import SE_PRECISION, STAGE_DUCK
 
-MUSIC, EFFECTS, VOICE = 0x2CCC, 0x3FFF, 0x2EEE  # each category's stock ceiling: its gain at level 15 (0x3FFF = 1.0)
-# How the callers turn an option level into the level they pass, with the edits: the option itself, or a duck of it,
-# with the stock integer rounding (all values are 0-15, so the shifts and magic divides are floors).
+MUSIC, EFFECTS, VOICE = 0x2CCC, 0x3FFF, 0x2EEE
 DUCKS = {"option": lambda o: o, "3/4": lambda o: 3 * o // 4, "1/2": lambda o: o // 2}
 
 
@@ -61,8 +59,6 @@ def test_each_level_is_3_db_under_the_next_and_level_0_is_silent(c_library):
     assert wrong == []
 
 
-# ---- the stock code the hooks and edits sit in ----
-
 def _image():
     exe = Path(os.environ.get("WOZMOD_GAME") or "", "OROCHI_Z.exe")
     if not exe.is_file():
@@ -71,7 +67,7 @@ def _image():
     return image, pe.layout(image)
 
 
-from synthetic import X86Machine as _Machine, _X86_REGS as REGISTERS  # noqa: E402
+from synthetic import X86Machine as _Machine, _X86_REGS as REGISTERS
 
 
 def signed(value: int, bits: int) -> int:
@@ -90,15 +86,13 @@ def _direct_branches(image: bytes, layout: dict, targets: set[int]) -> dict[int,
     return found
 
 
-# Each VOLUME hook: where its gain computation starts, the stock ceiling it multiplies by, and where the level comes
-# from (the setter's argument, or the option byte itself).
 SITES = {
-    0x5141E7: (0x5141D0, MUSIC, "argument"),   # set_bgm_volume
-    0x514217: (0x514200, MUSIC, "argument"),   # fade_bgm_level
-    0x513087: (0x513070, EFFECTS, "argument"),  # set_se_level
-    0x512D57: (0x512D40, VOICE, "argument"),   # set_voice_level
-    0x5138AD: (0x51388A, EFFECTS, "option"),   # init_se_channels
-    0x513A31: (0x513A18, EFFECTS, "option"),   # set_se_channels_muted, unmute
+    0x5141E7: (0x5141D0, MUSIC, "argument"),
+    0x514217: (0x514200, MUSIC, "argument"),
+    0x513087: (0x513070, EFFECTS, "argument"),
+    0x512D57: (0x512D40, VOICE, "argument"),
+    0x5138AD: (0x51388A, EFFECTS, "option"),
+    0x513A31: (0x513A18, EFFECTS, "option"),
 }
 
 
@@ -108,60 +102,58 @@ def test_each_volume_hook_finds_the_stock_gain_of_its_level_in_edx():
     read. Runs the stock code from each computation's start to the hook."""
     pytest.importorskip("capstone")
     image, layout = _image()
-    assert sorted(SITES) == sorted(va for va, *_ in runtime.VOLUME)
+    assert sorted(SITES) == sorted(hook.va for hook, _ in runtime.VOLUME)
     wrong = []
-    for va, _, _, option in runtime.VOLUME:
+    for (va, *_), option in runtime.VOLUME:
         start, ceiling, source = SITES[va]
         for level in range(16):
             machine = _Machine(image, layout)
             machine.regs.update(dict.fromkeys(REGISTERS, 0x5A5A5A5A), esp=0x100000)
             machine.write(option, 1, level if source == "option" else 15 - level)
-            machine.write(0x100004, 4, level if source == "argument" else 15 - level)  # [esp+4] at the entry
+            machine.write(0x100004, 4, level if source == "argument" else 15 - level)
             machine.run(start, va)
             if machine.regs["edx"] != ceiling * level // 15:
                 wrong.append((hex(va), level, machine.regs["edx"]))
     assert wrong == []
 
 
-# Every direct call of a level setter in the stock game: the first instruction of the level it passes, and that
-# level as the setter's option byte (VOLUME) makes it at the call.
 CALLERS = {
-    0x4754A2: (0x475499, "option"),  # set_controller_defaults 0x475440: 15, stored first
+    0x4754A2: (0x475499, "option"),
     0x4754B0: (0x4754A7, "option"),
     0x4754BE: (0x4754B5, "option"),
-    0x47566C: (0x475662, "option"),  # apply_vibration_options 0x475620: the saved levels
+    0x47566C: (0x475662, "option"),
     0x475679: (0x475671, "option"),
     0x475686: (0x47567E, "option"),
-    0x4B2DB5: (0x4B2DAB, "option"),  # 0x4B2AA0: music and effects back after a pause-like screen
+    0x4B2DB5: (0x4B2DAB, "option"),
     0x4B2DC2: (0x4B2DBA, "option"),
-    0x4B32B7: (0x4B32AD, "option"),  # 0x4B31E0: the same
+    0x4B32B7: (0x4B32AD, "option"),
     0x4B32C4: (0x4B32BC, "option"),
-    0x4F4138: (0x4F4130, "option"),  # 0x4F4130: music back
-    0x4F42AE: (0x4F4297, "3/4"),     # start_event_scene 0x4F4230: music ducked
-    0x4F4FEF: (0x4F4FD5, "option"),  # start_stage_line_voice 0x4F4F80: stock 3L/4 and 4L/5, the full level with
-    0x4F5010: (0x4F4FF4, "option"),  # STAGE_DUCK (stage_duck.h sets the depth)
-    0x4F5123: (0x4F511B, "option"),  # open_stage_dialog_window 0x4F5090: both back
+    0x4F4138: (0x4F4130, "option"),
+    0x4F42AE: (0x4F4297, "3/4"),
+    0x4F4FEF: (0x4F4FD5, "option"),
+    0x4F5010: (0x4F4FF4, "option"),
+    0x4F5123: (0x4F511B, "option"),
     0x4F5130: (0x4F5128, "option"),
-    0x53F914: (0x53F90A, "1/2"),     # setup_battle_state 0x53F650: music halved
-    0x53FB4C: (0x53FB44, "option"),  # 0x53FAD0: music back
-    0x5812C8: (0x5812BE, "1/2"),     # 0x581160: music halved
-    0x58136F: (0x581367, "option"),  # music back
-    0x57227A: (0x572271, "option"),  # the Sound page's defaults (before draw_sound_page 0x5722A0): 15, stored first
+    0x53F914: (0x53F90A, "1/2"),
+    0x53FB4C: (0x53FB44, "option"),
+    0x5812C8: (0x5812BE, "1/2"),
+    0x58136F: (0x581367, "option"),
+    0x57227A: (0x572271, "option"),
     0x572288: (0x57227F, "option"),
     0x572296: (0x57228D, "option"),
-    0x572A36: (0x572A30, "option"),  # build_bgm_title_list 0x572940's level setter: stored first
-    0x572A90: (0x572A89, "option"),  # a music step
-    0x572AA6: (0x572AA0, "option"),  # the SE level setter 0x572AA0
-    0x572B00: (0x572AF9, "option"),  # step_se_option 0x572AB0
-    0x572B16: (0x572B10, "option"),  # the Voice level setter 0x572B10
-    0x572B70: (0x572B69, "option"),  # the Voice step 0x572B20
-    0x572CD9: (0x572CD0, "option"),  # run_sound_page 0x572BE0, defaults: 15, stored first
+    0x572A36: (0x572A30, "option"),
+    0x572A90: (0x572A89, "option"),
+    0x572AA6: (0x572AA0, "option"),
+    0x572B00: (0x572AF9, "option"),
+    0x572B16: (0x572B10, "option"),
+    0x572B70: (0x572B69, "option"),
+    0x572CD9: (0x572CD0, "option"),
     0x572CE7: (0x572CDE, "option"),
     0x572CF5: (0x572CEC, "option"),
-    0x572F6B: (0x572F64, "option"),  # run_sound_page, a music step
-    0x572FC1: (0x572FBA, "option"),  # run_sound_page, an effects step
+    0x572F6B: (0x572F64, "option"),
+    0x572FC1: (0x572FBA, "option"),
 }
-SETTERS = {0x5141D0: 0x5141E7, 0x514200: 0x514217, 0x513070: 0x513087, 0x512D40: 0x512D57}  # entry: its hook
+SETTERS = {0x5141D0: 0x5141E7, 0x514200: 0x514217, 0x513070: 0x513087, 0x512D40: 0x512D57}
 
 
 def test_every_caller_of_a_level_setter_passes_its_option_or_a_duck_of_it():
@@ -173,7 +165,7 @@ def test_every_caller_of_a_level_setter_passes_its_option_or_a_duck_of_it():
     caught."""
     pytest.importorskip("capstone")
     image, layout = _image()
-    option_of = {va: option for va, _, _, option in runtime.VOLUME}
+    option_of = {hook.va: option for hook, option in runtime.VOLUME}
     calls = _direct_branches(image, layout, set(SETTERS))
     wrong = [("not in CALLERS", hex(va)) for va in sorted(set(calls) - set(CALLERS))]
     wrong += [("not a call of a setter", hex(va)) for va in sorted(set(CALLERS) - set(calls))]
@@ -193,8 +185,7 @@ def test_every_caller_of_a_level_setter_passes_its_option_or_a_duck_of_it():
     assert wrong == []
 
 
-# The functions that set a category's gain, below the setters: who may call them with a gain made from no option.
-SINKS = (0x5E1520, 0x5E20C0, 0x5E20E0, 0x5E1FE0)  # music, SE (register 0x10), voice, an SE register
+SINKS = (0x5E1520, 0x5E20C0, 0x5E20E0, 0x5E1FE0)
 NOT_FROM_AN_OPTION = {0x5E11BD: "the sound start-up, SE at full 0x3FFF", 0x5E11D5: "the same, voice at 0x2EEE"}
 
 
@@ -205,15 +196,12 @@ def test_every_gain_from_an_option_goes_through_a_volume_hook():
     functions = [(start, start + 0x30) for start in SETTERS] + [(0x513880, 0x513940), (0x513A10, 0x513AE0)]
     wrong = [hex(source) for source in _direct_branches(image, layout, set(SINKS))
              if source not in NOT_FROM_AN_OPTION and not any(lo <= source < hi for lo, hi in functions)
-             and not 0x5E20C0 <= source < 0x5E20E0]  # set_se_volume's own call of set_audio_register
+             and not 0x5E20C0 <= source < 0x5E20E0]
     assert wrong == []
 
 
-# ---- the SE gain on its way to a channel ----
-
-PUSHES = {  # each way V reaches push_channel_volume 0x5E1980: its start, where the pushed dword is ready, and how
-    # V enters (a register or the last-V word 0x140A6AC); then where the dword lands as 0x5E1980's second argument
-    "set_audio_register 0x5E1FE0": (0x5E2011, 0x5E2029, "ebx"),  # then its store into the pushed slot, 0x5E202C
+PUSHES = {
+    "set_audio_register 0x5E1FE0": (0x5E2011, 0x5E2029, "ebx"),
     "its fade tick (step_fade_ramp 0x5E0E80)": (0x5E0FCC, 0x5E0FEB, "ax"),
     "repush_se_channel_volume 0x5E1C90": (0x5E1C90, 0x5E1CAD, "last"),
 }
@@ -233,7 +221,7 @@ def _channel_gain(image: bytes, layout: dict, edits: list, path: str, v: int) ->
         machine.set_reg(entry, v)
     machine.run(start, ready)
     if path.startswith("set_audio_register"):
-        machine.regs["esp"] = 0x100000 - 0x18  # the slot [esp+0x18] is the pushed argument
+        machine.regs["esp"] = 0x100000 - 0x18
         machine.run(0x5E202C, 0x5E2030)
         argument = machine.read(0x100000, 4)
     else:
@@ -298,8 +286,6 @@ def test_the_channel_reset_still_sends_full_gain():
     assert gains == [1.0, 1.0]
 
 
-# ---- a stage line's duck ----
-
 def _duck(c_library):
     lib = c_library("stage_duck", '#include "volume_curve.h"\n#include "stage_duck.h"\n'
                                   "static struct stage_duck d;\n"
@@ -320,7 +306,7 @@ def test_a_voiced_stage_line_ducks_music_and_effects_by_the_owners_depth_at_ever
     """Bugs: a depth made from 3/4 instead of the stock 11/15 heard at full sliders (music 0.19 dB off), the music
     and effects depths swapped, a whole-level duck left in (the depth moves with the slider, level 1 mutes), a duck on
     a line with no voice, level 0 no longer silent. The depth: the stock drop at full sliders (music 11/15, effects
-    12/15), effects 4 dB more (ledger row 42), on the curve's gain at every option; a line with no voice keeps it."""
+    12/15), effects 4 dB more, on the curve's gain at every option; a line with no voice keeps it."""
     lib = _duck(c_library)
     wrong = []
     for music, ceiling, stock_duck, extra in ((1, MUSIC, 11 / 15, 0), (0, EFFECTS, 12 / 15, 4)):
@@ -347,12 +333,12 @@ def test_every_end_of_a_voiced_lines_window_undoes_its_duck_once(c_library):
     lib = _duck(c_library)
     cases = {
         "chained voiced line": ("line 1, release 1, line 1, end", [0]),
-        "chained unvoiced load": ("line 1, release 1, line 0, end", [0]),  # its own setter calls set the full level
+        "chained unvoiced load": ("line 1, release 1, line 0, end", [0]),
         "the event ends on word 5 = 1": ("line 1, release 1, end, end", [1, 0]),
-        "a voiceless line follows": ("line 1, release 1, end", [1]),  # index < 0 or kind 3: it calls no setter
+        "a voiceless line follows": ("line 1, release 1, end", [1]),
         "the notice box closes": ("line 1, close, release 0, end", [0]),
         "the notice box closes over a held line": ("line 1, release 0, end", [0]),
-        "a line closes": ("line 1, close, end", [0]),  # stock restores both levels itself
+        "a line closes": ("line 1, close, end", [0]),
         "decided while a voiced line speaks": ("line 1, end, decided, decided", [0, 1, 0]),
         "decided after the line closed": ("line 1, close, decided", [0]),
         "decided while an unvoiced line shows": ("line 0, decided", [0]),
@@ -379,7 +365,7 @@ def test_the_stage_duck_hooks_sit_on_the_line_its_two_setter_calls_and_each_tick
     hook on the release branch (a chained line's duck forgotten) and the decided hook on a path that a decided
     battle's ticks never take (the duck kept after a defeat)."""
     image, layout = _image()
-    hooks = {hook_id: va for va, _, hook_id in runtime.STAGE_DUCK_HOOKS}
+    hooks = {hook.id: hook.va for hook in runtime.STAGE_DUCK_HOOKS}
     sites = _direct_branches(image, layout, {0x5137F0, 0x514200, 0x513070, 0x4EECC0, 0x4ED6D0})
 
     def call_before(va: int) -> int | None:
@@ -409,7 +395,7 @@ def test_the_stage_duck_hooks_sit_on_the_line_its_two_setter_calls_and_each_tick
     tick = list(md.disasm(image[pe.file_offset(layout, 0x4EF4F0):][:0x30], 0x4EF4F0))
     at = next(n for n, i in enumerate(tick) if i.address == hooks[160])
     test, jbe = tick[at - 2:at]
-    decided = tick[at:at + 6]  # mov eax, result; cmp eax, 1; je; cmp eax, 2; je; call
+    decided = tick[at:at + 6]
     if (test.op_str != "eax, 0x2000000" or jbe.mnemonic != "jbe"
             or [i.mnemonic for i in decided] != ["mov", "cmp", "je", "cmp", "je", "call"]
             or [decided[1].operands[1].imm, decided[3].operands[1].imm] != [1, 2]

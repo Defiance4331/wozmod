@@ -20,14 +20,13 @@ from wozmod.text.keys import stock_key
 from wozmod.text.stock import resolve_stock_ref, stock_strings
 
 TABLE = Path(__file__).resolve().parents[1] / "data/text/table.json"
-# The shipped table's rows: their count and the SHA-256 of their sorted keys, one per line.
 ROW_COUNT = 23935
 ROW_KEYS_SHA256 = "e6e68c0b6348dd4642138b0b9d390c125ecd5ba949eb656d778717900cd18d61"
 
 
 def test_shipped_table_is_valid_and_keeps_every_row() -> None:
-    # Bug: a hand edit to data/text/table.json drops, duplicates or rekeys a row, or breaks the schema; the
-    # row's line stays Japanese, or the install fails on the player's machine. The build checks only at install.
+    """Bug: a hand edit to data/text/table.json drops, duplicates or rekeys a row, or breaks the schema; the
+    row's line stays Japanese, or the install fails on the player's machine. The build checks only at install."""
     keys = sorted(row["key"] for row in _load_data(TABLE)["rows"])
     found = (len(keys), hashlib.sha256("\n".join(keys).encode()).hexdigest())
 
@@ -54,7 +53,7 @@ def _stock_pe(common: bytes, missing: bytes, message: bytes) -> bytes:
         struct.pack_into("<I", image, 0x6F0 + 4 * index, pointers[2])
     for index in range(890):
         struct.pack_into("<II", image, 0x18568 + 8 * index, pointers[index == 2], 0)
-    for index in range(384):  # the weapons, 0x6FA5F8
+    for index in range(384):
         struct.pack_into("<II", image, 0x1C7F8 + 8 * index, pointers[0], 0)
     return bytes(image)
 
@@ -70,9 +69,9 @@ def synthetic_stock(tmp_path: Path) -> tuple[Path, list[bytes]]:
     indexed = _token("indexed")
     event = bytes(12) + b"\xff" * 4 + struct.pack("<HH", 0x281, 32) + indexed + b"\0"
     event += bytes(-len(event) % 16) + b"\xff" * 4 + chr(0x3042).encode("cp932") + b"\0"
-    voiced = _token("voiced")  # a WO2 event line with a voice: index 5, voice id 0xAF3 + 5
+    voiced = _token("voiced")
     event += bytes(-(len(event) - 12) % 16) + b"\xff" * 4 + struct.pack("<HH", 5, 32) + voiced + b"\0"
-    dream = _token("dream")  # a Z Dream scene line (event 402): index 241, voice id 0xAF3 + 241
+    dream = _token("dream")
     dream_event = bytes(12) + b"\xff" * 4 + struct.pack("<HH", 241, 32) + dream + b"\0"
     _archive(stock, 2, {
         0: script,
@@ -93,10 +92,10 @@ def synthetic_stock(tmp_path: Path) -> tuple[Path, list[bytes]]:
 
 
 def test_stock_catalog_does_not_drop_archive_keys_or_quote_voice_suffixes(synthetic_stock) -> None:
-    # Bugs: a dropped archive key; a quote or stage line listed without its @NNNN voice suffix; an event line not
-    # listed with its "@V" voice id, or its "@E" English-voice form, so a row keyed by an event line's voice cannot
-    # build (a Z Dream scene's lines were left out: the five English-voice rows of text row 47); a spoken stage line not
-    # listed with its stage and line, so the own row of a line that shares its string (voice slots) cannot build.
+    """Bugs: a dropped archive key; a quote or stage line listed without its @NNNN voice suffix; an event line not
+    listed with its "@V" voice id, or its "@E" English-voice form, so a row keyed by an event line's voice cannot
+    build (a Z Dream scene's lines were left out, five English-voice rows); a spoken stage line not
+    listed with its stage and line, so the own row of a line that shares its string (voice slots) cannot build."""
     stock, values = synthetic_stock
     catalog = stock_strings(stock)
     missing = [hashlib.sha256(value).hexdigest() for value in values
@@ -105,12 +104,12 @@ def test_stock_catalog_does_not_drop_archive_keys_or_quote_voice_suffixes(synthe
 
 
 def test_stock_catalog_takes_program_strings_up_to_400_bytes(synthetic_stock) -> None:
-    # Bug: the program-string scan's limit (game_files.STRING, 400 bytes) shrinks or is off by one, so a row keyed
-    # by a long program string cannot build; or it grows past 400 and also takes the longer runs between NULs.
+    """Bug: the program-string scan's limit (game_files.STRING, 400 bytes) shrinks or is off by one, so a row keyed
+    by a long program string cannot build; or it grows past 400 and also takes the longer runs between NULs."""
     stock, _ = synthetic_stock
     exe = bytearray((stock / "OROCHI_Z.exe").read_bytes())
     longest, over = b"X" * 400, b"Y" * 401
-    exe[0x3000:0x3000 + 804] = b"\0" + longest + b"\0" + over + b"\0"  # an empty stretch of the synthetic .text
+    exe[0x3000:0x3000 + 804] = b"\0" + longest + b"\0" + over + b"\0"
     (stock / "OROCHI_Z.exe").write_bytes(exe)
     catalog = stock_strings(stock)
     assert [hashlib.sha256(value).hexdigest() in catalog for value in (longest, over)] == [True, False]
@@ -142,14 +141,15 @@ def test_unsupported_printf_form_cannot_hide_a_consumed_argument(form: str) -> N
 
 
 @pytest.mark.parametrize(("stock", "english", "order", "problem"), [
-    ("Source %s %d", "Authored %d %s", None, "no argument order"),  # the order is the row's to state
-    ("Source %s %d", "Authored %d %s", [1, 2], "format arguments differ"),  # a %s would print a number
+    ("Source %s %d", "Authored %d %s", None, "no argument order"),
+    ("Source %s %d", "Authored %d %s", [1, 2], "format arguments differ"),
     ("Source %d %d", "Authored %d", [1, 1], "does not fit"),
     ("Source %d %d", "Authored %d %d", [2, 3], "does not fit"),
     ("Source %s", "Authored %s %d", None, "format arguments differ"),
 ])
 def test_reordered_or_added_printf_arguments_cannot_enter_the_table(stock, english, order, problem) -> None:
-    # Bug: an English sentence prints the game's arguments in another order, or one it never passes, unnoticed.
+    """Bug: an English sentence prints the game's arguments in another order, or one it never passes, unnoticed.
+    The order is the row's to state, and a %s given a number would print it."""
     with pytest.raises(TableBuildError, match=problem):
         table_pairs([{"ja": stock, "en": english, **({"order": order} if order else {})}])
 
@@ -176,8 +176,8 @@ def test_icon_check_does_not_read_the_start_icon_argument_or_a_trail_byte_as_an_
 
 
 def test_part_override_gives_only_its_own_slot_where_one_stock_string_fills_several() -> None:
-    # Bug: an override keyed by the stock string (or by the wrong table, or shifted by the name table's length) also
-    # renames every other name part or weapon that shares the string, or misses its own slot.
+    """Bug: an override keyed by the stock string (or by the wrong table, or shifted by the name table's length) also
+    renames every other name part or weapon that shares the string, or misses its own slot."""
     common = _token("common")
     parts, overridden = table_parts(_stock_pe(common, _token("missing"), _token("message")), {common: b"Common"}, [
         {"table": "names", "index": 1, "en": "Override"}, {"table": "names", "index": 3, "en": ""},
@@ -226,9 +226,9 @@ def test_hashed_builder_does_not_drop_a_pointer_row_or_shift_name_overrides(synt
 
 
 def test_voiced_line_keeps_its_own_english_where_another_voice_shares_its_text(synthetic_stock, tmp_path: Path) -> None:
-    # Bug: the catalog lists a spoken stage line only without its @NNNN voice suffix, so a row keyed by the voiced
-    # line cannot build. A PSP-voiced Dream line whose text an Xbox 360-voiced line shares then shows the Xbox
-    # wording over the PSP voice. The runtime looks the line up with its suffix first, then the text alone.
+    """Bug: the catalog lists a spoken stage line only without its @NNNN voice suffix, so a row keyed by the voiced
+    line cannot build. A PSP-voiced Dream line whose text an Xbox 360-voiced line shares then shows the Xbox
+    wording over the PSP voice. The runtime looks the line up with its suffix first, then the text alone."""
     stock, _ = synthetic_stock
     text, voiced = _token("dialog"), _token("dialog") + b"@0001"
     rows = [{"key": hashlib.sha256(text).hexdigest(), "source": "authored", "en": "Shared wording"},
@@ -299,9 +299,9 @@ def test_stock_key_joins_both_cp932_spellings_and_skips_bytes_that_are_not_cp932
 @pytest.mark.skipif(not os.environ.get("WOZMOD_GAME"), reason="set WOZMOD_GAME to the stock game")
 @pytest.mark.slow_first
 def test_every_stock_text_line_has_a_row_or_a_reviewed_reason_to_stay_japanese() -> None:
-    # Bug: a stock line silently ships untranslated: a dropped or rekeyed row, a source the table never covered, or
-    # a source the inventory stops reading (which would leave nothing to check). A reviewed key that later gets a
-    # row, or leaves the stock game, is stale and would hide the next gap.
+    """Bug: a stock line silently ships untranslated: a dropped or rekeyed row, a source the table never covered, or
+    a source the inventory stops reading (which would leave nothing to check). A reviewed key that later gets a
+    row, or leaves the stock game, is stale and would hide the next gap."""
     from wozmod.text.inventory import inventory
 
     keys = {row["key"] for row in json.loads(TABLE.read_text(encoding="utf-8"))["rows"]}

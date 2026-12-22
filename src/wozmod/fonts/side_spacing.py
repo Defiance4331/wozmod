@@ -9,12 +9,9 @@ a shallow one. Pure: contours in font units (1200 to the 24-unit cell), y up fro
 
 from __future__ import annotations
 
-ROWS = 48  # profile samples over the body
-CELL_UNIT = 50  # font units to one cell unit (one layout px at the game's 24 px text)
-CAP_DEPTH = 40  # font units a side's profile may count as depth (deeper openings count as this): lower evens the
-# gaps between neighbours, 0 would be one gap for every letter
-# English letter frequencies (percent): the room is calibrated so text of this mix keeps the width it had with the
-# official WO1 PC advances, so lines, boxes and squish stay close to the game's layout.
+ROWS = 48
+CELL_UNIT = 50
+CAP_DEPTH = 40
 FREQUENCY = dict(e=12.7, t=9.1, a=8.2, o=7.5, i=7.0, n=6.7, s=6.3, h=6.1, r=6.0, d=4.3, l=4.0, c=2.8, u=2.8, m=2.4,
                  w=2.4, f=2.2, g=2.0, y=2.0, p=1.9, b=1.5, v=1.0, k=0.8, j=0.15, x=0.15, q=0.1, z=0.07)
 

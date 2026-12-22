@@ -132,7 +132,7 @@ def glyph_fills(row: Image.Image, text: str, is_fill=yellow, least: int = 3,
 
     found, glyphs = strokes(row, is_fill, least), []
     wanted = sum((counts or {}).get(char, 2 if char in TWO_STROKE else 1) for char in text.replace(" ", ""))
-    while 0 < len(found) < wanted:  # letters whose serifs touch in the donor art: part the widest at its thinnest column
+    while 0 < len(found) < wanted:
         found = parted(found)
     for char in text.replace(" ", ""):
         count = (counts or {}).get(char, 2 if char in TWO_STROKE else 1)
@@ -222,7 +222,7 @@ def piece(glyph, box):
 
 class Face:
 
-    def __getstate__(self):  # the fill test is a lambda: pickle its name in FILLS instead
+    def __getstate__(self):
         return {**self.__dict__, "is_fill": next(name for name, test in FILLS.items() if test is self.is_fill)}
 
     def __setstate__(self, state):
@@ -261,7 +261,7 @@ class Face:
                     continue
                 gap = len(text[i + 1:]) - len(text[i + 1:].lstrip(" "))
                 pairs.append((char, chars[k + 1], gap, (lefts[k + 1] - lefts[k]) / scale))
-                inks.append((gap, (cuts[k + 1][0] - cuts[k][2]) / scale))  # columns between the two cuts
+                inks.append((gap, (cuts[k + 1][0] - cuts[k][2]) / scale))
                 right, left = {}, {}
                 for x, y in glyphs[k][1]:
                     right[y] = max(right.get(y, x), x)
@@ -277,8 +277,6 @@ class Face:
             prior = ({c: x + image.width + gap for c, (image, x, _) in self.glyphs.items()},
                      {c: -x for c, (_, x, _) in self.glyphs.items()})
         self.right, self.left, self.space = fit_spacing(pairs, prior, ink)
-        # An accent sits over its letter's body and leaves the sides alone. A letter seen only after a space
-        # (the donor cards' Ō) would otherwise take that donor's word gap as its own left side.
         for char in list(self.left.keys() | self.right.keys()):
             base = unicodedata.normalize("NFD", char)[0]
             if base != char and base in self.left and base in self.right:
@@ -329,10 +327,11 @@ class Face:
                 self.left.setdefault(char, self.left[recipe["like"]] + recipe.get("left", 0))
 
     def render(self, text: str, mark=None) -> tuple[Image.Image, int]:
+        """The lettered text and its baseline. The image is the caller's own to draw on."""
 
         if self.optical:
             return self.optical_render(text)
-        if text in self.rows:  # a copy: a caller may draw on it, and every worker thread renders from this face
+        if text in self.rows:
             row, baseline = self.rows[text]
             return row.copy(), baseline
         placed, x, previous, spaces, marked = [], 0.0, None, 0, False
@@ -410,7 +409,6 @@ def _face(mapping: dict, donors: dict, name: str) -> Face:
         return stage
     if name == "title":
         titles = stages["titles"]
-        # member j shows the stage whose WO1 name the titles with member j letter (wozmod.art.stage_titles)
         drawn = dict(sorted((j, name) for name, j in zip(stages["names"], titles["members"], strict=True)
                             if j is not None))
         title = Face([row for j, text in drawn.items() if j not in titles["skip"]
@@ -452,7 +450,6 @@ def used_faces(edits) -> set[str]:
 
 def faces(mapping: dict, donors: dict, jobs: int = 1, used: set[str] | None = None) -> dict:
     """The lettering faces (only those in used, when given), jobs at once (the longest step before the entries)."""
-    # a words-only face lends its sheets' words (labels, hi-res rows) and letters nothing, so its art is never read
     names = ["stage", "title", *(name for name, face in mapping.get("faces", {}).items() if not face.get("words_only"))]
     names = [name for name in names if used is None or name in used]
     report_progress("art", "reading the lettering faces", 0.05, (0, len(names)))

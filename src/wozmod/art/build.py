@@ -24,6 +24,7 @@ from . import lettering, words
 from wozmod.runtime.latin_font import CELL, LATIN_GLYPH
 from wozmod.runtime import camp_plate, design, text_boxes
 from wozmod.runtime.prompts import PROMPT_ENTRY, PROMPT_FAMILIES, STICK_ITEMS
+from wozmod.runtime.shared import DEFINES
 from .prompt_glyphs import prompt_art, stick_art
 from wozmod.donors import WO1_X360, WO2_PSP, WO2_X360, DonorsFolder, extract_donor, verify_file
 from wozmod.formats.textures import (
@@ -96,8 +97,6 @@ def donor_g1ts(data: bytes) -> dict[int, G1tFile]:
             items[item] = parse_g1t(member)
     return items
 
-# Donor art entries below WO1_PC_ENTRIES are WO1 X360 archive entries; from it on they would be WO1 PC ones, which
-# release 1 no longer reads.
 WO1_PC_ENTRIES = 492
 
 def wo1_donors(stem: Path, entries: set[int]) -> dict:
@@ -119,7 +118,7 @@ def only_strokes(image: Image.Image, spec: dict) -> Image.Image:
     for x0, y0, _, _, cut in nearest(image, found)[start:stop]:
         share = Image.new("RGBA", image.size)
         share.paste(cut, (x0, y0))
-        kept = ImageChops.lighter(kept, share)  # the shares are disjoint: each pixel is one share's or blank
+        kept = ImageChops.lighter(kept, share)
     return kept
 
 def button_1x(spec: dict) -> Image.Image:
@@ -136,9 +135,9 @@ def composed(stock: Image.Image, rows: list[list[dict]], donors: dict, align: st
         parts = []
         for spec in pieces:
             image = source_image(spec, donors, stock)
-            if "face" in spec:  
+            if "face" in spec:
                 image = donors["faces"][spec["face"]].render(spec["text"])[0]
-            elif "button" in spec:  # buttonvec at 1x, in the style its hi-res rows use
+            elif "button" in spec:
                 image = button_1x(spec)
             elif "row" in spec:
                 y0, y1 = ink_rows(image)[spec["row"]]
@@ -159,7 +158,7 @@ def composed(stock: Image.Image, rows: list[list[dict]], donors: dict, align: st
             line.alpha_composite(part, (x, dy))
             x += part.width + gap
         line = line.crop(ink(line))
-        room = pieces[0].get("room")  # a hint row's strip: wider ink condenses to it, in place
+        room = pieces[0].get("room")
         if room and line.width > room and donors.get("squish", True):
             line = line.resize((room, line.height), Image.Resampling.LANCZOS)
         window = pieces[0].get("window")
@@ -217,16 +216,16 @@ def payload(target, edit: dict, donors: dict, package) -> bytes:
     native = native_menu_payload(target, edit, donors)
     if native is not None:
         return native
-    if "logo" in edit:  # wozmod.art.logos: an English X360 series logo in place of the stock Japanese one
+    if "logo" in edit:
         return target.encode_rgba(logo_image(rgba(target), edit["logo"], donors, package).tobytes())
-    if edit.get("camp_plate"):  # wozmod.runtime.camp_plate: the stock plate, as wide as the longest speaker's name
+    if edit.get("camp_plate"):
         stock = rgba(target)
         return target.encode_rgba(camp_plate.widened(stock, camp_plate.width(stock)).tobytes())
-    if "stage_title" in edit:  
+    if "stage_title" in edit:
         image, top = donors["faces"]["title"].render(edit["stage_title"])
         box = image.getbbox()
         image = placed(Image.new("RGBA", (target.width, target.height)), image.crop(box), 0, edit["baseline"] - top + box[1])
-        for donor in (WO2_X360.name, WO1_X360.name):  # the menu-art donor order; a condensed title is passed over
+        for donor in (WO2_X360.name, WO1_X360.name):
             if donor not in edit:
                 continue
             entry, item, index = edit[donor]
@@ -237,7 +236,7 @@ def payload(target, edit: dict, donors: dict, package) -> bytes:
         return target.encode_rgba(image.tobytes())
     if "grey_of" in edit:
         return target.encode_rgba(greyed(rgba(package.items[edit["grey_of"]].g1t.textures[0])).tobytes())
-    if "shadow" in edit:  
+    if "shadow" in edit:
         image, spec = rgba(target), edit["shadow"]
         px, top = image.load(), spec["from"]
         for x in range(image.width):
@@ -267,7 +266,6 @@ def payload(target, edit: dict, donors: dict, package) -> bytes:
         layer = Image.new("RGBA", donor.size)
         layer.paste(donor, (0, 0), mask.filter(ImageFilter.MaxFilter(3)))
         image.alpha_composite(layer)
-        # HIRES_OVERLAY renders crisp 3x Design D lettering + vectorized badge over the clean 1x portrait
         return _splice_dxt5_blocks(target, before, image)
     if "card" in edit:
         spec, before = edit["card"], rgba(target)
@@ -287,14 +285,13 @@ def payload(target, edit: dict, donors: dict, package) -> bytes:
             baselines = [b - spec["box"][1] for b in BANNER_LINES[2][1]]
             lines += [(line, spec["box"][1] + top) for line, top in text_lines(layer, baselines)]
         else:
-            # HIRES_OVERLAY renders crisp 3x Dream card lettering over the clean 1x portrait
             return target.encode_rgba(image.tobytes())
         for line, top in lines:
             if "lines" in spec and line.width > 196:
                 raise ValueError("Dream name including glow exceeds its 196-pixel square")
             image.alpha_composite(line, (CARD_CENTRE - line.width // 2, top + drop))
         return target.encode_rgba(image.tobytes())
-    if "draw" in edit:  
+    if "draw" in edit:
         stock = rgba(target)
         image = Image.new("RGBA", stock.size) if edit.get("clear") else stock.copy()
         if "plate" in edit:
@@ -302,25 +299,25 @@ def payload(target, edit: dict, donors: dict, package) -> bytes:
             image = plated(source_image(spec, donors, None), spec["width"], spec["column"], spec["right"])
             image = image.crop((0, 0, target.width, target.height))
         for spec in edit["draw"]:
-            if "erase" in spec:  
+            if "erase" in spec:
                 image = restriped(image, spec["erase"][:4], spec["erase"][4])
                 continue
-            if "stretch" in spec:  # a text box's art, taller by repeating one uniform row (wozmod.runtime.text_boxes)
+            if "stretch" in spec:
                 image = rows_stretched(image, *text_boxes.box(spec["stretch"]).stretch)
                 continue
-            if "splice" in spec:  # a width may name a size in wozmod.runtime.design, which the runtime draws at
+            if "splice" in spec:
                 splice = spec["splice"]
                 width = splice["width"]
                 image = spliced(stock, **splice | {"width": getattr(design, width) if isinstance(width, str) else width})
                 continue
             top = 0
             mark = (lambda glyph, spec=spec: recoloured(glyph, spec["mark"])) if "mark" in spec else None
-            if "parts" in spec:  
+            if "parts" in spec:
                 face, (x, y) = donors["faces"][spec["face"]], spec["at"]
                 for part in spec["parts"]:
                     if isinstance(part, str):
                         piece, top = face.render(part, mark)
-                    else:  
+                    else:
                         piece, top = source_image(part, donors, stock).crop(part["box"]), part["rise"]
                         piece = keyed(piece, *part["key"]) if "key" in part else piece
                     image.alpha_composite(piece, (x, y - top))
@@ -330,9 +327,9 @@ def payload(target, edit: dict, donors: dict, package) -> bytes:
                 piece, top = donors["faces"][spec["face"]].render(spec["text"], mark)
             elif "button" in spec:
                 if (edit.get("entry"), edit.get("item")) in WAVE1_BUTTON_OVERLAYS:
-                    continue  # HIRES_OVERLAY renders crisp 3x lettering over the 1x pad icon
+                    continue
                 piece = button_1x(spec)
-            elif "look" in spec or "style" in spec:  # the value face or a menu style at 1x, as its hi-res row draws it
+            elif "look" in spec or "style" in spec:
                 piece = row_piece(edit["entry"], edit["item"], spec)
             else:
                 piece = source_image(spec, donors, stock).crop(spec.get("box"))
@@ -340,11 +337,11 @@ def payload(target, edit: dict, donors: dict, package) -> bytes:
                 piece = keyed(piece, *spec["key"])
             if "strokes" in spec:
                 piece = only_strokes(piece, spec)
-            if "drop" in spec:  
+            if "drop" in spec:
                 piece.putdata([(*p[:3], 0) if FILLS[spec["drop"]](p) else p for p in piece.get_flattened_data()])
-            pad = math.ceil(3 * spec["glow"][0]) if "glow" in spec and "at" in spec else 0  
+            pad = math.ceil(3 * spec["glow"][0]) if "glow" in spec and "at" in spec else 0
             piece = recoloured(ImageOps.expand(piece, pad) if pad else piece, spec)
-            if "at" in spec:  
+            if "at" in spec:
                 image.alpha_composite(piece, (spec["at"][0] - pad, spec["at"][1] - top - pad))
                 continue
             image.alpha_composite(fitted(piece.crop(ink(piece)), target.width, target.height, spec["into"],
@@ -358,14 +355,12 @@ def payload(target, edit: dict, donors: dict, package) -> bytes:
         entry, item, index = edit.get(WO1_X360.name) or edit[WO2_X360.name]
         source = donors[entry if WO1_X360.name in edit else (WO2_X360.name, entry)][item].textures[index]
         if "extend_menusans_at" in edit:
-            # Keep the donor's eight 35-pixel rows as original DXT5 blocks. Only the
-            # extra rows need lettering, drawn from the same master as the hires sheet.
             top = edit["extend_menusans_at"]
             if (top % 4 or source.width != target.width or not 0 < top <= source.height < target.height
                     or source.pixel_format != PIXEL_FORMAT_DXT5 or target.pixel_format != PIXEL_FORMAT_DXT5):
                 raise ValueError("extended strip needs matching DXT5 rows at a block boundary")
             strip = menusans_strip(edit)
-            offset = top * target.width  # 16 bytes per 4x4 block
+            offset = top * target.width
             return source.payload[:offset] + target.encode_rgba(strip.tobytes())[offset:]
         if "box" not in edit:
             stock = donors["stock"].items[edit["item"]].g1t.textures[edit["texture"]] if "stock" in donors else target
@@ -373,7 +368,7 @@ def payload(target, edit: dict, donors: dict, package) -> bytes:
         if (source.width, source.height) == (target.width, target.height) and "box" not in edit:
             if source.pixel_format == target.pixel_format and len(source.payload) == len(target.payload):
                 return source.payload
-            return target.encode_rgba(rgba(source).tobytes())  
+            return target.encode_rgba(rgba(source).tobytes())
     image = source_image(edit, donors, None)
     image = image.crop(edit.get("box") or ink(image))
     box = ink(rgba(target)) or (0, 0, target.width, target.height)
@@ -396,7 +391,7 @@ def preview_png(path: Path, stock, edited) -> None:
 
     before, after = rgba(stock), rgba(edited)
     width, height = before.width + 8 + after.width, max(before.height, after.height)
-    sheet = Image.new("RGBA", (width, 2 * height + 8), (128, 0, 128, 255))  
+    sheet = Image.new("RGBA", (width, 2 * height + 8), (128, 0, 128, 255))
     for y, grey in ((0, 48), (height + 8, 208)):
         for x, image in ((0, before), (before.width + 8, after)):
             sheet.paste((grey, grey, grey, 255), (x, y, x + image.width, y + image.height))
@@ -428,7 +423,7 @@ def edited_entry(data: bytes, edits: list[dict], donors: dict, preview: Path | N
 
                 g1t = g1t.with_texture_bgra8(edit["texture"], rgba(g1t.textures[edit["texture"]]).tobytes())
             g1t = g1t.with_texture_payload(edit["texture"], payload(g1t.textures[edit["texture"]], edit, donors, package))
-            g1t = cleaned_plate(edit, g1t, donors)  # a dark plate's words are the hires label's, over the clean plate
+            g1t = cleaned_plate(edit, g1t, donors)
         if g1t.encode() != donors["stock"].items[edit["item"]].source:
             g1t = g1t.rekeyed()
         package = package.with_g1t(edit["item"], g1t)
@@ -437,8 +432,8 @@ def edited_entry(data: bytes, edits: list[dict], donors: dict, preview: Path | N
                         donors["stock"].items[edit["item"]].g1t.textures[edit["texture"]], g1t.textures[edit["texture"]])
     return package.encode()
 
-FONT_ENTRY = 4059  
-GREY = (0x80, 0x80, 0x80)  
+FONT_ENTRY = 4059
+GREY = (0x80, 0x80, 0x80)
 
 def latin_font(data: bytes, cells: Image.Image) -> bytes:
 
@@ -455,7 +450,7 @@ def latin_font(data: bytes, cells: Image.Image) -> bytes:
         atlas = atlas.with_texture_rgba(page, image.tobytes())
     return atlas.encode()
 
-GLYPH_SHEET = 1024  # px square of the runtime's glyph sheet (runtime/english_runtime.c GLYPH_SHEET)
+GLYPH_SHEET = DEFINES["GLYPH_SHEET"]
 
 
 def glyph_sheet_header(atlas: bytes, size: int = GLYPH_SHEET) -> bytes:
@@ -478,7 +473,7 @@ def glyphs_bin(atlas: bytes, outlines: bytes) -> bytes:
     header = glyph_sheet_header(atlas)
     return struct.pack("<I", len(header)) + header + outlines
 
-TWO_P_SLOT, TWO_P_ROWS = 44, 56  # the 2P strip: MOZ's art with the X360 "2P" rows pasted over its top
+TWO_P_SLOT, TWO_P_ROWS = 44, 56
 
 
 def pad_prompts(stock: bytes, wo2: dict[int, G1tFile], family: str) -> bytes:
@@ -486,7 +481,7 @@ def pad_prompts(stock: bytes, wo2: dict[int, G1tFile], family: str) -> bytes:
     the slots the runtime swaps, each at the size of the slot's stock texture, the stick-direction icons in
     STICK_ITEMS, and the 2P strip in slot 44."""
     package = parse_texture_package(stock)
-    for slot, icon in pad_icons(family).items():  # uncompressed: DXT5 blurs a 32-texel icon
+    for slot, icon in pad_icons(family).items():
         moz = parse_g1t(package.items[slot].source)
         package = package.with_g1t(slot, moz.with_texture_resized(0, *icon.size, icon.tobytes(),
                                                                   PIXEL_FORMAT_BGRA8).rekeyed())
@@ -495,7 +490,7 @@ def pad_prompts(stock: bytes, wo2: dict[int, G1tFile], family: str) -> bytes:
     art.paste(rgba(wo2[TWO_P_SLOT].textures[0]).crop((0, 0, art.width, TWO_P_ROWS)), (0, 0))
     return package.with_g1t(TWO_P_SLOT, moz.with_texture_rgba(0, art.tobytes()).rekeyed()).encode()
 
-PROMPT_HIRES_SCALES = (2, 4)  # the runtime's copies for large displays: 2x up to 1440 lines, 4x above
+PROMPT_HIRES_SCALES = (2, 4)
 
 
 def pad_icons(family: str, scale: int = 1) -> dict[int, Image.Image]:
@@ -522,7 +517,6 @@ def read_entry(linkdata: game_files.StockArchive, ordinal: int) -> tuple[bytes, 
     data = b"".join(linkdata.members(ordinal))
     return (parse_lzp2(data).decoded, True) if data[:4] == b"LZP2" else (data, False)
 
-# Shares of the art stage (measured): loading the donors 0 to 0.5, the entries to 0.65, the large plates to 0.95.
 
 @dataclass(frozen=True)
 class Rebuild:
@@ -636,7 +630,7 @@ def build_art(game: Path, wo1_x360: Path | None, wo2: Path | None, text_donors: 
     words.use(text_donors)
     mapping = words.load(MAPPING)
     edits: dict[int, list[dict]] = {}
-    for edit in mapping["textures"]:  
+    for edit in mapping["textures"]:
         for ordinal, step in expanded(resolved(edit, mapping["logos"], mapping["logo_sets"])):
             edits.setdefault(ordinal, []).append(step)
     stages = mapping["stage_names"]
@@ -659,7 +653,7 @@ def build_art(game: Path, wo1_x360: Path | None, wo2: Path | None, text_donors: 
                                                e.get("logo"), e.get("logo", {}).get("under")] if piece]
     flat += [source for face in mapping.get("faces", {}).values() for source in face["rows"]]
     edits[FONT_ENTRY] = []
-    if entries:  
+    if entries:
         if missing := set(entries) - edits.keys():
             raise ArtError(f"entries without edits: {sorted(missing)}")
         edits = {ordinal: edits[ordinal] for ordinal in entries}
@@ -699,7 +693,7 @@ def build_art(game: Path, wo1_x360: Path | None, wo2: Path | None, text_donors: 
                                     set(edits) if entries else None)
     if preview_dir:
         preview_dir.mkdir(parents=True, exist_ok=True)
-    if review and lettering.ACTIVE is None and not entries:  # its rows cover every entry
+    if review and lettering.ACTIVE is None and not entries:
         native_width_path = review_dir / "native-menu-widths.json"
         native_width_path.parent.mkdir(parents=True, exist_ok=True)
         with lettering.untracked():
@@ -714,16 +708,16 @@ def build_art(game: Path, wo1_x360: Path | None, wo2: Path | None, text_donors: 
         report_progress("art", "building menu textures", 0.5 + 0.15 * len(finished) / len(edits),
                         (len(finished), len(edits)))
 
-    built = entries_dir or output_dir and output_dir / "wozmod/entries"  # None: previews only
+    built = entries_dir or output_dir and output_dir / "wozmod/entries"
     if built:
         built.mkdir(parents=True, exist_ok=True)
-    order = sorted(edits, key=work.stored_bytes, reverse=True)  # the largest first (a stable sort: ties keep their order)
+    order = sorted(edits, key=work.stored_bytes, reverse=True)
     for ordinal, data in zip(order, ordered_map(partial(rebuilt, work), order, jobs, progress), strict=True):
-        if built:  # each entry is written as it comes: they would take about 200 MB together
+        if built:
             (built / f"{ordinal}.bin").write_bytes(data)
         print(f"entry {ordinal}: {len(edits[ordinal])} textures, {work.stored_bytes(ordinal)} -> {len(data)} bytes",
               flush=True)
-    del work, donors  # the entry build's donor textures and faces: the hi-res sheets read only what they load
+    del work, donors
     if entries_dir:
         print(f"{entries_dir}: {len(order)} entries")
         return
@@ -735,7 +729,6 @@ def build_art(game: Path, wo1_x360: Path | None, wo2: Path | None, text_donors: 
     for family in PROMPT_FAMILIES:
         (output_dir / f"wozmod/prompts-{family}.bin").write_bytes(pad_prompts(prompts, x360_members(wo2_prompts), family))
         (output_dir / f"wozmod/prompts-{family}-hires.bin").write_bytes(prompt_hires(family))
-    # an install takes the outlines from the lettering bundle: players have no FontForge
     outlines = lettering.outlines(working)
     atlas = b"".join(parse_lzp2(m).decoded for m in linkdata1.members(FONT_ENTRY))
     (output_dir / "wozmod/glyphs.bin").write_bytes(glyphs_bin(atlas, from_json(outlines, field_reports())))
@@ -782,7 +775,7 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--hires-only needs --hires and --output-dir")
     if not args.hires_only and args.game is None:
         parser.error("give --game or WOZMOD_GAME")
-    try:  # build_art checks the archives against their pins; a --hires-only run never calls it
+    try:
         args.wo1_x360_donor = donor_stem(args.wo1_x360_donor, args.wo1_x360_iso, WO1_X360,
                                          working / "donors/wo1-x360", check=args.hires_only)
         args.wo2_x360_donor = donor_stem(args.wo2_x360_donor, args.wo2_x360_iso, WO2_X360,

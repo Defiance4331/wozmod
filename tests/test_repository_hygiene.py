@@ -18,13 +18,12 @@ import tempfile
 import zipfile
 from pathlib import Path
 
+import check_comments
 import pytest
 
 REPO = Path(__file__).resolve().parents[1]
-# Our own work is source and data text; anything else (a .png, .tga, .xma, .dat) is a build output or game file.
 OWN_SUFFIXES = {"", ".c", ".comp", ".cu", ".h", ".java", ".json", ".lock", ".md", ".patch", ".py", ".rs", ".sh", ".spec",
                 ".toml", ".tsv", ".txt", ".yml"}
-# Game and media formats a release must not carry; the release legitimately holds .exe, .dll, .so, .png and .zip.
 PAYLOAD_SUFFIXES = {
     ".7z", ".avi", ".bdx", ".bik", ".bin", ".dds", ".dll", ".exe", ".flac", ".g1t", ".hdx", ".idx",
     ".img", ".iso", ".kovs", ".lnk", ".mkv", ".mp3", ".mp4", ".ogg", ".otf", ".png", ".ttf", ".wav",
@@ -32,9 +31,7 @@ PAYLOAD_SUFFIXES = {
 }
 DUMP_KEY_SUFFIXES = ("_hex", "_base64")
 MACHINE_PATHS = ("/home/", "/Users/", "C:\\\\")
-# Kana, kanji, and the ideographic punctuation and fullwidth forms Japanese text carries.
 JAPANESE = re.compile("[\u3000-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uff01-\uff9f\uffe0-\uffe6]")
-# Our private notes and memory: tracked files name the behaviour, not the note that decided it.
 PRIVATE = re.compile(r"\bADR[ -]?\d+|\bprivate/|\.agent-outputs|\bvault\b")
 PRIVATE_GUARDS = {".gitignore", "tests/test_repository_hygiene.py", "tests/test_githooks.py", "tools/githooks/commit-msg"}
 
@@ -85,7 +82,7 @@ def _keys(value):
 
 @TREE
 def test_only_our_source_and_data_types_are_tracked() -> None:
-    # Bug: an extracted texture, sound or archive (.tga, .xma, .dat) is committed under a type no list names.
+    """Bug: an extracted texture, sound or archive (.tga, .xma, .dat) is committed under a type no list names."""
     others = [str(p.relative_to(REPO)) for p in _files() if p.suffix.lower() not in OWN_SUFFIXES]
 
     assert others == []
@@ -99,7 +96,7 @@ def test_on_an_export_the_checks_read_its_files(tmp_path) -> None:
     import shutil
     import sys
 
-    # without what git sets for its hooks (GIT_DIR): the commit hook runs this, and git init would reinitialise ours
+    # git exports GIT_DIR to hooks, so git init here would reinitialise ours: https://git-scm.com/docs/githooks
     env = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
     git = lambda *arguments: subprocess.run(["git", *arguments], cwd=tmp_path, env=env, check=True, capture_output=True)
     git("init", "-q")
@@ -110,7 +107,7 @@ def test_on_an_export_the_checks_read_its_files(tmp_path) -> None:
     (folder / "stock.bin").write_bytes(b"\0")
     (folder / ".gitignore").write_text("work/\n", encoding="utf-8")
     (folder / "work/test-tmp").mkdir(parents=True)
-    (folder / "work/test-tmp/fit.so").write_bytes(b"\0")  # what a test run leaves there
+    (folder / "work/test-tmp/fit.so").write_bytes(b"\0")
     run = subprocess.run([sys.executable, "-m", "pytest", "-q", "-n0", "-p", "no:cacheprovider", "-k",
                           "only_our_source", "tests"], cwd=folder, env=env, capture_output=True, encoding="utf-8")
     assert (run.returncode, "stock.bin" in run.stdout, "fit.so" in run.stdout) == (1, True, False), run.stdout
@@ -118,9 +115,9 @@ def test_on_an_export_the_checks_read_its_files(tmp_path) -> None:
 
 @TREE
 def test_no_japanese_game_text_is_tracked() -> None:
-    """Japanese is the game's own text; rows are keyed by hash, never by the stock string."""
-    # Bug: the stock string is saved in the game's own Shift-JIS or UTF-16 (not UTF-8, so never searched),
-    # or as JSON \\u escapes, and slips past a search of the raw UTF-8 text.
+    """Japanese is the game's own text; rows are keyed by hash, never by the stock string.
+    Bug: the stock string is saved in the game's own Shift-JIS or UTF-16 (not UTF-8, so never searched), or as
+    JSON \\u escapes, and slips past a search of the raw UTF-8 text."""
     offending = []
     for path in _files():
         text = _text(path)
@@ -132,16 +129,25 @@ def test_no_japanese_game_text_is_tracked() -> None:
 
 @TREE
 def test_no_tracked_file_cites_the_private_notes() -> None:
-    # Bug: a comment cites a private ADR number or private/ path, which the public repo cannot resolve and
-    # which once had to be scrubbed from history. The guards name the patterns on purpose.
+    """Bug: a comment cites a private ADR number or private/ path, which the public repo cannot resolve and
+    which once had to be scrubbed from history. The guards name the patterns on purpose."""
     offending = [f"{p.relative_to(REPO)}:{n}" for p in _files() if p.relative_to(REPO).as_posix() not in PRIVATE_GUARDS
                  for n, line in enumerate((_text(p) or "").splitlines(), 1) if PRIVATE.search(line)]
 
     assert offending == []
 
 
-TEXT_CALLS = {"read_text": 0, "write_text": 1}  # Path method: the position its encoding argument may take
+TEXT_CALLS = {"read_text": 0, "write_text": 1}
 PROCESS_CALLS = {"run", "Popen", "check_output", "check_call", "call"}
+
+
+@TREE
+def test_no_tracked_file_holds_a_refused_comment() -> None:
+    """Bug: a merge, a rebase or a commit past the hook brings an old comment back."""
+    files = [path for path in _files() if path.suffix in check_comments.CHECKED]
+    assert files
+    assert [f"{path.relative_to(REPO)}:{comment.first}" for path in files
+            for comment in check_comments.refused(path.name, path.read_text(encoding="utf-8"))] == []
 
 
 def _unencoded(tree: ast.AST) -> list[int]:
@@ -170,9 +176,9 @@ def _unencoded(tree: ast.AST) -> list[int]:
 
 @TREE
 def test_text_files_and_program_output_name_their_encoding() -> None:
-    # Bug: a text read, write or program output with no encoding takes the locale's: cp1252 on Windows, where UTF-8
-    # data (our translations, recipes, JSON) fails to decode or is written garbled, while Linux, UTF-8 everywhere,
-    # stays green. 247 such calls in tests/ and tools/ broke the suite on Windows Python before this check.
+    """Bug: a text read, write or program output with no encoding takes the locale's: cp1252 on Windows, where UTF-8
+    data (our translations, recipes, JSON) fails to decode or is written garbled, while Linux, UTF-8 everywhere,
+    stays green. 247 such calls in tests/ and tools/ broke the suite on Windows Python before this check."""
     unencoded = []
     for path in _files():
         if path.suffix == ".py" and path.relative_to(REPO).parts[0] in ("src", "tests", "tools", "packaging"):
@@ -181,8 +187,8 @@ def test_text_files_and_program_output_name_their_encoding() -> None:
 
 
 def test_the_encoding_check_finds_each_kind_of_unencoded_call() -> None:
-    # Bug: the check above misses a kind of call (a positional mode, a subprocess with text=True), so it passes while
-    # such calls come back.
+    """Bug: the check above misses a kind of call (a positional mode, a subprocess with text=True), so it passes while
+    such calls come back."""
     flagged = ("p.read_text()", "p.write_text(s)", "open(f)", "open(f, 'w')", "open(f, mode='r')",
                "subprocess.run(a, text=True)", "subprocess.check_output(a, universal_newlines=True)")
     allowed = ("p.read_text(encoding='utf-8')", "p.read_text('utf-8')", "p.write_text(s, 'utf-8')", "open(f, 'rb')",
@@ -250,18 +256,18 @@ def _pinned_speech_file(name: str, data: bytes) -> bool:
 
 @pytest.mark.skipif(not os.environ.get("WOZMOD_RELEASE"), reason="set WOZMOD_RELEASE to release zips (os.pathsep list)")
 def test_release_zips_carry_no_game_files_or_game_text() -> None:
-    # Bug: a build output with game content (a texture, voice bank or archive entry, or a data file holding
-    # the stock Japanese) is packed into the release zip or into lettering.zip inside it.
+    """Bug: a build output with game content (a texture, voice bank or archive entry, or a data file holding
+    the stock Japanese) is packed into the release zip or into lettering.zip inside it."""
     offending = []
     for release in os.environ["WOZMOD_RELEASE"].split(os.pathsep):
         with zipfile.ZipFile(release) as archive:
             for name, data in _members(archive):
                 suffix = Path(name).suffix.lower()
                 if _pinned_speech_file(name, data):
-                    continue  # PocketSphinx's own model, byte for byte as voices/phones.py pins it
+                    continue
                 if suffix in PAYLOAD_SUFFIXES - {".dll", ".exe", ".png", ".zip"}:
                     offending.append(f"{release}!{name}")
-                elif suffix in (".json", ".md", ".txt", ".ini"):  # our data; third-party .msg/.enc may hold Japanese
+                elif suffix in (".json", ".md", ".txt", ".ini"):
                     text = data.decode("utf-8", "replace")
                     if suffix == ".json":
                         text = json.dumps(json.loads(text), ensure_ascii=False)
@@ -302,8 +308,8 @@ def test_the_machine_path_scan_reads_nested_zips_utf16_and_symbol_names(tmp_path
 
 @pytest.mark.skipif(not os.environ.get("WOZMOD_RELEASE"), reason="set WOZMOD_RELEASE to release zips (os.pathsep list)")
 def test_release_zips_carry_no_build_machine_paths() -> None:
-    # Bug: a library in the release keeps the absolute source paths its compiler saw (rustc's panic messages, C's
-    # __FILE__, the linker's symbol names), so it depends on where it was built; native/.cargo/config.toml maps them.
+    """Bug: a library in the release keeps the absolute source paths its compiler saw (rustc's panic messages, C's
+    __FILE__, the linker's symbol names), so it depends on where it was built; native/.cargo/config.toml maps them."""
     found = [f"{release}!{name}" for release in os.environ["WOZMOD_RELEASE"].split(os.pathsep)
              for name in _build_machine_paths(Path(release))]
     assert found == []
@@ -344,9 +350,7 @@ def _donor_strings(root: Path) -> set[str]:
     return found
 
 
-# Our own words that equal an official string and stay ours by decision, by SHA-256: the unused-slot label.
 OWN_WORDS = {"231aedffacea10497c1851e05277da1baa518600f56ebd2123410bc90e7a0190"}
-# Where text or lettering is stored: the data, the code that letters and resolves text, and test literals.
 TEXT_CODE = ("data/", "src/wozmod/art/", "src/wozmod/fonts/", "src/wozmod/text/", "tests/")
 FILE_NAME = re.compile(r"[\w-]+\.[A-Za-z0-9]{1,4}")
 
@@ -355,8 +359,10 @@ FILE_NAME = re.compile(r"[\w-]+\.[A-Za-z0-9]{1,4}")
                     reason="set WOZMOD_ART_WORDS=1 and WOZMOD_DONORS (about a minute)")
 @TREE
 def test_tracked_text_stores_no_official_english() -> None:
-    # Bug: an official word or line is typed into the data, a font table's keys, the lettering code or a test (in
-    # any case or spacing) instead of a pointer to its donor string, a letter map of its donor image or a hash.
+    """Bug: an official word or line is typed into the data, a font table's keys, the lettering code or a test (in
+    any case or spacing) instead of a pointer to its donor string, a letter map of its donor image or a hash.
+    A word is three letters or more with a capital (identifiers and style names are lower case); a bare file name
+    names a file, it is not text."""
     from wozmod.art import build, faces, vector
 
     official = _donor_strings(Path(os.environ["WOZMOD_DONORS"]))
@@ -370,8 +376,6 @@ def test_tracked_text_stores_no_official_english() -> None:
             tree = ast.parse(path.read_text(encoding="utf-8"))
             stored += [(f"{where}:{node.lineno}", node.value) for node in ast.walk(tree)
                        if isinstance(node, ast.Constant) and isinstance(node.value, str)]
-    # A word: three letters or more with a capital (identifiers and style names are lower case); a bare file name
-    # names a file, it is not text.
     offending = sorted({f"{where}: {hashlib.sha256(text.encode()).hexdigest()[:12]}" for where, text in stored
                         if sum(c.isalpha() for c in text) >= 3 and any(c.isupper() for c in text)
                         and not FILE_NAME.fullmatch(text)

@@ -22,10 +22,9 @@ from wozmod.install.stock import STEPS, Verdict, check_game
 from wozmod.progress import Progress
 
 MANIFEST = "wozmod/install.json"
-RECORD_FORMAT = 2  # 1: files only; 2: also each step's key and files, and each movie's key (see _write_manifest)
-RUNTIME_FILES = ("wozmod/settings.ini", "wozmod/runtime.log", "wozmod/runtime.crash.log")  # written by the game, not by the installer
+RECORD_FORMAT = 2
+RUNTIME_FILES = ("wozmod/settings.ini", "wozmod/runtime.log", "wozmod/runtime.crash.log")
 
-# The game folder is checked piece by piece: only the parts of the stock files the build reads (install/stock.py).
 
 _MOD_PATH = re.compile(r"d3d9\.dll|wozmod(/[A-Za-z0-9_][A-Za-z0-9_.-]*)+")
 
@@ -35,14 +34,8 @@ class InstallError(Exception):
 
 
 GIB = 1 << 30
-# What the whole install holds (every process it starts, all steps side by side), measured on Windows 11 and Linux in
-# 2026-11: at one worker it peaks at 1.91 GiB (Windows, committed) and 1.95 GiB (Linux, resident), rounded up here; most
-# of it is the voices step's clips and its Dream scenes, which fewer workers cannot shrink. A worker is a thread in each
-# step, so one more adds only its own work: one ffmpeg in the voices step (89 MiB on Windows, 75 MiB on Linux), a Dream
-# scene cut beside the others, and its art thread's share; seven workers peaked 0.50 GiB (Windows) and 0.57 GiB (Linux)
-# above one.
-INSTALL_MEMORY = 2 * GIB
-WORKER_MEMORY = GIB // 8
+MEASURED_PEAK_AT_ONE_WORKER = 2 * GIB
+MEASURED_PEAK_PER_EXTRA_WORKER = GIB // 8
 
 
 def default_workers(cpus: int, memory: tuple[int, int] | None) -> int:
@@ -51,8 +44,8 @@ def default_workers(cpus: int, memory: tuple[int, int] | None) -> int:
     workers = max(1, cpus - 1)
     if memory:
         total, available = memory
-        spare = available - max(total // 4, 2 * GIB) - INSTALL_MEMORY
-        workers = min(workers, 1 + max(0, spare // WORKER_MEMORY))
+        spare = available - max(total // 4, 2 * GIB) - MEASURED_PEAK_AT_ONE_WORKER
+        workers = min(workers, 1 + max(0, spare // MEASURED_PEAK_PER_EXTRA_WORKER))
     return workers
 
 
@@ -73,13 +66,17 @@ def _sha256(path: Path) -> str:
 
 @dataclass(frozen=True)
 class Input:
-    """A path the player gives, and how the command line, the setup window and the install name it."""
-    label: str  # error lines, the terminal's prompts and the window's row
-    help: str | None  # --help; None hides the option
-    kind: str | None = None  # the window's picker: folder, image or file; None keeps it out of the window
-    note: str = ""  # the window's line under the row: what to pick
-    row: str | None = None  # the window's row, where it differs from label
-    disc: str | None = None  # an already decrypted program file: its disc, and the program input it stands in for
+    """A path the player gives, and how the command line, the setup window and the install name it.
+
+    help None hides the option from --help. kind is the window's picker ("folder", "image" or "file"); None keeps the
+    input out of the window. disc and tool are set for a decrypted program file: its disc, and the input it replaces.
+    """
+    label: str
+    help: str | None
+    kind: str | None = None
+    note: str = ""
+    row: str | None = None
+    disc: str | None = None
     tool: str | None = None
 
 
@@ -89,7 +86,6 @@ def _decrypted(disc: str, tool: str, what: str, help_what: str, note: str) -> In
                  "decrypted", "file", note, disc=disc, tool=tool)
 
 
-# Every input, once, in the order the command line, the terminal and the window list them.
 INPUTS = {
     "game": Input("Game folder", "the stock Musou Orochi Z folder", "folder",
                   "The folder that contains the game's .exe (the Japanese PC release).", "Musou Orochi Z folder"),
@@ -106,15 +102,12 @@ INPUTS = {
                                 "The decrypted program inside its default.xex (about 17 MB). Use it instead of the program above."),
     "wo2-psp-file": _decrypted("wo2-psp", "psp-tool", "EBOOT", "EBOOT.BIN",
                            "The decrypted PSP_GAME/SYSDIR/EBOOT.BIN. Use it instead of the program above."),
-    "lettering": Input("lettering.zip", None),  # for development: a lettering bundle, such as the release's
-    "dll": Input("d3d9.dll", None),  # with SDL3.dll beside it, from packaging/release_assets.py
-    "speech": Input("Speech model folder", None),  # PocketSphinx's US English model (voices.phones.MODEL)
-    "separator": Input("Dream voice model folder", None),  # the separator's model and runtime (voices.separation.MODEL)
+    "lettering": Input("lettering.zip", None),
+    "dll": Input("d3d9.dll", None),
+    "speech": Input("Speech model folder", None),
+    "separator": Input("Dream voice model folder", None),
 }
-RELEASE_FILES = ("lettering", "dll", "speech", "separator")  # what the release download gives the install, beside the program
-# disc image input: (the encrypted file inside the image, the decryption program input the player has for it,
-# the alternative input: that file already decrypted, checked against the pin and never run). One program serves
-# both Xbox 360 discs.
+RELEASE_FILES = ("lettering", "dll", "speech", "separator")
 FILES = {disc: file for disc in DISCS for file, each in INPUTS.items() if each.disc == disc}
 PROGRAMS = {disc: (DISCS[disc].program.member, INPUTS[file].tool, file) for disc, file in FILES.items()}
 TOOLS = {tool: tuple(disc for disc, (_, each, _) in PROGRAMS.items() if each == tool) for _, tool, _ in PROGRAMS.values()}
@@ -125,7 +118,7 @@ WRONG_FILE = ("This is not the decrypted file wozmod needs. Pick the file your d
 FILE_IN_IMAGE = "Not needed: your disc image already has the decrypted file. Clear this box."
 FILE_AND_PROGRAM = "You also gave the decryption program. Give one or the other: clear this box or the program."
 IMAGE_FIRST = "Pick the right disc image first."
-_TOOL_RUNS: dict[tuple, tuple[bytes | None, str]] = {}  # one run per program and image, whoever asks (window, check, build)
+_TOOL_RUNS: dict[tuple, tuple[bytes | None, str]] = {}
 _TOOL_LOCK = threading.Lock()
 
 
@@ -191,7 +184,7 @@ def decrypt_with_tool(disc: str, tool: Path | str | None, image: Path | str | No
     if data is None or data != trim_program(data, encrypted):
         return f"{member.rsplit('/', 1)[-1]} on the disc image is not the supported file."
     key = (disc, tool, image, tool.stat().st_mtime_ns, image.stat().st_mtime_ns)
-    with _TOOL_LOCK:  # the input check (on its own thread) and the build ask at once: run the program once
+    with _TOOL_LOCK:
         if key not in _TOOL_RUNS:
             if len(_TOOL_RUNS) >= 4:
                 _TOOL_RUNS.clear()
@@ -204,13 +197,16 @@ def decrypt_with_tool(disc: str, tool: Path | str | None, image: Path | str | No
 
 @dataclass(frozen=True)
 class ProgramStatus:
-    """One decryption program input's verdict. The install, the command line and the window all word theirs from it."""
+    """One decryption program input's verdict. The install, the command line and the window all word theirs from it.
 
-    covered: str | None  # None while a disc it serves has no usable decrypted file, so the program is needed; else
-    # "disc" when each disc image holds the file, "file" when a decrypted file under Advanced stands in
-    problems: dict[str, str]  # each plain problem on the input that caused it: the program (also when it is given
-    # but not needed), a decrypted file, or a disc image the program cannot be checked against (IMAGE_FIRST)
-    made: bool  # the program made the file for at least one disc
+    covered is None while the program is needed, "disc" when every disc image holds the decrypted file, "file" when a
+    given decrypted file stands in. problems is keyed by the input to blame, not always the program. made: the program
+    made the file for at least one disc.
+    """
+
+    covered: str | None
+    problems: dict[str, str]
+    made: bool
 
     def verdict(self, tool: str) -> str | None:
         """What the program's own row says: its own problem, else that a disc image it needs is wrong."""
@@ -229,9 +225,9 @@ def program_status(tool: str, inputs: dict, log=None) -> ProgramStatus:
     problems, covered, made = {}, [], False
     for disc in TOOLS[tool]:
         source, found = resolve_program(disc, inputs, log)
-        if found == IMAGE_FIRST:  # the program cannot be checked here: the problem is the image's
+        if found == IMAGE_FIRST:
             source = disc
-        if found == FILE_IN_IMAGE:  # the image's copy stands; only the file row is wrong
+        if found == FILE_IN_IMAGE:
             covered.append("disc")
         if isinstance(found, str):
             problems.setdefault(source, found)
@@ -240,7 +236,7 @@ def program_status(tool: str, inputs: dict, log=None) -> ProgramStatus:
         else:
             covered.append("disc" if source == disc else "file")
     whole = len(covered) == len(TOOLS[tool])
-    if whole and inputs.get(tool):  # a file covers a disc only with no program given, so here each image holds it
+    if whole and inputs.get(tool):
         problems[tool] = ("Not needed: your disc images already have the decrypted files. Clear this box."
                           if len(TOOLS[tool]) > 1 else FILE_IN_IMAGE)
     return ProgramStatus(("disc" if set(covered) == {"disc"} else "file") if whole else None, problems, made)
@@ -264,7 +260,7 @@ def check_input(name: str, path: Path | str) -> str | None:
         except (OSError, ValueError):
             return f"Not the {INPUTS[name].label}. Pick the .iso made from that disc."
         return None
-    if name in FILE_PROGRAMS:  # an already decrypted file: read, never run
+    if name in FILE_PROGRAMS:
         if not path.is_file():
             return "File not found. Pick the file again."
         return None if _trimmed(FILE_PROGRAMS[name], path) is not None else WRONG_FILE
@@ -280,7 +276,7 @@ def check_input(name: str, path: Path | str) -> str | None:
         if problem := model_problem(path):
             return f"{problem}. Download wozmod again."
         return None
-    return None if path.is_file() else "File not found. Download wozmod again."  # lettering.zip, d3d9.dll
+    return None if path.is_file() else "File not found. Download wozmod again."
 
 
 def _shipped_dll() -> Path | None:
@@ -315,14 +311,13 @@ def check_inputs(game: Path, inputs: dict[str, Path | None], log=None, rebuilt=S
     problems = {"game": problem}
     for name in DISCS:
         problems[name] = check_input(name, inputs[name])
-    for tool in TOOLS:  # a wrong disc image is named once, on the image: its key is already set above
+    for tool in TOOLS:
         for source, problem in program_status(tool, inputs, log).problems.items():
             problems.setdefault(source, problem)
     lines = [f"{INPUTS[name].label}: {problem}" for name, problem in problems.items() if problem]
     if "voices" in rebuilt and resources.ffmpeg() is None:
         lines.append("ffmpeg was not found on PATH; the voice build needs it")
     if "voices" in rebuilt and not all(hasattr(native.module, name) for name in ("xcorr_lag", "lip_shapes", "aligned_phones", "separator_spectrum")):
-        # a checkout synced without --extra native, or before the package gained the mouths
         lines.append("the wozmod-native package is missing or out of date; the voice build needs it for the Dream "
                      "movies and scenes and the event lines' mouths")
     if "art" in rebuilt and not all(hasattr(native.module, name) for name in ("strokes", "nearest_cuts", "unglowed")):
@@ -422,13 +417,11 @@ def existing_install(game: Path) -> str | None:
 
 def _version_key(version: str | None) -> tuple[int, ...] | None:
     if version is None:
-        return (0,)  # records written before versions were recorded
+        return (0,)
     parts = version.split(".")
     return tuple(int(p) for p in parts) if all(p.isascii() and p.isdecimal() for p in parts) else None
 
 
-# The question before a reinstall of the same version, which keeps every intact part and builds the rest (row 34):
-# (what is installed, the question). The command line joins them with a space, the window with a blank line.
 REINSTALL_QUESTION = ("wozmod {version} is already installed here.",
                       "Install it again? Parts that are already up to date are kept, and your settings stay.")
 
@@ -481,15 +474,19 @@ def uninstall(game: Path, keep_settings: bool = True, log=print) -> dict[str, st
 
 @dataclass(frozen=True)
 class Reuse:
-    """What an install keeps from the last one: the installed files left in place, and what it builds."""
+    """What an install keeps from the last one: the installed files left in place, and what it builds.
 
-    kept: dict[str, str]  # installed file -> SHA-256, left where it is
-    previous: dict[str, list[str]]  # files of each kept step
-    rebuilt: tuple[str, ...]  # the steps to build, in STEPS order
-    movies: tuple[str, ...]  # the movies to copy from the discs, by their place in the game folder
+    kept is by installed file, previous by kept step. rebuilt and movies are the work left: the steps to build and the
+    movies to copy from the discs, by their place in the game folder.
+    """
+
+    kept: dict[str, str]
+    previous: dict[str, list[str]]
+    rebuilt: tuple[str, ...]
+    movies: tuple[str, ...]
     keys: dict
     pins: dict[str, str]
-    reasons: dict[str, str]  # step -> why it is kept or built, for the install log
+    reasons: dict[str, str]
 
     def record(self, written: dict[str, list[str]], files: dict[str, str]) -> dict:
         """Every installed step gets the current identity, whether built or kept."""
@@ -508,7 +505,7 @@ def _intact(game: Path, names, files: dict[str, str]) -> list[str]:
         path = game / name
         return not path.is_file() or _sha256(path) != files[name]
 
-    with ThreadPoolExecutor(4) as pool:  # hashlib lets go of the GIL
+    with ThreadPoolExecutor(4) as pool:
         return [name for name, bad in zip(names, pool.map(broken, names), strict=True) if bad]
 
 
@@ -606,11 +603,11 @@ def _extract(flag: str, image: Path, donor, destination: Path, files, label: str
 
     def reading(done: int, total: int) -> None:
         reporting.report("discs", label, lo + (hi - lo) * done / total)
-        failed()  # raises as soon as the input checks found a wrong input, so the read stops there
+        failed()
 
     try:
         extract_donor(image, donor, destination, files=files, on_bytes=reading)
-    except (OSError, ValueError) as error:  # DiscError is a ValueError
+    except (OSError, ValueError) as error:
         raise InstallError(f"{INPUTS[flag].label}: {image} is not the supported disc image ({error})") from error
 
 
@@ -657,7 +654,7 @@ def _voice_banks(game: Path, donors: Path, speech: Path, separator: Path, out: P
     """
     from wozmod.voices import build_voice_banks
 
-    platform.lower_priority()  # threads and child processes started from here inherit it
+    platform.lower_priority()
     build_voice_banks(game, donors, speech, separator, out / "wozmod", jobs)
 
 
@@ -668,6 +665,7 @@ def _build(game: Path, inputs: dict[str, Path], staging: Path, progress: Progres
 
     The input checks run while the discs are read; `checked()` waits for them and raises when an input is wrong,
     and `checked(wait=False)` raises only once they are done, so a wrong input stops the read at once.
+    A wrong input is raised before a disc that failed to read.
     """
     from wozmod.movies import movie_donors
 
@@ -687,24 +685,22 @@ def _build(game: Path, inputs: dict[str, Path], staging: Path, progress: Progres
                  if any(m in wanted for m in donor.files)]
     sizes = [sum(m.size for m in donor.files if m.path in files) for _, donor, _, files, _ in plan]
     progress.begin("discs")
-    offset, unread = 0, None
+    offset, disc_error = 0, None
     try:
         for (flag, donor, folder, files, label), size in zip(plan, sizes, strict=True):
             _extract(flag, inputs[flag], donor, folder, files, label,
                      offset / max(sum(sizes), 1), (offset + size) / max(sum(sizes), 1), lambda: checked(wait=False))
             offset += size
     except InstallError as error:
-        unread = error
-    checked()  # a wrong input is named before a disc that failed to read
-    if unread:
-        raise unread
+        disc_error = error
+    checked()
+    if disc_error:
+        raise disc_error
     if set(manifest.PROGRAMS) & set(rebuilt):
         _place_programs(inputs, donors)
     progress.finish("discs")
     progress.checkpoint()
 
-    # The builds are independent: run them side by side, each in its own process, each into its own folder laid out
-    # as the game folder, so that the record knows which step wrote which file.
     progress.begin("build")
     given = steps.Inputs(game=game, donors=donors, speech=inputs["speech"], separator=inputs["separator"],
                          lettering=inputs["lettering"], jobs=jobs)
@@ -713,13 +709,13 @@ def _build(game: Path, inputs: dict[str, Path], staging: Path, progress: Progres
         progress.begin(name, step.label)
     for name in [s for s in STEPS if s not in work]:
         progress.finish(name)
-    log_path = remembered.settings_path().with_name("install.log")  # one folder with the remembered paths
+    log_path = remembered.settings_path().with_name("install.log")
     try:
         log_path.parent.mkdir(parents=True, exist_ok=True)
-        with log_path.open("a", encoding="utf-8"):  # install() starts it; the workers add what the build prints
+        with log_path.open("a", encoding="utf-8"):
             pass
     except OSError:
-        log_path = None  # no log is better than no install
+        log_path = None
     steps.run(work, progress, log_path)
     written: dict[str, list[str]] = {}
     for name in work:
@@ -735,7 +731,7 @@ def _build(game: Path, inputs: dict[str, Path], staging: Path, progress: Progres
             os.replace(built, target)
             written[name].append(relative)
     progress.finish("build")
-    for copied in sorted(p for p in (donors / "movie").rglob("*") if p.is_file()):  # beside the movies the voices built
+    for copied in sorted(p for p in (donors / "movie").rglob("*") if p.is_file()):
         target = out / "wozmod/movie" / copied.relative_to(donors / "movie")
         if target.exists():
             raise InstallError(f"a build step wrote the copied movie {target.relative_to(out).as_posix()}")
@@ -783,14 +779,14 @@ def install(game: Path, inputs: dict[str, Path], force: bool = False, log=print,
         started = time.monotonic()
         reuse = plan_reuse(game, inputs["lettering"], record, log)
         _start_log(reuse, time.monotonic() - started)
-        checker = ThreadPoolExecutor(1)  # hashing the inputs overlaps with reading the discs; nothing but the build folder changes meanwhile
+        checker = ThreadPoolExecutor(1)
         check = checker.submit(check_inputs, game, inputs, log, reuse.rebuilt)
         done, notes = [], []
 
         def checked(wait: bool = True) -> None:
             if not wait and not check.done():
                 return
-            notes[:] = check.result()  # raises the InstallError for a wrong input
+            notes[:] = check.result()
             if not done:
                 done.append(progress.finish("check"))
             progress.checkpoint()
@@ -798,22 +794,20 @@ def install(game: Path, inputs: dict[str, Path], force: bool = False, log=print,
         try:
             staging = platform.staging_folder(game, ".wozmod-build-")
         except OSError:
-            checked()  # a game folder that is not there is named by the checks
+            checked()
             raise
         written: list[str] = []
         try:
             out, wrote = _build(game, inputs, staging, progress, jobs, checked, rebuilt=reuse.rebuilt,
                                 movies=set(reuse.movies))
             checked()
-            progress.checkpoint()  # the last place to cancel: below, the files are put in place
+            progress.checkpoint()
             progress.begin("place")
             built = {p.relative_to(out).as_posix(): _sha256(p) for p in sorted(out.rglob("*")) if p.is_file()}
             if duplicates := reuse.kept.keys() & built.keys():
                 raise InstallError(f"two build steps wrote {min(duplicates)}")
             files = reuse.kept | built
             steps = reuse.record(wrote, files)
-            # A built file whose installed copy has the same bytes stays in place: rewriting it costs its size in new
-            # disk blocks. A kept file is never touched.
             same = set(reuse.kept) | {name for name, digest in built.items()
                                       if old.get(name) == digest and (game / name).is_file()
                                       and _sha256(game / name) == digest}
@@ -852,4 +846,4 @@ def _start_log(reuse: Reuse, seconds: float) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("".join(f"{line}\n" for line in lines), encoding="utf-8")
     except OSError:
-        pass  # no log is better than no install
+        pass

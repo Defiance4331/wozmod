@@ -30,9 +30,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import checkout  # noqa: E402
-import frame_tie  # noqa: E402
-import frame_tie_oracle  # noqa: E402
+import checkout
+import frame_tie
+import frame_tie_oracle
 
 REPO = Path(__file__).resolve().parents[1]
 WORK = REPO / "work" / "frame-tie-reading"
@@ -46,8 +46,6 @@ RMW = {"add", "sub", "adc", "sbb", "inc", "dec", "xor", "or", "and", "neg", "not
 def main_checkout() -> Path:
     return checkout.main_checkout()
 
-
-# ---- the catalogue, as text: each site with the comment block above its group
 
 @dataclass
 class Entry:
@@ -94,8 +92,6 @@ def hidden_sites() -> set[int]:
         return set()
     return {int(x.split()[0], 16) for x in HIDDEN.read_text(encoding="utf-8").splitlines() if x.strip() and not x.startswith("#")}
 
-
-# ---- Ghidra's graph and decompile
 
 @dataclass
 class Graph:
@@ -156,10 +152,6 @@ def label(fn: int, nm: dict[int, tuple[str, str]]) -> str:
     return f"{fn:#x}" + (f" {nm[fn][0]}" if fn in nm else "")
 
 
-# ---- what the catalogue says about a function
-
-# The main loop's scene records (frame_tie.Roots): 9 dwords a scene, its number and then the record's entries. The
-# true rate is on only in the passes of scenes 2 and 6; the main loop (0x4014F0) itself runs in every scene.
 SCENE_TABLE, SCENES, MAIN_LOOP = 0x6CE0C8, 10, 0x4014F0
 RATE_SCENES = {2: "battle", 6: "event"}
 
@@ -224,8 +216,6 @@ def caller_lines(fn: int, g: Graph, cat: list[Entry], nm, limit: int = 10) -> li
     return lines
 
 
-# ---- packets
-
 ROW_COLUMNS = ("va", "function", "name", "instruction", "runs_60", "runs_240", "ratio", "band", "writes_stack",
                "writes_other", "last_address", "scenarios")
 
@@ -266,7 +256,6 @@ def rows(args) -> int:
     cands = {c.va: c for c in frame_tie.load_census(frame_tie.CACHE).candidates}
     ledger_rows = frame_tie.read_ledger()
     if args.unexercised:
-        # candidates no record ran, a reading's next work: no counts to show, so the reader reads how the code is reached
         nm = names()
         table = [{"va": f"{c.va:#x}", "function": f"{c.fn:#x}", "name": nm.get(c.fn, ("", ""))[0],
                   "instruction": c.text, "band": NEVER, **dict.fromkeys(ROW_COLUMNS[4:7] + ROW_COLUMNS[8:], "")}
@@ -349,7 +338,6 @@ def packets(args) -> int:
     cat = catalogue(hidden_sites())
     reach = scene_reach(g)
     if args.append_to:
-        # planted functions only, added to packets that exist: FUNCTION=PACKET pairs
         where = dict(x.split("=") for x in args.append_to)
         with (WORK / "manifest.tsv").open("a", encoding="utf-8") as m:
             for f, rows in extra.items():
@@ -373,7 +361,6 @@ def packets(args) -> int:
         size += n
     plant = sorted(planted)
     if plant:
-        # spread the planted functions over the first batches, in address order with the rest
         for i, f in enumerate(plant):
             batches[i % len(batches)].append(f)
     WORK.mkdir(parents=True, exist_ok=True)
@@ -413,8 +400,6 @@ def callers(args) -> int:
     print("\n".join(caller_lines(fn, g, cat, nm, limit=10 ** 6)))
     return 0
 
-
-# ---- merge: readers' rows (key, verdict, touches, reason, evidence) into the ledger
 
 def read_out(path: Path) -> list[list[str]]:
     rows = []
@@ -551,7 +536,7 @@ def merge(args) -> int:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="command", required=True)
-    hexa = lambda v: int(v, 16)  # noqa: E731
+    hexa = lambda v: int(v, 16)
     p = sub.add_parser("packets")
     p.add_argument("--rows", type=Path, default=None, help="the per-tick table (default: the census hand-back's)")
     p.add_argument("--only", type=Path, help="a file of function addresses: packets for these only")

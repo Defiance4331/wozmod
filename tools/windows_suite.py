@@ -40,15 +40,15 @@ import checkout
 
 ENVS = checkout.work() / "windows-env"
 PIN = "packaging/windows-build.json"
-KEYED = ("uv.lock", PIN)  # with every file in native/ but its target/, the rustc and RECIPE
+KEYED = ("uv.lock", PIN)
 PYTHON = "C:\\wozmod-python\\python.exe"
-TOOLS = "C:\\wozmod-tools"  # on the Windows PATH: ffmpeg.exe and its libraries
+TOOLS = "C:\\wozmod-tools"
 RUST_TARGET = "x86_64-pc-windows-gnu"
-UNUSED = 7 * 24 * 3600  # an environment no run used for this long is removed
-KEEP_ENVS = 2  # keep at most this many built environments (the active one plus recent fallbacks)
-WINE = {"WINEARCH": "win64", "WINEDEBUG": "-all", "WINEDLLOVERRIDES": "mscoree,mshtml="}  # no Mono or Gecko prompts
-# The variables that hold a list of paths, joined by os.pathsep: ":" on the host, ";" for Windows Python. A single
-# path needs no change (Wine maps the Linux root to Z:), but a list passed on as it is reads as one missing file.
+UNUSED = 7 * 24 * 3600
+KEEP_ENVS = 2
+# Without the overrides Wine stops at a Mono or Gecko install prompt:
+# https://wiki.archlinux.org/title/Wine#Prevent_installing_Mono/Gecko
+WINE = {"WINEARCH": "win64", "WINEDEBUG": "-all", "WINEDLLOVERRIDES": "mscoree,mshtml="}
 PATH_LISTS = ("WOZMOD_RELEASE",)
 
 
@@ -83,7 +83,7 @@ def key(tree: Path) -> str:
     files = [tree / name for name in KEYED] + sorted(
         p for p in native.rglob("*") if p.is_file() and p.relative_to(native).parts[0] != "target")
     digest = hashlib.sha256(repr((WINE, PYTHON, TOOLS, RUST_TARGET)).encode("utf-8"))
-    for step in RECIPE:
+    for step in HASHED_BUILD_STEPS:
         digest.update(inspect.getsource(step).encode("utf-8"))
     digest.update(rustc(tree).encode("utf-8"))
     for tool in ("wine", "x86_64-w64-mingw32-gcc"):
@@ -113,32 +113,27 @@ def _build(tree: Path, out: Path) -> None:
     pin = json.loads((tree / PIN).read_text(encoding="utf-8"))
     prefix = out / "prefix"
     out.mkdir(parents=True)
-    with _wine(prefix, out / "xvfb.log") as wine:  # the Python installer needs a display
+    with _wine(prefix, out / "xvfb.log") as wine:
         _install(tree, pin, out, wine)
     (out / "env.json").write_text(json.dumps({"key": out.name.removesuffix(".partial"), "rustc": rustc(tree),
                                               "python": pin["python"]["version"]}, indent=1), encoding="utf-8")
 
 
 def _install(tree: Path, pin: dict, out: Path, wine: dict) -> None:
-    # 1. CPython from the python.org installer, run silently: the NuGet build has no tkinter, which the window needs
     installer = _fetch(pin["python"]["url"], pin["python"]["sha256"])
     _run(["wine", installer, "/quiet", "InstallAllUsers=0", "TargetDir=C:\\wozmod-python", "Include_tcltk=1",
           "Include_pip=1", "Include_doc=0", "Include_dev=0", "Include_test=0", "Include_launcher=0",
           "Include_tools=0", "Shortcuts=0", "AssociateFiles=0", "PrependPath=0"], env=wine)
     pip = ["wine", PYTHON, "-m", "pip", "install", "-q", "--no-warn-script-location", "--disable-pip-version-check"]
-    # 2. the packages the tests use, exactly as uv.lock pins them, with their hashes
     _run(["uv", "export", "--frozen", "--no-emit-project", "--no-emit-package", "wozmod-native", "--group", "dev",
           "--format", "requirements-txt", "-o", out / "requirements.txt"], cwd=tree, stdout=subprocess.DEVNULL)
     _run([*pip, "--require-hashes", "--only-binary=:all:", "-r", windows(out / "requirements.txt")], env=wine)
-    # 3. the codecs, cross-built with MinGW as packaging/build_windows.sh builds them for the release
     rust = dict(_rust(), CARGO_TARGET_DIR=str(ENVS / "cargo-target"))
     _run(["rustup", "target", "add", RUST_TARGET], env=rust, stdout=subprocess.DEVNULL)
     _run(["uvx", "--from", f"maturin=={pin['maturin']}", "maturin", "build", "--release", "--target", RUST_TARGET,
           "-o", out / "wheels"], cwd=tree / "native", env=rust)
     (wheel,) = (out / "wheels").glob("*.whl")
     _run([*pip, "--no-deps", windows(wheel)], env=wine)
-    # 4. a full ffmpeg on the Windows PATH (the runner adds TOOLS to it), as the Linux run finds the system's: the
-    # tests make their inputs with filters and codecs that our own build, made for what an install needs, leaves out
     tools = out / "prefix/drive_c/wozmod-tools"
     tools.mkdir()
     with zipfile.ZipFile(_fetch(pin["test_ffmpeg"]["url"], pin["test_ffmpeg"]["sha256"])) as archive:
@@ -148,13 +143,14 @@ def _install(tree: Path, pin: dict, out: Path, wine: dict) -> None:
 
 
 def environment(tree: Path) -> Path:
-    """The folder of tree's Windows environment (prefix/, env.json), built first when there is none for its key."""
+    """The folder of tree's Windows environment (prefix/, env.json), built first when there is none for its key.
+    It is marked used under the lock a removal holds, so no other run removes it before the caller copies it."""
     found = ENVS / key(tree)
     ENVS.mkdir(parents=True, exist_ok=True)
     with (ENVS / ".build.lock").open("a", encoding="utf-8") as lock:
-        fcntl.flock(lock, fcntl.LOCK_SH)  # a build, and the removal of old environments, hold it alone
+        fcntl.flock(lock, fcntl.LOCK_SH)
         if not found.is_dir():
-            fcntl.flock(lock, fcntl.LOCK_EX)  # one build at a time: a .partial seen while holding it is a crash's
+            fcntl.flock(lock, fcntl.LOCK_EX)
             if not found.is_dir():
                 for stale in ENVS.glob("*.partial"):
                     shutil.rmtree(stale)
@@ -172,7 +168,7 @@ def environment(tree: Path) -> Path:
                 pass
             else:
                 _prune_envs(ENVS, found)
-        (found / "used").touch()  # under the lock, so a removal never takes one a run is about to copy
+        (found / "used").touch()
     return found
 
 
@@ -225,14 +221,14 @@ def _wine(prefix: Path, log: Path):
         xvfb.wait()
 
 
-RECIPE = (_fetch, _wine, _build, _install)  # how an environment is built: the key hashes their code
+HASHED_BUILD_STEPS = (_fetch, _wine, _build, _install)
 
 
-def _copy(runs: Path, prefix: Path):
-    """A copy of prefix for one run, and the lock that marks it in use; a copy whose lock is free is a crash's."""
-    runs.mkdir(parents=True, exist_ok=True)
+def _claim_name(runs: Path):
+    """A new copy's name under runs, and the lock that marks it in use, after deleting the copies whose lock is free (a
+    crash's). Under .scan.lock, so no other run finds this one's lock file between its creation and its flock."""
     with (runs / ".scan.lock").open("w", encoding="utf-8") as scan:
-        fcntl.flock(scan, fcntl.LOCK_EX)  # so no other run takes a lock file this one has made but not locked yet
+        fcntl.flock(scan, fcntl.LOCK_EX)
         for other in runs.glob("*.lock"):
             with other.open("a", encoding="utf-8") as lock:
                 try:
@@ -244,6 +240,13 @@ def _copy(runs: Path, prefix: Path):
         name = runs / uuid.uuid4().hex[:12]
         lock = name.with_suffix(".lock").open("a", encoding="utf-8")
         fcntl.flock(lock, fcntl.LOCK_EX)
+    return name, lock
+
+
+def _copy(runs: Path, prefix: Path):
+    """A copy of prefix for one run, and the lock that marks it in use."""
+    runs.mkdir(parents=True, exist_ok=True)
+    name, lock = _claim_name(runs)
     _run(["cp", "-a", "--reflink=auto", prefix, name])
     return name, lock
 

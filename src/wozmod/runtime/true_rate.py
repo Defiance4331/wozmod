@@ -29,18 +29,17 @@ from pathlib import Path
 from wozmod import resources
 from wozmod.formats import pe
 
-CATALOGUE = "data/true_rate"  # under resources.root(), one TOML file per subsystem; read at call time: a frozen
-# bundle's root is not the import's
+CATALOGUE = "data/true_rate"
 ASSEMBLER = "i686-w64-mingw32-as"
 KINDS = ("operand", "patch", "gate")
 CLASSES = ("a", "b", "c", "d", "e")
 TRANSFORMS = {"scale": 1, "pow": 2, "ease": 3, "inverse": 4, "decay_sum": 5}
 SYMBOLS = {"step": 0, "tick60": 1, "step_d": 2, "n": 3, "once": 4, "nf": 5, "character": 6, "rate": 7,
            "frame60": 8, "lod": 9, "frame": 10, "limit": 11, "frame_dt": 12, "touch": 13, "touch_reset": 14,
-           "touch_clock": 15, "press_keep": 16, "press_due": 17}  # true_rate.h's TR_SYM_* in order
+           "touch_clock": 15, "press_keep": 16, "press_due": 17}
 FIRST_SLOT = 18
 TR_END, TR_BYTES, TR_ABS, TR_REL = 0, 1, 2, 3
-SENTINEL = 0x7E5A0000  # symbol k assembles as SENTINEL + k * 0x100, found and replaced after assembly
+SENTINEL = 0x7E5A0000
 
 
 class CatalogueError(ValueError):
@@ -49,26 +48,29 @@ class CatalogueError(ValueError):
 
 @dataclass(frozen=True)
 class Site:
+    """``operand`` (the offset of the constant's address in the instruction), ``type``, ``transform`` and ``slot`` (a
+    [[slot]] by name, instead of its own) are for operands. ``code`` replaces the stock bytes of a patch or gate (a
+    gate's default: the stock bytes); ``alt`` runs on a gate's other ticks. ``when`` a gate runs: tick60, a tick's
+    step; once, a step inside a character's update; frame60, a stock frame's step (1/60 s of real time)."""
     va: int
     stock: bytes
     kind: str
     klass: str
     what: str
-    operand: int = 0          # operand: offset of the 4-byte constant address in the instruction
-    type: str = "f32"         # operand: f32 or f64
-    transform: str = "scale"  # operand
-    slot: str = ""            # operand: a named slot of the [[slot]] table instead of its own
-    code: str = ""            # patch or gate: replacement assembly (gate: default the stock bytes)
-    alt: str = ""             # gate: what runs on the other ticks (default nothing)
-    when: str = "tick60"      # gate: tick60 (a tick's step), once (a step inside a character's update) or frame60
-                              # (a stock frame's step, 1/60 s of real time: the draw, the frame end, the catch-up's
-                              # frame substitutes)
+    operand: int = 0
+    type: str = "f32"
+    transform: str = "scale"
+    slot: str = ""
+    code: str = ""
+    alt: str = ""
+    when: str = "tick60"
 
 
 @dataclass
 class Packed:
+    """``slots``: (stock constant's VA, whether it is f64, transform)."""
     sites: list[tuple] = field(default_factory=list)
-    slots: list[tuple[int, int, int]] = field(default_factory=list)  # (stock constant VA, f64?, transform)
+    slots: list[tuple[int, int, int]] = field(default_factory=list)
     pool: bytearray = field(default_factory=bytearray)
 
 
@@ -143,14 +145,13 @@ def assemble(text: str) -> bytes:
         source.write_text(".intel_syntax noprefix\n" + text.replace(";", "\n") + "\n", encoding="ascii")
         subprocess.run([ASSEMBLER, "-o", str(obj), str(source)], check=True, capture_output=True)
         image = obj.read_bytes()
-    # COFF: the first section (.text) holds the code; its raw size and pointer are in the section header
     sections = struct.unpack_from("<H", image, 2)[0]
     optional = struct.unpack_from("<H", image, 16)[0]
     header = 20 + optional
     for i in range(sections):
         name, _, _, size, pointer, _, _, relocations = struct.unpack_from("<8sIIIIIIH", image, header + 40 * i)
         if name.rstrip(b"\0") == b".text":
-            if relocations:  # a label this piece does not define, such as one past a {jmp:VA}, would branch to 0
+            if relocations:
                 raise CatalogueError(f"code refers to a label it does not define: {text.strip()[:80]!r}")
             return image[pointer:pointer + size]
     raise CatalogueError("assembler wrote no .text")
@@ -199,13 +200,18 @@ def records(text: str, slots: dict[str, int]) -> bytes:
     return bytes(out)
 
 
+def require_in_image(layout: dict, va: int) -> None:
+    """Raise pe.PEError unless the program file holds the byte at va."""
+    pe.file_offset(layout, va)
+
+
 def pack(exe: bytes, sites: list[Site], slots: list[Slot] = ()) -> Packed:
     check(exe, sites)
     layout = pe.layout(exe)
     p = Packed()
     slot_of: dict[str, int] = {}
     for named in slots:
-        pe.file_offset(layout, named.source)
+        require_in_image(layout, named.source)
         p.slots.append((named.source, named.type == "f64", TRANSFORMS[named.transform]))
         slot_of[named.name] = len(p.slots) - 1
     for s in sites:
@@ -216,7 +222,7 @@ def pack(exe: bytes, sites: list[Site], slots: list[Slot] = ()) -> Packed:
             slot = slot_of[s.slot]
         elif s.kind == "operand":
             source = struct.unpack_from("<I", s.stock, s.operand)[0]
-            pe.file_offset(layout, source)  # raises if the constant is not in the image
+            require_in_image(layout, source)
             p.slots.append((source, s.type == "f64", TRANSFORMS[s.transform]))
             slot = len(p.slots) - 1
             slot_of[f"{s.va:x}"] = slot
@@ -237,7 +243,7 @@ def header(exe: bytes | None, sites: list[Site] | None = None) -> str:
     hexs = lambda data: ",".join(f"0x{b:02x}" for b in data) or "0"
     stocks, rows = bytearray(), []
     for va, n, kind, operand, when, slot, code, alt, stock in p.sites:
-        rows.append(f"    {{{va:#x}, {n}, {kind}, {operand}, {when}, {slot}, {code}, {alt}, {len(stocks)}}},")
+        rows.append(f"    {{{va:#x}, {n}, TR_{KINDS[kind].upper()}, {operand}, {when}, {slot}, {code}, {alt}, {len(stocks)}}},")
         stocks += stock
     slots = [f"    {{{va:#x}, {int(f64)}, {transform}}}," for va, f64, transform in p.slots]
     return "\n".join([

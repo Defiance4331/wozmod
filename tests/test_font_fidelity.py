@@ -188,7 +188,8 @@ def test_placement_shifts_measures_signed_drift_and_rejects_merged_spans():
 
 
 def test_neogrotesk_round_styles_have_clean_joins_zero_notches_and_flush_B():
-    """Catches crossbar step regressions in e, protruding lower B bowl, and outline notches across all round styles."""
+    """Catches crossbar step regressions in e, protruding lower B bowl, and outline notches across all round styles.
+    B's top and bottom bowls must reach the same right edge."""
     from types import SimpleNamespace
     from font_fidelity import count_notches
     from wozmod.fonts import menu_styles, neogrotesk
@@ -209,7 +210,6 @@ def test_neogrotesk_round_styles_have_clean_joins_zero_notches_and_flush_B():
     ability_axes = _axes_from(menu_styles.STYLES["rounded.ability"])
     assert neogrotesk.params_for_axes(ability_axes) == neogrotesk.DEFAULT_PARAMS
 
-    # Top and bottom bowls of B must align on the exact same right vertical line.
     b_outer = neogrotesk.build_glyph("B")[0]
     max_x = max(pt[0] for seg in b_outer[1:] for pt in seg[1:])
     ys_at_max_x = [seg[-1][1] for seg in b_outer[1:] if abs(seg[-1][0] - max_x) < 1e-4]

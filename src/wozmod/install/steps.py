@@ -35,8 +35,8 @@ from wozmod.progress import Cancelled, Progress
 
 @dataclass(frozen=True)
 class Step:
-    function: str  # its function in wozmod.install
-    label: str  # what the progress shows for it before its first event
+    function: str
+    label: str
 
 
 STEPS = {
@@ -46,16 +46,15 @@ STEPS = {
 }
 
 
-
 @dataclass(frozen=True)
 class Inputs:
     """What the steps build from, the same for each step; each takes those its function names."""
-    game: Path  # the stock game folder
-    donors: Path  # the extracted discs, laid out as the installer lays them out (install.DonorsFolder)
-    speech: Path  # PocketSphinx's US English model folder (voices.phones.MODEL)
-    separator: Path  # the Dream voice separator's model folder (voices.separation.MODEL)
-    lettering: Path  # the release lettering bundle, lettering.zip
-    jobs: int  # workers a step may use (install.worker_count)
+    game: Path
+    donors: Path
+    speech: Path
+    separator: Path
+    lettering: Path
+    jobs: int
 
     @classmethod
     def environment(cls, jobs: int) -> Inputs:
@@ -70,13 +69,11 @@ class Inputs:
         return {**{field.name: getattr(self, field.name) for field in fields(self)}, "staging": staging, "out": out}
 
 
-GRACE = 10  # seconds the workers get to stop by themselves before they are killed
+GRACE = 10
 FIXED = {"TZ": "UTC", "LC_ALL": "C.UTF-8", "PYTHONHASHSEED": "0", "PYTHONUTF8": "1"}
-# Passed on as they are: PATH finds ffmpeg where the release bundles none (resources.ffmpeg); Windows cannot start
-# Python without SYSTEMROOT, and its programs look for the others.
+# Many Windows programs need SYSTEMROOT and SYSTEMDRIVE: https://docs.python.org/3/library/subprocess.html#subprocess.Popen
 PASSED = ("PATH", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "PATHEXT")
-WORKER = "--step-worker"  # the release program's argument that makes it a worker (wozmod.__main__.program)
-# How a source checkout starts a worker: with this Python's import path, so it runs the code this process runs.
+WORKER = "--step-worker"
 _BOOT = "import sys; sys.path[:] = sys.argv[1:]; from wozmod.install.steps import worker; worker()"
 
 
@@ -144,22 +141,19 @@ class _Worker:
                  trace: Path | None, executable: Path | None):
         self.step, self.outcome = step, None
         function = _function(step)
-        # It works in its own folder: a path given relative to this process's working folder must not move.
         taken = {name: value.absolute() if isinstance(value, Path) else value
                  for name, value in _taken(function, arguments).items()}
         trace = trace and trace.absolute()
         from wozmod.install.manifest import ENVIRONMENT, SELF
 
         if executable:
-            # Packaging runs the staged installer. Its voice separator starts that same program.
             manifest = replace(manifest, starts=tuple(executable.stem if name == SELF else name for name in manifest.starts))
-        # Before the start: a step that cannot be sent starts nothing.
         message = pickle.dumps((step, function, taken, log, manifest, mode, trace))
         command = [str(executable or sys.executable), WORKER] if executable or getattr(sys, "frozen", False) else [
             sys.executable, "-c", _BOOT, *(os.path.abspath(p) for p in sys.path)]
 
         settings = manifest.environment if manifest else ENVIRONMENT[step]
-        self.folder = Path(tempfile.mkdtemp(prefix=f"wozmod-{step}-"))  # its working and temporary folder
+        self.folder = Path(tempfile.mkdtemp(prefix=f"wozmod-{step}-"))
         try:
             self.process = platform.ProcessTree(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                                 cwd=self.folder, env=environment(settings, self.folder))
@@ -170,7 +164,7 @@ class _Worker:
             self.process.stdin.write(message)
             self.process.stdin.flush()
         except OSError:
-            pass  # it ended before it read them: its end says how
+            pass
         self.reader = threading.Thread(target=self._read, args=(inbox,), daemon=True)
         self.reader.start()
 
@@ -182,7 +176,7 @@ class _Worker:
                     inbox.put((self, kind, value))
                 else:
                     self.outcome = (kind, value)
-        except Exception:  # the end of what it sends (EOFError), or a message cut short by a crash
+        except Exception:
             pass
         self.process.wait()
         inbox.put((self, "ended", None))
@@ -259,7 +253,7 @@ def run(work: dict[str, dict], progress: Progress, log: Path | None, mode: str |
                     progress.apply(value)
                 else:
                     pending.discard(worker)
-                    worker.result()  # a step that failed or was cancelled raises here
+                    worker.result()
                     progress.finish(worker.step)
             if progress.cancel.is_set():
                 for each in workers:
@@ -281,7 +275,7 @@ def worker() -> None:
     The parent closing stdin asks it to stop. What the step and the programs it starts print goes to the log. The
     read gate holds the step to its manifest (none: a release that has none runs it unchecked).
     """
-    commands, replies = os.dup(0), os.dup(1)  # kept from what the step starts (both are non-inheritable)
+    commands, replies = os.dup(0), os.dup(1)
     with open(commands, "rb", closefd=False) as received:
         step, function, arguments, log_path, manifest, mode, trace = pickle.load(received)
     nothing = os.open(os.devnull, os.O_RDONLY)
@@ -290,7 +284,7 @@ def worker() -> None:
     if log_path:
         log = open(log_path, "a", buffering=1, encoding="utf-8")
         sys.stdout = sys.stderr = log
-        for descriptor in (1, 2):  # also what a child process or native code writes
+        for descriptor in (1, 2):
             os.dup2(log.fileno(), descriptor)
     else:
         os.dup2(2, 1)

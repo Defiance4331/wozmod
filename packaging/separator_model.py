@@ -43,13 +43,13 @@ from onnx import TensorProto as TP
 from onnx import helper as h
 from onnx import numpy_helper as nh
 
-SAMPLE_RATE, N_FFT, HOP, CHUNK = 44_100, 2048, 441, 352_800  # the model's config; CHUNK is 8 s
-FRAMES = CHUNK // HOP + 1  # 801 STFT frames a chunk, the most a graph takes (its rotary table's rows)
+SAMPLE_RATE, N_FFT, HOP, CHUNK = 44_100, 2048, 441, 352_800
+FRAMES = CHUNK // HOP + 1
 BINS = N_FFT // 2 + 1
 BANDS, DIM, HEADS, HEAD = 60, 384, 8, 64
-BLOCK = 64  # weights in a 4-bit block; one scale each
-GROUP = 8  # inputs a Concat takes, as in the graph the separation was measured on
-EPSILON = 1e-24  # under F.normalize's 1e-12 on the norm; both give 0 for an all-zero row
+BLOCK = 64
+GROUP = 8
+EPSILON = 1e-24
 WEIGHTS, INDEX = "separator.weights", "separator.json"
 GRAPH = "separator.onnx"
 
@@ -74,7 +74,7 @@ def read_checkpoint(path: Path) -> dict[str, np.ndarray]:
                     raise pickle.UnpicklingError(f"the checkpoint names {module}.{name}, which a tensor file does not")
                 return known[module, name]
 
-            def persistent_load(self, saved):  # ("storage", type, file, device, size)
+            def persistent_load(self, saved):
                 return saved[2]
 
         with archive.open(prefix + "data.pkl") as stream:
@@ -122,8 +122,8 @@ def quantised(weight: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     with np.errstate(divide="ignore"):
         inverse = np.where(scales != 0, np.float32(1) / scales, np.float32(0)).astype(np.float32)
     scaled = cells * inverse + np.float32(8)
-    values = np.clip(np.trunc(scaled + np.copysign(np.float32(0.5), scaled)), 0, 15).astype(np.uint8)  # roundf
-    values.reshape(columns, blocks * BLOCK)[:, rows:] = 0  # the padding, which no product reads
+    values = np.clip(np.trunc(scaled + np.copysign(np.float32(0.5), scaled)), 0, 15).astype(np.uint8)
+    values.reshape(columns, blocks * BLOCK)[:, rows:] = 0
     return (values[..., 0::2] | values[..., 1::2] << 4), scales[..., 0]
 
 
@@ -135,7 +135,8 @@ class Weights:
         self.index: dict[str, dict] = {}
 
     def _add(self, data: bytes) -> int:
-        self.data += bytes(-len(self.data) % 8)  # each tensor starts on 8 bytes
+        """Append data, padded to start on 8 bytes; return where it starts."""
+        self.data += bytes(-len(self.data) % 8)
         self.data += data
         return len(self.data) - len(data)
 
@@ -225,7 +226,7 @@ class Graph:
         q, k = (self.node("RotaryEmbedding", [each, *rotary], domain="com.microsoft", interleaved=1, num_heads=HEADS)
                 for each in (q, k))
         out = self.node("MultiHeadAttention", [q, k, v], domain="com.microsoft", num_heads=HEADS)
-        gates = self.node("Sigmoid", [self.linear(normed, attention + ".to_gates")])  # (1, tokens, HEADS)
+        gates = self.node("Sigmoid", [self.linear(normed, attention + ".to_gates")])
         out = self.node("Mul", [self.node("Reshape", [out, self.ints([1, -1, HEADS, HEAD])]),
                                 self.node("Unsqueeze", [gates, self.ints([-1])])])
         out = self.matmul(self.node("Reshape", [out, self.ints([1, -1, HEADS * HEAD])]), attention + ".to_out.0.weight")
@@ -234,11 +235,11 @@ class Graph:
         return self.skip_norm(self.linear(hidden, feed + ".net.4"), x, name + ".norm", with_sum=False)[0]
 
     def build(self, bands: list[tuple[int, int]]) -> onnx.ModelProto:
-        widths = [4 * bins for _, bins in bands]  # a band's inputs: its bins x 2 channels x (real, imaginary)
+        widths = [4 * bins for _, bins in bands]
         picked = [2 * bin + channel for first, bins in bands for bin in range(first, first + bins) for channel in (0, 1)]
         shape = self.node("Shape", ["spec"])
         batch, frames = (self.node("Gather", [shape, self.ints([axis])], axis=0) for axis in (0, 2))
-        x = self.node("Gather", ["spec", self.ints(picked)], axis=1)  # (batch, sum of bins x 2, frames, 2)
+        x = self.node("Gather", ["spec", self.ints(picked)], axis=1)
         x = self.node("Reshape", [self.node("Transpose", [x], perm=[0, 2, 1, 3]), self.ints([0, 0, sum(widths)])])
         features, at = [], 0
         for band, width in enumerate(widths):
@@ -246,8 +247,7 @@ class Graph:
             part = self.linear(self.norm(part, f"band_split.to_features.{band}.0"), f"band_split.to_features.{band}.1")
             features.append(self.node("Unsqueeze", [part, self.ints([2])]))
             at += width
-        x = self.concat(features, 2)  # (batch, frames, BANDS, DIM)
-        # A sequence's positions count from 0 (the one position id), whatever the batch and the frames.
+        x = self.concat(features, 2)
         rotary = {which: (self.ints([0]), self.floats(f"rotary.{which}.cos"), self.floats(f"rotary.{which}.sin"))
                   for which in ("time", "frequency")}
         tokens = self.ints([1, -1, DIM])
@@ -256,14 +256,14 @@ class Graph:
         over_time = self.node("Concat", [self.ints([-1]), frames, self.ints([HEADS * HEAD])], axis=0)
         over_bands = self.ints([-1, BANDS, HEADS * HEAD])
         for layer in range(6):
-            x = self.node("Transpose", [x], perm=[0, 2, 1, 3])  # (batch, BANDS, frames, DIM)
+            x = self.node("Transpose", [x], perm=[0, 2, 1, 3])
             x = self.transformer(self.node("Reshape", [x, tokens]), f"layers.{layer}.0", over_time, rotary["time"])
             x = self.node("Transpose", [self.node("Reshape", [x, by_band])], perm=[0, 2, 1, 3])
             x = self.transformer(self.node("Reshape", [x, tokens]), f"layers.{layer}.1", over_bands, rotary["frequency"])
             x = self.node("Reshape", [x, by_frame])
         masks = []
         for band in range(BANDS):
-            y = self.node("Gather", [x, self.ints(band)], axis=2)  # (batch, frames, DIM)
+            y = self.node("Gather", [x, self.ints(band)], axis=2)
             for depth in range(3):
                 y = self.linear(y, f"mask_estimators.0.to_freqs.{band}.0.{2 * depth}")
                 if depth < 2:
@@ -300,7 +300,6 @@ def tensors(checkpoint: dict[str, np.ndarray], bands: list[tuple[int, int]]) -> 
         else:
             weights.floats(name, value)
     for which, layer, length in (("time", "layers.0.0", FRAMES), ("frequency", "layers.0.1", BANDS)):
-        # each orientation's transformers share one rotary embedding: its angles are the same in every layer
         angles = np.arange(length)[:, None] * checkpoint[f"{layer}.layers.0.0.rotary_embed.freqs"].astype(np.float64)[None]
         weights.floats(f"rotary.{which}.cos", np.cos(angles))
         weights.floats(f"rotary.{which}.sin", np.sin(angles))

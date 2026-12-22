@@ -54,7 +54,6 @@ fn correlations(reference: &[f32], signal: &[f32]) -> Vec<f32> {
         *x *= y.conj();
     }
     inverse.process(&mut b);
-    // No lag wraps: a lag past signal.len() - reference.len() is never read, and size >= signal.len().
     b[..=signal.len() - reference.len()].iter().map(|c| c.re / size as f32).collect()
 }
 
@@ -174,10 +173,10 @@ pub fn splice_drops(
     Ok(py.detach(|| {
         let states = max_drop + 1;
         let mut best = vec![f64::NEG_INFINITY; states];
-        let mut steps: Vec<Vec<u16>> = Vec::with_capacity(blocks); // per block and drop: the drop gained into it
+        let mut steps: Vec<Vec<u16>> = Vec::with_capacity(blocks);
         let mut scores: Vec<Vec<f64>> = Vec::with_capacity(blocks);
         for (k, &scoring) in scored.iter().enumerate() {
-            let reach = (free + k * hop).min(max_drop); // the largest drop block k can have
+            let reach = (free + k * hop).min(max_drop);
             let score = if scoring {
                 let mut piece = vec![0f32; block];
                 let start = (k * hop).min(reference.len());
@@ -186,9 +185,8 @@ pub fn splice_drops(
                 if dot(&piece, &piece) == 0.0 {
                     vec![0.0; reach + 1]
                 } else {
-                    let first = max_drop + k * hop - reach; // the signal index at drop `reach`
+                    let first = max_drop + k * hop - reach;
                     let found = normalised(&piece, &signal[first..first + reach + block]);
-                    // found[i] is drop reach - i
                     (0..=reach).map(|d| found[reach - d].max(-1.0)).collect()
                 }
             } else {
@@ -197,9 +195,8 @@ pub fn splice_drops(
             let mut next = vec![f64::NEG_INFINITY; states];
             let mut step = vec![0u16; reach + 1];
             if k == 0 {
-                next[..=reach].copy_from_slice(&score); // block 0 starts the copy: any drop up to free
+                next[..=reach].copy_from_slice(&score);
             }
-            // Later blocks: new[d] = score[d] + max(best[d - hop ..= d]), by a monotone deque over d.
             let mut window: std::collections::VecDeque<usize> = std::collections::VecDeque::new();
             for d in (0..=reach).filter(|_| k > 0) {
                 while window.back().is_some_and(|&e| best[e] <= best[d]) {

@@ -1,25 +1,23 @@
-/* 0x440850 uses the troop record for slot zero after the officer is lost.
-   0x440721 requests a mount for cavalry. 0x44074B also mounts an officer
-   on squad flag 0x80000, even without a cavalry record. */
+/** Whether member j is cast from the officer's record. Once the officer is lost, 0x440850 casts slot 0 from the troop
+    record. */
 static int officer_slot(const u8 *s, unsigned j)
 {
     return !j && *(const short *)(s + 0x4e) >= 1;
 }
+/** Whether the spawn asks for a horse: for cavalry (0x440721), and for an officer on squad flag 0x80000 (0x44074B). */
 static int requests_mount(const u8 *s, unsigned j, unsigned record_flags, unsigned battle_flags)
 {
     return (record_flags & 4) ||
            (officer_slot(s, j) && (*(const unsigned *)(s + 0x80) & 0x80000) && !(battle_flags & 4));
 }
 
-/* One binding for each live unit. A slot changes on a formation turn.
-   A member number remains fixed until the live roster is retired. */
+/** The member behind a live unit. member keeps its number when a turn swaps the formation slot (unit+0x7F). identity
+    tells soldiers apart, as unit, squad and member are all reused after a loss. */
 struct binding {
     unsigned squad, member, identity;
 };
 enum { NO_MEMBER = 13 };
 static struct binding bindings[222];
-/* The same unit, squad and array position can all be reused after a loss.
-   Only a surviving member keeps its identity through roster compaction. */
 static unsigned last_identity;
 static unsigned new_identity(void)
 {
@@ -35,8 +33,8 @@ static unsigned bound_member(unsigned unit, unsigned squad)
     return bindings[unit].member;
 }
 
-/* 44C080 compares the previous requested goal for a change, then the
-   stored route destination for distance. Exactly 1000 is still eligible. */
+/** Whether the game would drop the route (0x44C080): the goal changed and lies over 1000 from the route's
+    destination. */
 static int invalidated(const float previous[2], const float goal[2], const float destination[2])
 {
     if (previous[0] == goal[0] && previous[1] == goal[1])

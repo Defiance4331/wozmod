@@ -25,6 +25,7 @@ from __future__ import annotations
 import argparse
 import collections
 import ctypes
+import errno
 import json
 import mmap
 import os
@@ -36,22 +37,23 @@ from dataclasses import dataclass, field
 
 import frame_tie_oracle as oracle
 
-NR_PERF_EVENT_OPEN = 298  # x86-64
+NR_PERF_EVENT_OPEN = 298
 PERF_TYPE_BREAKPOINT, HW_BREAKPOINT_X = 5, 4
 SAMPLE_REGS_USER, SAMPLE_STACK_USER = 1 << 12, 1 << 13
 FLAG_DISABLED, FLAG_EXCLUDE_KERNEL, FLAG_EXCLUDE_HV = 1 << 0, 1 << 5, 1 << 6
 IOC_ENABLE, IOC_DISABLE, IOC_RESET = 0x2400, 0x2401, 0x2403
 RECORD_LOST, RECORD_SAMPLE = 2, 9
-REGS = {"eax": 0, "ebx": 1, "ecx": 2, "edx": 3, "esi": 4, "edi": 5, "ebp": 6, "esp": 7, "eip": 8}  # perf's x86 order
+# perf numbers them its own way: https://github.com/torvalds/linux/blob/master/arch/x86/include/uapi/asm/perf_regs.h
+REGS = {"eax": 0, "ebx": 1, "ecx": 2, "edx": 3, "esi": 4, "edi": 5, "ebp": 6, "esp": 7, "eip": 8}
 MAX_VAS = 4
-RING_PAGES = 32  # a sampling ring a thread: 128 KB, drained every 10 ms
+RING_PAGES = 32
 
 
 @dataclass(frozen=True)
 class Expr:
-    """A register, or the u32 at a register plus an offset."""
+    """A register (off None), or the u32 at a register plus an offset."""
     reg: str
-    off: int | None = None  # None: the register itself
+    off: int | None = None
 
     def __str__(self) -> str:
         if self.off is None:
@@ -124,10 +126,8 @@ def perf_attr(target: Target) -> bytes:
         stack = target.expr.stack_bytes()
         if stack:
             sample_type |= SAMPLE_STACK_USER
-    # type, size, config, sample_period, sample_type, read_format, flags, wakeup_events, bp_type
     struct.pack_into("<IIQQQQQII", a, 0, PERF_TYPE_BREAKPOINT, 128, 0, 1 if target.expr else 0, sample_type, 0,
                      FLAG_DISABLED | FLAG_EXCLUDE_KERNEL | FLAG_EXCLUDE_HV, 1 if target.expr else 0, HW_BREAKPOINT_X)
-    # bp_addr, bp_len, branch_sample_type, sample_regs_user, sample_stack_user
     struct.pack_into("<QQQQI", a, 56, target.va, 8, 0, mask, stack)
     return bytes(a)
 
@@ -215,7 +215,7 @@ class Breakpoints:
                 fd = self.libc.syscall(NR_PERF_EVENT_OPEN, buf, tid, -1, -1, 0)
                 if fd < 0:
                     err = ctypes.get_errno()
-                    if err == 3:  # ESRCH: the thread ended
+                    if err == errno.ESRCH:
                         continue
                     self.close()
                     raise SystemExit(f"perf_event_open {t.va:#x} on thread {tid}: {os.strerror(err)} "
@@ -244,7 +244,7 @@ class Breakpoints:
     def drain(self, read_u32, samples: dict[Target, collections.Counter], lost: dict[Target, int]) -> None:
         size = RING_PAGES * mmap.PAGESIZE
         for t, ring in self.rings:
-            head, tail = struct.unpack_from("<QQ", ring, 1024)  # data_head, data_tail
+            head, tail = struct.unpack_from("<QQ", ring, 1024)
             if head == tail:
                 continue
             start, end, base = tail % size, head % size, mmap.PAGESIZE
@@ -270,7 +270,7 @@ class Breakpoints:
 
 def count_window(pid: int, targets: list[Target], seconds: float, game: oracle.Game | None) -> Window:
     mem = os.open(f"/proc/{pid}/mem", os.O_RDONLY)
-    read_u32 = lambda at: struct.unpack("<I", os.pread(mem, 4, at))[0]  # noqa: E731
+    read_u32 = lambda at: struct.unpack("<I", os.pread(mem, 4, at))[0]
     bp = Breakpoints(pid, targets)
     samples: dict[Target, collections.Counter] = {t: collections.Counter() for t in targets if t.expr}
     lost: dict[Target, int] = {}
@@ -343,18 +343,18 @@ def main(argv: list[str] | None = None) -> int:
             raise SystemExit(f"--rates needs the rate oracle's clock: {e}") from None
         print(f"no clock ({e}): runs a second only")
         game = None
-    was = game.u32(game.true_rate + 16) if game else None
+    was = game.true_rate["rate"] if game else None
     windows = []
     try:
         for rate in rates:
             if rate is not None:
                 game.set_rate(rate)
-                time.sleep(0.5)  # let the rate settle
+                time.sleep(0.5)
             windows.append(count_window(pid, targets, args.seconds, game))
             show(windows[-1], args.top)
     finally:
         if rates != [None]:
-            game.put(game.true_rate + 16, was)
+            game.true_rate["rate"] = was
     if args.json:
         out = [w.summary() | {"values": {str(t): {("unreadable" if v is None else f"{v:#x}"): n
                                                   for v, n in c.most_common()} for t, c in w.samples.items()}}

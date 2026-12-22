@@ -59,8 +59,6 @@ impl<'a> Table<'a> {
         let (n, m) = (ours.len(), theirs.len());
         let mut score = vec![0i64; (n + 1) * (m + 1)];
         for (i, &(token, base, e)) in ours.iter().enumerate() {
-            // Rows rise along j, so a place where the tokens differ adds nothing to the row above: start from it,
-            // raise each place j + 1 a pair at j reaches, then carry each maximum on along the row.
             let (done, rest) = score.split_at_mut((i + 1) * (m + 1));
             let above = &done[i * (m + 1)..];
             let row = &mut rest[..m + 1];

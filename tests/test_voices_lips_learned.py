@@ -6,12 +6,11 @@ from pathlib import Path
 
 import pytest
 
-from wozmod.voices.lips import SPEECH_RATE, Speech, frames, learned_shapes, mouthed, own_blocks, shapes
-from wozmod.voices.phones import PHONE_RATE
+from wozmod.voices.lips import Speech, frames, learned_shapes, mouthed, own_blocks, shapes
 
-pytest.importorskip("wozmod_native")
+native = pytest.importorskip("wozmod_native")
 
-FRAME = SPEECH_RATE // 30
+FRAME = native.LIP_SPEECH_RATE // 30
 
 
 def _speaking(pcm, length):
@@ -69,7 +68,7 @@ def test_learned_mouths_give_koeis_shapes_on_lines_they_did_not_learn_from(tmp_p
     class Captured(Exception):
         pass
 
-    def capture(clips, *inputs):  # the clips are read from Voice.bin while the build holds it open: keep a copy
+    def capture(clips, *inputs):
         raise Captured((dict(clips), *inputs))
 
     monkeypatch.setattr(build, "english_lips", capture)
@@ -79,7 +78,7 @@ def test_learned_mouths_give_koeis_shapes_on_lines_they_did_not_learn_from(tmp_p
     clips, sources, stock, donors, _, texts, listener = caught.value.args[0]
     own, faces = own_blocks(clips, sources, stock, donors)
     some = {voice: clips[voice] for voice in own}
-    sound, heard = decoded_clips(some, SPEECH_RATE), decoded_clips(some, PHONE_RATE)
+    sound, heard = decoded_clips(some, native.LIP_SPEECH_RATE), decoded_clips(some, native.PHONE_RATE)
     said = {voice: Speech(sound[voice], heard[voice], texts.get(voice)) for voice in own}
     learn, held = sorted(v for v in own if v % 2 == 0), sorted(v for v in own if v % 2)
     found = learned_shapes({v: (said[v], own[v]) for v in learn}, {v: (said[v], frames(own[v])) for v in held}, listener)

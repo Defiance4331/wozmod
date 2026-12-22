@@ -13,7 +13,7 @@ from wozmod.donors.programs import ProgramIdentity, run_tool
 PAYLOAD = b"an authored test program"
 ENCRYPTED = b"an authored encrypted input"
 
-SHAPES = {  # how each known program is called, written out from the real command lines
+SHAPES = {
     "psp": "args[0] == '-o' and len(args) == 3", "xex2ool": "args[0] == 'basefile' and args[2] == '-o' and len(args) == 4",
     "xextool": "args[0] == '-b' and len(args) == 3",
 }
@@ -26,7 +26,8 @@ def _identity(platform: str = "x360") -> ProgramIdentity:
 
 
 def fake(path: Path, shape: str, *, produces: bytes = PAYLOAD, zeros: int = 0, body: str = "") -> Path:
-    """A program that behaves like `shape` and only works when its input is ENCRYPTED."""
+    """A program that behaves like `shape` and only works when its input is ENCRYPTED. SHAPES are written out from
+    the real command lines."""
     return fake_program.program(path, f"import sys, time\nfrom pathlib import Path\nargs = sys.argv[1:]\n{body}\n"
                                       f"if not ({SHAPES[shape]}):\n    print('usage: wrong arguments'); sys.exit(2)\n"
                                       f"if Path({INPUT_AT[shape]}).read_bytes() != {ENCRYPTED!r}:\n    sys.exit(3)\n"
@@ -34,8 +35,8 @@ def fake(path: Path, shape: str, *, produces: bytes = PAYLOAD, zeros: int = 0, b
 
 
 def test_a_program_given_by_a_relative_path_still_runs(tmp_path, monkeypatch):
-    # Bug: the program runs in a temporary folder, so a path typed relative to where the player is
-    # (`--x360-tool ./xex2ool`) names nothing there and every install fails.
+    """Bug: the program runs in a temporary folder, so a path typed relative to where the player is
+    (`--x360-tool ./xex2ool`) names nothing there and every install fails."""
     relative = fake(tmp_path / "tools/xex2ool", "xex2ool").relative_to(tmp_path)
     monkeypatch.chdir(tmp_path)
     program, transcript = run_tool(relative, _identity("x360"), ENCRYPTED)
@@ -43,7 +44,7 @@ def test_a_program_given_by_a_relative_path_still_runs(tmp_path, monkeypatch):
 
 
 def test_a_program_that_hangs_is_stopped_by_the_timeout(tmp_path):
-    # Bug: no timeout, so the install waits forever on a program that never ends (or holds the output open).
+    """Bug: no timeout, so the install waits forever on a program that never ends (or holds the output open)."""
     tool = fake(tmp_path / "hang", "psp", body="time.sleep(60)")
     started = time.monotonic()
     program, transcript = run_tool(tool, _identity("psp"), ENCRYPTED, timeout=1)
@@ -52,13 +53,14 @@ def test_a_program_that_hangs_is_stopped_by_the_timeout(tmp_path):
 
 
 def test_paths_with_spaces_and_shell_characters_are_run_as_given_with_no_shell(tmp_path, monkeypatch):
-    # Bug: the command is joined into one string or given to a shell, so a space splits the path and
-    # "; touch" or "$(...)" in a name runs a second command.
+    """Bug: the command is joined into one string or given to a shell, so a space splits the path and
+    "; touch" or "$(...)" in a name runs a second command."""
     folder = tmp_path / "my tools; touch pwned $(echo x)"
     tool = fake(folder / "de crypt & go", "xex2ool")
     work = tmp_path / "temp with spaces"
     work.mkdir()
-    monkeypatch.setattr(tempfile, "tempdir", str(work))  # what run_tool reads; TMPDIR is read once, then cached
+    # tempfile caches the directory: https://docs.python.org/3/library/tempfile.html#tempfile.tempdir
+    monkeypatch.setattr(tempfile, "tempdir", str(work))
     monkeypatch.chdir(tmp_path)
     program, transcript = run_tool(tool, _identity(), ENCRYPTED)
     assert program == PAYLOAD, transcript
@@ -66,7 +68,7 @@ def test_paths_with_spaces_and_shell_characters_are_run_as_given_with_no_shell(t
 
 
 def test_a_program_that_cannot_start_gives_a_plain_failure(tmp_path):
-    # Bug: a file that is not executable raises and the window shows a traceback.
+    """Bug: a file that is not executable raises and the window shows a traceback."""
     tool = tmp_path / "not a program"
     tool.write_text("text", encoding="utf-8")
     assert run_tool(tool, _identity(), ENCRYPTED)[0] is None

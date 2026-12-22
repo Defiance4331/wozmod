@@ -136,7 +136,7 @@ class ExtentStream(io.RawIOBase):
             while size:
                 try:
                     count = os.copy_file_range(self._source.fileno(), target.fileno(), min(size, 1 << 30), offset)
-                except (AttributeError, OSError) as error:  # no copy_file_range here, or none between these files
+                except (AttributeError, OSError) as error:
                     if copied or isinstance(error, OSError) and error.errno not in (
                             errno.EXDEV, errno.EINVAL, errno.ENOSYS, errno.EOPNOTSUPP):
                         raise

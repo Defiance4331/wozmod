@@ -6,16 +6,16 @@
 //! The network it runs is network.rs's, one launch a step: bandsplit, gemm, rmsnorm, gates, flash and glu.
 //!
 //! This engine is out of every build (the Cargo feature `cuda`, off): Vulkan's shaders run a chunk on the card it
-//! was measured on in the same time (151 against 153 ms, ranges overlapping; owner's decision, 2026-11-21), and
+//! was measured on in the same time (151 against 153 ms, ranges overlapping), and
 //! they run on every maker's cards. To turn it back on:
 //!
 //! 1. Build the native module with the feature: `MATURIN_PEP517_ARGS="--features cuda" uv sync --extra native
 //!    --reinstall-package wozmod-native` for a checkout; for a release, add `features = ["cuda"]` under
 //!    `[tool.maturin]` in native/pyproject.toml.
 //! 2. Build the kernels: `uv run python packaging/separator_kernels.py --cuda` writes the two PTX files into the
-//!    separator folder. They must match `KERNELS` in src/wozmod/voices/separation.py; a change of kernels.cu
+//!    separator folder. They must match `KERNELS_NEWEST_FIRST` in src/wozmod/voices/separation.py; a change of kernels.cu
 //!    changes them, and the script prints the new pins.
-//! 3. Ship them: add `KERNELS` to the files packaging/build.py's add_separator copies and checks, and say so in
+//! 3. Ship them: add `KERNELS_NEWEST_FIRST` to the files packaging/build.py's add_separator copies and checks, and say so in
 //!    packaging/SEPARATOR-NOTICE.txt.
 //! 4. Choose when it runs: `WOZMOD_DREAM_ENGINE=cuda` tries it alone, in any build that has it. To make it the
 //!    first choice on NVIDIA cards, put `nvidia_engine(...)` before the Vulkan engines in separation.gpu_engines().
@@ -39,14 +39,17 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::Instant;
 
-use crate::network::{At, Network, Step, BANDS, EPSILON, HEADS};
+use crate::network::{Activation, At, Network, Step, ATTENTION_WIDTH, BANDS, EPSILON, HEADS, QUERY_TILE};
 use crate::separator::{Stored, ROWS};
 
 type Status = c_int;
 type Handle = *mut c_void;
-type Address = u64; // a place in the device's memory
+/// A place in the device's memory.
+type Address = u64;
 
 const UNSUPPORTED_PTX_VERSION: Status = 222;
+const CU_STREAM_NON_BLOCKING: c_uint = 1;
+const CU_FUNC_ATTRIBUTE_PREFERRED_SHARED_MEMORY_CARVEOUT: c_int = 9;
 
 macro_rules! driver {
     ($($name:ident: fn($($argument:ty),*)),* $(,)?) => {
@@ -138,14 +141,19 @@ fn driver_version() -> Option<String> {
 
 /// What the driver says of the first NVIDIA GPU.
 struct Card {
-    interface: i32, // the CUDA driver interface's version: 13000 is 13.0
+    /// The CUDA driver interface's version: 13000 is 13.0.
+    interface: i32,
     name: String,
-    capability: (i32, i32), // compute capability: (7, 5) is the first with the kernels' tensor-core instructions
-    free: usize, // bytes of video memory
+    /// Compute capability, (major, minor).
+    capability: (i32, i32),
+    /// Bytes of video memory.
+    free: usize,
+    /// Bytes of video memory.
     total: usize,
 }
 
-/// A device, a context current on the calling thread and a stream on it; what it allocated is freed with it.
+/// A device, a context current on the calling thread and a stream on it; what it allocated is freed with it. Another
+/// thread may use it only while it is reached through its Mutex, and after `current` there.
 struct Gpu {
     driver: Driver,
     device: c_int,
@@ -153,11 +161,11 @@ struct Gpu {
     stream: Handle,
     module: Handle,
     allocated: Vec<Address>,
-    pinned: Vec<*mut c_void>, // page-locked host memory: a copy to or from it on the stream does not wait for the host
+    pinned: Vec<*mut c_void>,
 }
 
-unsafe impl Send for Gpu {} // its handles are the driver's, which any thread may use once the context is current there
-unsafe impl Sync for Gpu {} // reached only through its Mutex, whose holder may lend it to the thread that runs a chunk
+unsafe impl Send for Gpu {}
+unsafe impl Sync for Gpu {}
 
 impl Gpu {
     fn open() -> Result<(Gpu, Card), String> {
@@ -179,7 +187,7 @@ impl Gpu {
         unsafe {
             gpu.current()?;
             gpu.driver.check((gpu.driver.cuMemGetInfo_v2)(&mut free, &mut total), "the GPU's free memory")?;
-            gpu.driver.check((gpu.driver.cuStreamCreate)(&mut gpu.stream, 1), "a stream on the GPU")?; // 1: not blocked by the default stream
+            gpu.driver.check((gpu.driver.cuStreamCreate)(&mut gpu.stream, CU_STREAM_NON_BLOCKING), "a stream on the GPU")?;
         }
         let name = unsafe { CStr::from_ptr(name.as_ptr()) }.to_string_lossy().into_owned();
         Ok((gpu, Card { interface, name, capability: (major, minor), free, total }))
@@ -228,7 +236,9 @@ impl Gpu {
         let mut refused = String::from("no PTX file was given");
         for file in files {
             let mut text = std::fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
-            text.push(0); // the driver reads a string
+            // The driver takes PTX as a NUL-terminated string:
+            // https://docs.nvidia.com/cuda/cuda-driver-api/cuda_driver_api/group__CUDA__MODULE.html
+            text.push(0);
             let status = unsafe { (self.driver.cuModuleLoadData)(&mut self.module, text.as_ptr().cast()) };
             let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             match self.driver.check(status, &format!("loading {name}")) {
@@ -325,10 +335,11 @@ struct Product {
     ldb: i32,
     ldc: i32,
     ldr: i32,
-    act: i32, // 0 none, 1 GELU, 2 tanh
+    act: Activation,
     rc: Address,
     rs: Address,
-    pdiv: i32, // row m is at position (m / pdiv) % pmod of its sequence
+    /// Row m is at position (m / pdiv) % pmod of its sequence.
+    pdiv: i32,
     pmod: i32,
     rope_n: i32,
     pad: i32,
@@ -346,12 +357,13 @@ pub struct SeparatorCuda {
     /// The PTX file the driver took.
     #[pyo3(get)]
     kernels: String,
-    device_nanos: AtomicU64, // how long the GPU had the last chunk: from its spectrum's copy in to its masks' copy out
-    host_spec: *mut u8,      // page-locked: a chunk's spectrum on its way in
-    host_masks: *mut u8,     // and its masks on their way out
+    /// How long the GPU had the last chunk, from its spectrum's copy in to its masks' copy out.
+    device_nanos: AtomicU64,
+    host_spec: *mut u8,
+    host_masks: *mut u8,
 }
 
-unsafe impl Send for SeparatorCuda {} // a Launch's function handle is the driver's; the Mutex orders the runs
+unsafe impl Send for SeparatorCuda {}
 unsafe impl Sync for SeparatorCuda {}
 
 impl SeparatorCuda {
@@ -360,9 +372,8 @@ impl SeparatorCuda {
         let kernels = gpu.load(ptx)?;
         let [gemm, flash, rmsnorm, gates, bandsplit, glu] = ["gemm", "flash", "rmsnorm", "gates", "bandsplit", "glu"].map(|name| gpu.function(name));
         let (gemm, flash, rmsnorm, gates, bandsplit, glu) = (gemm?, flash?, rmsnorm?, gates?, bandsplit?, glu?);
-        // 9: the share of a multiprocessor's cache given to shared memory; all of it, so two gemm blocks fit
-        gpu.driver.check(unsafe { (gpu.driver.cuFuncSetAttribute)(gemm, 9, 100) }, "the gemm kernel's shared memory")?;
-        let network = Network::new(weights, tensors, bands, frames, usize::MAX)?; // a driver allocation has no limit to fit
+        gpu.driver.check(unsafe { (gpu.driver.cuFuncSetAttribute)(gemm, CU_FUNC_ATTRIBUTE_PREFERRED_SHARED_MEMORY_CARVEOUT, 100) }, "the gemm kernel's shared memory")?;
+        let network = Network::new(weights, tensors, bands, frames, usize::MAX)?;
         let mut places = Vec::new();
         for tensor in &network.tensors {
             let place = gpu.allocate(tensor.bytes + tensor.slack)?;
@@ -371,8 +382,8 @@ impl SeparatorCuda {
             }
             places.push(place);
         }
-        let halves = |at: At| Argument::At(places[at.tensor] + 2 * at.offset as u64); // a place counted in 16-bit floats
-        let words = |at: At| Argument::At(places[at.tensor] + 4 * at.offset as u64); // in 32-bit floats or integers
+        let halves = |at: At| Argument::At(places[at.tensor] + 2 * at.offset as u64);
+        let words = |at: At| Argument::At(places[at.tensor] + 4 * at.offset as u64);
         let address = |argument: Argument| if let Argument::At(address) = argument { address } else { 0 };
         let (rows, t) = (network.rows as i32, network.frames as i32);
         let mut launches = Vec::new();
@@ -382,7 +393,6 @@ impl SeparatorCuda {
                     function: bandsplit,
                     grid: [t as u32, BANDS as u32, 1],
                     threads: 32,
-                    // a band's gammas start where its features do: the edges serve as both tables
                     arguments: vec![words(*spec), words(*picked), words(*edges), words(*gammas), words(*edges), halves(*features),
                                     Argument::Int(t), Argument::Int(*padded as i32), Argument::Float(EPSILON)],
                 },
@@ -391,7 +401,7 @@ impl SeparatorCuda {
                         a: address(halves(p.a)), b: address(halves(p.b)), bias: p.bias.map_or(0, |at| address(halves(at))),
                         r: p.r.map_or(0, |at| address(halves(at))), c: address(halves(p.c)),
                         m: p.m as i32, n: p.n as i32, k: p.k as i32, lda: p.lda as i32, ldb: p.ldb as i32, ldc: p.ldc as i32, ldr: p.ldr as i32,
-                        act: p.act as i32,
+                        act: p.act,
                         rc: p.rotary.map_or(0, |turn| address(halves(turn.cos))), rs: p.rotary.map_or(0, |turn| address(halves(turn.sin))),
                         pdiv: p.rotary.map_or(1, |turn| turn.pdiv as i32), pmod: p.rotary.map_or(1, |turn| turn.pmod as i32),
                         rope_n: p.rotary.map_or(0, |turn| turn.columns as i32), pad: 0,
@@ -418,10 +428,10 @@ impl SeparatorCuda {
                 },
                 Step::Attention { q, k, v, to, gates, length, sequences, between, step } => Launch {
                     function: flash,
-                    grid: [(*length as u32).div_ceil(64), (sequences * 8) as u32, 1],
+                    grid: [(*length as u32).div_ceil(QUERY_TILE as u32), (sequences * HEADS) as u32, 1],
                     threads: 128,
                     arguments: vec![halves(*q), halves(*k), halves(*v), halves(*to), words(*gates), Argument::Int(*length as i32),
-                                    Argument::Int(*between as i32), Argument::Int(*step as i32), Argument::Int(HEADS as i32), Argument::Int(HEADS as i32)],
+                                    Argument::Int(*between as i32), Argument::Int(*step as i32), Argument::Int(ATTENTION_WIDTH as i32), Argument::Int(ATTENTION_WIDTH as i32)],
                 },
                 Step::Glu { hidden, starts, widths, offsets, masks } => Launch {
                     function: glu,
@@ -460,7 +470,6 @@ impl SeparatorCuda {
         if chunks != 1 || frames != self.frames || spec.len() != ROWS * frames * 2 * 4 {
             return Err(PyValueError::new_err("the GPU network takes one chunk of the frames it was made for"));
         }
-        // One chunk at a time: the page-locked buffers hold one spectrum and one chunk's masks.
         let gpu = self.gpu.try_lock().map_err(|_| PyRuntimeError::new_err("this network is running another chunk, or a run of it panicked"))?;
         let gpu = &*gpu;
         let masks = self.frames * self.width * 4;
@@ -468,8 +477,6 @@ impl SeparatorCuda {
             gpu.current()?;
             unsafe { std::ptr::copy_nonoverlapping(spec.as_ptr(), self.host_spec, spec.len()) };
             let started = Instant::now();
-            // The copy in, the kernels and the copy out queue on the one stream, in that order, and the host waits
-            // once for all of them: no copy can pass a kernel, and none makes the host wait by itself.
             gpu.driver.check(unsafe { (gpu.driver.cuMemcpyHtoDAsync_v2)(self.spec, self.host_spec.cast(), spec.len(), gpu.stream) }, "a copy to the GPU")?;
             for launch in &self.launches {
                 gpu.launch(launch)?;
@@ -480,7 +487,6 @@ impl SeparatorCuda {
             Ok(())
         })
         .map_err(PyRuntimeError::new_err)?;
-        // the masks are the 32-bit floats the last kernel wrote: handed on as they came
         Ok(PyBytes::new(py, unsafe { std::slice::from_raw_parts(self.host_masks, masks) }))
     }
 

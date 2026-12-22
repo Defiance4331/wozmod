@@ -47,12 +47,12 @@ from wozmod import game_files, platform, resources
 
 ENFORCE, OBSERVE, RECORD = "enforce", "observe", "record"
 MODES = (ENFORCE, OBSERVE, RECORD)
-LINE = "read gate: "  # how each observe line in the install log starts (the packaged e2e run looks for none)
+LINE = "read gate: "
 KINDS = {"stock": "a piece of a game file", "game": "a game file, opened other than through wozmod.game_files",
          "donor": "a donor file", "bundled": "a bundled file", "program": "a program", "setting": "a setting",
          "module": "a module"}
 _STARTS = {"subprocess.Popen", "os.system", "os.posix_spawn", "os.exec", "os.spawn", "os.startfile"}
-_NAMED_AS_FILES = {"game", "donor", "bundled", "program"}  # whose items are file names, matched as the system does
+_NAMED_AS_FILES = {"game", "donor", "bundled", "program"}
 
 
 def _key(kind: str, item: str) -> str:
@@ -98,7 +98,7 @@ class _Stock:
     def __init__(self, pieces):
         case = os.path.normcase
         spans: dict[str, list[tuple[int, int]]] = {}
-        self.entries: dict[tuple[str, int], bool] = {}  # -> read only unpacked
+        self.entries: dict[tuple[str, int], bool] = {}
         self.clips: set[tuple[str, int]] = set()
         for piece in pieces:
             if piece.file in game_files.ARCHIVES:
@@ -127,26 +127,25 @@ class _Watch:
             raise ValueError(f"no read gate mode {mode!r}")
         case = os.path.normcase
         self.step, self.mode = step, mode
-        self.declared = {"game": set(),  # every read of a game file goes through wozmod.game_files
+        self.declared = {"game": set(),
                          "donor": {case(n) for n in manifest.donor_files()},
                          "bundled": {case(n) for n in manifest.bundled},
                          "program": {case(n) for n in manifest.starts},
                          "setting": set(manifest.environment), "module": set(manifest.modules)}
         root = resources.root()
-        folders = [(value, None, None) for name, value in arguments.items()  # its other inputs and scratch folders
+        folders = [(value, None, None) for name, value in arguments.items()
                    if isinstance(value, Path) and name not in ("game", "donors")]
         folders += [(arguments[name], kind, arguments[name]) for name, kind in (("game", "game"), ("donors", "donor"))
                     if isinstance(arguments.get(name), Path)]
         folders += [(root / name, "bundled", root) for name in resources.PACKAGED]
-        # The innermost folder decides: an install builds in a folder inside the game folder.
         self.folders = sorted(((case(os.path.abspath(f)), kind, os.path.abspath(base) if base else "")
                                for f, kind, base in folders), key=lambda each: -len(each[0]))
         self.stock = _Stock(manifest.stock)
-        self.seen: set[tuple[str, str]] = set()  # the items an observe line was written for
-        self.written: set[tuple[str, str]] = set()  # the items written to the trace
+        self.seen: set[tuple[str, str]] = set()
+        self.written: set[tuple[str, str]] = set()
         self.caught: list[UndeclaredRead] = []
-        self.issued = threading.local()  # per thread: the game file game_files announced it opens next
-        self.places: dict[str, str | None] = {}  # each path a piece was announced in: its game file, or None
+        self.issued = threading.local()
+        self.places: dict[str, str | None] = {}
         self.trace = os.open(trace, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644) if trace else None
 
     def where(self, path) -> tuple[str, str] | None:
@@ -155,9 +154,9 @@ class _Watch:
         cased = os.path.normcase(path)
         for folder, kind, base in self.folders:
             if cased == folder or cased.startswith(folder + os.sep):
-                if kind is None or os.path.isdir(path):  # a folder is opened to list it: its files are what count
+                if kind is None or os.path.isdir(path):
                     return None
-                return kind, os.path.relpath(path, base)  # in its own case
+                return kind, os.path.relpath(path, base)
         return None
 
     def read(self, kind: str, item: str, declared: bool | None = None, piece: list | None = None) -> None:
@@ -183,7 +182,7 @@ class _Watch:
     def opened(self, path) -> None:
         if isinstance(path, (str, bytes, os.PathLike)) and (found := self.where(path)):
             if found[0] == "game" and getattr(self.issued, "path", None) == found[1]:
-                self.issued.path = None  # game_files opens it: what it reads of it is checked by piece
+                self.issued.path = None
                 return
             self.read(*found)
 
@@ -197,12 +196,13 @@ class _Watch:
             found = self.where(path)
             self.places[path] = found[1].replace(os.sep, "/") if found and found[0] == "game" else None
         if (name := self.places[path]) is None:
-            return  # not the game's
+            return
         declared = self.stock.declares(name, at, end, form)
-        if self.trace is not None or not declared:  # the exe's spans are many: name a piece only when it is written
+        if self.trace is not None or not declared:
             self.read("stock", _piece(name, at, end, form), declared, [name, at, end, form])
 
     def started(self, event: str, args: tuple) -> None:
+        # The arguments of each event: https://docs.python.org/3/library/audit_events.html
         if event == "subprocess.Popen":
             executable, command = args[0], platform.split_command(args[1])
             program = executable or command[0]
@@ -211,7 +211,7 @@ class _Watch:
             program = command[0] if command else ""
         elif event == "os.startfile":
             program, command = args[0], []
-        else:  # os.spawn(mode, path, args, env); os.exec and os.posix_spawn(path, args, env)
+        else:
             program, command = (args[1], args[2]) if event == "os.spawn" else (args[0], args[1])
             command = list(command)
         name = Path(os.fsdecode(program)).name
@@ -280,16 +280,16 @@ def watch(step: str, manifest, mode: str, arguments: dict, trace: Path | None = 
     if _current is not None:
         raise RuntimeError(f"the {_current.step} step is already watched in this process")
     watching = _Watch(step, manifest, mode, arguments, trace)
-    if not _hooked:  # an audit hook stays for the life of the process: it does nothing while no step is watched
+    if not _hooked:
         sys.addaudithook(_hook)
         _hooked = True
-    os.environ.__class__ = _Settings  # the object itself, so a module that bound os.environ earlier is watched too
+    os.environ.__class__ = _Settings
     finder = _Modules()
     sys.meta_path.insert(0, finder)
     _current = watching
     try:
         for name in sorted(n for n in sys.modules if _wozmod(n) and n in watching.declared["module"]):
-            watching.read("module", name)  # of its closure, what the worker imported before (record lists them)
+            watching.read("module", name)
         yield
         watching.finish()
     finally:

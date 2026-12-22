@@ -10,7 +10,7 @@ import pytest
 
 from wozmod.formats.pmf import PmfError, audio_tracks
 
-WORD = 0x2845  # 44.1 kHz, stereo, 560-byte frames: the WO2 PSP movies' frame word
+WORD = 0x2845
 
 
 def _frames(rng: random.Random, count: int) -> list[bytes]:
@@ -45,7 +45,7 @@ def _pmf(streams: dict[int, list[bytes]], rng: random.Random, sizes: tuple[int, 
         if n == 0:
             stream += system
         stream += _pes(0xE0, b"", rng.randbytes(rng.randrange(1, 2000)))
-        header = (rng.randbytes(5), rng.randbytes(8), b"")[n % 3]  # a PTS, a PTS and its extension, or nothing
+        header = (rng.randbytes(5), rng.randbytes(8), b"")[n % 3]
         stream += _pes(0xBD, header, bytes((number,)) + rng.randbytes(3) + chunk)
         if n % 4 == 0:
             stream += _pes(0xBE, b"", bytes(rng.randrange(0, 300)))
@@ -63,9 +63,9 @@ def _data(riff: bytes) -> tuple[tuple, bytes]:
 
 
 def test_each_substreams_frames_come_back_whole_and_in_order():
-    # Bug: a frame split across packets loses or repeats bytes, the PES header length is miscounted (a PTS
-    # extension's bytes join the audio), the substreams are swapped or merged, or a video or padding packet is
-    # taken for audio.
+    """Bug: a frame split across packets loses or repeats bytes, the PES header length is miscounted (a PTS
+    extension's bytes join the audio), the substreams are swapped or merged, or a video or padding packet is
+    taken for audio."""
     rng = random.Random(201)
     streams = {0: _frames(rng, 40), 1: _frames(rng, 37)}
     tracks = audio_tracks(_pmf(streams, rng))
@@ -75,9 +75,9 @@ def test_each_substreams_frames_come_back_whole_and_in_order():
 
 
 def test_a_lost_audio_packet_stops_the_read():
-    # Bug: only the first frame header is checked, so a packet missing from a damaged file shifts every later frame
-    # and ffmpeg decodes noise into the movie. The two lost packets hold two frames' worth of bytes between them, so
-    # the substream's length still divides into frames.
+    """Bug: only the first frame header is checked, so a packet missing from a damaged file shifts every later frame
+    and ffmpeg decodes noise into the movie. The two lost packets hold two frames' worth of bytes between them, so
+    the substream's length still divides into frames."""
     rng = random.Random(202)
     with pytest.raises(PmfError, match="substream 0: frame header"):
         audio_tracks(_pmf({0: _frames(rng, 20), 1: _frames(rng, 20)}, rng, sizes=(300, 836, 1136),

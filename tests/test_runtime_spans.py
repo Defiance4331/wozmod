@@ -10,6 +10,7 @@ from wozmod.runtime.english_runtime import (
     ONE_ROW,
     TEST_HOOKS,
     TWO_ROWS,
+    Hook,
     RuntimeBuildError,
     check_spans,
     hook_sites,
@@ -40,8 +41,7 @@ def spans() -> tuple[dict, list]:
         ONE_ROW: [(ROW, b"de", b"fg")],
         TWO_ROWS: [(ROW, b"de", b"hi")],
     }
-    hooks = [(ENGLISH_HOOK, b"12345", 7, None, True),
-             (ALWAYS_HOOK, b"ABCDEFG", 8, 0, False)]  # 7 bytes, as hook 1: more than the jump it gets
+    hooks = [Hook(ENGLISH_HOOK, b"12345", 7, None, english=True), Hook(ALWAYS_HOOK, b"ABCDEFG", 8, 0)]
     return edits, hooks
 
 
@@ -74,7 +74,7 @@ def test_different_length_edit_cannot_shift_stock_code() -> None:
 
 def test_four_byte_hook_cannot_hold_a_five_byte_jump() -> None:
     edits, hooks = spans()
-    hooks[0] = (ENGLISH_HOOK, b"1234", 7, None, True)
+    hooks[0] = hooks[0]._replace(prologue=b"1234")
     with pytest.raises(RuntimeBuildError, match="shorter than a jump"):
         check_spans(stock_image(), edits, hooks)
 
@@ -106,12 +106,11 @@ def test_test_only_hook_does_not_leak_into_release_or_log_builds(
     defines: tuple[str, ...], test_enabled: bool,
 ) -> None:
     hooks = hook_sites(defines)
-    ids = [hook[2] for hook in hooks]
+    ids = [hook.id for hook in hooks]
     assert len(ids) == len(set(ids))
-    assert {hook[2] for hook in TEST_HOOKS} <= set(ids) if test_enabled else set(ids).isdisjoint(hook[2] for hook in TEST_HOOKS)
-    assert next(h for h in hooks if h[2] == 1) == (
-        0x54B7D0, bytes.fromhex("83ec348b442448"), 1, 0, True,
-    )
-    assert next(h for h in hooks if h[2] == 24) == (
-        0x5C9FD0, bytes.fromhex("83ec1c5355"), 24, None, False,
-    )
+    test_ids = {hook.id for hook in TEST_HOOKS}
+    assert test_ids <= set(ids) if test_enabled else test_ids.isdisjoint(ids)
+    assert next(h for h in hooks if h.id == 1) == Hook(
+        0x54B7D0, bytes.fromhex("83ec348b442448"), 1, 0, "DRAW_TEXT", english=True)
+    assert next(h for h in hooks if h.id == 24) == Hook(
+        0x5C9FD0, bytes.fromhex("83ec1c5355"), 24, None, "MESSAGE_PUMP")

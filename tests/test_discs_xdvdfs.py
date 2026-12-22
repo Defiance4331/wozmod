@@ -119,8 +119,8 @@ def test_empty_file_is_not_dropped_with_empty_directories(tmp_path: Path) -> Non
     ({0: _record(b"again", 33, 2048, directory=True)}, "Repeated XDVDFS directory extent"),
 ], ids=["tree-pointer", "directory-extent"])
 def test_a_cycle_is_rejected_instead_of_walked_again_or_dropped(tmp_path: Path, records, message) -> None:
-    # Bug: a tree pointer back to a visited record, or a directory whose extent is one already listed, is walked
-    # again (repeating paths) or silently dropped instead of raising DiscError. The two hit different sets in _index.
+    """Bug: a tree pointer back to a visited record, or a directory whose extent is one already listed, is walked
+    again (repeating paths) or silently dropped instead of raising DiscError. The two hit different sets in _index."""
     path = _image(tmp_path, records)
     with Xdvdfs(path) as disc, pytest.raises(DiscError, match=message):
         disc.files()

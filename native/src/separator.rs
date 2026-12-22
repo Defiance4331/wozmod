@@ -66,7 +66,6 @@ fn spectrum(sound: &[f32]) -> Vec<f32> {
     let mut out = vec![0f32; ROWS * frames * 2];
     let mut buffer = vec![Complex::new(0.0, 0.0); FRAME];
     let at = |i: usize| -> usize {
-        // the sample a padded position holds: the sound mirrored about its first and last samples
         let i = i as isize - (FRAME / 2) as isize;
         let last = samples as isize - 1;
         (if i < 0 { -i } else if i > last { 2 * last - i } else { i }) as usize
@@ -135,7 +134,7 @@ fn masked(spec: &[f32], masks: &[f32], bands: &[(usize, usize)], samples: usize)
                     buffer[FRAME - bin] = value.conj();
                 }
             }
-            buffer[0].im = 0.0; // a real signal's spectrum: what irfft takes of these two bins
+            buffer[0].im = 0.0;
             buffer[FRAME / 2].im = 0.0;
             inverse.process(&mut buffer);
             for k in 0..FRAME {
@@ -190,7 +189,6 @@ pub fn separator_joined<'py>(py: Python<'py>, length: usize, chunks: Vec<(usize,
         let mut total = vec![0f64; length];
         for (k, (at, sound)) in chunks.iter().enumerate() {
             let samples = sound.len() / 2;
-            // the samples at each end that a neighbour also holds
             let before = if k > 0 { (chunks[k - 1].0 + chunks[k - 1].1.len() / 2).saturating_sub(*at).min(samples) } else { 0 };
             let after = chunks.get(k + 1).map_or(0, |next| (at + samples).saturating_sub(next.0).min(samples));
             for i in 0..samples {
@@ -263,7 +261,7 @@ fn load_beside(library: &PathBuf) -> Result<(), String> {
 
 #[cfg(not(windows))]
 fn load_beside(_library: &PathBuf) -> Result<(), String> {
-    Ok(()) // elsewhere a library names where its own libraries are
+    Ok(())
 }
 
 /// ONNX Runtime, loaded once a process from the library file given first (an absolute path).
@@ -291,7 +289,6 @@ pub fn stored_values(weights: &[u8], stored: &Stored) -> Result<Vec<f32>, String
     if kind == "f32" {
         return Ok(floats(weights.get(*at..at + 4 * count).ok_or_else(short)?));
     }
-    // 4-bit blocks of BLOCK down each column (MatMulNBits): value = (nibble - 8) * the block's scale
     let (rows, columns) = (shape[0], shape[1]);
     let blocks = rows.div_ceil(BLOCK);
     let packed = weights.get(*at..at + columns * blocks * BLOCK / 2).ok_or_else(short)?;
@@ -315,13 +312,12 @@ pub struct SeparatorNetwork {
 
 #[pymethods]
 impl SeparatorNetwork {
-    /// SeparatorNetwork(runtime, graph, threads): runtime is ONNX Runtime's library file, graph the .onnx file
-    /// (separator.weights beside it), threads the CPU threads its kernels use.
+    /// SeparatorNetwork(runtime, graph, threads): runtime is the absolute path of ONNX Runtime's library, graph the
+    /// .onnx file (separator.weights beside it), threads the CPU threads its kernels use.
     #[new]
     fn new(py: Python<'_>, runtime_library: PathBuf, graph: PathBuf, threads: usize) -> PyResult<Self> {
         let environment = runtime(&runtime_library)?;
         py.detach(|| -> Result<Self, String> {
-            // The graph's sizes are free: no buffer plan to remember, each tensor freed at its last use.
             let session = Session::builder(environment)
                 .map_err(|e| e.to_string())?
                 .with_intra_threads(threads)

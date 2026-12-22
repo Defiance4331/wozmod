@@ -33,8 +33,8 @@ void run(int *got)
 
 
 def test_each_device_reaches_the_hook_then_its_own_original(devices):
-    # Red when only the first device's vtable is hooked (the second skips the hook: 2), when one original serves every
-    # vtable (the second calls the first's: 101), or when hooking a vtable again records the hook as its original.
+    """Red when only the first device's vtable is hooked (the second skips the hook: 2), when one original serves every
+    vtable (the second calls the first's: 101), or when hooking a vtable again records the hook as its original."""
     got = (ctypes.c_int * 2)()
     devices.run(got)
     assert list(got) == [101, 102]

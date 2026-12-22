@@ -120,13 +120,14 @@ print(json.dumps(dict(wo1_unchanged=original==signature(),
                      full=full, stage=stage)))
 """)
     assert result["wo1_unchanged"] and result["banner_unchanged"]
-    # Match the crown of the g and all five tails within one raster pixel at 8x.
     assert result["stage"][0][0] == pytest.approx(result["full"][0][0], abs=1 / 8)
     for stage, full in zip(result["stage"], result["full"], strict=True):
         assert stage[1] == pytest.approx(full[1], abs=1 / 8)
 
 
 def test_long_menu_label_widens_its_box_without_condensing_each_letter(run_font_python):
+    """Bug: a long label condenses each letter. The integrated area is compared, since the pixel support changes by one
+    texel with phase."""
     result = run_font_python("""
 import json, sys
 import numpy as np
@@ -145,8 +146,6 @@ print(json.dumps(dict(one=widths(one).tolist(), many=widths(many).tolist(),
                      mean_mass=float(np.asarray(many)[...,3].sum())/80)))
 """)
     assert len(result["many"]) == 80
-    # Native pixel support changes by one texel with phase. Integrated area
-    # catches actual geometric condensation without requiring hinted phases.
     assert abs(result["mean_mass"] / result["one_mass"] - 1) < 0.002
     assert result["size"] > 1000
 
@@ -224,7 +223,6 @@ centres = [float((np.arange(lo,hi)*profile[lo:hi]).sum()/profile[lo:hi].sum())/8
            for lo,hi in spans]
 print(json.dumps({'quote_to_plus':centres[2]-(centres[0]+centres[1])/2}))
 """)
-    # Two 21-texel cells plus the symbol offsets.
     assert abs(result["quote_to_plus"] - 43.4951) < 0.15
 
 
@@ -283,8 +281,8 @@ print(json.dumps(rows))
 
 
 def test_the_games_width_table_is_the_spacing_of_the_current_font(run_font_python):
-    # Catches a font edit that leaves the stored width table (latin_font.ADVANCES) stale, so the game steps by
-    # widths spaced for the old letter shapes.
+    """Bug: a font edit leaves the stored width table (latin_font.ADVANCES) stale, so the game steps by widths spaced
+    for the old letter shapes."""
     result = run_font_python("""
 import json
 from wozmod.fonts import raster, side_spacing

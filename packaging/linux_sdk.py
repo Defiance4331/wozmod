@@ -40,7 +40,7 @@ def prepare(sdk: Path) -> Path:
         subprocess.run(["bsdtar", "-xf", package(name, digest), "-C", sdk,
                         "-s", r",^\./lib64/,./usr/lib64/,"], check=True)
     (sdk / "lib64").symlink_to("usr/lib64")
-    # GCC 16 would otherwise add its own libatomic linker script from the host.
+    # GCC 16 links libatomic by itself, the host's here: https://gcc.gnu.org/gcc-16/changes.html
     compiler = sdk / "bin/gcc"
     compiler.parent.mkdir()
     compiler.write_text("""#!/bin/sh
@@ -55,7 +55,8 @@ exec /usr/bin/gcc -fno-link-libatomic --sysroot="$sdk" \\
 def build_native(sdk: Path) -> Path:
     """Keep Cargo's build scripts on the host and compile PocketSphinx for the release target."""
     compiler = str(prepare(sdk))
-    # Cargo cannot fingerprint the SDK headers or GCC support objects. Start each release clean.
+    # Cargo does not notice a changed SDK, so the target folder must start empty:
+    # https://doc.rust-lang.org/cargo/reference/build-scripts.html#change-detection
     target = sdk / "target"
     env = dict(os.environ, CARGO_TARGET_DIR=str(target), CARGO_BUILD_BUILD_DIR=str(sdk / "cargo"),
                PYO3_PYTHON=sys.executable, CC_x86_64_unknown_linux_gnu=compiler,
@@ -87,7 +88,6 @@ def check(stage: Path, sdk: Path) -> None:
         if "Advanced Micro Devices X86-64" not in info or re.search(r"x86 ISA needed:.*x86-64-v", info):
             raise SystemExit(f"{path} requires a CPU outside the x86-64 baseline")
         needs = {name: set() for name in re.findall(r"Shared library: \[(.*?)\]", info)}
-        # Version names include non-numeric capabilities such as GLIBC_ABI_GNU2_TLS.
         for field, value in re.findall(r"(File|Name): (\S+)", info.partition("Version needs section")[2]):
             if field == "File":
                 library = value

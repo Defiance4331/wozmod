@@ -12,12 +12,13 @@ def pytest_addoption(parser):
 
 
 def matches(node, target):
+    """Whether node is target or a case in it. pytest's --deselect takes any prefix, so test_one would also match
+    test_one_more; this does not."""
     return node == target or node.startswith((target + "::", target + "["))
 
 
 @pytest.hookimpl(wrapper=True, tryfirst=True)
 def pytest_collection_modifyitems(config, items):
-    # pytest --deselect uses prefix matching. Moving test_one to strict must leave test_one_more in ordinary.
     omitted = config.option.omit_case
     if omitted:
         items[:] = [item for item in items if not any(matches(item.nodeid, target) for target in omitted)]
@@ -28,7 +29,8 @@ def pytest_collection_modifyitems(config, items):
 
 
 def record(config, ids):
-    # Use pytest's own JUnit spelling. Include the xdist group, even for parameterized tests.
+    """Write the cases of ids to the --record-cases file as pytest's JUnit report names them, xdist group included, and
+    their node ids without the group to nodes.json beside it."""
     ids = list(ids)
     expected, nodes = [], []
     for node in ids:
@@ -54,5 +56,4 @@ def pytest_collection_finish(session):
 
 @pytest.hookimpl(optionalhook=True)
 def pytest_xdist_node_collection_finished(node, ids):
-    # The controller receives each list in its event loop, before it schedules a worker.
     record(node.config, ids)

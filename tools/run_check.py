@@ -41,11 +41,11 @@ import screen_checks
 from wozmod.runtime.build import build_dll
 
 DEFAULT_SPEC = prepare_run.REPO / "data/checks/layout.toml"
-START_WAIT = 300  # seconds from taking a game slot until the game answers the test mailbox
-SLOT_REPORT = 30  # seconds between the waiting launch's reports of what it waits for
-IDLE = 900  # a game left up with --to stops after this long with no command
-STOP_WAIT = 60  # seconds for the supervisor to end after stop
-RETRIES = 2  # fresh runs after one that ended before the game started
+START_WAIT = 300
+SLOT_REPORT = 30
+IDLE = 900
+STOP_WAIT = 60
+RETRIES = 2
 
 
 def launch(root: Path, pad: str | None = None, size: str | None = None, video: bool = False,
@@ -56,7 +56,6 @@ def launch(root: Path, pad: str | None = None, size: str | None = None, video: b
     ``unplugged`` (game_harness.py plug on); ``spare``: a second XInput identity, linked by reenumerate; ``size``:
     render at WxH instead of 1080p upscaled; ``video``: output 1080p without FSR, so the video command keeps the game
     at full speed."""
-    # low CPU and disk priority, so the user's own work stays responsive
     command = ["nice", "-n", "10", "ionice", "-c2", "-n7",
                sys.executable, str(Path(harness.__file__).resolve()), "run", "--root", str(root), "--slot",
                "--target", harness.TARGET, "--game", str(root / "game"), "--timeout", "1800",
@@ -77,7 +76,6 @@ def wait_slot(root: Path, proc: subprocess.Popen, report: float = SLOT_REPORT) -
     reported = time.monotonic()
     while not (root / "slot.json").is_file():
         due = time.monotonic() - reported >= report
-        # read before the check that the run is still up: a run that ends while this is read says nothing more
         waits = (harness.machine_lock.waits(proc.pid)
                  or "a game slot, held by " + (", ".join(harness.slot_holders()) or "nobody now")) if due else ""
         if proc.poll() is not None:
@@ -106,11 +104,11 @@ def wait_up(root: Path, proc: subprocess.Popen, seconds: float = START_WAIT) -> 
         try:
             if harness.send(root, {"action": "screen"}, 30)["ok"]:
                 return True
-        except (harness.NotReady, TimeoutError, FileNotFoundError):  # still starting
+        except (harness.NotReady, TimeoutError, FileNotFoundError):
             pass
         except ValueError:
             if harness.ended(root) is None:
-                raise  # a bad run path or a refused request: waiting will not fix it
+                raise
             return False
         time.sleep(0.5)
     return False
@@ -150,7 +148,7 @@ def test_build(install: Path, into: Path) -> Path:
 
 
 def is_test_build(dll: Path) -> bool:
-    return harness.TEST_MAGIC in dll.read_bytes()  # its routes and checks talk to the test mailbox
+    return harness.TEST_MAGIC in dll.read_bytes()
 
 
 def run_check(args: argparse.Namespace, stage=prepare_run.prepare, start=launch, build=test_build) -> int:
@@ -160,20 +158,28 @@ def run_check(args: argparse.Namespace, stage=prepare_run.prepare, start=launch,
         return 1
     to, spec, only = getattr(args, "to", None), None, None
     if to:
-        routes.plan("boot", to)  # an unknown screen fails before the minute of staging and boot
+        routes.require_reachable(to)
     else:
         spec = args.spec.resolve(strict=True)
         only = args.only.split(",") if args.only else None
         try:
             for sc in screen_checks.load_spec(spec, only):
-                routes.plan("boot", sc["route"])
+                routes.require_reachable(sc["route"])
         except ValueError as exc:
             print(f"run_check: {exc}", file=sys.stderr)
             return 1
     prepare_run.WORK.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=prepare_run.WORK, prefix=".test-dll-") as built:  # in work/: staging reflinks
+    with tempfile.TemporaryDirectory(dir=prepare_run.WORK, prefix=".test-dll-") as built:
         dll = args.dll or build(args.install.resolve(strict=True), Path(built))
         return staged_run(args, dll, to, spec, only, stage, start)
+
+
+def ended_before_game_started(up: bool, record: dict | None, root: Path) -> bool:
+    """Whether the run in root, with the exit record given, ended before the game did anything, so a fresh one may work.
+    An exit status from the game says that it ran, even when the harness recorded no reason: the compositor can end
+    first."""
+    game_ran = up or (root / "evidence/game-exit.json").is_file()
+    return not game_ran and record is not None and record["reason"] == "unknown"
 
 
 def staged_run(args: argparse.Namespace, dll: Path | None, to: str | None, spec: Path | None, only: list[str] | None,
@@ -187,7 +193,6 @@ def staged_run(args: argparse.Namespace, dll: Path | None, to: str | None, spec:
         root = stage(run_name(args.name, attempt), args.install.resolve(strict=True), dll, args.save,
                      settings=args.setting + ([f"display.size={size}"] if size else []), replace=args.file,
                      art=args.art and args.art.resolve(strict=True))
-        # A supplied DLL can deliberately use an older format. This checkout's runtime and writer agree.
         bank = root / "game/wozmod/hires.bin"
         if not args.dll and bank.is_file():
             from wozmod.art.hires import HIRES_MAGIC
@@ -215,13 +220,11 @@ def staged_run(args: argparse.Namespace, dll: Path | None, to: str | None, spec:
                 phases["check"] += time.monotonic() - t
         finally:
             t = time.monotonic()
-            if not (to and up and result == 0):  # a game routed with --to stays up for hand commands
+            if not (to and up and result == 0):
                 stop(root, proc)
             phases["stop"] += time.monotonic() - t
         record = harness.exit_info(root)
-        # retry only a run that ended before the game started: no frame ever answered, the reason is unknown, and the
-        # game left no exit status (it can write one after the harness recorded a compositor that ended first)
-        if up or record is None or record["reason"] != "unknown" or (root / "evidence/game-exit.json").is_file():
+        if not ended_before_game_started(up, record, root):
             break
         print(f"run_check: {root.name} ended before the game started (see evidence/harness.log); "
               + ("retrying" if attempt < RETRIES else "giving up"), file=sys.stderr)
@@ -240,14 +243,11 @@ def staged_run(args: argparse.Namespace, dll: Path | None, to: str | None, spec:
         print(f"sheet: {contact_sheet.write(root / 'evidence')}")
     if not up or result != 0 or reason != "stopped":
         return 1
-    # The supervisor has exited. Preserve game.sha256 and fixtures.json with the captures.
     if (root / "game").is_dir() and root.parent == prepare_run.WORK / "runtime-tests":
         shutil.rmtree(root / "game")
     return 0
 
 
-# The player's setting under which the runtime serves the stock game's text and art: no loose menu-art entry but the
-# font, no hires.bin lettering, no glyphs (runtime/english_runtime.c, `english`).
 STOCK = "language.text=japanese"
 
 
@@ -257,10 +257,10 @@ def ab(args: argparse.Namespace, run=run_check, stage=prepare_run.prepare) -> in
     roots: dict[str, Path] = {}
     codes = {}
     a = {"dll": None, "file": [], "art": None}
-    if args.ab == "stock":  # a language.text the caller gave would be read first, so it goes
+    if args.ab == "stock":
         a["setting"] = [s for s in args.setting if not s.startswith("language.text=")] + [STOCK]
     for side, unswapped in (("a", a), ("b", {})):
-        def staged(*given, side=side, **named):  # the run directory of this side's last start
+        def staged(*given, side=side, **named):
             roots[side] = stage(*given, **named)
             return roots[side]
         codes[side] = run(argparse.Namespace(**{**vars(args), **unswapped, "name": f"{args.name}-{side}"}),
@@ -316,7 +316,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--officer", action="append", default=[], metavar="NAME",
                         help="with --to a Free Mode screen: an officer for the team (repeat, up to 3)")
     args = parser.parse_args(argv)
-    if args.entries_dir:  # each rebuilt entry replaces the installed one, as --file would
+    if args.entries_dir:
         built = sorted(args.entries_dir.resolve(strict=True).glob("*.bin"))
         if not built:
             parser.error(f"--entries-dir {args.entries_dir} holds no <ordinal>.bin")

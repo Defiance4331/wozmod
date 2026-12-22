@@ -57,11 +57,11 @@ def maps(files):
 
 
 def test_quote_voices_and_rows_follow_the_slot_the_quote_pickers_read(files, maps) -> None:
-    # Bugs: a quote slot paired one off, or a table paired with another officer's, plays and shows another line; a
-    # row points at a donor line other than the one at its slot. Oracle: each game reads slot k of the officer's
-    # table for the same event (script_alignment.QUOTE_SLOTS), so the stock line at slot k plays the donor clip at
-    # slot k (a WO1 clip whatever its words, a fallback for a missing X360 clip) and its row shows that donor line's
-    # words. A row keyed by a string several slots show passes when it shows one of their lines.
+    """Bugs: a quote slot paired one off, or a table paired with another officer's, plays and shows another line; a
+    row points at a donor line other than the one at its slot. Oracle: each game reads slot k of the officer's
+    table for the same event (script_alignment.QUOTE_SLOTS), so the stock line at slot k plays the donor clip at
+    slot k (a WO1 clip whatever its words, a fallback for a missing X360 clip) and its row shows that donor line's
+    words. A row keyed by a string several slots show passes when it shows one of their lines."""
     from wozmod.formats.voice_ids import RECORD_BASE, quote_voice
     from wozmod.formats.scripts import quote_tables, quote_text
     from wozmod.text.script_alignment import QUOTE_INSERT, QUOTE_SLOTS, WO1_QUOTE_INSERT
@@ -84,7 +84,7 @@ def test_quote_voices_and_rows_follow_the_slot_the_quote_pickers_read(files, map
             if not line or (t >= 2 and k not in QUOTE_SLOTS):
                 continue
             key = next((found[0] for raw in (line[2:], quote_text(line)) if (found := stock_key(raw))
-                        and found[0] in rows), None)  # as the runtime looks it up (voiced_line, then the text)
+                        and found[0] in rows), None)
             if key:
                 shown.setdefault(key, []).append((t, k))
             if (suffix := _suffix(line)) is None:
@@ -114,10 +114,10 @@ def test_quote_voices_and_rows_follow_the_slot_the_quote_pickers_read(files, map
 
 
 def test_psp_quote_voices_and_rows_follow_the_slot_both_pickers_read(files) -> None:
-    # Bugs: a PSP table paired with another officer's (an insert, as X360 needs), or a slot paired one off, plays and
-    # shows another line. Oracle: MOZ and the PSP read slot k of officer table t for the same event, with no table
-    # inserted (script_alignment.PSP_QUOTE_INSERT), so the stock line at slot k plays the clip of PSP slot k's @NNNN
-    # and a PSP row shows PSP slot k's words (any one of them, for a string several slots show).
+    """Bugs: a PSP table paired with another officer's (an insert, as X360 needs), or a slot paired one off, plays and
+    shows another line. Oracle: MOZ and the PSP read slot k of officer table t for the same event, with no table
+    inserted (script_alignment.PSP_QUOTE_INSERT), so the stock line at slot k plays the clip of PSP slot k's @NNNN
+    and a PSP row shows PSP slot k's words (any one of them, for a string several slots show)."""
     from wozmod.formats.voice_ids import RECORD_BASE, quote_voice
     from wozmod.formats.linkdata import ps2_members
     from wozmod.formats.scripts import quote_tables, quote_text
@@ -161,8 +161,8 @@ def test_psp_quote_voices_and_rows_follow_the_slot_both_pickers_read(files) -> N
 
 
 def test_officers_92_and_93_play_the_select_voices_both_programs_give_them(files, maps) -> None:
-    # Bug: the two officers' select voices swapped or left to a quote slot. Oracle: the voice MOZ 0x512B20 plays for
-    # each and the clip WO2 X360 0x8229C89C plays for it, read from the two programs.
+    """Bug: the two officers' select voices swapped or left to a quote slot. Oracle: the voice MOZ 0x512B20 plays for
+    each and the clip WO2 X360 0x8229C89C plays for it, read from the two programs."""
     from wozmod.formats import pe
 
     exe = (files["game"] / "OROCHI_Z.exe").read_bytes()
@@ -181,7 +181,7 @@ def test_officers_92_and_93_play_the_select_voices_both_programs_give_them(files
 
     cmp_eax, push, cmpwi_r29, li_r3 = b"\x83\xf8", b"\x68", 0x2F1D, 0x3860
     moz = {x86(0x512B24, cmp_eax, 1): x86(0x512B29, push, 4), x86(0x512B39, cmp_eax, 1): x86(0x512B3E, push, 4)}
-    first = ppc(0x8229C89C, cmpwi_r29)  # equal: 0x8229C8A0; otherwise, below the bound 0x5E, 0x8229C8A8
+    first = ppc(0x8229C89C, cmpwi_r29)
     x360 = {first: ppc(0x8229C8A0, li_r3), first + 1: ppc(0x8229C8A8, li_r3)}
     assert moz.keys() == x360.keys() == {92, 93}
     _, wo2_map = maps

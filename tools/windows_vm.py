@@ -43,17 +43,18 @@ from pathlib import Path
 
 import checkout
 import machine_lock
-from prepare_run import save_data
+from prepare_run import check_save
 
 IMAGE = "dockurr/windows@sha256:16fd7c39a3e48bb946d29c59dc6015942e5b900a1fa5d7e5552053bfc48ee2ea"
 NAME = "winvm-win11"
-LOCK = ".windows-vm.lock"  # in the main checkout's work/: one session at a time
-SSH, MONITOR, VIEWER = 2223, 7101, 8007  # host ports, on 127.0.0.1 only
+LOCK = ".windows-vm.lock"
+SSH, MONITOR, VIEWER = 2223, 7101, 8007
 USER = "Docker"
-HOME = "C:\\wozmod-check"  # what a run writes in the guest, but the game and the player's own folders
+HOME = "C:\\wozmod-check"
 GAME = "C:\\Games\\MOZ"
-SHARE = "\\\\host.lan\\Data"  # the container's /shared
-SAVE = "full-unlock"  # work/saves: every Dream Mode scenario is open
+# The image's name for the container's /shared: https://github.com/dockur/windows/blob/v5.00/readme.md
+SHARE = "\\\\host.lan\\Data"
+SAVE = "full-unlock"
 DISCS = {"--wo1-x360": "WOZMOD_WO1_X360_ISO", "--wo2-x360": "WOZMOD_WO2_X360_ISO", "--wo2-psp": "WOZMOD_WO2_PSP_ISO"}
 TOOLS = {"--x360-tool": "WOZMOD_X360_TOOL", "--psp-tool": "WOZMOD_PSP_TOOL"}
 ZIP_NAME = re.compile(r"wozmod-(\d+\.\d+\.\d+)-windows\.zip")
@@ -100,7 +101,7 @@ def quoted(text: str) -> str:
 class Machine:
     """The guest: PowerShell over SSH, keys and screenshots through QEMU's monitor."""
 
-    KEYS = {":": "shift-semicolon", "\\": "backslash", "-": "minus", ".": "dot"}  # QEMU's names, on a US keyboard
+    KEYS = {":": "shift-semicolon", "\\": "backslash", "-": "minus", ".": "dot"}
 
     @staticmethod
     def start(files: dict[str, Path]) -> None:
@@ -129,7 +130,7 @@ class Machine:
 
         if there():
             subprocess.run(["docker", "stop", "--time", "180", NAME], check=True, stdout=subprocess.DEVNULL)
-        while there():  # Docker removes it a moment after it stops
+        while there():
             time.sleep(1)
 
     def ready(self, after: str = "", timeout: float = 300) -> str:
@@ -208,16 +209,15 @@ Register-ScheduledTask -TaskName wozmod-check -Action $action -Principal $who -S
 Start-ScheduledTask -TaskName wozmod-check""")
 
 
-# Stock OROCHI_Z.exe 1.00: where each value the route reads is kept, as an address and the offsets to follow from there.
 WATCHED = {
-    "scene": (0x7C8518,),  # the main loop's scene: 2 in a battle
-    "title": (0xC5D608,),  # the state each screen allocates while it is up: the title and main menu,
-    "dream": (0xC275E4,),  # the Dream Mode select,
-    "camp": (0xC268D8,),  # the camp before a battle
-    "map": (0xC26994,),  # the pre-battle map's menu: 2 while it takes keys,
-    "row": (0xC2699C,),  # and its cursor, in the low half: 6 on FIGHT
-    "clock": (0x801ECC,),  # the battle clock, in ticks of 1/60 s
-    "x": (0x7DDC30 + 0x14, 0x40),  # the player's officer: unit 0's actor, its place on the ground
+    "scene": (0x7C8518,),
+    "title": (0xC5D608,),
+    "dream": (0xC275E4,),
+    "camp": (0xC268D8,),
+    "map": (0xC26994,),
+    "row": (0xC2699C,),
+    "clock": (0x801ECC,),
+    "x": (0x7DDC30 + 0x14, 0x40),
     "z": (0x7DDC30 + 0x14, 0x48),
 }
 
@@ -225,7 +225,8 @@ WATCHED = {
 class Game:
     """The running game's memory, read from outside it: the release DLL answers no questions. The guest sends every
     WATCHED value a few times a second; the SSH server there does not pass on input to a program that already waits for
-    some, so nothing is asked."""
+    some, so nothing is asked. A WATCHED row is an address in the stock 1.00 program, then the offsets to follow from
+    the value there."""
 
     READER = """$k = Add-Type -PassThru -Namespace W -Name K -MemberDefinition \
 '[DllImport("kernel32.dll")] public static extern bool ReadProcessMemory(IntPtr h, IntPtr a, byte[] b, int n, out int r);'
@@ -349,7 +350,7 @@ echo %errorlevel% > {status}'""")
             if key and time.monotonic() > press:
                 self.machine.key(key)
                 press = time.monotonic() + 3
-        time.sleep(1.5)  # the screen slides in before it takes keys
+        time.sleep(1.5)
         self.done(name)
         return now
 
@@ -363,13 +364,13 @@ echo %errorlevel% > {status}'""")
         self.machine.open(f"{HOME}\\game.lnk")
         self.machine.run("while (-not (Get-Process OROCHI_Z -ea 0)) { Start-Sleep -Milliseconds 200 }", 60)
         self.game = Game(self.machine)
-        self.until("title", lambda now: now["title"], 120, "esc")  # Escape skips the logos and the movie
+        self.until("title", lambda now: now["title"], 120, "esc")
         self.keys("ret", "down", "down", "ret")
         self.until("Dream Mode", lambda now: now["dream"], 30)
-        self.keys("ret", "left", "left", "left", "ret", "ret")  # the scenario, EASY, its officers
+        self.keys("ret", "left", "left", "left", "ret", "ret")
         self.until("camp", lambda now: now["camp"], 30)
-        self.keys("up", "ret")  # NEXT
-        self.until("map", lambda now: now["map"] == 2, 90, "esc")  # Escape ends the briefing
+        self.keys("up", "ret")
+        self.until("map", lambda now: now["map"] == 2, 90, "esc")
         self.keys("up")
         self.until("fight", lambda now: now["row"] & 0xFFFF == 6, 10)
         self.keys("ret")
@@ -384,7 +385,7 @@ echo %errorlevel% > {status}'""")
             if time.monotonic() > end:
                 raise TimeoutError(f"in the battle the officer moved {moved:.0f} and the clock ran from {first['clock']} "
                                    f"to {now['clock']}")
-            self.machine.key("spc")  # a scene that opens the battle
+            self.machine.key("spc")
         self.done("running")
 
     def close(self) -> None:
@@ -407,6 +408,11 @@ def place(now: dict[str, int]) -> tuple[float, ...]:
     return struct.unpack("2f", struct.pack("2I", now["x"], now["z"]))
 
 
+def exit_so_finally_runs(signum: int, frame: object) -> None:
+    """A signal handler for a run told to stop: the default one ends the process at once and leaves the machine up."""
+    sys.exit(128 + signum)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("zip", type=Path)
@@ -420,11 +426,11 @@ def main() -> int:
     out = options.out or folder() / "runs" / began.strftime("%Y-%m-%d_%H%M%S")
     out.mkdir(parents=True)
     found = inputs()
-    save_data(SAVE, Path())  # it checks the save's hash
+    check_save(SAVE)
     files = {"game": found["WOZMOD_GAME"], package.name: package, "save.dat": checkout.work() / "saves" / SAVE / "save.dat"}
     files |= {f"{option[2:]}.iso": found[name] for option, name in DISCS.items()}
     files |= {f"tools/{found[name].name}": found[name] for name in TOOLS.values()}
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))  # so a stopped run still shuts the machine down
+    signal.signal(signal.SIGTERM, exit_so_finally_runs)
     with machine_lock.holding("build", f"windows_vm.py {package.name}") as row:
         machine_lock.take((LOCK,), package.name)
         machine = Machine()

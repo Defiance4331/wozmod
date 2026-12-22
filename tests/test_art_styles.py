@@ -33,7 +33,7 @@ def test_sound_rows_do_not_drop_labels_missing_from_harvested_face(monkeypatch, 
     donors = vector.prepare_native_labels(mapping, entries={4069})
     image = vector.native_menu_payload(Texture(Image.new("RGBA", (600, 35 * 42))), {"entry": 4069, "item": 24}, donors)
     expected = Image.new("RGBA", image.size)
-    for baseline in (157, 493):  # rows 3 and 11, each at its row's pen position
+    for baseline in (157, 493):
         expected.alpha_composite(label, (3, baseline - 4))
     assert image.tobytes() == expected.tobytes()
 
@@ -109,13 +109,13 @@ def test_triple_scale_glow_stays_inside_sampled_height(monkeypatch, letters, hir
     must move up by the overhang, and only where its window is shorter than the label needs."""
     label = Image.new("RGBA", (48, 96))
     label.paste((214, 117, 107, 255), (4, 6, 44, 88))
-    label.paste((16, 16, 16, 1), (8, 95, 40, 96))  # the glow: alpha 1, 15 px below the baseline
+    label.paste((16, 16, 16, 1), (8, 95, 40, 96))
     metrics = {"baseline": 80, "ink": [8, 12, 40, 80]}
     failures = []
     for item, window in ((80, 31), (76, 35)):
         art = native_sheet(monkeypatch, letters, hires_sheet, item, (10, 2, 60, 27), label, metrics)
-        y = 27 * 3 - 80  # the pen's baseline: 1
-        y -= max(0, y + 96 - window * 3)  # moved up by the glow's overhang past the window
+        y = 27 * 3 - 80
+        y -= max(0, y + 96 - window * 3)
         expected = Image.new("RGBA", art.size)
         expected.alpha_composite(label, (10 * 3 - 8, y))
         if art.getchannel("A").tobytes() != expected.getchannel("A").tobytes():
@@ -124,11 +124,12 @@ def test_triple_scale_glow_stays_inside_sampled_height(monkeypatch, letters, hir
 
 
 def test_triple_scale_outline_moves_inside_the_left_edge(monkeypatch, letters, hires_sheet):
-    """Bug: no left-edge rule, so a 4-px outline before a fill 3.82 px in stops the 3x build (4079.80)."""
+    """Bug: no left-edge rule, so a 4-px outline before a fill 3.82 px in stops the 3x build (4079.80). Oracle: the
+    label moves three pixels right."""
     label = Image.new("RGBA", (48, 100))
     label.paste((214, 117, 107, 255), (4, 15, 44, 96))
     metrics = {"baseline": 87, "ink": [16, 27, 40, 88]}
     art = native_sheet(monkeypatch, letters, hires_sheet, 80, (3, 2, 60, 28), label, metrics)
     expected = Image.new("RGBA", art.size)
-    expected.alpha_composite(label, (-4, 28 * 3 - 87))  # 3 * 3 - 16 = -7 puts the outline at -3: three right
+    expected.alpha_composite(label, (-4, 28 * 3 - 87))
     assert art.getchannel("A").tobytes() == expected.getchannel("A").tobytes()

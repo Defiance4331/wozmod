@@ -1,15 +1,7 @@
 #version 460
-// The network's matrix products (native/src/network.rs Step::Products) on a GPU's matrix units, through
-// VK_KHR_cooperative_matrix. Problem z of the table computes
-// C[m][n] = act(sum over k of A[m][k] * B[n][k] + bias[n]) + R[m][n], then the rotary turn of its first columns;
-// A, B, C are 16-bit floats, B stored [N][K], bias after B in B's buffer, R in C's buffer; K is a multiple of 32, the
-// row strides and offsets multiples of 8. Sums are kept in 32-bit floats.
-//
-// The matrices are the shape the device offers (specialization constants): C is CM x CN, A is CM x CK, B is CK x CN,
-// each of CM, CN in {8, 16} and CK in {8, 16, 32}. A workgroup is eight subgroups of SG lanes, each computing a
-// 32 x 32 part of a 128 x 64 tile, 32 of K at a time from one stage of shared memory. Two workgroups then fit an
-// NVIDIA multiprocessor, which is what the CUDA kernel's swizzled layout gives it; the loads here need a regular
-// stride, so the rows are padded instead.
+/** Problem z: C[m][n] = act(sum over k of A[m][k] * B[n][k] + bias[n]) + R[m][n], then the rotary turn; 16-bit floats, bias
+    in B's buffer, R in C's. K is a multiple of 32, strides and offsets of 8. A workgroup computes 128 x 64 in eight full
+    subgroups of SG. The device must offer products CM x CK by CK x CN; CM, CN in {8, 16}, CK in {8, 16, 32}. */
 #extension GL_KHR_cooperative_matrix : require
 #extension GL_KHR_memory_scope_semantics : require
 #extension GL_EXT_shader_explicit_arithmetic_types : require
@@ -17,26 +9,27 @@
 #extension GL_KHR_shader_subgroup_basic : require
 #extension GL_EXT_control_flow_attributes : require
 #extension GL_EXT_spirv_intrinsics : require
-// Conversions from 32-bit to 16-bit floats round to the nearest (SPV_KHR_float_controls RoundingModeRTE, width 16).
-// Left to itself the NVIDIA driver truncates, which cost 6 dB against the CUDA kernel.
+// A driver may round 32-bit floats to 16 bits either way without RoundingModeRTE (4462, capability 4467):
+// https://docs.vulkan.org/spec/latest/appendices/spirvenv.html#spirvenv-precision-operation
+// https://github.khronos.org/SPIRV-Registry/extensions/KHR/SPV_KHR_float_controls.html
 spirv_execution_mode(extensions = ["SPV_KHR_float_controls"], capabilities = [4467], 4462, 16);
 
 layout(constant_id = 0) const uint CM = 16;
 layout(constant_id = 1) const uint CN = 16;
 layout(constant_id = 2) const uint CK = 16;
-layout(constant_id = 3) const uint SG = 32;                // the subgroup size the pipeline is created with
-layout(local_size_x = 256, local_size_x_id = 4) in;        // SG * 8
+layout(constant_id = 3) const uint SG = 32;
+layout(local_size_x = 256, local_size_x_id = 4) in;
 #define BM 128u
 #define BN 64u
 #define BK 32u
-#define SGN 2u                                             // subgroups along N; four along M
-#define WM 32u                                             // a subgroup's part of the tile
+#define SGN 2u
+#define WM 32u
 #define WN 32u
-#define SKV 5u                                             // a shared row's stride in uvec4: 32 values and 8 of padding
+#define SKV 5u
 const uint NT = SG * 8u;
-const uint TM = WM / CM, TN = WN / CN, KS = BK / CK;       // matrices along M and N, and steps along K
-const uint RA = (BM * 4u + NT - 1u) / NT, RB = (BN * 4u + NT - 1u) / NT;  // 16-byte loads a thread makes of A and of B
-const uint PARTS = CM * CN / 8u;                           // a result matrix in runs of 8 columns
+const uint TM = WM / CM, TN = WN / CN, KS = BK / CK;
+const uint RA = (BM * 4u + NT - 1u) / NT, RB = (BN * 4u + NT - 1u) / NT;
+const uint PARTS = CM * CN / 8u;
 
 layout(binding = 0) readonly buffer A_ { uvec4 v[]; } a_;
 layout(binding = 1) readonly buffer B_ { uvec4 v[]; } b_;
@@ -45,15 +38,19 @@ layout(binding = 2) buffer C_ { uvec4 v[]; } c_;
 layout(binding = 2) buffer Ch_ { float16_t h[]; } ch_;
 layout(binding = 3) readonly buffer Turn_ { float16_t h[]; } turn_;
 layout(binding = 4) readonly buffer Table_ { uint u[]; } table_;
-layout(push_constant) uniform P { uint probs; } pc;  // where the table starts: 18 uints a problem
-// a problem: A B bias R C M N K lda ldb ldc ldr act | cos sin pdiv pmod columns (the rotary turn; caches [position][32])
+/** probs is where the table starts. A problem in it is 18 uints: A B bias R C M N K lda ldb ldc ldr act cos sin pdiv pmod
+    columns. act is 0 for none, 1 for GELU, 2 for tanh; bias, R and cos may be NONE. Columns below `columns` are turned, row
+    m by position (m / pdiv) % pmod of cos and sin, [position][32]. */
+layout(push_constant) uniform P { uint probs; } pc;
 const uint NONE = 0xffffffffu;
 
 shared uvec4 sA[BM * SKV];
 shared uvec4 sB[BN * SKV];
 shared float scratch[8][256];
 
-float erf(float x);  // GLSL has none; defined at the end
+#define AS_STORED_F16(value) float(float16_t(value))
+
+float erf(float x);
 float act(float x, uint a) {
     if (a == 1u) return 0.5 * x * (1.0 + erf(x * 0.70710678118654752));
     if (a == 2u) return tanh(x);
@@ -73,7 +70,6 @@ void main() {
     coopmat<float, gl_ScopeSubgroup, CM, CN, gl_MatrixUseAccumulator> acc[TM][TN];
     [[unroll]] for (uint i = 0; i < TM; i++) [[unroll]] for (uint j = 0; j < TN; j++)
         acc[i][j] = coopmat<float, gl_ScopeSubgroup, CM, CN, gl_MatrixUseAccumulator>(0.0);
-    // from the buffers to shared memory: BM rows x 4 uvec4 of A and BN x 4 of B, spread over the threads
     uvec4 ra[RA], rb[RB];
     uint nk = K / BK;
 #define GLOAD(k0) \
@@ -94,7 +90,7 @@ void main() {
             coopmat<float16_t, gl_ScopeSubgroup, CK, CN, gl_MatrixUseB> b[TN];
             [[unroll]] for (uint i = 0; i < TM; i++)
                 coopMatLoad(a[i], sA, (wm + i * CM) * SKV + ks * (CK / 8u), SKV, gl_CooperativeMatrixLayoutRowMajor);
-            [[unroll]] for (uint j = 0; j < TN; j++)  // B's rows are the product's columns
+            [[unroll]] for (uint j = 0; j < TN; j++)
                 coopMatLoad(b[j], sB, (wn + j * CN) * SKV + ks * (CK / 8u), SKV, gl_CooperativeMatrixLayoutColumnMajor);
             [[unroll]] for (uint i = 0; i < TM; i++) [[unroll]] for (uint j = 0; j < TN; j++)
                 acc[i][j] = coopMatMulAdd(a[i], b[j], acc[i][j]);
@@ -105,7 +101,6 @@ void main() {
         }
         barrier();
     }
-    // The last step, through a CM x CN scratch a subgroup: each lane takes runs of 8 columns of one row.
     [[unroll]] for (uint i = 0; i < TM; i++) [[unroll]] for (uint j = 0; j < TN; j++) {
         coopMatStore(acc[i][j], scratch[sg], 0, CN, gl_CooperativeMatrixLayoutRowMajor);
         subgroupMemoryBarrierShared(); subgroupBarrier();
@@ -121,17 +116,16 @@ void main() {
                 uvec4 rr = c_.v[(R + m * ldr + n) >> 3];
                 [[unroll]] for (uint e = 0; e < 4; e++) { vec2 t = unpackHalf2x16(rr[e]); x[2 * e] += t.x; x[2 * e + 1] += t.y; }
             }
-            if (rc != NONE && n < rope_n) {  // interleaved pairs, of the values as 16-bit floats, as a pass of its own would see them
+            if (rc != NONE && n < rope_n) {
                 uint pos = (m / pdiv) % pmod;
                 [[unroll]] for (uint e = 0; e < 8; e += 2) {
-                    float x0 = float(float16_t(x[e])), x1 = float(float16_t(x[e + 1]));
+                    float x0 = AS_STORED_F16(x[e]), x1 = AS_STORED_F16(x[e + 1]);
                     uint pr = ((n + e) & 63u) >> 1;
                     float c = float(turn_.h[rc + pos * 32 + pr]), sn = float(turn_.h[rs + pos * 32 + pr]);
                     x[e] = x0 * c - x1 * sn; x[e + 1] = x0 * sn + x1 * c;
                 }
             }
             if (n + 8 <= N) {
-                // float16_t() rounds to the nearest (the execution mode above); packHalf2x16's rounding is the driver's
                 c_.v[(Cc + m * ldc + n) >> 3] = uvec4(packFloat2x16(f16vec2(x[0], x[1])), packFloat2x16(f16vec2(x[2], x[3])),
                                                        packFloat2x16(f16vec2(x[4], x[5])), packFloat2x16(f16vec2(x[6], x[7])));
             } else {
@@ -142,7 +136,6 @@ void main() {
     }
 }
 
-// erf from the Numerical Recipes erfc Chebyshev fit (fractional error under 1.2e-7)
 float erf(float x) {
     float ax = abs(x);
     float t = 1.0 / (1.0 + 0.5 * ax);

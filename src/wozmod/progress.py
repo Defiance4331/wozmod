@@ -14,9 +14,7 @@ from dataclasses import dataclass
 
 from wozmod import platform
 
-# Typical seconds of a full install (measured with the packaged program). Text, voices and art run at the
-# same time: that block lasts as long as its slowest stage, and each stage counts by its own share of it.
-CHECK, DISCS, PLACE = 1, 12, 2  # the input checks now run during the disc reads
+CHECK, DISCS, PLACE = 1, 12, 2
 PARALLEL = {"text": 12, "voices": 100, "art": 55}
 BLOCK = max(PARALLEL.values())
 TOTAL = CHECK + DISCS + BLOCK + PLACE
@@ -34,13 +32,14 @@ class Cancelled(Exception):
     """The player cancelled the install."""
 
 
-# What `report` talks to in this process: a function that takes one event, and a cancel flag.
 _sink = None
 _cancel = None
 _last: dict[str, float] = {}
 
 
 def attach(sink, cancel) -> None:
+    """Send this process's report() events to sink, a function of one event, and raise Cancelled from report() once
+    the event cancel is set. None for either turns it off."""
     global _sink, _cancel
     _sink, _cancel = sink, cancel
     _last.clear()
@@ -56,7 +55,7 @@ def report(stage: str, label: str, fraction: float, counts: tuple[int, int] | No
     if _sink is None:
         return
     now = time.monotonic()
-    if fraction < 1 and now - _last.get(stage, -1.0) < 0.1:  # at most ten events a second per stage
+    if fraction < 1 and now - _last.get(stage, -1.0) < 0.1:
         return
     _last[stage] = now
     _sink((stage, label, min(max(fraction, 0.0), 1.0), counts))
@@ -79,7 +78,7 @@ class Progress:
         self.clock = clock
         self.started = clock()
         self.stages = {key: Stage() for key in (*STEPS, *PARALLEL)}
-        self.done: list[str] = []  # the finished steps, in the order they finished
+        self.done: list[str] = []
         self.finished_at: float | None = None
         self.lock = threading.Lock()
 
@@ -118,8 +117,6 @@ class Progress:
                 stage.running, stage.fraction = True, fraction
                 stage.text = f"{label}, {counts[0]} of {counts[1]}" if counts else label
         self._changed()
-
-    # --- what the front ends show
 
     def percent(self) -> float:
         s = self.stages
@@ -179,8 +176,6 @@ def _left(seconds: float | None) -> str:
     return "" if not seconds else f"about {duration(round(seconds / 5) * 5 if seconds >= 20 else seconds)} left"
 
 
-# --- the terminal view
-
 BAR = 20
 
 
@@ -197,10 +192,10 @@ class TerminalView:
     def __init__(self, stream=None, ansi: bool | None = None):
         self.out = stream or sys.stdout
         self.ansi = enable_ansi(self.out) if ansi is None else ansi
-        self.printed = 0  # finished steps already written
-        self.live = 0  # lines of the redrawing block
-        self.milestone = 0  # plain mode: last 10 % written
-        try:  # a console code page that lacks the tick and the bar gets plain letters
+        self.printed = 0
+        self.live = 0
+        self.milestone = 0
+        try:
             "\u2713\u2588\u2591".encode(getattr(self.out, "encoding", None) or "ascii")
             self.tick, self.full, self.empty = "\u2713", "\u2588", "\u2591"
         except (UnicodeEncodeError, LookupError):

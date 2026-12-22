@@ -12,11 +12,11 @@ import re
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-# Modules that open a connection; webbrowser only hands a page to the player's browser.
 NETWORK_MODULES = {"urllib.request", "urllib3", "http.client", "httpx", "requests", "aiohttp", "socket", "ssl",
                    "ftplib", "smtplib", "xmlrpc.client", "websocket", "websockets", "asyncio.streams"}
 DOWNLOADERS = {"curl", "wget", "bitsadmin", "Invoke-WebRequest", "Start-BitsTransfer"}
 README_LINK = re.compile(r"https://github\.com/Defiance4331/wozmod#[a-z0-9-]+")
+RUST_LINE_COMMENT = re.compile(r"(?:^|\s)//.*")
 RUST_NETWORK = re.compile(r"://|std::net|\breqwest\b|\bureq\b|\bhyper\b|TcpStream|UdpSocket")
 
 
@@ -39,11 +39,11 @@ def _python_findings(path: Path) -> list[str]:
 
 
 def test_the_installer_makes_no_network_request_and_names_no_download():
-    # Bug: an install step fetches a helper, model or update at install time (a URL in the code, an HTTP module, a
-    # curl run), so a player without a connection, or after the host takes the file down, cannot install.
+    """Bug: an install step fetches a helper, model or update at install time (a URL in the code, an HTTP module, a
+    curl run), so a player without a connection, or after the host takes the file down, cannot install."""
     found = [f for path in sorted((REPO / "src/wozmod").rglob("*.py")) for f in _python_findings(path)]
     for path in sorted((REPO / "native/src").rglob("*.rs")):
         for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-            if RUST_NETWORK.search(line):
+            if RUST_NETWORK.search(RUST_LINE_COMMENT.sub("", line)):
                 found.append(f"{path.relative_to(REPO)}:{number}: {line.strip()[:80]}")
     assert found == []

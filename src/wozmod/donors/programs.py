@@ -59,7 +59,6 @@ WO2_PSP_ENCRYPTED_PROGRAM = ProgramIdentity(
     "e7c3714e77f13a83beb0cd0586fc2340efc2214122b1d184fc72bd40c9c39d11", "psp",
 )
 
-# Some decrypting tools leave extra bytes after the program (a dump of the encrypted file's tail, or zero padding).
 MAX_EXTRA_BYTES = 65_536
 
 
@@ -83,14 +82,12 @@ def read_pinned(path: str | os.PathLike[str], identity: ProgramIdentity) -> byte
         return trim_program(stream.read(identity.size + MAX_EXTRA_BYTES + 1), identity)
 
 
-# How to run each tool known to give a matching file: (name, platform, arguments from the input and output paths).
-# The name is also looked for in the program's file name, to try the likely profile first.
 PROFILES = (
     ("pspdecrypt", "psp", lambda src, dst: ["-o", dst, src]),
     ("xex2ool", "x360", lambda src, dst: ["basefile", src, "-o", dst]),
-    ("xextool", "x360", lambda src, dst: ["-b", dst, src]),  # leaves 32 KiB of zeros after the program
+    ("xextool", "x360", lambda src, dst: ["-b", dst, src]),
 )
-TOOL_TIMEOUT = 300  # seconds for one run of one profile
+TOOL_TIMEOUT = 300
 NOT_PRODUCED = "This program did not produce the file wozmod needs. Check that you picked the right program for this game. The online guide lists the programs we tested."
 
 
@@ -103,10 +100,10 @@ def run_tool(
     directly (no shell, arguments as a list) in a temporary folder; its output is accepted only if it matches
     the pin. Nothing is decrypted here.
     """
-    tool = Path(tool).absolute()  # it runs in a temporary folder, where a relative path names nothing
+    tool = Path(tool).absolute()
     profiles = sorted((p for p in PROFILES if p[1] == identity.platform), key=lambda p: p[0] not in tool.name.lower())
     transcript: list[str] = []
-    with tempfile.TemporaryDirectory(prefix="wozmod-tool-", ignore_cleanup_errors=True) as folder:  # as in ffmpeg.each
+    with tempfile.TemporaryDirectory(prefix="wozmod-tool-", ignore_cleanup_errors=True) as folder:
         source = Path(folder) / ("default.xex" if identity.platform == "x360" else "EBOOT.BIN")
         source.write_bytes(encrypted)
         for name, _, arguments in profiles:

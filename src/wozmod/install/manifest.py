@@ -32,27 +32,22 @@ from pathlib import Path
 from wozmod import resources
 from wozmod.install import steps
 
-INPUTS = ("game", "donors", "lettering", "speech", "separator")  # step_keys.PLAYER_INPUTS says how a key covers each
-SCRATCH = {"out", "staging", "jobs"}  # parameters of a step function that are not inputs: where it writes, its workers
-SHIPPED = "step_keys.json"  # a release's source manifests and output hashes, beside data/ (packaging/build.py writes it)
-SOURCE_PARTS = ("inputs", "installer", "modules", "bundled")  # what a release reads from SHIPPED
+INPUTS = ("game", "donors", "lettering", "speech", "separator")
+SCRATCH = {"out", "staging", "jobs"}
+SHIPPED = "step_keys.json"
+SOURCE_PARTS = ("inputs", "installer", "modules", "bundled")
 
-# Bundled files a step's code names but the step never opens (the read gate refuses a read of one).
 NOT_READ = {
     "voices": {"data/movies.json": "the movies are copied, not built"},
     "art": {"data/movies.json": "the movies are copied, not built"},
 }
-# The discs whose decrypted program each step reads, None for every disc's; the voices read WO2 X360's Dream teams.
-PROGRAMS = {"text": None, "voices": ("wo2-x360",), "art": None}
-# The WOZMOD_* settings each step reads. The art modules' own command lines read more (WOZMOD_GAME, ...), as argparse
-# defaults that the step never reaches; those are not the step's.
+EVERY_DISC = None
+PROGRAMS = {"text": EVERY_DISC, "voices": ("wo2-x360",), "art": EVERY_DISC}
 ENVIRONMENT = {
     "text": ("WOZMOD_NATIVE",),
-    "voices": ("WOZMOD_NATIVE", "WOZMOD_DREAM_ENGINE"),  # the second: voices.separation ONLY_ENGINE, a developer's
+    "voices": ("WOZMOD_NATIVE", "WOZMOD_DREAM_ENGINE"),
     "art": ("WOZMOD_NATIVE", "WOZMOD_FONT_PYTHON", "WOZMOD_ART_TRACE"),
 }
-# The programs each step starts, by name without .exe. The voices step also starts the installer itself again, as the
-# process that separates the Dream voices (voices.separation): wozmod in a release, this Python in a checkout.
 SELF = Path(sys.executable).name.removesuffix(".exe").removesuffix(".EXE")
 STARTS = {"text": (), "voices": ("ffmpeg", SELF), "art": ()}
 
@@ -79,13 +74,13 @@ class Manifest:
     """Everything one step's output may depend on (see the module docstring); paths are relative, with /."""
     step: str
     inputs: tuple[str, ...]
-    installer: dict[str, str]  # installer name -> SHA-256 of its source
+    installer: dict[str, str]
     modules: tuple[str, ...]
-    bundled: tuple[str, ...]  # relative to resources.root()
-    donors: dict[str, tuple[str, ...]]  # disc -> members, relative to its folder under the donors folder
-    programs: tuple[str, ...]  # the discs whose decrypted program it reads
-    stock_stamp: tuple[int, int]  # the build stamp of the OROCHI_Z.exe the pieces were recorded from
-    stock: tuple  # the stock.Piece objects it reads
+    bundled: tuple[str, ...]
+    donors: dict[str, tuple[str, ...]]
+    programs: tuple[str, ...]
+    stock_stamp: tuple[int, int]
+    stock: tuple
     environment: tuple[str, ...]
     starts: tuple[str, ...]
 
@@ -141,7 +136,8 @@ def source_parts(found: Manifest) -> dict:
 def _programs(step: str) -> tuple[str, ...]:
     from wozmod.donors.discs import DISCS
 
-    return (PROGRAMS[step] or tuple(DISCS)) if step in PROGRAMS else ()
+    discs = PROGRAMS.get(step, ())
+    return tuple(DISCS) if discs is EVERY_DISC else discs
 
 
 def _stock(root: Path) -> tuple[tuple[int, int], tuple]:
@@ -166,11 +162,6 @@ def source_file(root: Path, module: str) -> Path | None:
     return next((p for p in (base / "__init__.py", base.with_suffix(".py")) if p.is_file()), None)
 
 
-# The source parts, derived from the code
-
-
-# (module, SHA-256 of its source) -> (the wozmod modules it may load, its strings): keyed by the bytes, so never
-# stale. A checkout derives the manifests at every key and every steps.run, from mostly unchanged source.
 _FACTS: dict[tuple[str, str], tuple[frozenset[str], frozenset[str]]] = {}
 
 
@@ -204,8 +195,8 @@ class _Code:
 
     def __init__(self, root: Path):
         self.root = root
-        # Python imports are case sensitive even on Windows. A from-import of DISCS must not
-        # discover a module named discs.py and require a second copy in the frozen program.
+        # Imports are case sensitive even where file names are not (https://peps.python.org/pep-0235/), so a module is
+        # looked up among the listed names, never by opening its path.
         src = root / "src"
         self.sources = {".".join(p.relative_to(src).with_suffix("").parts).removesuffix(".__init__"): p
                         for p in (src / "wozmod").rglob("*.py") if p.is_file()}
@@ -213,7 +204,7 @@ class _Code:
         listing = _listing(found[1]) if found else None
         if listing is None:
             raise StepKeyError("wozmod.resources has no PACKAGED list")
-        self.packaged: tuple[str, ...] = tuple(ast.literal_eval(listing.value))  # the folders the release bundles
+        self.packaged: tuple[str, ...] = tuple(ast.literal_eval(listing.value))
 
     def module(self, name: str) -> tuple[Path, ast.Module] | None:
         path = self.sources.get(name)
@@ -316,7 +307,7 @@ def _source_parts(code: _Code, step: str) -> dict:
         strings |= each
     root = code.root
     found = {p.relative_to(root).as_posix() for n in code.named(strings) for p in files(root / n)} | {
-        n for n in code.named(strings) if not (root / n).exists()}  # a named file that is not there: read as absent
+        n for n in code.named(strings) if not (root / n).exists()}
     skipped = NOT_READ.get(step, {})
     return {"inputs": [p for p in parameters if p not in SCRATCH],
             "installer": {name: hashlib.sha256(text.encode()).hexdigest() for name, text in parts.items()},

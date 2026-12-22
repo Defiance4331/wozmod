@@ -8,7 +8,6 @@ from wozmod import resources
 from wozmod.install import manifest
 from wozmod.workers import ordered_map
 
-# What starts workers of its own (a pool, a process, a thread), or gives each worker state of its own.
 FAN_OUT_MODULES = {"concurrent", "multiprocessing", "_thread"}
 FAN_OUT_NAMES = {("threading", "Thread"), ("threading", "Timer"), ("threading", "local"), ("os", "fork"),
                  ("os", "forkpty"), ("os", "register_at_fork")}
@@ -31,9 +30,9 @@ def _fan_outs(name: str, tree: ast.AST) -> list[str]:
 
 
 def test_step_code_fans_out_only_through_ordered_map():
-    # Bug: a step's module (any module in a step's closure, or its installer function) hands work to a pool, thread
-    # or process of its own, and joins the results as they finish, or gives each worker state of its own; its output
-    # then depends on the player's core count, and two players with the same step key hold different files.
+    """Bug: a step's module (any module in a step's closure, or its installer function) hands work to a pool, thread
+    or process of its own, and joins the results as they finish, or gives each worker state of its own; its output
+    then depends on the player's core count, and two players with the same step key hold different files."""
     root = resources.root()
     found = []
     for step in manifest.manifests(root).values():
@@ -48,12 +47,12 @@ def test_step_code_fans_out_only_through_ordered_map():
 
 
 def test_items_that_finish_out_of_order_are_joined_in_hand_out_order():
-    # Bug: items that finish out of order are joined in finishing order, so at 4 workers a step writes its pieces
-    # in another order than at 1, and its output depends on the worker count.
+    """Bug: items that finish out of order are joined in finishing order, so at 4 workers a step writes its pieces
+    in another order than at 1, and its output depends on the worker count."""
     items = list(range(8))
 
     def slow_first(item: int) -> str:
-        time.sleep(0.02 * (len(items) - item))  # the earlier an item is handed out, the later it finishes
+        time.sleep(0.02 * (len(items) - item))
         return f"piece {item}"
 
     finished = {}
@@ -61,19 +60,19 @@ def test_items_that_finish_out_of_order_are_joined_in_hand_out_order():
         finished[jobs] = []
         joined = list(ordered_map(slow_first, items, jobs, finished[jobs].append))
         assert joined == [f"piece {item}" for item in items], jobs
-    assert finished[1] == items and finished[4] != items  # at 4 workers they did finish out of order
+    assert finished[1] == items and finished[4] != items
 
 
 def test_a_generator_is_read_only_as_far_ahead_as_the_workers():
-    # Bug: ordered_map takes every item before it yields the first result, so a generator's items (the art step's
-    # drawn hi-res sheets, about 30 MB each) all sit in memory at once: the step's peak grows with the item count.
+    """Bug: ordered_map takes every item before it yields the first result, so a generator's items (the art step's
+    drawn hi-res sheets, about 30 MB each) all sit in memory at once: the step's peak grows with the item count."""
     for jobs in (1, 3):
         made, finished, ahead = [0], [0], []
 
         def items():
             for item in range(12):
                 made[0] += 1
-                ahead.append(made[0] - finished[0])  # items made and not yet done, this one included
+                ahead.append(made[0] - finished[0])
                 yield item
 
         def work(item: int) -> int:
@@ -84,4 +83,4 @@ def test_a_generator_is_read_only_as_far_ahead_as_the_workers():
             finished[0] += 1
 
         assert list(ordered_map(work, items(), jobs, done)) == list(range(12))
-        assert max(ahead) == jobs + 1, (jobs, ahead)  # the workers' items and the one made while they run
+        assert max(ahead) == jobs + 1, (jobs, ahead)

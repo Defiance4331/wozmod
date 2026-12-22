@@ -5,21 +5,21 @@ behind it; `fade` multiplies its alpha, as the stock unselected states are the s
 with their colours unchanged. `recipe` names an entry of the art data's `logos` table that the keys beside it extend;
 an entry may name another, so each donor logo's crop is written once.
 
-The logo goes where its screen's layout puts it, not where the Japanese logo's own shape put it (menu-lettering ledger
-row 40). A logo in a slot (a row, card or frame) states `slot` [x0, y0, x1, y1]: it is as large as the slot holds and
-centred on it. A logo drawn over a stock shape (the English logo on the Z) states `rows` [top, bottom], the rows it
-fills, and `outline`, the stock layer of that shape: its ink sits sideways on the shape's outline (ledger row 45). The
-outline is the convex hull of the layer's solid texels, its middle is the mean over the logo's rows of the midpoint
-between the hull's left and right edges, and the logo's ink is its alpha-weighted centre, glow excluded. A box on the
-shape's box would put the logo left of the Z, whose left side slants out to a point, and left again because the logo's
-ink leans left of its own box. Logos that belong together name their set, `set`: the art data's `logo_sets` states once what the
-set's logos share, so they cannot drift apart, and each member takes those keys over its own (the scenario badges
-share a `slot` and a `glow`). A set may give `line` [y, height] in layout px (the stock 1280x720 menu units; 1.5
-screen px at 1080p): its logos are shown side by side and share that OROCHI line. Each such logo states `x`, its centre
-in layout px, and `window` [x, y, width, height], the layout rect the game draws its texture through: texels from
-(0, 0), one per layout px (story select 0x59D640 and the Free Mode story list 0x589EE0 push the same rects). So the
-OROCHI word, rows `orochi` [top, bottom] of the crop, is `height` texels tall with its middle on the set's line, and
-the logo, glow included, must lie inside the window's texels or the game cuts it off.
+The logo goes where its screen's layout puts it, not where the Japanese logo's own shape put it. A logo in a slot (a
+row, card or frame) states `slot` [x0, y0, x1, y1]: it is as large as the slot holds and centred on it. A logo drawn
+over a stock shape (the English logo on the Z) states `rows` [top, bottom], the rows it fills, and `outline`, the stock
+layer of that shape: its ink sits sideways on the shape's outline. The outline is the convex hull of the layer's solid
+texels, its middle is the mean over the logo's rows of the midpoint between the hull's left and right edges, and the
+logo's ink is its alpha-weighted centre, glow excluded. A box on the shape's box would put the logo left of the Z,
+whose left side slants out to a point, and left again because the logo's ink leans left of its own box. Logos that
+belong together name their set, `set`: the art data's `logo_sets` states once what the set's logos share, so they
+cannot drift apart, and each member takes those keys over its own (the scenario badges share a `slot` and a `glow`). A
+set may give `line` [y, height] in layout px (the stock 1280x720 menu units; 1.5 screen px at 1080p): its logos are
+shown side by side and share that OROCHI line. Each such logo states `x`, its centre in layout px, and `window` [x, y,
+width, height], the layout rect the game draws its texture through: texels from (0, 0), one per layout px (story select
+0x59D640 and the Free Mode story list 0x589EE0 push the same rects). So the OROCHI word, rows `orochi` [top, bottom] of
+the crop, is `height` texels tall with its middle on the set's line, and the logo, glow included, must lie inside the
+window's texels or the game cuts it off.
 
 `under` draws the logo over a flattened stock picture instead of an empty texture. The stock Japanese logo's own layer
 (`footprint`, a stock texture) marks what to lift out of the picture: that footprint is cleared, then covered by the

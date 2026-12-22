@@ -15,7 +15,7 @@ use std::collections::HashMap;
 use std::f64::consts::{LN_2, PI, SQRT_2};
 
 /// Samples a second of the speech (16-bit mono), and per lip frame (30 a second).
-const RATE: usize = 24_000;
+pub const RATE: usize = 24_000;
 const HOP: usize = RATE / 30;
 /// The spectrum's window, 43 ms centred on the lip frame's middle: long enough to resolve the vowel's formants.
 const WIN: usize = 1024;
@@ -28,8 +28,8 @@ const CONTEXT: usize = 2;
 /// Per frame: (bands, changes) for each of the 2 * CONTEXT + 1 frames, then the frame's mean band level.
 const WIDTH: usize = 2 * BANDS * (2 * CONTEXT + 1) + 1;
 /// Mouth shapes per set (0 shut); a label of UNLABELLED is a frame left out of the fit.
-const SHAPES: usize = 10;
-const UNLABELLED: u8 = 255;
+pub const SHAPES: usize = 10;
+pub const UNLABELLED: u8 = 255;
 /// The share of the mean variance added to every feature's variance, so a feature that barely varies in the
 /// training lines cannot dominate the model.
 const SHRINK: f64 = 0.01;
@@ -73,7 +73,7 @@ fn ln(x: f64) -> f64 {
         m /= 2.0;
         exponent += 1;
     }
-    let s = (m - 1.0) / (m + 1.0); // |s| <= 0.172: ln m = 2 (s + s^3 / 3 + ...)
+    let s = (m - 1.0) / (m + 1.0);
     let (mut sum, mut power) = (0.0, s);
     for k in 0..12 {
         sum += power / (2 * k + 1) as f64;
@@ -104,7 +104,7 @@ struct Spectrum {
 impl Spectrum {
     fn new() -> Self {
         let (cos, sin) = circle();
-        let window = (0..WIN).map(|n| 0.5 - 0.5 * cos[n]).collect(); // a periodic Hann window
+        let window = (0..WIN).map(|n| 0.5 - 0.5 * cos[n]).collect();
         let mel = |hz: f64| ln(1.0 + hz / 700.0);
         let (low, high) = (mel(LOW_HZ), mel(HIGH_HZ));
         let edges: Vec<f64> = (0..BANDS + 2)
@@ -269,7 +269,6 @@ impl Model {
         for (mean, &count) in means.iter_mut().zip(&counts) {
             mean.iter_mut().for_each(|m| *m /= count.max(1) as f64);
         }
-        // The covariance of each frame about its shape's mean, lower triangle.
         let mut cov = vec![vec![0.0; WIDTH]; WIDTH];
         let mut d = vec![0.0; WIDTH];
         for (row, &k) in z.iter().zip(labels) {
@@ -289,7 +288,6 @@ impl Model {
             }
             cov[i][i] += SHRINK * trace / WIDTH as f64;
         }
-        // Cholesky: cov = L L^T, in place in the lower triangle.
         for j in 0..WIDTH {
             let mut diagonal = cov[j][j];
             for k in 0..j {
@@ -307,7 +305,7 @@ impl Model {
         let mut weights = vec![[0.0; SHAPES]; WIDTH];
         let mut bias = [f64::NEG_INFINITY; SHAPES];
         for k in (0..SHAPES).filter(|&k| counts[k] > 0) {
-            let mut w = means[k].clone(); // solve cov w = mean_k: forward through L, then back through L^T
+            let mut w = means[k].clone();
             for i in 0..WIDTH {
                 for j in 0..i {
                     w[i] -= cov[i][j] * w[j];
@@ -352,9 +350,13 @@ impl Model {
     }
 }
 
-/// Phones a lip frame is told apart by: 0 for silence or a noise, 1 to 39 the CMU phones (voices/phones.py). Each frame
-/// of a line with phones carries three: the phone sounding at the frame's middle, and the phones before and after it.
-const PHONES: u8 = 40;
+/// The CMU phones. A phone's number is its place here plus 1, and 0 is silence or a noise. Each lip frame of a line with
+/// phones carries three numbers: the phone sounding at the frame's middle, and the phones before and after it.
+pub const PHONES: [&str; 39] = [
+    "AA", "AE", "AH", "AO", "AW", "AY", "B", "CH", "D", "DH", "EH", "ER", "EY", "F", "G", "HH", "IH", "IY", "JH", "K",
+    "L", "M", "N", "NG", "OW", "OY", "P", "R", "S", "SH", "T", "TH", "UH", "UW", "V", "W", "Y", "Z", "ZH",
+];
+const PHONE_NUMBERS: usize = PHONES.len() + 1;
 /// The pull of each level of the phone table towards the level below it, as a count of frames (pseudo-count a). A
 /// design constant, chosen with the weights below on the even voice ids alone (fitted on one half, decoded on the
 /// other), from 2, 10 and 50.
@@ -386,7 +388,7 @@ fn pulled(counts: &[f64; SHAPES], below: &[f64; SHAPES]) -> [f64; SHAPES] {
 
 impl Table {
     fn learn(rows: &[([u8; 3], usize)]) -> Table {
-        let (mut all, mut phone) = ([0.0; SHAPES], vec![[0.0; SHAPES]; usize::from(PHONES)]);
+        let (mut all, mut phone) = ([0.0; SHAPES], vec![[0.0; SHAPES]; PHONE_NUMBERS]);
         let (mut next, mut both) = (HashMap::new(), HashMap::new());
         for &([before, now, after], shape) in rows {
             all[shape] += 1.0;
@@ -420,8 +422,8 @@ fn contexts(data: &[u8], frames: usize, what: &str) -> Result<Vec<[u8; 3]>, Stri
     if data.len() != 3 * frames {
         return Err(format!("{what}: {} bytes of phones for {frames} lip frames (3 a frame)", data.len()));
     }
-    if let Some(bad) = data.iter().find(|&&p| p >= PHONES) {
-        return Err(format!("{what}: phone {bad} is not 0 to {}", PHONES - 1));
+    if let Some(bad) = data.iter().find(|&&p| usize::from(p) >= PHONE_NUMBERS) {
+        return Err(format!("{what}: phone {bad} is not 0 to {}", PHONES.len()));
     }
     Ok(data.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect())
 }
@@ -486,7 +488,6 @@ impl Runs {
         for class in 0..2 {
             for age in 0..CAP {
                 let (risk, end) = (at_risk[class][age], ended[class][age]);
-                // No run reached this age: let it end, so the age costs nothing beyond its never being reached.
                 (ends[class][age], goes_on[class][age]) = if risk == 0 { (0.0, f64::NEG_INFINITY) } else { (log(end, risk), log(risk - end, risk)) };
             }
         }
@@ -505,9 +506,9 @@ fn path(scores: &[[f64; SHAPES]], runs: &Runs) -> Option<Vec<u8>> {
     for k in 0..SHAPES {
         total[k][0] = first[k];
     }
-    let mut from = vec![[[0u16; CAP]; SHAPES]; scores.len()]; // the state before: shape * CAP + age
+    let mut from = vec![[[0u16; CAP]; SHAPES]; scores.len()];
     for (t, frame) in scores.iter().enumerate().skip(1) {
-        let mut leave = [(f64::NEG_INFINITY, 0usize); SHAPES]; // per shape, its best end and that run's age
+        let mut leave = [(f64::NEG_INFINITY, 0usize); SHAPES];
         for k in 0..SHAPES {
             for age in 0..CAP {
                 let score = total[k][age] + runs.ends[class(k)][age];
@@ -584,7 +585,7 @@ pub fn lip_shapes<'py>(
         wanted.push((self::speech(speech, "line speech")?, *frames, phones(aligned, heard, *frames, "line phones")?));
     }
     let shapes = py.detach(|| {
-        let silence = exp(silence / 10.0 * ln(10.0)); // a mean square, of full scale
+        let silence = exp(silence / 10.0 * ln(10.0));
         let spectrum = Spectrum::new();
         let known: Vec<(Line, Vec<u8>, &Phones)> = examples
             .iter()

@@ -35,16 +35,17 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 PINS = REPO / "packaging/windows-build.json"
 ZIP_NAME = re.compile(r"wozmod-(\d+\.\d+\.\d+)-windows\.zip")
-LINUX, INPUT = "Linux only: ", "WOZMOD_"  # the skips to expect: a linux_only test's (tests/conftest.py), a missing file's
+LINUX, INPUT = "Linux only: ", "WOZMOD_"
 SETUP_TITLE = "wozmod setup"
-OFF = "wozmod is off: it patched nothing, and the game runs as stock"  # the runtime beside another program than the game
+OFF = "wozmod is off: it patched nothing, and the game runs as stock"
 
 
 def ffmpeg(folder: Path) -> Path:
     """The folder of the pinned full ffmpeg, unpacked under folder."""
     pin = json.loads(PINS.read_text(encoding="utf-8"))["test_ffmpeg"]
     archive = folder / "ffmpeg.zip"
-    # Windows' own curl: Python there knows only the root certificates that Windows has already had a use for
+    # Not urllib: Python trusts only the root certificates Windows has already fetched, and curl has it fetch the rest:
+    # https://github.com/python/cpython/issues/80192
     subprocess.run(["curl", "--fail", "--location", "--silent", "--show-error", "--retry", "3", "--output", str(archive),
                     pin["url"]], check=True)
     if hashlib.sha256(archive.read_bytes()).hexdigest() != pin["sha256"]:
@@ -133,7 +134,7 @@ def release(package: Path, probe: Path) -> list[str]:
         if not setup_opens(root / "wozmod-setup.exe"):
             found.append("wozmod-setup.exe opened no window")
         game = Path(folder) / "game"
-        (game / "wozmod").mkdir(parents=True)  # where the DLL writes its log
+        (game / "wozmod").mkdir(parents=True)
         (game / "d3d9.dll").write_bytes((root / "_internal/d3d9.dll").read_bytes())
         (game / "OROCHI_Z.exe").write_bytes(probe.read_bytes())
         drew = subprocess.run([game / "OROCHI_Z.exe"], cwd=game, capture_output=True, text=True, encoding="utf-8",

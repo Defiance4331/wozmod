@@ -80,7 +80,6 @@ def test_fitting_off_or_unknown_boxes_do_not_stretch_glyphs(fit_runtime):
 
 
 def test_condensing_keeps_the_left_centre_or_right_anchor(fit_runtime):
-    # A 100-pixel run begins at 200 and must occupy an 80-pixel box.
     anchor = 0x8000 + 200 * 16
     original = [anchor, anchor + 24 * 16, anchor + 100 * 16]
     expected = [[200, 219.2, 280], [210, 229.2, 290], [220, 239.2, 300]]
@@ -90,15 +89,12 @@ def test_condensing_keeps_the_left_centre_or_right_anchor(fit_runtime):
 
 
 def test_a_shorter_caption_line_stays_centred_when_the_widest_line_sets_the_factor(fit_runtime):
-    # A 900-pixel line of a caption whose widest line is 1500, in the 1200 box centred at 640.
-    # The stock centres the line at x 190; at factor 0.8 it must span 280 to 1000.
     anchor = 0x8000 + 190 * 16
     ends = [fit_runtime.point_line(0x8000 + x * 16, anchor, 1500, 900, 1200, 1, 16) for x in (190, 1090)]
     assert ends == [0x8000 + x * 16 for x in (280, 1000)]
 
 
 def test_non_native_condensing_does_not_use_native_scale_or_drop_fractional_rounding(fit_runtime):
-    # Centred 101-pixel run in a 73-pixel box, with a 17-pixel advance, at 1920x1080.
     anchor = 0x8000 + 300 * 24
     source = [anchor, anchor + 24 * 24, anchor + 17 * 24, anchor + 41 * 24]
     result = [fit_runtime.point(x, anchor, 101, 73, 1, 1, 24) for x in source]
@@ -134,10 +130,10 @@ def test_icon_codes_the_stock_draw_cannot_handle_are_dropped_without_misreading_
     """Icon 0x56 from donor text sent the stock draw through its unhandled branch and crashed."""
     cases = [
         (b"Press \xf0U\xf0V now.", b"Press \xf0U now."),
-        (b"\xf0H\xf0Ione  \xf0Atwo", None),                 # F0 48 takes F0 49 as its argument
-        (b"\xf0K\xf0Z\xf0\x7f\xf0@", b"\xf0@"),         # 0x4B, 0x5A and above are unhandled too
-        (b"\x82\xf0V", None),                              # 0xF0 is a trail byte here, V is plain text
-        (b"A\xf0", b"A"),                                   # a cut-off token reaches the same branch
+        (b"\xf0H\xf0Ione  \xf0Atwo", None),
+        (b"\xf0K\xf0Z\xf0\x7f\xf0@", b"\xf0@"),
+        (b"\x82\xf0V", None),
+        (b"A\xf0", b"A"),
         (b"\xf0@\xf0Y", None),
     ]
     out = ctypes.create_string_buffer(64)
@@ -152,9 +148,9 @@ def test_a_squeezed_line_past_2048_pixels_stays_in_place_on_wide_screens(fit_run
     """At 2560x1440 the 2D layout is 2560 px wide. The game stores a glyph corner's X as a whole dword,
     (x + 2048) * 16 (0x54A5A4), so past 2048 px it is just larger; a squeezed glyph there must not land
     4096 px to the left (the cut-off names and the white streaks)."""
-    anchor = (1940 + 2048) * 16  # the line starts at 1940 px and is squeezed to two thirds
+    anchor = (1940 + 2048) * 16
     got, want = [], []
-    for left in range(1940, 2400, 24):  # one quad per glyph, two corners each
+    for left in range(1940, 2400, 24):
         quad = (ctypes.c_uint * 20)(*[0] * 20)
         quad[12], quad[16] = (left + 2048) * 16, (left + 24 + 2048) * 16
         fit_runtime.quad(quad, 0, anchor, 1500, 1000, 0, 1, 16)
@@ -166,22 +162,22 @@ def test_a_squeezed_line_past_2048_pixels_stays_in_place_on_wide_screens(fit_run
 def test_names_sharing_a_lane_with_icons_shrink_alone_and_end_inside_it(fit_runtime):
     """The scenario army line ran under the RECORD rows; the icons and gaps between names keep their width."""
     room = 507
-    for names, fixed in [([220, 214, 212], [68]),          # the three widest army names at cell 18
-                         ([165, 160], [34, 90]),            # one name the game cannot condense
-                         ([142, 188, 198], [68])]:          # a line that already fits
+    for names, fixed in [([220, 214, 212], [68]),
+                         ([165, 160], [34, 90]),
+                         ([142, 188, 198], [68])]:
         f = fit_runtime.names(sum(names), sum(fixed), room)
         drawn = sum(int(w * f) for w in names) + sum(fixed)
         assert f == 1 if sum(names) + sum(fixed) <= room else room - len(names) <= drawn <= room
-    assert fit_runtime.names(300, room, room) == 1     # nothing left to shrink into: drawn as is
+    assert fit_runtime.names(300, room, room) == 1
 
 
 def test_a_glyph_of_another_draw_starts_where_the_game_put_it_even_on_the_same_row(fit_runtime):
     """Three skill tags drawn side by side, 8 px apart: the name after a condensed one carried on its pen and sat
     off its plate. Within one draw a glyph past a space still carries on."""
     fit_runtime.carries.restype = ctypes.c_int
-    assert fit_runtime.carries(7, 7, 380, 380, 1115, 1107) == 1  # the same draw, a word gap on
-    assert fit_runtime.carries(8, 7, 380, 380, 1115, 1107) == 0  # the next draw on the same row
-    assert fit_runtime.carries(7, 7, 380, 380, 1115 + 4 * 24 + 1, 1115) == 0  # too far on to be a gap
+    assert fit_runtime.carries(7, 7, 380, 380, 1115, 1107) == 1
+    assert fit_runtime.carries(8, 7, 380, 380, 1115, 1107) == 0
+    assert fit_runtime.carries(7, 7, 380, 380, 1115 + 4 * 24 + 1, 1115) == 0
 
 
 def test_a_name_sits_centred_by_its_ink_and_condenses_only_past_its_room(fit_runtime):
@@ -190,8 +186,6 @@ def test_a_name_sits_centred_by_its_ink_and_condenses_only_past_its_room(fit_run
     fit_runtime.centre.restype = ctypes.c_double
     fit_runtime.centre.argtypes = [ctypes.c_double] * 5 + [ctypes.POINTER(ctypes.c_double)]
     wrong = []
-    # plate x, plate width, room, ink first and last from the pen
-    # skill tags: a 138 px plate with 8 px kept clear at each end, so 122 px of ink; and a cap band down a 28 px plate
     for row in [(1103, 138, 122, 3.7, 107.2), (958, 138, 122, 0.4, 143.1), (813, 138, 122, 1.6, 99.0),
                 (574, 138, 122, 0.0, 122.0), (835, 138, 122, 0.5, 129.5), (100, 28, 28, 2.0, 19.2)]:
         box, size, room, first, last = row

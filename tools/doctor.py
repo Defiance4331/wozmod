@@ -19,7 +19,7 @@ from wozmod.art.lettering import font_python
 from wozmod.art.render import renderer_key
 
 sys.path.insert(0, str(checkout.REPO / "packaging"))
-import notices  # noqa: E402
+import notices
 
 
 def owner():

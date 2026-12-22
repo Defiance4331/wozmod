@@ -133,7 +133,7 @@ unsigned battle(int phase) {
 def test_recycled_unit_cannot_inherit_a_previous_handover(soldiers):
     first = soldiers.assign(221, 387, 12)
     assert soldiers.find(221, 387) == 12
-    assert soldiers.find(221, 131) == 13  # same low byte
+    assert soldiers.find(221, 131) == 13
     soldiers.retire(221)
     assert soldiers.find(221, 387) == 13
     assert soldiers.assign(221, 387, 12) != first
@@ -157,7 +157,7 @@ def test_fractional_poses_share_only_an_identical_motion(soldiers):
 
 
 def test_officer_mount_does_not_spread_to_the_escort_or_a_replacement(soldiers):
-    # Stage 135, squad 7. Its officer record alone does not request a horse.
+    """Stage 135, squad 7: the officer's record alone does not request a horse."""
     assert soldiers.mounted(1, 0, 0x80c09, 2, 0)
     assert not soldiers.mounted(1, 1, 0x80c09, 2, 0)
     assert not soldiers.mounted(0, 0, 0x80c09, 2, 0)
@@ -182,11 +182,11 @@ def test_rider_row_follows_the_current_horse_pose(soldiers):
 
 
 def test_cache_rollover_reuploads_the_entire_visible_battle(soldiers):
+    """Half the batch hits old rows before the other half exhausts the texture."""
     soldiers.begin()
     population = 388 * 13
     assert soldiers.battle(0) == population
     assert soldiers.battle(0) == 0
-    # Half the batch hits old rows before the other half exhausts the texture.
     assert soldiers.battle(population // 2) == population
     assert [soldiers.row(i) for i in range(population)] == list(range(0, 3 * population, 3))
     assert soldiers.battle(population // 2) == 0
@@ -208,9 +208,9 @@ def test_only_unnamed_troops_use_the_space_reserved_for_names(soldiers):
 
 @pytest.mark.parametrize(("height", "bottom"), [(720, 17), (1080, 23), (1440, 30), (2160, 43)])
 def test_stock_bar_nearby_and_clear_of_the_head_at_distance(soldiers, height, bottom):
+    """At depth 5400 the head is 8 layout pixels below the anchor, and the lower half of that space belongs to the head
+    and helmet."""
     assert soldiers.bar_y(200, height, 500) == 200
-    # At depth 5400 the head is 8 layout pixels below the anchor.
-    # The lower half of that space belongs to the head and helmet.
     y = soldiers.bar_y(200, height, 5400)
     assert int(y * height / 720) + bottom <= 204 * height / 720
     assert int((y + 1) * height / 720) + bottom > 204 * height / 720
@@ -224,20 +224,20 @@ def test_followers_query_only_final_slots_and_share_the_original_anchor(soldiers
 
     soldiers.prepare(30, 5, 1, 4, 1)
     assert soldiers.query_count() == 0
-    assert target(13) == target(13) == (43, 106)  # swapped beyond the surviving roster
+    assert target(13) == target(13) == (43, 106)
     assert soldiers.query_count() == 1
-    assert target(3) == (30, 100)  # a refused slot stays at the leader
+    assert target(3) == (30, 100)
     soldiers.prepare(30, 5, 1, 4, 1)
     assert target(13) == (43, 106)
     assert soldiers.query_count() == 2
-    soldiers.prepare(30, 5, 1, 4, 2)  # stage geometry changed
+    soldiers.prepare(30, 5, 1, 4, 2)
     assert target(13) == (43, 106)
     assert soldiers.query_count() == 3
     soldiers.prepare(40, 7, 2, 4, 2)
     assert target(13) == (53, 109)
     assert target(3) == (40, 100)
     assert soldiers.query_count() == 5
-    soldiers.prepare(40, 9, 2, 4, 2)  # same horizontal plan, original sweep height
+    soldiers.prepare(40, 9, 2, 4, 2)
     assert target(2) == (42, 109)
     assert soldiers.query_count() == 6
 
@@ -318,8 +318,8 @@ int main(void)
 
 
 def test_distant_surface_tint_uses_stage_light_not_character_buff(soldiers):
-    # Bug caught: wrong 0x46D422..0x46D5EE stage-tint formula/flag check, or
-    # overwriting material alpha/specular when applying the tint per surface.
+    """Bug caught: wrong 0x46D422..0x46D5EE stage-tint formula/flag check, or
+    overwriting material alpha/specular when applying the tint per surface."""
     f3 = ctypes.c_float * 3
     f4 = ctypes.c_float * 4
     f12 = ctypes.c_float * 12
@@ -337,8 +337,8 @@ def test_distant_surface_tint_uses_stage_light_not_character_buff(soldiers):
 
 
 def test_distant_soldier_texture_variant_matches_stock_rules(soldiers):
-    # Bug caught: ignoring squad[0x7D] (always binding texture 0), applying squad[0x7D]
-    # outside cast indices [0x6E, 0x346), or overflowing tex_count in 0x46C3C0.
+    """Bug caught: ignoring squad[0x7D] (always binding texture 0), applying squad[0x7D]
+    outside cast indices [0x6E, 0x346), or overflowing tex_count in 0x46C3C0."""
     base = 0x10000000
     assert soldiers.tex_variant(base + 0x6D * 0x24, base, 4) == 0
     assert soldiers.tex_variant(base + 0x6E * 0x24, base, 4) == 4

@@ -1,11 +1,6 @@
-// The Mel-Band RoFormer network of the Dream voice separator on an NVIDIA GPU (native/src/cuda.rs runs it; its
-// module docs say in which order). packaging/separator_kernels.py compiles this file to PTX with NVRTC when a release
-// is built; the installer hands the PTX to the NVIDIA driver, which compiles it for the player's card. Nothing of the
-// CUDA toolkit is needed on the player's machine.
-//
-// The matrix products run on the tensor cores, through inline PTX: ldmatrix and mma.sync.m16n8k8 (compute capability
-// 7.5 and later), 16-bit float inputs, 32-bit float sums. Activations are 16-bit float rows of 384, the token of frame
-// t and band b in row t * 60 + b; a weight matrix is 16-bit floats stored [outputs][inputs].
+/** The Mel-Band RoFormer network of the Dream voice separator on an NVIDIA GPU of compute capability 7.5 or later.
+    Activations are 16-bit float rows of 384, the token of frame t and band b in row t * 60 + b; a weight matrix is
+    16-bit floats stored [outputs][inputs]. */
 #include <cuda_fp16.h>
 typedef unsigned short u16;
 typedef unsigned int u32;
@@ -17,7 +12,7 @@ __device__ __forceinline__ void ldsm_x4(u32 &r0, u32 &r1, u32 &r2, u32 &r3, cons
 __device__ __forceinline__ void ldsm_x4_t(u32 &r0, u32 &r1, u32 &r2, u32 &r3, const void *p) {
     asm volatile("ldmatrix.sync.aligned.m8n8.x4.trans.shared.b16 {%0,%1,%2,%3}, [%4];" : "=r"(r0), "=r"(r1), "=r"(r2), "=r"(r3) : "r"(smem_u32(p)));
 }
-// d (16x8 f32) += a (16x8 f16, row) * b (8x8 f16, col)
+/** d (16x8 f32) += a (16x8 f16, by rows) * b (8x8 f16, by columns). */
 __device__ __forceinline__ void mma1688(float *d, u32 a0, u32 a1, u32 b0) {
     asm volatile("mma.sync.aligned.m16n8k8.row.col.f32.f16.f16.f32 {%0,%1,%2,%3}, {%4,%5}, {%6}, {%0,%1,%2,%3};"
                  : "+f"(d[0]), "+f"(d[1]), "+f"(d[2]), "+f"(d[3]) : "r"(a0), "r"(a1), "r"(b0));
@@ -25,27 +20,26 @@ __device__ __forceinline__ void mma1688(float *d, u32 a0, u32 a1, u32 b0) {
 __device__ __forceinline__ u32 pack2(float lo, float hi) {
     __half2 h = __floats2half2_rn(lo, hi); return *(u32 *)&h;
 }
+__device__ __forceinline__ float as_stored_f16(float x) { return __half2float(__float2half_rn(x)); }
 __device__ __forceinline__ float gelu_erf(float x) { return 0.5f * x * (1.f + erff(x * 0.70710678118654752f)); }
 
-// ---------------------------------------------------------------------------------------------------------------
-// GEMM, grouped: problem z computes C[m, n] = act(sum_k A[m, k] B[n, k] + bias[n]) (+ R[m, n]) for m < M, n < N.
-// K must be a multiple of 32 (callers zero-pad), lda/ldb/ldc multiples of 8. Tile 128 x 128 x 32, 8 warps of 64 x 32.
+/** One matrix product: C[m, n] = act(sum_k A[m, k] B[n, k] + bias[n]) (+ R[m, n]) for m < M, n < N; act is 0 for none,
+    1 for GELU (erf), 2 for tanh. K is a multiple of 32 (the caller pads with zeros), lda, ldb and ldc of 8. With rc and
+    rs (cosines and sines, [positions][32]) columns below rope_n are then turned, row m by position (m / pdiv) % pmod. */
 struct Gemm {
     const u16 *A, *B, *bias, *R; u16 *C;
-    int M, N, K, lda, ldb, ldc, ldr, act;  // act: 0 none, 1 gelu (erf), 2 tanh
-    const u16 *rc, *rs;                   // rotary in the epilogue (qkv: columns < rope_n), caches [positions][32]
-    int pdiv, pmod, rope_n, pad;          // position of row m = (m / pdiv) % pmod
+    int M, N, K, lda, ldb, ldc, ldr, act;
+    const u16 *rc, *rs;
+    int pdiv, pmod, rope_n, pad;
 };
 #define BM 128
 #define BN 128
 #define BK 32
-// Shared memory holds unpadded 64-byte rows, the 16-byte chunk of each XOR-swizzled by (row / 2) % 4: the 8 rows one
-// ldmatrix reads then hit 8 distinct bank groups, and two stages of A and B take 32 KB, so two blocks fit a
-// multiprocessor (padded rows took 40 KB, one block each, and ran a quarter slower).
 #define SK 32
 #define SOFF(r, k) ((r) * 32 + (((((k) >> 3) ^ (((r) >> 1) & 3))) << 3) + ((k) & 7))
 #define GEMM_BOUNDS __launch_bounds__(256, 2)
 
+/** Computes problem z. grid (ceil(N / 128), ceil(M / 128), problems), 256 threads. */
 extern "C" __global__ void GEMM_BOUNDS gemm(const Gemm *probs) {
     const Gemm p = probs[blockIdx.z];
     const int m0 = blockIdx.y * BM, n0 = blockIdx.x * BN;
@@ -53,7 +47,7 @@ extern "C" __global__ void GEMM_BOUNDS gemm(const Gemm *probs) {
     __shared__ __align__(16) u16 sA[2][BM * SK];
     __shared__ __align__(16) u16 sB[2][BN * SK];
     const int tid = threadIdx.x, warp = tid >> 5, lane = tid & 31;
-    const int wm = (warp >> 2) * 64, wn = (warp & 3) * 32;  // warp tile origin in the block tile
+    const int wm = (warp >> 2) * 64, wn = (warp & 3) * 32;
     float acc[4][4][4];
 #pragma unroll
     for (int i = 0; i < 4; i++)
@@ -61,7 +55,6 @@ extern "C" __global__ void GEMM_BOUNDS gemm(const Gemm *probs) {
         for (int j = 0; j < 4; j++)
 #pragma unroll
             for (int c = 0; c < 4; c++) acc[i][j][c] = 0.f;
-    // each thread moves 2 x 16 bytes of A and of B per k tile: rows tid/4 and tid/4 + 64, k chunk (tid % 4) * 8
     const int lr = tid >> 2, lc = (tid & 3) * 8;
     uint4 ra[2], rb[2];
     auto gload = [&](int k0) {
@@ -87,11 +80,9 @@ extern "C" __global__ void GEMM_BOUNDS gemm(const Gemm *probs) {
 #pragma unroll
         for (int ks = 0; ks < BK; ks += 16) {
             u32 a[4][4], b[2][4];
-            // A: 16 rows x 16 k per m tile; lanes 0-15 address rows 0-15 at k, lanes 16-31 rows 0-15 at k + 8
 #pragma unroll
             for (int i = 0; i < 4; i++)
                 ldsm_x4(a[i][0], a[i][1], a[i][2], a[i][3], &sA[buf][SOFF(wm + i * 16 + (lane & 15), ks + (lane >> 4) * 8)]);
-            // B: two n8 tiles x 16 k per ldmatrix.x4; lanes 0-7 n 0-7 k, 8-15 n 0-7 k+8, 16-23 n 8-15 k, 24-31 n 8-15 k+8
 #pragma unroll
             for (int j = 0; j < 2; j++)
                 ldsm_x4(b[j][0], b[j][1], b[j][2], b[j][3],
@@ -100,7 +91,6 @@ extern "C" __global__ void GEMM_BOUNDS gemm(const Gemm *probs) {
             for (int i = 0; i < 4; i++)
 #pragma unroll
                 for (int j = 0; j < 4; j++) {
-                    // a regs: 0 = rows 0-7 k0, 1 = rows 8-15 k0, 2 = rows 0-7 k8, 3 = rows 8-15 k8
                     u32 b0 = b[j >> 1][(j & 1) * 2], b1 = b[j >> 1][(j & 1) * 2 + 1];
                     mma1688(acc[i][j], a[i][0], a[i][1], b0);
                     mma1688(acc[i][j], a[i][2], a[i][3], b1);
@@ -109,7 +99,6 @@ extern "C" __global__ void GEMM_BOUNDS gemm(const Gemm *probs) {
         if (kt + 1 < nk) { sstore(buf ^ 1); }
         __syncthreads();
     }
-    // epilogue: thread holds rows g, g + 8 and columns 2t, 2t + 1 of each 16 x 8 tile
     const int g = lane >> 2, t = lane & 3;
 #pragma unroll
     for (int i = 0; i < 4; i++)
@@ -130,9 +119,8 @@ extern "C" __global__ void GEMM_BOUNDS gemm(const Gemm *probs) {
                     __half2 r = *(const __half2 *)(p.R + (size_t)m * p.ldr + n);
                     v0 += __low2float(r); v1 += __high2float(r);
                 }
-                if (p.rc && n < p.rope_n) {  // interleaved pair (n, n + 1) of head dim pair (n % 64) / 2
-                    // rounded to fp16 first, as a separate rotary pass over the stored q / k would see them
-                    v0 = __half2float(__float2half_rn(v0)); v1 = __half2float(__float2half_rn(v1));
+                if (p.rc && n < p.rope_n) {
+                    v0 = as_stored_f16(v0); v1 = as_stored_f16(v1);
                     int pos = (m / p.pdiv) % p.pmod, pr = (n & 63) >> 1;
                     float c = __half2float(((const __half *)p.rc)[pos * 32 + pr]), sn = __half2float(((const __half *)p.rs)[pos * 32 + pr]);
                     float r0 = v0 * c - v1 * sn, r1 = v0 * sn + v1 * c; v0 = r0; v1 = r1;
@@ -142,11 +130,10 @@ extern "C" __global__ void GEMM_BOUNDS gemm(const Gemm *probs) {
         }
 }
 
-// ---------------------------------------------------------------------------------------------------------------
-// Flash attention, head dim 64, 8 heads, fp32 online softmax. Token (batch b, position s) is row
-// b * brow + s * srow; q, k, v, o point at head 0's column and have row strides ldq / ldo (halves).
-// out = softmax(q k^T / 8) v, times gate[row * 8 + head] when gate is given. grid (ceil(S / 64), batches * 8), 128 threads.
 #define FSK 72
+/** out = softmax(q k^T / 8) v, times gate[row * 8 + head] when gate is given, for 8 heads of 64. Token (batch b, position
+    s) is row b * brow + s * srow; q, k, v and o point at head 0's column, with row strides ldq and ldo in halves.
+    grid (ceil(S / 64), batches * 8), 128 threads. */
 extern "C" __global__ void __launch_bounds__(128) flash(const u16 *q, const u16 *k, const u16 *v, u16 *o, const float *gate,
                                                         int S, int brow, int srow, int ldq, int ldo) {
     __shared__ __align__(16) u16 sQ[64 * FSK], sK[64 * FSK], sV[64 * FSK];
@@ -154,13 +141,12 @@ extern "C" __global__ void __launch_bounds__(128) flash(const u16 *q, const u16 
     const int tid = threadIdx.x, warp = tid >> 5, lane = tid & 31, g = lane >> 2, t = lane & 3;
     const size_t base = (size_t)bt * brow;
     auto row_of = [&](int s) { return base + (size_t)s * srow; };
-    // Q tile: 64 rows x 64 d; 128 threads x 4 chunks of 8 halves
     for (int c = tid; c < 64 * 8; c += 128) {
         int r = c >> 3, d = (c & 7) * 8, s = q0 + r;
         *(uint4 *)&sQ[r * FSK + d] = s < S ? *(const uint4 *)(q + row_of(s) * ldq + head * 64 + d) : make_uint4(0, 0, 0, 0);
     }
     __syncthreads();
-    u32 qa[4][4];  // 16 rows of this warp x 64 d: 4 chunks of k16
+    u32 qa[4][4];
 #pragma unroll
     for (int kc = 0; kc < 4; kc++)
         ldsm_x4(qa[kc][0], qa[kc][1], qa[kc][2], qa[kc][3], &sQ[(warp * 16 + (lane & 15)) * FSK + kc * 16 + (lane >> 4) * 8]);
@@ -170,7 +156,7 @@ extern "C" __global__ void __launch_bounds__(128) flash(const u16 *q, const u16 
 #pragma unroll
         for (int c = 0; c < 4; c++) oacc[j][c] = 0.f;
     float mrow[2] = {-1e30f, -1e30f}, lrow[2] = {0.f, 0.f};
-    const float sc = 0.125f * 1.4426950408889634f;  // 1/sqrt(64), in log2 units
+    const float sc = 0.125f * 1.4426950408889634f;
     for (int k0 = 0; k0 < S; k0 += 64) {
         __syncthreads();
         for (int c = tid; c < 64 * 8; c += 128) {
@@ -185,7 +171,6 @@ extern "C" __global__ void __launch_bounds__(128) flash(const u16 *q, const u16 
         for (int j = 0; j < 8; j++)
 #pragma unroll
             for (int c = 0; c < 4; c++) sacc[j][c] = 0.f;
-        // S = Q K^T: n = key (8 tiles of 8), k = d (4 chunks of 16)
 #pragma unroll
         for (int kc = 0; kc < 4; kc++)
 #pragma unroll
@@ -195,7 +180,6 @@ extern "C" __global__ void __launch_bounds__(128) flash(const u16 *q, const u16 
                 mma1688(sacc[jp * 2], qa[kc][0], qa[kc][1], b0); mma1688(sacc[jp * 2], qa[kc][2], qa[kc][3], b1);
                 mma1688(sacc[jp * 2 + 1], qa[kc][0], qa[kc][1], b2); mma1688(sacc[jp * 2 + 1], qa[kc][2], qa[kc][3], b3);
             }
-        // online softmax per row (rows g and g + 8 of the warp's 16); a row's 64 scores sit in the 4 lanes of a quad
         float mx[2] = {-1e30f, -1e30f};
 #pragma unroll
         for (int j = 0; j < 8; j++)
@@ -212,7 +196,7 @@ extern "C" __global__ void __launch_bounds__(128) flash(const u16 *q, const u16 
             mx[h] = fmaxf(mx[h], __shfl_xor_sync(0xffffffff, mx[h], 2));
             float mn = fmaxf(mrow[h], mx[h]); alpha[h] = exp2f(mrow[h] - mn); mrow[h] = mn; lrow[h] *= alpha[h];
         }
-        u32 pa[8][2];  // P as A fragments: key tile j's 16 x 8 accumulator is the A operand of k step j
+        u32 pa[8][2];
 #pragma unroll
         for (int j = 0; j < 8; j++) {
             float p0 = exp2f(sacc[j][0] - mrow[0]), p1 = exp2f(sacc[j][1] - mrow[0]);
@@ -222,12 +206,11 @@ extern "C" __global__ void __launch_bounds__(128) flash(const u16 *q, const u16 
         }
 #pragma unroll
         for (int j = 0; j < 8; j++) { oacc[j][0] *= alpha[0]; oacc[j][1] *= alpha[0]; oacc[j][2] *= alpha[1]; oacc[j][3] *= alpha[1]; }
-        // O += P V: k = key (8 steps of 8), n = d (8 tiles of 8); V row-major [key][d] read transposed
 #pragma unroll
-        for (int kp = 0; kp < 4; kp++)      // keys 16 kp .. 16 kp + 15
+        for (int kp = 0; kp < 4; kp++)
 #pragma unroll
-            for (int dp = 0; dp < 4; dp++) {  // d 16 dp .. 16 dp + 15
-                u32 b0, b1, b2, b3;  // (keys 0-7, d 0-7), (keys 8-15, d 0-7), (keys 0-7, d 8-15), (keys 8-15, d 8-15)
+            for (int dp = 0; dp < 4; dp++) {
+                u32 b0, b1, b2, b3;
                 ldsm_x4_t(b0, b1, b2, b3, &sV[(kp * 16 + (lane & 7) + ((lane >> 3) & 1) * 8) * FSK + dp * 16 + (lane >> 4) * 8]);
                 mma1688(oacc[dp * 2], pa[kp * 2][0], pa[kp * 2][1], b0); mma1688(oacc[dp * 2], pa[kp * 2 + 1][0], pa[kp * 2 + 1][1], b1);
                 mma1688(oacc[dp * 2 + 1], pa[kp * 2][0], pa[kp * 2][1], b2); mma1688(oacc[dp * 2 + 1], pa[kp * 2 + 1][0], pa[kp * 2 + 1][1], b3);
@@ -251,9 +234,8 @@ extern "C" __global__ void __launch_bounds__(128) flash(const u16 *q, const u16 
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------
-// RMSNorm over rows of 384: y = s / sqrt(mean(s^2) + eps) * gamma, s = x (+ r, written back to x when r is given).
-// One warp per row, 12 elements per lane. In place is fine (y may be x).
+/** RMSNorm over rows of 384: y = s / sqrt(mean(s^2) + eps) * gamma, s = x (+ r, written back to x when r is given).
+    y may be x. One warp per row. */
 extern "C" __global__ void rmsnorm(u16 *x, const u16 *r, const u16 *gamma, u16 *y, int rows, float eps) {
     int row = blockIdx.x * (blockDim.x >> 5) + (threadIdx.x >> 5), lane = threadIdx.x & 31;
     if (row >= rows) return;
@@ -281,7 +263,7 @@ extern "C" __global__ void rmsnorm(u16 *x, const u16 *r, const u16 *gamma, u16 *
     }
 }
 
-// gates[row * 8 + h] = sigmoid(xn[row] . Wg[h] + bg[h]); Wg fp16 [8][384]. One warp per row.
+/** out[row * 8 + h] = sigmoid(xn[row] . wg[h] + bg[h]); wg is [8][384]. One warp per row. */
 extern "C" __global__ void gates(const u16 *xn, const u16 *wg, const u16 *bg, float *out, int rows) {
     int row = blockIdx.x * (blockDim.x >> 5) + (threadIdx.x >> 5), lane = threadIdx.x & 31;
     if (row >= rows) return;
@@ -300,9 +282,8 @@ extern "C" __global__ void gates(const u16 *xn, const u16 *wg, const u16 *bg, fl
     }
 }
 
-// band split input: for frame t and band b, the band's features u in [edge[b], edge[b+1]) of the (T, 7916) gather
-// (u = 2 j + c: spec[fi[j], t, c]), RMSNorm'd in fp32 with gamma, written fp16 to out[b][t][0 .. kpad) (zero padded).
-// One warp per (t, b); grid (T, 60).
+/** Band b's features u in [edge[b], edge[b + 1]) of frame t (u = 2 j + c: spec[fi[j], t, c]), RMSNorm'd with gamma from
+    goff[b], written to out[b][t][0 .. kpad) and padded with zeros. One warp per (t, b), grid (T, 60). */
 extern "C" __global__ void bandsplit(const float *spec, const int *fi, const int *edge, const float *gamma, const int *goff,
                                      u16 *out, int T, int kpad, float eps) {
     int t = blockIdx.x, b = blockIdx.y, lane = threadIdx.x;
@@ -320,9 +301,8 @@ extern "C" __global__ void bandsplit(const float *spec, const int *fi, const int
     }
 }
 
-// GLU of the last mask-estimator layer: masks[t, mo[b] + j] = h[t, j] * sigmoid(h[t, nh + j]), h = h3 + ho[b] with
-// row stride 2 nh (nh = nh[b]). grid (T, 60), 256 threads. masks (T, 7916) as the 32-bit floats the host hands on,
-// each the 16-bit float nearest the value: what a 16-bit output read back as 32-bit would hold.
+/** masks[t, mo[b] + j] = h[t, j] * sigmoid(h[t, nh + j]), h = h3 + ho[b] with row stride 2 nh, nh = nhs[b]. masks is
+    (T, 7916) 32-bit floats, each holding the nearest 16-bit float. grid (T, 60). */
 extern "C" __global__ void glu(const u16 *h3, const int *ho, const int *nhs, const int *mo, float *masks, int T) {
     int t = blockIdx.x, b = blockIdx.y, nh = nhs[b];
     const __half *h = (const __half *)h3 + ho[b] + (size_t)t * 2 * nh;

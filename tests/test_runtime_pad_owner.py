@@ -150,10 +150,10 @@ def test_a_parked_action_the_player_bound_again_is_left_alone_and_the_park_is_us
     the claim, so the next pad that is removed and replaced puts back actions from the first round."""
     buffer = input_map(saved_on(0))
     _, joy, parked = remove(owner, buffer, 0, 0)
-    struct.pack_into("<I", buffer, 9 * 0x28 + 0x18, 1)  # action 9 bound by hand to pad 1 while joy is 10
+    struct.pack_into("<I", buffer, 9 * 0x28 + 0x18, 1)
     got, left = claim(owner, buffer, joy, NONE, 2, 0, parked)
     assert binding(buffer, 9)[0] == 1 and binding(buffer, 0)[0] == 2
-    assert (got.restored, left) == (18, 0)  # every parked action but 9
+    assert (got.restored, left) == (18, 0)
 
 
 def test_the_other_players_pad_is_never_taken(owner) -> None:
@@ -179,7 +179,7 @@ def test_a_live_pad_is_not_stolen_by_another_pads_press(owner) -> None:
 def test_replug_and_a_swap_keep_the_same_button(owner) -> None:
     """Bug: an unplug and replug, or a swap to a different controller, is a special case that leaves the player on
     the pad that left. Both are the same claim: the pad is gone, and the next one that is used keeps the button."""
-    for acting in (0, 1):  # the same index again, then a different pad
+    for acting in (0, 1):
         buffer = input_map(saved_on(0))
         _, joy, parked = remove(owner, buffer, 0, 0)
         got, _ = claim(owner, buffer, joy, NONE, acting, 0, parked)
@@ -213,7 +213,6 @@ def test_a_save_while_a_pad_is_gone_writes_the_player_on_the_pad_they_had(owner)
     assert after == [NONE, 1]
     assert binding(mine, 9) == (NONE, 0, 0, 4) and park.mask == sum(1 << a for a in range(19) if a != 11)
     assert out[1].raw == theirs.raw
-    # next boot: joy 2 is not a pad here, the first pad that acts (index 0) takes the layout
     boot, _ = out[0], None
     got, _ = claim(owner, boot, 2, NONE, 0, 0, 0)
     assert (got.joy, got.moved, got.defaults) == (0, 18, 0)
@@ -226,8 +225,8 @@ def test_a_save_with_both_players_parked_keeps_each_on_their_own_pad(owner) -> N
     parked player yields to the other's live pad."""
     one, two = input_map(saved_on(0)), input_map(saved_on(1))
     _, j0, park0 = remove(owner, one, 0, 0)
-    _, shifted, _ = remove(owner, two, 1, 0)  # pad 0 left: player 2's pad 1 became pad 0
-    _, j1, park1 = remove(owner, two, shifted, 0)  # then that pad left too
+    _, shifted, _ = remove(owner, two, 1, 0)
+    _, j1, park1 = remove(owner, two, shifted, 0)
     assert (j0, j1, park0.pad, park1.pad) == (NONE, NONE, 0, 0)
     out, outjoy, after = write_file(owner, (one, two), (j0, j1), (park0, park1))
     assert outjoy == [0, 1] and after == [NONE, NONE]
@@ -236,7 +235,7 @@ def test_a_save_with_both_players_parked_keeps_each_on_their_own_pad(owner) -> N
 
     live, parked = input_map(saved_on(0)), input_map(saved_on(1))
     _, joy, park = remove(owner, parked, 1, 1)
-    park.pad = 0  # it was the pad that is now index 0 for the other player
+    park.pad = 0
     out, outjoy, _ = write_file(owner, (live, parked), (0, joy), (owner.Park(), park))
     assert outjoy == [0, 1] and binding(out[1], 9)[0] == 1
 
@@ -251,7 +250,6 @@ def test_a_save_after_the_park_is_used_up_writes_the_live_map_untouched(owner) -
     assert got.joy == 3
     out, outjoy, after = write_file(owner, (buffer, other), (3, 1), (park, owner.Park()))
     assert outjoy == [3, 1] == after and out[0].raw == buffer.raw and out[1].raw == other.raw
-    # the map was rebuilt while no pad was there (hook 121 clears the record): joy 10 stays 10 in the file
     rebuilt = input_map({a: (NONE, 0, 7694012, 64) for a in range(21)})
     out, outjoy, _ = write_file(owner, (rebuilt, other), (NONE, 1), (owner.Park(), owner.Park()))
     assert outjoy == [NONE, 1] and out[0].raw == rebuilt.raw

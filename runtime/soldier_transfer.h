@@ -1,5 +1,4 @@
-/* A stationary squad facing its opponent has one source of heading.
-   Writing a second yaw after unit_turn continually restarted turns. */
+/** The facing of a squad in battle toward its opponent. Returns 0 when it has none. */
 static int battle_facing(const u8 *s, const struct kept_member *leader, struct facing *out)
 {
     if (s[120] != 2)
@@ -37,25 +36,23 @@ static void walk_tick(void)
         if (!kept_for(i, k))
             reseed(i, k, now);
         unsigned last = s[0x74] < 12 ? s[0x74] : 12;
-        float lead_yaw = *(const float *)(s + 0x20); /* no body: the squad heading */
-        /* Anonymous losses retire the tail. Growth always seeds new motion. */
+        float lead_yaw = *(const float *)(s + 0x20);
         if (k->n > last + 1)
             k->n = last + 1;
-        if (k->n <= last) { /* members without walker state: seeded where the spawn would put them */
+        if (k->n <= last) {
             const struct spot *tg = squad_targets(i, &changed);
             for (; k->n <= last; k->n++)
                 seed_member(i, k->n, k->m + k->n, tg + k->n);
         }
         for (unsigned j = 0; j <= last; j++)
             if (k->m[j].body)
-                lead_yaw = k->m[j].yaw; /* before this tick's step */
+                lead_yaw = k->m[j].yaw;
         struct facing lead = facing_of(lead_yaw), guard = {0}, opponent;
         int engaged = battle_facing(s, k->m, &opponent);
-        /* Formation swaps depend on arrival, even when the march is blocked. */
+        /* The game swaps slots only while the leader has not reached its own target (0x44C87E). */
         const struct kept_member *leader = k->m;
         float root[3] = {leader->x, leader->y, leader->z}, goal[3] = {leader->tx, 0, leader->tz};
         int lead_away = leader->body && !reached(root, goal, leader->radius2);
-        /* Every decision sees the same leader, before this tick's movement. */
         if (think)
             prepare_followers(i, lead_yaw, k);
         if (s[0x79] == 3 || s[0x79] == 4)
@@ -73,14 +70,10 @@ static void walk_tick(void)
             if (!m->mounted)
                 batch.contacts++;
             if (m->busy.active) {
-                /* Busy at the despawn: it holds where it stood (the arc aside) and neither thinks nor steps until the
-                   motion has played out; then it idles on from where the replay ended (motion 0's frame, else 0). */
                 unsigned bm;
                 float bf, by;
                 int on = pe_busy_at(&m->busy, now, &bm, &bf, &by);
                 m->y = by;
-                /* The idle variants 0x73-0x75 are the chooser's own idle set ({0, 0x73, 0x74, 0x75}, 0x6CE998): the
-                   member thinks and walks as an idle one, and the variant plays only while it stands. */
                 if (on && !pe_idle_motion(bm)) {
                     continue;
                 }
@@ -97,7 +90,7 @@ static void walk_tick(void)
                 struct spot t = {0};
                 t.y = m->y;
                 if (rule == 1 && !m->slot)
-                    rule = 0; /* slot zero is the formation anchor */
+                    rule = 0;
                 if (rule == 1) {
                     if (lead_away)
                         swap_member(s, m, j, lead_yaw);
@@ -110,12 +103,9 @@ static void walk_tick(void)
                 }
                 if (rule && area_stop(s, m))
                     rule = 0;
-                /* Every stand writes unit+0x7D = 0: 0x447DA0 with nothing to engage, and
-                   0x447E30's exit at 0x447F24 (no target, or the area check). */
+                /* Every stand clears unit+0x7D: 0x447DA0 with nothing to engage, and 0x447E30's exit at 0x447F24. */
                 if (!rule)
                     m->input = 0, m->path = 0;
-                /* A fresh formation plan that would be discarded on arrival
-                   cannot affect steering. Re-test reach even after a push. */
                 else if (rule == 1 && m->arrived && !m->bit2 &&
                          reached((float[]){m->x, m->y, m->z}, (float[]){t.x, t.y, t.z}, m->radius2)) {
                     m->input = m->path = m->refresh = m->bit8 = 0;
@@ -128,7 +118,6 @@ static void walk_tick(void)
                 }
             }
             if (m->mounted) {
-                /* Mounts can query the stage and never enter foot contact. */
                 advance_walker(&walkers[0], job, j);
                 if (!m->body && (m->x != m->before[0] || m->z != m->before[2]))
                     m->y = ground_at(m->x, m->z);
@@ -139,7 +128,7 @@ static void walk_tick(void)
     walk_push(&batch);
     end_batch();
 }
-/* A formation may be drawn before its first movement tick. */
+/** Where the members of squad i stand, by member number. The array is valid until the next call. */
 static const struct spot *squad_spots(unsigned i)
 {
     static struct spot at[13];
@@ -154,7 +143,7 @@ static const struct spot *squad_spots(unsigned i)
         at[j] = walker_spot(k, j);
     return at;
 }
-/* 4406DF, after formation placement and before set_actor_position. */
+/** Hook at 0x4406DF: after the formation placement, before set_actor_position. */
 static void note_spawn(struct frame *f)
 {
     u8 *s = (u8 *)f->ebp, *u = (u8 *)f->esi, *a = (u8 *)f->edi;
@@ -169,7 +158,6 @@ static void note_spawn(struct frame *f)
     if (member) {
         pos[0] = member->x, pos[1] = member->y, pos[2] = member->z;
         *(float *)(a + 0x54) = *(float *)(a + 0x18f4) = member->yaw;
-        /* Keep the path through the first think and retain any slot swaps. */
         if (member->path)
             u[0x7d] = 1;
         u[0x7f] = member->slot;
@@ -179,16 +167,12 @@ static void note_spawn(struct frame *f)
         if (form[j].placed_off)
             pos[0] = form[j].x, pos[2] = form[j].z;
     }
-    /* The forward vector actor+0x70/+0x78: the
-       spawn writes only the yaw, so the reused actor kept its last occupant's
-       vector until its first character step, and the followers' first think
-       (0x447080) turned and pushed them along it. Write it from the yaw as
-       move_character_with_partner 0x411BA0 does (0x411D7A-0x411D9C). */
+    /* The spawn writes only the yaw, but the followers' first think (0x447080) reads the forward vector, which the
+       character step writes later (0x411D7A). */
     sin_cos(*(float *)(a + 0x54), (float *)(a + 0x70), (float *)(a + 0x78));
     *(float *)(a + 0x74) = 0;
 }
-/* 44071B, after the game initialized the route and waypoint. Restore the
-   direction only once the actor has its final yaw. The mount owns its motion. */
+/** Hook at 0x44071B: the game has set up the route and waypoint, and the actor has its final yaw. */
 static void handover(struct frame *f)
 {
     u8 *u = (u8 *)f->esi, *a = (u8 *)f->edi;
@@ -203,19 +187,16 @@ static void handover(struct frame *f)
     if (m->mounted || (RWORD(u, 0xbc) & 0x800)) {
         return;
     }
-    /* The body is drawn running only while the squad position carries it
-       (step_body); a body its think steers but the march holds stays as drawn. */
     if (m->body && !m->moved)
         return;
     int impulse = !m->input && (m->c0 & 0x30);
     if (m->input || impulse) {
-        u32 c0 = RWORD(u, 0xc0) & ~0x3bu; /* bits 0x1, 0x2, 0x8, 0x10, 0x20 */
+        u32 c0 = RWORD(u, 0xc0) & ~0x3bu;
         float v[4] = {impulse ? m->ivx : m->raw_x, 0, impulse ? m->ivz : m->raw_z, 0};
         if (m->input && m->path) {
-            /* 44C080 compares the next goal with the previous request at +18.
-               The spawn's cell is unrelated to the route we are restoring. */
+            /* 0x44C080 compares the next goal with the request at unit+0x18. */
             memcpy(u + 0x18, m->requested, sizeof m->requested);
-            /* A different stock roll requires a fresh plan. */
+            /* The spawn rolls rec+0x20 (0x440396), and a plan depends on it (0x4AA1A0). */
             int compatible = RWORD(u, 0x58) == RWORD(m->rec, 0x20);
             if (compatible)
                 memcpy(u + 0x38, m->rec, sizeof m->rec);
@@ -270,7 +251,7 @@ static void seed_idle(struct frame *f)
     if (i >= SQUADS || initializing != i || j >= 13 || !RP(a, 0xe98) || !RP(a, 0x18cc) || motion_index(a) != 0)
         return;
     u32 last;
-    /* get_motion_last_frame 0x4031A0: eax = motion entry, ecx = actor. */
+    /* 0x4031A0 takes the motion entry in eax and the actor in ecx. */
     u8 *self = a;
     __asm__ volatile("call *%2" : "=a"(last), "+c"(self) : "r"(0x4031a0), "a"(RP(a, 0x18cc)) : "edx", "cc", "memory");
     struct spot p = {0};

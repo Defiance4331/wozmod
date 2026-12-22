@@ -17,7 +17,7 @@ import math
 import struct
 from dataclasses import dataclass
 
-EVENT_TICKS = 60  # an event scene's clock counts 60 a second (runner 0x49D9A0)
+EVENT_TICKS = 60
 SPEAK, CLEAR, CAPTION = 5, 1, 0
 _FIELD = {0: "B", 1: "H", 2: "I", 3: "B", 4: "H", 5: "I", 6: "f", 7: "I", 8: "I"}
 
@@ -27,20 +27,23 @@ def tick_of(gate: float) -> int:
     return max(0, math.ceil(gate))
 
 
-@dataclass(eq=False)  # a record is itself: two clears with the same fields are two records
+@dataclass(eq=False)
 class Record:
-    at: int | None  # absolute offset in the file; None for an added record until it is written
+    """One record of a chain, equal only to itself: two clears can hold the same fields. at is its offset in the file
+    (None until an added record is written), tick the frame it runs at, depth how many conditional blocks it is in (a
+    block's own open and close count), new an added record's bytes with their link field."""
+
+    at: int | None
     kind: int
     sub: int
     fields: tuple
-    tick: int  # the frame it runs at
-    depth: int  # how many conditional blocks it is inside (the block's own open and close records count as in)
-    new: bytes | None = None  # the bytes of an added record, link field included
+    tick: int
+    depth: int
+    new: bytes | None = None
 
     @property
     def text(self) -> bool:
         return self.kind == 5 and self.sub in (SPEAK, CLEAR, CAPTION)
-
 
 
 def record_chain(data: bytes, base: int, order: str = "<") -> list[Record]:
@@ -73,20 +76,27 @@ def record_chain(data: bytes, base: int, order: str = "<") -> list[Record]:
 
 @dataclass(frozen=True)
 class EventWindow:
+    """When a subtitle shows, in ticks from its sub-scene's start. index is its line index and voice index; end_by is
+    "clear", "speak", "caption" or "end" (of the sub-scene); a clear on the tick another line or caption starts counts
+    as "speak", one at the sub-scene's end as "end". in_block: a conditional block holds its speak or what ends
+    it, so end may be wrong."""
+
     sub: int
-    index: int  # the line index: also the voice index
-    start: int  # ticks from the sub-scene start
+    index: int
+    start: int
     end: int
-    end_by: str  # "clear", "speak", "caption" or "end" (the sub-scene ends)
-    in_block: bool  # the speak or what ends it is inside a conditional block: the simulation cannot tell its end
-    text: bytes = b""  # the line record's text
+    end_by: str
+    in_block: bool
+    text: bytes = b""
 
 
 @dataclass(frozen=True)
 class EventCaption:
+    """A place caption: ordinal counts within its sub-scene, offset is where its text starts in the file."""
+
     sub: int
-    ordinal: int  # the place caption's place among its sub-scene's captions
-    offset: int  # of its text in the file
+    ordinal: int
+    offset: int
     text: bytes
 
 
@@ -108,9 +118,11 @@ def event_file(data: bytes, order: str = "<") -> bool:
 
 @dataclass(frozen=True)
 class EventScene:
+    """An event file's subtitle windows, its place captions and each sub-scene's length in ticks."""
+
     windows: list[EventWindow]
     captions: list[EventCaption]
-    lengths: tuple[float, ...]  # each sub-scene's length in ticks
+    lengths: tuple[float, ...]
 
     def lines(self) -> set[int]:
         return {w.index for w in self.windows}
@@ -150,14 +162,10 @@ def event_scenes(data: bytes, order: str = "<") -> EventScene:
                 end_by = "end" if following is None else {0: "caption", 1: "clear"}.get(records[following[1]].sub, "speak")
                 after = texts[k + 2] if k + 2 < len(texts) else None
                 if end_by == "clear" and after and after[0] == following[0] and records[after[1]].sub != 1:
-                    end_by = "speak"  # cleared on the tick the next line starts: the next line ends it
+                    end_by = "speak"
                 if end_by == "clear" and following[0] >= length:
-                    end_by = "end"  # cleared on the sub-scene's last frame: the scene end ends it
+                    end_by = "end"
                 windows.append(EventWindow(sub, index, t, following[0] if following else tick, end_by,
                                            records[i].depth > 0 or (following is not None and records[following[1]].depth > 0),
                                            text))
     return EventScene(windows, captions, tuple(lengths))
-
-
-# ---------------------------------------------------------------------------------------------------------------
-# Donor truth: what each donor clip says, by the donor game's own pairing of clip and text.

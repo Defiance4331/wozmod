@@ -8,8 +8,8 @@ clip (a donor script, event or narration line carries the clip it plays), the do
 time, or the donor scene's place caption. None of it comes from the pairing tools that made the table
 (`script_alignment.official_pairs`, its `EVENTS` map) or from the table.
 
-What the runtime does is modelled in one place below ("The runtime"): which loose file it serves in each voice
-mode, and which key each text hook looks up. `tests/test_text_contexts.py` pins that model against
+What the runtime does is modelled in one place below (LOOSE_FOLDERS to shown_text): which loose file it serves in each
+voice mode, and which key each text hook looks up. `tests/test_text_contexts.py` pins that model against
 `runtime/english_runtime.c`; change both together.
 """
 
@@ -45,21 +45,8 @@ from wozmod.text.keys import english_voice_form, event_voice_form
 from wozmod.text.stock import stage_line_form
 
 
-# ---------------------------------------------------------------------------------------------------------------
-# The runtime. Keep in step with runtime/english_runtime.c (tests/test_text_contexts.py compares them).
-
-# loose_dirs: the folders under wozmod/ the runtime serves archive entries from, and whether a folder is the
-# voice one, served in place of the other only while the voices are English (served()).
 LOOSE_FOLDERS = (("entries", False), ("captions", False), ("captions/voice", True))
-
-# The hooks that look each kind of text up in the table, in order: hook 9 (voiced_line) looks a script line or quote
-# up with its @NNNN suffix (a spoken stage line with its stage and line before that), then the window hook 6 looks
-# the bare text up; the event draw (0x49EAE4, 0x49EB1F) and narration reach hook 1 (draw text) with the drawn string. A kind with no hook is shown as the served file holds it:
-# a movie cue (hook 44 only fits it), since the installer writes each captioned movie's schedule with its English.
 LOOKUP_HOOKS = {"movie": (), "event": (1,), "caption": (1,), "mesc": (1,), "stage": (9, 6), "quote": (9, 6)}
-# The narration entries whose lines the runtime keys by voice (runtime page_voice): the WO1 pages' draw
-# (NARRATION_DRAW, 4073) and the still events' (STILL_DRAW for camp talk 4105, STILL_Z_DRAW for 4103). The Z pages
-# 4071 are looked up by text.
 VOICE_KEYED_MESC = VOICE_KEYED
 
 
@@ -101,20 +88,15 @@ def shown_text(table: bytes, kind: str, raw: bytes, voice_id: int | None = None,
     return (keys[-1] if keys else raw), None
 
 
-# ---------------------------------------------------------------------------------------------------------------
-# Voice ids, as the stock game numbers them.
-
-CAMP_TALK = 4105  # the LINKDATA1 entry of the WO1 still events
-# Narration and camp talk: LINKDATA1 entry -> the donor and its ENS entry holding the same lines in the same blocks
-# (script_alignment.NARRATION). Each plays the ids narration_voices gives it; the donor line in the same place plays
-# the record the installer's narration block maps that id to (formats.voice_ids NARRATION_VOICES), as both programs
-# pick the line and its voice by the same page, scene or record (tests/test_voice_blocks.py).
+CAMP_TALK = 4105
 DONOR_MESC = {stock: (donor, X360_ENS[member] if donor == "wo2-x360" else member)
               for stock, donor, member in NARRATION}
 QUOTES_ENTRY, WO1_QUOTES, WO2_QUOTES, PSP_QUOTES = 4084, 21, 17, 27
-WO1_SCRIPTS = range(88, 148)  # WO1 X360 ENS: the stage scripts (loader 0x8219D948 reads ENS 88 + stage)
-WO2_SCRIPTS = range(103, 171)  # WO2 X360 ENS: the stage scripts, PS2 members 2796-2863
-PSP_SCRIPTS = range(270, 282)  # WO2 PSP FNS: the Z Dream stage scripts
+# Stage s loads WO1 X360 ENS 88 + s (0x8219D978), WO2 X360 ENS 103 + s (0x821B9C24) and PSP member 198 + s (0x1524E4).
+WO1_SCRIPTS = range(88, 148)
+WO2_SCRIPT_ENTRIES = range(103, 171)
+PSP_SCRIPTS = range(270, 282)
+ENGLISH_CAPTION_DONOR = "wo2-x360"
 
 
 def narration_record(donor: str, voice_id: int) -> int | None:
@@ -125,18 +107,17 @@ def narration_record(donor: str, voice_id: int) -> int | None:
     return None
 
 
-# ---------------------------------------------------------------------------------------------------------------
-# Donor truth: what each donor clip says, by the donor game's own pairing of clip and text.
-
 @dataclass(frozen=True)
 class DonorLine:
+    """A donor game's English for a line, and its table pointer, like ("wo1-x360", "ens", 249, "event", 150)."""
+
     donor: str
-    pointer: tuple  # a table pointer to the line: ("wo1-x360", "ens", 249, "event", 150)
+    pointer: tuple
     text: str
 
 
-Clip = tuple[str, int]  # (donor, record in that donor's voice bank)
-DREAM_SCENE = "wo2-psp-movie"  # a Clip donor: the take cut from the WO2 PSP movie of event (its record) 402-413
+Clip = tuple[str, int]
+DREAM_SCENE = "wo2-psp-movie"
 
 
 def _line(donor: str, pointer: tuple, raw: bytes) -> DonorLine | None:
@@ -205,10 +186,6 @@ def _english_cues(data: bytes) -> list[tuple[int, int, str | None]]:
     return [(start, end, donor_text(raw)) for start, end, raw in caption_cues(data)]
 
 
-
-# ---------------------------------------------------------------------------------------------------------------
-# Contexts.
-
 @dataclass(frozen=True)
 class Window:
     start: int
@@ -219,21 +196,26 @@ class Window:
 
 @dataclass(frozen=True)
 class Context:
-    id: str  # "movie021.c1", "event283.1.150", "caption219.5.0", "stage107.31", "quote12.7", "mesc4105.162"
-    kind: str  # movie, event, caption, stage, quote, mesc
+    """One text where the player meets it. id is like "movie021.c1", "event283.1.150" or "mesc4105.162", stock the text
+    as the runtime's hook gets it, key None when no table row matched. voice is the (donor, bank record) that plays,
+    None for the stock take or no voice; movie is "donor:path" or "stock". donor_window and stock_window are an event
+    line's window in those scenes, neighbours the ids of the lines next to it."""
+
+    id: str
+    kind: str
     mode: str
-    stock: bytes  # the stock text as the hook sees it
+    stock: bytes
     voice_id: int | None
-    voice: Clip | None  # the donor clip that plays, or None for the stock Japanese take (or no voice)
-    shown: bytes  # what the player reads
-    key: bytes | None  # the table key that matched, or None (the text was shown as served)
-    row: dict | None  # the table row behind key
-    candidates: tuple[DonorLine, ...]  # the donor English for what plays here
+    voice: Clip | None
+    shown: bytes
+    key: bytes | None
+    row: dict | None
+    candidates: tuple[DonorLine, ...]
     window: Window | None = None
-    movie: str | None = None  # the movie file that plays: "wo2-x360:data/movie/MEV01.wmv" or "stock"
-    donor_window: Window | None = None  # an event line's window in the donor scene that holds it
-    stock_window: Window | None = None  # an event line's window in the stock scene
-    neighbours: tuple[str, ...] = field(default=(), compare=False)  # ids of the lines next to it
+    movie: str | None = None
+    donor_window: Window | None = None
+    stock_window: Window | None = None
+    neighbours: tuple[str, ...] = field(default=(), compare=False)
 
     @property
     def text(self) -> str:
@@ -278,8 +260,6 @@ class World:
     def __init__(self, stock: Path, donors: Path, mod: Path, data: Path):
         self.stock, self.donors, self.mod, self.data = Path(stock), Path(donors), Path(mod), Path(data)
         self.folders = DonorsFolder(self.donors)
-
-    # --- inputs -------------------------------------------------------------------------------------------------
 
     @cached_property
     def table(self) -> bytes:
@@ -343,8 +323,6 @@ class World:
     def movies(self) -> list[dict]:
         return json.loads((self.data.parent / "movies.json").read_text(encoding="utf-8"))["movies"]
 
-    # --- donor truth --------------------------------------------------------------------------------------------
-
     @cached_property
     def wo1_events(self) -> dict[int, bytes]:
         return _event_files(self.wo1_ens)
@@ -365,7 +343,7 @@ class World:
 
         for entry, data in self.wo1_ens.read(WO1_SCRIPTS).items():
             add(script_records("wo1-x360", "ens", entry, [r.value for r in parse_script(data, ">").dialog.records]))
-        for entry, data in self.wo2_ens.read(WO2_SCRIPTS).items():
+        for entry, data in self.wo2_ens.read(WO2_SCRIPT_ENTRIES).items():
             add(script_records("wo2-x360", "ens", entry, [r.value for r in parse_script(data, ">").dialog.records]))
         for member in PSP_SCRIPTS:
             add(script_records("wo2-psp", "fns", member,
@@ -415,8 +393,6 @@ class World:
         best = max(self.donor_scenes[donor], key=lambda e: score(self.donor_scenes[donor][e]), default=None)
         return (donor, best) if best is not None and score(self.donor_scenes[donor][best])[0] else None
 
-    # --- contexts -----------------------------------------------------------------------------------------------
-
     def _shown(self, kind: str, raw: bytes, voice_id: int | None = None, line: tuple[int, int] | None = None,
                english_voice: bool = False) -> tuple[bytes, bytes | None, dict | None]:
         shown, key = shown_text(self.table, kind, raw, voice_id, line, english_voice)
@@ -462,14 +438,14 @@ class World:
 
     def dub_cues(self, entry: int) -> list[tuple[int, int, str]]:
         """A WO1 dub movie's cues: the French schedule's times on the stock clock, each with the words the dub says
-        there (data/text/dub_captions.json, owner-approved transcripts; ledger text.md row 13)."""
+        there (data/text/dub_captions.json)."""
         from wozmod.text.resolver import DonorResolver
         movie = next(m for m in json.loads((self.data / "dub_captions.json").read_text(encoding="utf-8"))["movies"]
                      if m["timing"] == ["wo1-x360", "fns", entry])
         french = caption_cues((self.folders.folder("wo1-x360") / f"linkdata_fns/{entry}.bin").read_bytes())
         resolver = DonorResolver(self.donors)
         words = [resolver.resolve(cue) if isinstance(cue, list) else cue for cue in movie["cues"]]
-        stock = lambda t: int(t * CUE_TICKS / PAL_TICKS + 0.5)  # noqa: E731
+        stock = lambda t: int(t * CUE_TICKS / PAL_TICKS + 0.5)
         return [(stock(start), stock(end), text) for (start, end, _), text in zip(french, words, strict=True)]
 
     def event_contexts(self, mode: str) -> list[Context]:
@@ -505,23 +481,20 @@ class World:
                                      stock_window=stock_windows.get(ids[k]),
                                      neighbours=tuple(ids[max(0, k - 2):k] + ids[k + 1:k + 3])))
             spoken = {w.index for w in windows}
-            for index, raw in sorted(texts.items()):  # a line no speak record reaches: shown nowhere, listed for coverage
+            for index, raw in sorted(texts.items()):
                 if index not in spoken and raw.strip(b" \n\x81\x40"):
                     shown, key, row = self._shown("event", raw)
                     found.append(Context(f"event{ordinal}.-.{index}", "event", mode, raw, None, None, shown, key, row, ()))
             for c in captions:
                 shown, key, row = self._shown("caption", c.text)
                 line = None
-                if scene and scene[0] == "wo2-x360":  # the WO1 X360 event files caption their places in German
+                if scene and scene[0] == ENGLISH_CAPTION_DONOR:
                     donor_captions = [d for d in self.donor_scenes[scene[0]][scene[1]].captions
                                       if (d.sub, d.ordinal) == (c.sub, c.ordinal)]
                     line = donor_captions and _line(scene[0], (scene[0], "ens", scene[1], "cstr", donor_captions[0].offset),
                                                     donor_captions[0].text)
                 found.append(Context(f"caption{ordinal}.{c.sub}.{c.ordinal}", "caption", mode, c.text, None, None,
                                      shown, key, row, (line,) if line else ()))
-        # A place caption is one string shown in every scene at that place: each scene's donor caption is a
-        # candidate for all of them. Only WO2 X360 scenes hold English place captions: every WO1 X360 event file
-        # holds English subtitles but German place captions.
         by_text: dict[bytes, dict[tuple, DonorLine]] = {}
         for context in found:
             if context.kind == "caption":
@@ -539,7 +512,7 @@ class World:
         from wozmod.voices.events import donor_files, pair_scenes
 
         source, entries = donor_files(ordinal)
-        keys = [X360_ENS[e] if source == "wo2-x360" else e for e in entries]  # donor_scenes keys files by ENS entry
+        keys = [X360_ENS[e] if source == "wo2-x360" else e for e in entries]
         files = [self.donor_scenes[source][k] for k in keys if k in self.donor_scenes.get(source, {})]
 
         def lines(scene: EventScene) -> list[frozenset[int]]:
@@ -589,7 +562,7 @@ class World:
         found = []
         for t, table in enumerate(quote_tables(archive(self.stock / "LINKDATA1")[QUOTES_ENTRY])):
             for k, line in enumerate(table):
-                if not quote_slot_read(t, k) or (suffix := voice_suffix(line)) is None:  # never shown, or no voice
+                if not quote_slot_read(t, k) or (suffix := voice_suffix(line)) is None:
                     continue
                 voice_id = quote_voice(suffix)
                 clip, lines = self.clip_lines(voice_id, mode)
@@ -642,7 +615,7 @@ def audible_ends(world: World, clips: set[Clip], jobs: int | None = None) -> dic
         if set(by_clip) == set(clips):
             return by_clip
     from wozmod.formats.audio import decoded_clips, donor_clips
-    from wozmod.voices.events import audible_end  # the retimer's own measure
+    from wozmod.voices.events import audible_end
     pcm = decoded_clips(donor_clips(world.banks, clips), 16000, jobs, "measuring voice clips")
     return {clip: audible_end(data, 16000) for clip, data in pcm.items()}
 
@@ -667,7 +640,7 @@ def build_text_stage(stock: Path, donors: Path, out: Path) -> Path:
     wo1_events = world.wo1_ens.read(donor_event_entries("wo1-x360"))
     wo2_events = wo2_donor.members(donor_event_entries(WO2_X360.name))
     from wozmod.voices.events import audible_end as event_audible_end, clip_pcm
-    (out / "event-audible.json").write_text(json.dumps(  # measured as the retimer measures them
+    (out / "event-audible.json").write_text(json.dumps(
         {str(i): event_audible_end(pcm) for i, pcm in clip_pcm(clips).items()}), encoding="utf-8")
     build_event_schedules(stock_events, clips, out / "wozmod", None,
                           {"wo1-x360": (wo1_events, ">"), WO2_X360.name: (wo2_events, wo2_donor.order)})

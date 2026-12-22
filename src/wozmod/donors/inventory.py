@@ -87,7 +87,6 @@ WO1_X360 = Donor(
                   '6df832e16b6d8208b6701718767d4d6255dff9fe393fdafaf6584bf3fd449451'),
         DonorFile('linkdata_ens.lnk', 'data/LINKDATA_ENS.LNK', 484016128,
                   '1f6cc306c4912c536c1cfb3a070ec5c32dd594373a58d720e225bb4beba105bf'),
-        # Entries 369 to 372 of the French text archive: the caption schedules of mev02 to mev05, timed to the dub.
         DonorFile('linkdata_fns/369.bin', 'data/LINKDATA_FNS.LNK', 600,
                   '2aae3d78e54b7de2194e21d7c5fdc3a58d3e96d155b37ba1be98c77d994394d2', 482185216),
         DonorFile('linkdata_fns/370.bin', 'data/LINKDATA_FNS.LNK', 374,
@@ -130,7 +129,6 @@ WO2_PSP = Donor(
                   '07671edbcdc67a3c5c5eb28ef9dda2197a3e4613418fa56a906cd20341a647e4'),
         DonorFile('PSP_GAME/USRDIR/LINKDATA.BNS', 'PSP_GAME/USRDIR/LINKDATA.BNS', 224425984,
                   '16073121459020245b4cad88b146709aa2455e5fcc87824d3eb7fcc91e26686e'),
-        # Entry 9 of LINKDATA.BNS: unlettered 3D character renders used to restore the 14 stock-only Dream cards.
         DonorFile('linkdata_bns/9.bin', 'PSP_GAME/USRDIR/LINKDATA.BNS', 4744864,
                   '21b631478121b9f6b55fecbf56f606283393b9e13118755e8837dc9e8049b32f', 148508672),
         DonorFile('PSP_GAME/USRDIR/LINKDATA.CNS', 'PSP_GAME/USRDIR/LINKDATA.CNS', 60180480,

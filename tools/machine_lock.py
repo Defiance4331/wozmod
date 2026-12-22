@@ -45,16 +45,9 @@ from pathlib import Path
 
 from checkout import work
 
-MACHINE = ".machine.lock"  # a measuring run holds it exclusively; every other run holds it shared
-# The line of runs waiting for the machine: one ticket file per run, named by when it began to wait, locked by its run.
-# First come, first served, so neither a stream of games nor a benchmark's back-to-back runs can keep the others out.
+MACHINE = ".machine.lock"
 LINE = ".machine.line"
-# The kind a run holds the machine for, set for everything it starts, so a run inside one (a test run inside a
-# build, the commands of a measured run) goes on at once instead of waiting for its own run.
 HELD = "WOZMOD_MACHINE_LOCK"
-# Two games may run at once on the machine, from any checkout: every run holds one of these, in the main checkout's
-# work/, for its whole life, and writes its name and start into it so a waiting launch can say who holds
-# what.
 SLOTS = (".game-run.lock", ".game-run.1.lock")
 
 
@@ -92,12 +85,8 @@ def _alive(ticket: Path) -> bool:
     return False
 
 
-# What a run is: a run that measures time ("measure") holds the machine alone; a build, a game or a test run holds
-# it shared. A test run is short and goes ahead of the measuring runs, builds and games waiting (_place).
 Kind = Literal["measure", "build", "game", "test"]
 ALONE: Kind = "measure"
-# The tickets of runs that need the machine alone: a measuring run's, and a heavy run's from a checkout that still has
-# the lock from before measuring runs (every heavy run alone), which waits in the same line.
 ALONE_TICKETS = (f"-{ALONE}", "-heavy")
 
 
@@ -119,6 +108,17 @@ def _place(kind: Kind, line: Path) -> int:
     return 0 if holders((MACHINE,)) else int(waiting[0].name.split("-")[0]) + 1
 
 
+def _publish_ticket(line: Path, name: str, holder: str) -> int:
+    """Put the ticket name in line and return its descriptor, which holds it locked. No other run ever sees it unlocked,
+    which would mark it as a dead run's (_alive)."""
+    draft = line / f".{name}"
+    ticket = os.open(draft, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
+    fcntl.flock(ticket, fcntl.LOCK_EX)
+    os.write(ticket, holder.encode("utf-8"))
+    os.rename(draft, line / name)
+    return ticket
+
+
 def _wait_turn(kind: Kind, holder: str, poll: float) -> int:
     """Wait in line for the machine, then hold it: alone (a measuring run) or shared (any other, beside the shared runs
     next to it in line). A run goes in when no run ahead of it in line (_place) still waits (for a shared run: no
@@ -127,12 +127,7 @@ def _wait_turn(kind: Kind, holder: str, poll: float) -> int:
     line = work() / LINE
     line.mkdir(exist_ok=True)
     name = f"{_place(kind, line):020d}-{os.getpid()}-{kind}"
-    # Written under a hidden name, locked, then renamed: no one sees the ticket before its owner holds it.
-    draft = line / f".{name}"
-    ticket = os.open(draft, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
-    fcntl.flock(ticket, fcntl.LOCK_EX)
-    os.write(ticket, holder.encode("utf-8"))
-    os.rename(draft, line / name)
+    ticket = _publish_ticket(line, name, holder)
     told = False
     try:
         while True:
@@ -184,7 +179,6 @@ def waits(pid: int) -> str:
     return f"the machine, held by {_busy(ahead)}" + (f"; {len(ahead)} run(s) wait ahead" if ahead else "")
 
 
-# ioprio_set(2) by machine: the idle disk class for the calling thread (IOPRIO_WHO_PROCESS 1, who 0 = this thread).
 IOPRIO_SET = {"x86_64": 251, "aarch64": 30, "i686": 289}
 IDLE_CLASS = 3 << 13
 
@@ -223,7 +217,7 @@ def holding(kind: Kind, what: str, poll: float = 1.0):
     if fd is None:
         yield row
         return
-    before = resource.getrusage(resource.RUSAGE_CHILDREN)  # cumulative: a second hold in this process subtracts it
+    before = resource.getrusage(resource.RUSAGE_CHILDREN)
     start, began = time.time(), time.monotonic()
     os.environ[HELD] = kind
     try:
@@ -255,7 +249,7 @@ def holders(names: tuple[str, ...]) -> list[str]:
             try:
                 fcntl.flock(handle, fcntl.LOCK_SH | fcntl.LOCK_NB)
                 fcntl.flock(handle, fcntl.LOCK_UN)
-                continue  # free
+                continue
             except BlockingIOError:
                 pass
             try:
@@ -273,9 +267,7 @@ def run(command: list[str], kind: Kind = "build") -> tuple[int, float]:
     and the seconds it ran, not counting the wait."""
     with holding(kind, " ".join(command)) as row:
         began = time.monotonic()
-        child = subprocess.Popen(command)  # it inherits HELD and the lowest priority (hold())
-        # stopping this stops COMMAND, then frees the machine; after it the old handlers come back, so a stop between
-        # two of a bench's runs stops the bench
+        child = subprocess.Popen(command)
         kept = {sig: signal.signal(sig, lambda number, _frame: child.send_signal(number))
                 for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)}
         try:
@@ -291,7 +283,7 @@ def main(command: list[str]) -> int:
     if command[:1] in (["-h"], ["--help"]):
         print(__doc__.strip())
         return 0
-    if not command or command[0].startswith("-"):  # an option, never a command: it would wait in line, then not start
+    if not command or command[0].startswith("-"):
         print(f"machine_lock: {command[0]} is not an option; give the command to run" if command else __doc__.strip(),
               file=sys.stderr)
         return 2

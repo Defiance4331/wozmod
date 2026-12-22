@@ -8,7 +8,6 @@ from PIL import Image
 
 from wozmod.runtime.layout import DEFINES
 
-# The texts the runtime draws from the option sheet, in its band order: the labels, then the values.
 ROWS = ["TEXT LANGUAGE", "VOICE LANGUAGE", "FIELD OF VIEW", "FRAME RATE", "MOVING CAMERA FIX", "VSYNC",
         "ENGLISH", "JAPANESE", "FULLSCREEN", "WINDOWED", "BORDERLESS", "FULL+"]
 LABELS = 6
@@ -38,7 +37,7 @@ def test_hires_bank_carries_the_option_sheet_with_each_text_in_the_band_the_runt
     RATE label or WINDOWED where it means FULLSCREEN."""
     widths = {}
 
-    def draw(request):  # each text its own width, so a band's ink names the text in it
+    def draw(request):
         return lettered(widths.setdefault(request["text"], 40 + 6 * len(widths)))(request)
 
     letters(draw)
@@ -80,8 +79,8 @@ def test_option_sheet_centres_each_text_inside_its_room_on_its_baseline(letters,
     display mode's slot (the runtime's pitch less the 20 margin between words), squeezed when it fits, or off the
     baselines: labels on 34, values 3 px higher as the stock values sit."""
     widths = {text: 60 + 7 * k for k, text in enumerate(ROWS)}
-    widths["VOICE LANGUAGE"] = 350  # wider than the 300 room: must condense, never cut
-    widths["FULLSCREEN"] = 400  # wider than a display mode's slot
+    widths["VOICE LANGUAGE"] = 350
+    widths["FULLSCREEN"] = 400
 
     def draw(request):
         return lettered(widths[request["text"]])(request)
@@ -115,11 +114,10 @@ def test_option_value_sheets_letter_each_word_in_the_label_face_in_its_look(lett
         {"look": "value_lit", "text": text, "into": [0, 8 + 42 * k, 140, 40 + 42 * k]}
         for k, text in enumerate(("ALDER", "BIRCH"))]}]}
     _, art = hires_sheet(served, mapping, 4069, 15, plate=(256, 84, 42, 0), squeeze=True)[4069, 15]
-    # runtime value_lit 0x7F, 0x77, 0x4E (0x80 = 1) on white; DXT5 keeps a flat colour to within 4 a channel
     tint = (253, 237, 155)
     for k in range(2):
         band = art.crop((0, 126 * k, art.width, 126 * (k + 1)))
         left, _, right, bottom = band.getbbox()
         colours = {band.getpixel((x, 60))[:3] for x in range(left, right)}
         assert all(abs(c - t) <= 4 for colour in colours for c, t in zip(colour, tint, strict=True)), colours
-        assert (bottom, (left + right) / 2) == (31 * 3, 70 * 3)  # on the 31 px baseline, centred in the slot
+        assert (bottom, (left + right) / 2) == (31 * 3, 70 * 3)

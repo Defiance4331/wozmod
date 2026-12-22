@@ -1,7 +1,6 @@
 #ifndef WOZMOD_DISPLAY_FIT_H
 #define WOZMOD_DISPLAY_FIT_H
 
-/* The display sizes the Options list offers, each shown only when it fits the monitor the game is on. */
 static const unsigned short display_sizes[][2] = {
     {1280, 720}, {1280, 800}, {1366, 768}, {1440, 900}, {1600, 900}, {1680, 1050}, {1920, 1080}, {1920, 1200},
     {2560, 1080}, {2560, 1440}, {2560, 1600}, {3200, 1800}, {3440, 1440}, {3840, 1080}, {3840, 1600},
@@ -9,20 +8,21 @@ static const unsigned short display_sizes[][2] = {
 };
 #define DISPLAY_SIZES (sizeof display_sizes / sizeof *display_sizes)
 
-/* The game packs a 2D y as 16 bits around a 2048 px origin, so its layout space stays under 2048 px high. */
+/* The game packs a 2D y as (y + 2048) * 16 in the low 16 bits of a word, its depth above (0x54A5D6), so a layout
+   stays under 2048 px high. */
 #define DISPLAY_LAYOUT_MAX_H 2047
-/* The widest HUD area, "21:9": 12:5, so every 21:9 size in the list (up to 3840x1600) uses its edges. */
 #define DISPLAY_HUD_W 12
 #define DISPLAY_HUD_H 5
 
+/** Where the game's 16:9 layout space (SCREEN_W/H) sits in the back buffer: its corner x, y in back-buffer px, and
+    scale back-buffer px per layout px. hud is how far an edge HUD element moves outwards, in layout px. */
 struct display_fit {
-    unsigned int layout_w, layout_h;  /* the game's 2D layout space (SCREEN_W/H): a 16:9 area */
-    unsigned int scale;               /* back-buffer px per layout px */
-    int x, y;                         /* where the layout area's corner sits in the back buffer */
-    int hud;                          /* layout px an edge HUD element moves outwards (wider than 16:9 only) */
+    unsigned int layout_w, layout_h;
+    unsigned int scale;
+    int x, y;
+    int hud;
 };
 
-/* The centred 16:9 area of a w x h back buffer, laid out at full size or, past the 16-bit limit, at half. */
 static inline struct display_fit display_fit(unsigned int w, unsigned int h)
 {
     struct display_fit f;
@@ -39,8 +39,8 @@ static inline struct display_fit display_fit(unsigned int w, unsigned int h)
     return f;
 }
 
-/* A 2D clip c = {x0, x1, y0, y1} in layout px, into output px for an out_w x out_h output: the whole layout means
-   the whole output (an edge HUD element moved outward stays visible), anything smaller maps like a position. */
+/** Maps a 2D clip c = {x0, x1, y0, y1} in place from layout px to the px of an out_w x out_h output. A clip of the
+    whole layout becomes the whole output. */
 static inline void display_clip(const struct display_fit *f, unsigned int out_w, unsigned int out_h, unsigned int c[4])
 {
     if ((int)c[0] <= 0 && (int)c[2] <= 0 && c[1] + 1 >= f->layout_w && c[3] + 1 >= f->layout_h) {
@@ -51,8 +51,8 @@ static inline void display_clip(const struct display_fit *f, unsigned int out_w,
     c[2] = c[2] * f->scale + (unsigned int)f->y, c[3] = c[3] * f->scale + (unsigned int)f->y;
 }
 
-/* Add delta (layout px in 12.4) to every vertex X of a GIF packet of qwc quadwords: the XYZ2/XYZ3 entries of its
-   reglist tags. Packed data (A+D registers such as clips) never moves. */
+/** Moves the vertices of a GIF packet of qwc quadwords by delta, layout px in 12.4 fixed point: those in REGLIST
+    tags. PACKED data, such as clips, stays. */
 static inline void display_packet_shift(unsigned int *p, unsigned int qwc, int delta)
 {
     unsigned int *end = p + qwc * 4, *q, lo, hi, nloop, flg, nreg, l, j, r;
@@ -76,13 +76,13 @@ static inline void display_packet_shift(unsigned int *p, unsigned int qwc, int d
     }
 }
 
-/* Whether w x h fits a monitor whose desktop is mw x mh: the list offers no size larger than the monitor. */
 static inline int display_size_fits(unsigned int w, unsigned int h, unsigned int mw, unsigned int mh)
 {
     return w <= mw && h <= mh;
 }
 
-/* Size i when it fits the monitor, else the listed size with the most pixels that does (the first, when none does). */
+/** The index to use for listed size i on a monitor of mw x mh: i when it fits, else the largest size that does, else
+    0. */
 static inline unsigned int display_size_clamp(unsigned int i, unsigned int mw, unsigned int mh)
 {
     unsigned int k, best = 0, most = 0;
@@ -95,7 +95,7 @@ static inline unsigned int display_size_clamp(unsigned int i, unsigned int mw, u
     return best;
 }
 
-/* The list index of w x h, or -1. */
+/** The index of w x h in display_sizes, or -1. */
 static inline int display_size_index(unsigned int w, unsigned int h)
 {
     unsigned int i;

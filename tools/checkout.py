@@ -10,7 +10,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 
 
-EXPORTS = ("work", "verify", "trees")  # where tools/verify.py exports a tree to run it: MAIN/work/verify/trees/NAME
+EXPORTS = ("work", "verify", "trees")
 
 
 def main_checkout() -> Path:

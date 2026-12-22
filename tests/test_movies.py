@@ -22,7 +22,7 @@ from wozmod.movies import DATA
 
 DISC_VARIABLES = {"wo2-x360": "WOZMOD_WO2_X360_ISO", "wo1-x360": "WOZMOD_WO1_X360_ISO"}
 FILE_PROPERTIES = uuid.UUID("8cabdca1-a947-11cf-8ee4-00c00c205365").bytes_le
-TOLERANCE = 0.5  # seconds; the donor cuts run within 0.35 s of stock, neighbouring scenes differ by far more
+TOLERANCE = 0.5
 
 
 def _seconds(header: bytes) -> float:
@@ -33,6 +33,8 @@ def _seconds(header: bytes) -> float:
 
 
 def test_every_movie_row_matches_its_stock_scene_length():
+    """Bug: a row pairs a donor movie with another scene. Donor cuts run within 0.35 s of stock, neighbouring scenes
+    differ by far more. Alternate story credits have no stock slot of matching length and are skipped."""
     game = os.environ.get("WOZMOD_GAME")
     if not game or not Path(game, "movie").is_dir():
         pytest.skip("WOZMOD_GAME not set")
@@ -45,7 +47,7 @@ def test_every_movie_row_matches_its_stock_scene_length():
         with _open_disc(image, DONORS[name]) as disc:
             for row in (row for row in rows if row["donor"] == name):
                 if not re.fullmatch(r"movie\d{3}", row["slot"]):
-                    continue  # alternate story credits (movie027_wo1/wo2) have no matching-length stock slot
+                    continue
                 with disc.open(row["source"]) as member:
                     donor = _seconds(member.read(8192))
                 stock = _seconds(Path(game, "movie", row["slot"] + ".wmv").read_bytes()[:8192])

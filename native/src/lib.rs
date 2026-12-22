@@ -34,9 +34,6 @@ fn hash3(data: &[u8], at: usize) -> usize {
 /// Greedy parse: a run of 4+ equal bytes, else the longest (then nearest) back-reference, else literals.
 fn encode_stream(data: &[u8]) -> Vec<u8> {
     let n = data.len();
-    // The nearest earlier position with q's hash is q - back[q], when that is within the window (back[q] is 0 when
-    // none is): no match reaches further, so a 16-bit distance keeps the chains the walks follow at two bytes a
-    // position, not four. A stop is a position where a token can start.
     let mut head = vec![u32::MAX; 1 << HASH_BITS];
     let mut back = vec![0u16; n];
     let mut stop = vec![false; n];
@@ -512,7 +509,6 @@ fn encode_dxt5_blocks(rgba: &[u8], width: usize, height: usize, base: Option<Bas
                     raw[(ly * 4 + lx) * 4..][..4].copy_from_slice(&rgba[at..at + 4]);
                 }
             }
-            // a block the base already shows these pixels in keeps the base's bytes (edge blocks repeat pixels: never)
             if let Some(b) = &base {
                 if bx < b.width / 4 && by < b.height / 4 {
                     let same = (0..4).all(|ly| {
@@ -526,7 +522,6 @@ fn encode_dxt5_blocks(rgba: &[u8], width: usize, height: usize, base: Option<Bas
                     }
                 }
             }
-            // flat art repeats blocks: reuse the previous block's bytes
             if let Some((prev_raw, at)) = &last {
                 if *prev_raw == raw {
                     let copy: [u8; 16] = out[*at..*at + 16].try_into().unwrap();
@@ -615,6 +610,11 @@ fn wozmod_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<vulkan::SeparatorVulkan>()?;
     module.add_class::<separator::SeparatorNetwork>()?;
     module.add_function(wrap_pyfunction!(lips::lip_shapes, module)?)?;
+    module.add("LIP_SPEECH_RATE", lips::RATE)?;
+    module.add("LIP_SHAPES", lips::SHAPES)?;
+    module.add("LIP_UNLABELLED", lips::UNLABELLED)?;
+    module.add("PHONES", lips::PHONES)?;
+    module.add("PHONE_RATE", speech::RATE)?;
     module.add_function(wrap_pyfunction!(speech::aligned_phones, module)?)?;
     module.add_function(wrap_pyfunction!(speech::heard_phones, module)?)?;
     module.add_function(wrap_pyfunction!(streams::stream_alignments, module)?)?;
@@ -657,9 +657,11 @@ mod voice {
         *mut usize,
     ) -> i32;
 
+    /// Functions of a library, and the library, which must stay loaded as long as they are called.
     struct VoiceLibrary {
         transcode: TranscodeFn,
         free: FreeFn,
+        _library: Library,
     }
 
     static LIBRARIES: Mutex<Option<HashMap<PathBuf, &'static VoiceLibrary>>> = Mutex::new(None);
@@ -672,7 +674,6 @@ mod voice {
             return Ok(loaded);
         }
 
-        // SAFETY: Caller supplies the path to our pinned libwozmod_voice shared library.
         let lib = unsafe { Library::new(path) }.map_err(|e| format!("cannot load {}: {e}", path.display()))?;
         let (abi, init, transcode, free) = unsafe {
             let abi: AbiFn = *lib
@@ -699,9 +700,7 @@ mod voice {
         }
 
         unsafe { init() };
-        // Keep the library loaded for the lifetime of the process so cached function pointers stay valid.
-        std::mem::forget(lib);
-        let entry: &'static VoiceLibrary = Box::leak(Box::new(VoiceLibrary { transcode, free }));
+        let entry: &'static VoiceLibrary = Box::leak(Box::new(VoiceLibrary { transcode, free, _library: lib }));
         cache.insert(key, entry);
         Ok(entry)
     }

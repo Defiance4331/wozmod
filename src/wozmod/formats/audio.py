@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, BinaryIO
 
 from wozmod import ffmpeg, native, resources
 from wozmod.formats.linkdata import ps2_extents
-from wozmod.formats.voice_ids import MOZ_VOICE_IDS
+from wozmod.formats.voice_ids import STOCK_VOICE_IDS
 from wozmod.progress import report
 
 if TYPE_CHECKING:
@@ -231,7 +231,7 @@ def _vorbis_decoded_samples(payload: bytes) -> tuple[int, int]:
     to none. The final granule position is what the game plays: at most the last packet's samples below this.
     """
     stream = kovs_ogg(payload)
-    headers: list[bytes] = []  # the three header packets whole, then only each audio packet's first byte
+    headers: list[bytes] = []
     audio: list[int] = []
     packet, started, offset = bytearray(), False, 0
     while offset < len(stream):
@@ -266,20 +266,18 @@ def _vorbis_decoded_samples(payload: bytes) -> tuple[int, int]:
     return total, last
 
 
-SLOT_BYTES = 0x4EF84  # the game reads a voice clip whole into a buffer this long
+SLOT_BYTES = 0x4EF84  # the game reads a whole clip into a buffer this long (0x5D76EF)
 WO2_VORBIS_QUALITY = 7
 
-# The dialogue donors, in the order a voice id takes its clip from: the first whose clip for it is usable. The WO2 PSP's
-# lower-quality takes fill only lines neither Xbox 360 disc has.
-_DONORS = ("wo2-x360", "wo1-x360", "wo2-psp")
+_DONORS_BY_PRIORITY = ("wo2-x360", "wo1-x360", "wo2-psp")
 
-# A donor's dialogue voice bank: its clips' (byte offset, size) extents and its file.
 Bank = tuple[list[tuple[int, int]], Path]
 
 
 def dialogue_banks(*, wo1: Path | None = None, wo2: Path | None = None, psp: Path | None = None) -> dict[str, Bank]:
     """The dialogue voice bank of each donor given, by donor: wo1 and wo2 are Xbox 360 disc folders (linkdata_ans.idx
-    indexes link_vodat.bdx), psp the WO2 PSP's sound/voice_na.bns."""
+    indexes link_vodat.bdx), psp the WO2 PSP's sound/voice_na.bns. A bank is its clips' (byte offset, size) by
+    record, and its file."""
     banks = {}
     for donor, folder in (("wo2-x360", wo2), ("wo1-x360", wo1)):
         if folder is not None:
@@ -365,7 +363,7 @@ def donor_voice_choice(maps: Mapping[str, dict[int, int]], banks: Mapping[str, B
     Only the donors banks holds take part."""
     from collections import Counter
     chosen: dict[int, tuple[str, int]] = {}
-    for source in (donor for donor in _DONORS if donor in banks):
+    for source in (donor for donor in _DONORS_BY_PRIORITY if donor in banks):
         records, bank = banks[source]
         with bank.open("rb") as stream:
             digests = [hashlib.sha256(_read_at(stream, *record)).digest() for record in records]
@@ -376,10 +374,6 @@ def donor_voice_choice(maps: Mapping[str, dict[int, int]], banks: Mapping[str, B
     return chosen
 
 
-# KSDATAFORMAT_SUBTYPE_ATRAC3PLUS. Stereo dialogue in voice_na.bns (members from voice_ids.RECORD_BASE["wo2-psp"]
-# on, 280-byte frames) is 22050 Hz audio in a header that says 44100: the same line on the Xbox 360 disc is twice as
-# long and an octave lower, and rewriting this rate makes them match, apart from the Xbox clip's trailing padding.
-# Mono clips earlier in the bank are the stock takes at the labeled 44100.
 ATRAC3PLUS_GUID = bytes.fromhex("bfaa23e958cb7144a119fffa01e4ce62")
 
 
@@ -419,15 +413,12 @@ def _psp_dialogue_riff(riff: bytes) -> bytes:
         return riff
     out = bytearray(riff)
     struct.pack_into("<I", out, body + 4, 22_050)
-    struct.pack_into("<I", out, body + 8, align * 22_050 // 2048)  # one ATRAC3plus frame is 2048 samples
+    struct.pack_into("<I", out, body + 8, align * 22_050 // 2048)
     return bytes(out)
 
 
-# ffmpeg's ATRAC3plus decoder puts out this many samples before the first one the encoder's fact chunk counts from,
-# on top of the skip that chunk declares (2048 in every PSP clip). Measured: 28 PSP dialogue lines whose WO2 X360
-# take is the same edit trail it by 2416.58-2416.88 samples at 22050 Hz (median 2416.77), and the PSP's MEV_201
-# Japanese track trails stock movie200 by the same 2416-2418 samples at 44100 Hz, so the delay is in the decoder's
-# samples, not in either reference.
+# Samples ffmpeg's decoder puts out before the recording, past the skip a clip's fact chunk declares. Measured; PPSSPP
+# skips 368: https://github.com/hrydgard/ppsspp/blob/master/Core/HLE/AtracBase.h
 ATRAC3PLUS_DECODER_DELAY = 369
 
 
@@ -449,15 +440,12 @@ def _donor_voice_clips(maps: Mapping[str, dict[int, int]], banks: Mapping[str, B
     """Convert the donor RIFF clips donor_voice_choice picks, with each clip's source. ffmpeg reads any RIFF codec
     the donors use (Xbox 360 XMA, PSP ATRAC3plus) and every clip leaves as 48 kHz mono Vorbis."""
     chosen = donor_voice_choice(maps, banks)
-    sources = {moz_id: source for source in _DONORS for moz_id, (picked, _) in chosen.items() if picked == source}
-    # The Ogg granule positions, which the game reads as the clip's length, come from the frame timestamps.
-    # ffmpeg's RIFF reader packs two ATRAC3plus frames per packet but stamps one frame's duration, so the PSP
-    # timestamps repeat and advance at half speed: asetpts numbers them by the decoded samples instead, rounded
-    # because it truncates the quotient and N/SR/TB can land a hair under the whole number (one sample short).
-    # A stereo clip (PSP dialogue: the same signal in both channels) becomes mono as the mean of its channels.
-    # -ac 1 is not that: into the encoder's float samples it mixes each channel at 0.707, 3 dB over either one.
-    # An ATRAC3plus clip first loses the decoder's start padding and the encoder's tail (_atrac3plus_samples), so
-    # a PSP line starts with its subtitle as an XMA one does, and asetpts numbers what is left from zero.
+    sources = {moz_id: source for source in _DONORS_BY_PRIORITY
+               for moz_id, (picked, _) in chosen.items() if picked == source}
+    # asetpts: a packet of several ATRAC3plus frames gets the duration of one, so its timestamps run slow
+    # (https://github.com/FFmpeg/FFmpeg/blob/master/libavcodec/utils.c). round: asetpts truncates
+    # (D2TS in https://github.com/FFmpeg/FFmpeg/blob/master/libavfilter/filters.h). pan: -ac 1 adds the channels at
+    # 0.707 each (https://github.com/FFmpeg/FFmpeg/blob/master/libswresample/rematrix.c).
     def filters(riff: bytes) -> str:
         mono = ",pan=mono|c0=0.5*c0+0.5*c1" if _channels(riff) == 2 else ""
         span = _atrac3plus_samples(riff)
@@ -465,7 +453,7 @@ def _donor_voice_clips(maps: Mapping[str, dict[int, int]], banks: Mapping[str, B
             "" if span[1] is None else f":end_sample={span[1]}") + ","
         return trim + "asetpts=round(N/SR/TB)" + mono
 
-    with ExitStack() as files:  # each clip is read from its bank only when its batch starts
+    with ExitStack() as files:
         streams = {source: (files.enter_context(bank.open("rb")), records) for source, (records, bank) in banks.items()}
 
         def read_riff(moz_id: int) -> bytes:
@@ -553,14 +541,13 @@ def vorbis_records(sources: Mapping[int, tuple[list[str], bytes, str]], jobs: in
                 yield before, data, vorbis(audio_filters)
 
         oggs = ffmpeg.each(jobs_of(), len(moz_ids), jobs, label, span)
-        return dict(zip(moz_ids, map(_kovs_record, oggs), strict=True))  # each Ogg stream let go of once wrapped
+        return dict(zip(moz_ids, map(_kovs_record, oggs), strict=True))
 
     clips = encode(list(sources), WO2_VORBIS_QUALITY, span)
-    # The game reads a clip whole into a SLOT_BYTES buffer: a clip that does not fit is encoded again, one step lower.
     for quality in range(WO2_VORBIS_QUALITY - 1, -1, -1):
         if not (long := [i for i, clip in clips.items() if len(clip) > SLOT_BYTES]):
             break
-        clips |= encode(long, quality, (span[1], span[1]))  # progress stays put
+        clips |= encode(long, quality, (span[1], span[1]))
     return clips
 
 
@@ -577,10 +564,10 @@ def english_voice_clips(maps: Mapping[str, dict[int, int]], banks: Mapping[str, 
     stereo: set[int] = set()
     if "wo2-psp" in banks:
         extents, bank = banks["wo2-psp"]
-        with bank.open("rb") as stream:  # a PSP id's clip is its mapped record (donor_voice_choice)
+        with bank.open("rb") as stream:
             stereo = {i for i, source in sources.items()
                       if source == "wo2-psp" and _channels(_read_at(stream, *extents[maps["wo2-psp"][i]])) == 2}
-    samples = lambda record: parse_kovs_record(record, verify_checksums=False)[2].sample_count  # noqa: E731
+    samples = lambda record: parse_kovs_record(record, verify_checksums=False)[2].sample_count
     wo1 = [moz_id for moz_id, source in sources.items() if source == "wo1-x360"]
     takes = stock.clips(stock_ids.get(moz_id, moz_id) for moz_id in wo1)
     stock_takes = {moz_id for moz_id in wo1 if samples(clips[moz_id]) == samples(takes[stock_ids.get(moz_id, moz_id)])}
@@ -606,7 +593,7 @@ def english_voice_bank(clips: dict[int, bytes], out: BinaryIO) -> None:
         if (ogg.sample_rate, ogg.channels) != (48_000, 1) or len(data) > SLOT_BYTES:
             raise VoiceBankError(f"voice id {moz_id} is not a 48 kHz mono clip under {SLOT_BYTES} bytes")
         decoded, last = _vorbis_decoded_samples(data)
-        if not 0 <= decoded - ogg.sample_count <= last:  # the game stops a clip at its declared length
+        if not 0 <= decoded - ogg.sample_count <= last:
             raise VoiceBankError(f"voice id {moz_id} declares {ogg.sample_count} samples but holds {decoded}")
         struct.pack_into("<II", table, 4 + 8 * moz_id, at, len(data))
         at += _aligned_size(len(data))
@@ -618,22 +605,16 @@ def english_voice_bank(clips: dict[int, bytes], out: BinaryIO) -> None:
 
 def _bank_ids(clips: Iterable[int]) -> int:
     """How many voice ids a bank of these clips indexes: every stock id, then any slot past them."""
-    return max(MOZ_VOICE_IDS, max(clips, default=0) + 1)
+    return max(STOCK_VOICE_IDS, max(clips, default=0) + 1)
 
 
-# The WO2 PSP's English recorded in stereo plays this much louder, in mB (text ledger rows 53 and 54), on top of the
-# raise of all dialogue: the runtime applies it on the dialogue stream (runtime/sound_headroom.h), not in the clip,
-# where 784 of the 876 PSP clips would pass full scale. Basis (work/handbacks/psp-dialogue-gain.md): one channel of
-# the PSP's stereo dialogue measures -15.2 LUFS pooled, against -12.5 for the Xbox 360 English and -12.6 for the stock
-# Japanese of the same ids; the donors' own playback gains and music masters give +2.6 dB (sigma 1.1). The PSP's mono
-# clips (the Z Dream briefings 580-591, and 94-95) were mastered at the others' level and play without it: with it
-# the briefings played 3.8 dB over their stock takes, against 1.1 for the Xbox 360 briefings.
 PSP_DIALOGUE_GAIN_MB = 270
 
 
 def voice_gains(clips: Iterable[int], raised: Collection[int]) -> bytes:
     """voice/Gains.bin for a bank of these clip ids: u32 id count, as the bank indexes, then each id's clip gain in
-    mB, s16: PSP_DIALOGUE_GAIN_MB for an id in raised, 0 for any other."""
+    mB, s16: PSP_DIALOGUE_GAIN_MB for an id in raised, 0 for any other. The runtime applies it as it plays:
+    in the clips themselves it would put most of the PSP's past full scale."""
     gains = [0] * _bank_ids(clips)
     for voice in raised:
         gains[voice] = PSP_DIALOGUE_GAIN_MB

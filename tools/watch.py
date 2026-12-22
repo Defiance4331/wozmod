@@ -21,8 +21,7 @@ def git(*args: str) -> bytes:
     return subprocess.check_output(["git", *args])
 
 
-# These workloads were compared case for case with ordinary pytest. New files keep their plugins.
-CORE = {"tests/test_frame_tie.py", "tests/test_menu_sheets.py", "tests/test_display_fit.py"}
+SAME_RESULT_WITHOUT_PLUGINS = {"tests/test_frame_tie.py", "tests/test_menu_sheets.py", "tests/test_display_fit.py"}
 ENVIRONMENT = {Path(sys.executable), Path(sys.prefix) / "pyvenv.cfg", Path(sysconfig.get_path("purelib"))}
 
 
@@ -40,8 +39,13 @@ def stamps() -> dict[Path, tuple]:
     return result
 
 
+IN_ATTRIB, IN_CLOSE_WRITE, IN_MOVED_FROM, IN_MOVED_TO, IN_CREATE, IN_DELETE = 0x04, 0x08, 0x40, 0x80, 0x100, 0x200
+
+
 def wait_for_save(state):
-    """Notifications only wake the watcher. A full scan also catches lost events and new directories."""
+    """Return on a save, or after 2 s, and at once when a file has changed since state was taken: a save made before the
+    watches exist notifies no one. Notifications only wake the watcher. A full scan also catches lost events and new
+    directories."""
     if sys.platform != "linux":
         time.sleep(0.15)
         return
@@ -54,11 +58,9 @@ def wait_for_save(state):
         time.sleep(0.15)
         return
     try:
-        # inotify.h: attributes, close after write, moves, creation and deletion.
-        events = 0x04 | 0x08 | 0x40 | 0x80 | 0x100 | 0x200
+        events = IN_ATTRIB | IN_CLOSE_WRITE | IN_MOVED_FROM | IN_MOVED_TO | IN_CREATE | IN_DELETE
         for parent in {p.parent for p in state}:
             libc.inotify_add_watch(fd, os.fsencode(parent), events)
-        # Close the gap between the last scan and installing the watches.
         if stamps() == state:
             select.select([fd], [], [], 2)
     finally:
@@ -72,7 +74,7 @@ def read(paths) -> dict[Path, bytes]:
             if p not in ENVIRONMENT and p.is_file():
                 result[p] = p.read_bytes()
         except FileNotFoundError:
-            continue  # An atomic save raced the scan. The post-run scan discards this result.
+            continue
     return result
 
 
@@ -101,7 +103,8 @@ def suggest(changed, old, new) -> list[str]:
 
 def run(target: str, warm: bool, core: bool) -> tuple[int, str]:
     args = ["-q", "-p", "no:cacheprovider", target]
-    # A fixed timestamp and size can still mean different code. Never read project bytecode from another save.
+    # Python reuses the bytecode of a source whose timestamp and size are unchanged, even when its text differs:
+    # https://docs.python.org/3/reference/import.html#cached-bytecode-invalidation
     with tempfile.TemporaryDirectory() as cache, tempfile.TemporaryFile() as output:
         if not warm:
             code = subprocess.run([sys.executable, "-B", "-X", f"pycache_prefix={cache}", "-m", "pytest", *args],
@@ -182,9 +185,9 @@ def main() -> int:
             for name, value in sorted(hashes.items()):
                 digest.update(os.fsencode(name) + b"\0" + value)
             print(f"Preview {digest.hexdigest()[:12]}  {target} ({reason})", flush=True)
-            # The only optional plugins in the locked environment are xdist and Hypothesis.
-            standard = str(p) in CORE and core and not any(b"hypothesis" in data or b"pytest_plugins" in data
-                                        for path, data in current.items() if path == p or path.name == "conftest.py")
+            standard = str(p) in SAME_RESULT_WITHOUT_PLUGINS and core and not any(
+                b"hypothesis" in data or b"pytest_plugins" in data
+                for path, data in current.items() if path == p or path.name == "conftest.py")
             code, output = run(target, warm and core, standard)
             if code < 0:
                 output += f"Preview interrupted by signal {-code}\n"

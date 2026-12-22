@@ -32,7 +32,7 @@ else:
 __all__ = ["NAME", "ProcessTree", "console_ansi", "executable", "lower_priority", "match_folder_access",
            "memory", "release_name", "run_hidden", "settings_folder", "shared_library", "split_command", "staging_folder"]
 
-NAME = sys.platform  # the system, as the install record and the step keys name it
+NAME = sys.platform
 
 
 def staging_folder(parent: Path, prefix: str) -> Path:

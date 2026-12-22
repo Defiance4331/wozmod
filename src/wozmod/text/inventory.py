@@ -16,7 +16,7 @@ from .script_alignment import BRIEFINGS, MOZ_SCRIPTS, QUOTE_SLOTS, QUOTES
 JAPANESE = re.compile(rb"[\x81-\x9f\xe0-\xfc]")
 EVENTS = range(177, 414)
 CAPTIONS = range(145, 177)
-SCANNED = {*MOZ_SCRIPTS, *CAPTIONS, *EVENTS}  # the LINKDATA2 entries the inventory reads (a scan of all finds no more)
+SCANNED = {*MOZ_SCRIPTS, *CAPTIONS, *EVENTS}
 MESSAGES, MESSAGE_COUNT = 0x6DE4F0, 911
 MESC_SITES = {
     4071: DEFINES["NARRATION_DRAW"],
@@ -36,7 +36,7 @@ def inventory(stock: Path) -> dict[str, dict[bytes, object]]:
             found.setdefault(source, {})[text] = site
 
     linkdata2 = game_files.archive(stock / "LINKDATA2")
-    for ordinal, data in linkdata2.read(  # the Dream events come in several parts
+    for ordinal, data in linkdata2.read(
             o for o in sorted(SCANNED) if o in linkdata2 and (linkdata2.parts(o) == 1 or o in EVENTS)).items():
         if ordinal in CAPTIONS and len(data) >= 4:
             count = struct.unpack_from("<I", data)[0]
@@ -52,8 +52,6 @@ def inventory(stock: Path) -> dict[str, dict[bytes, object]]:
             script = parse_script(data)
         except ValueError:
             continue
-        # A stage shows a notice or a line only through a command (scripts.NOTICE, SPEAK), so a record no command
-        # shows is never seen and needs no row.
         shown = {(c[0], c[1] if c[0] == NOTICE else c[2]) for event in script.events for c in event}
         for r, record in enumerate(script.notices.records):
             if (NOTICE, r) in shown:
@@ -69,7 +67,7 @@ def inventory(stock: Path) -> dict[str, dict[bytes, object]]:
     formats, notices, *officers = quote_tables(data[QUOTES[0]])
     for line in formats + notices:
         add("quote formats", quote_text(line), ("window", 2))
-    for line in (table[k] for table in officers for k in QUOTE_SLOTS if k < len(table)):  # the slots a game shows
+    for line in (table[k] for table in officers for k in QUOTE_SLOTS if k < len(table)):
         add("officer quotes", quote_text(line), ("window", 1))
     for value in pointer_strings(game_files.exe(stock), MESSAGES, MESSAGE_COUNT, 4):
         add("exe messages", value, None)

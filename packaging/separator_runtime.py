@@ -20,8 +20,8 @@ import zipfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import pins  # noqa: E402
-import windows_imports  # noqa: E402
+import pins
+import windows_imports
 
 
 def wheel(folder: Path, name: str) -> Path:
@@ -50,7 +50,7 @@ def fetch(folder: Path) -> None:
                 if len(data) != pin["size"] or hashlib.sha256(data).hexdigest() != pin["sha256"]:
                     raise SystemExit(f"{pin['member']} in {pin['wheel']} is not the file {pins.PINS} pins")
                 (into / pin["file"]).write_bytes(data)
-                if system == "windows" and kind == "files":  # the Visual C++ runtime the library imports, beside it
+                if system == "windows" and kind == "files":
                     windows_imports.bundle(into / pin["file"], wheel(folder, pins.pins()["separator"]["imports"]["windows"]))
         if problem := pins.separator_problem(system, folder):
             raise SystemExit(problem)

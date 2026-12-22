@@ -160,7 +160,6 @@ fn main() {
         apply(&root, name, std::str::from_utf8(&diff).expect("a patch is UTF-8"));
     }
 
-    // config.h and sphinx_config.h, as the library's CMake would write them for this target.
     let windows = env::var("CARGO_CFG_TARGET_OS").unwrap() == "windows";
     let msvc = env::var("CARGO_CFG_TARGET_ENV").unwrap() == "msvc";
     let long = if windows || env::var("CARGO_CFG_TARGET_POINTER_WIDTH").unwrap() == "32" { 4 } else { 8 };
@@ -190,9 +189,8 @@ fn main() {
         .define("SPHINXBASE_EXPORTS", None)
         .warnings(false)
         .opt_level(2)
-        // The library's messages name their source file (__FILE__), which the compiler writes as the path it was given:
-        // in this build's own folders. The output folder last, as it may lie inside native/ and
-        // the last match wins.
+        // The compiler applies the last prefix that matches, and the output folder may lie inside native/:
+        // https://github.com/gcc-mirror/gcc/blob/master/gcc/file-prefix-map.cc
         .remap_source_path(&manifest, "native")
         .remap_source_path(&out, "out");
     let shim = manifest.join("csrc/ps_math.h");

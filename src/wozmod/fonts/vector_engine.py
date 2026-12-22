@@ -10,6 +10,9 @@ Zero FontForge dependency:
 - Paints fills (opaque or translucent), multi-stop vertical/specular gradients, single/double rings,
   outer borders, Gaussian glows, and drop shadows from an exact O(W*H) Felzenszwalb-Huttenlocher 2D
   Signed Distance Field (pure NumPy, zero scipy dependency).
+
+A `Contour` is `[start_xy, segment, ...]` in y-down design units. A segment is `("L", end_xy)` or
+`("C", c1, c2, end_xy)`.
 """
 from __future__ import annotations
 
@@ -22,7 +25,7 @@ from PIL import Image
 
 from .menu_effects import Label, blur, rgba_image
 
-Contour = list  # [start_xy, ("L", end_xy) | ("C", c1, c2, end_xy), ...]
+Contour = list
 
 
 @dataclass(frozen=True)
@@ -33,9 +36,6 @@ class GlyphOps:
     bbox: tuple[float, float, float, float] = field(default=(0.0, 0.0, 0.0, 0.0))
 
 
-# ---------------------------------------------------------------------------
-# 1. Clean Minimal-Knot Typographic Primitives (y-down design coordinates)
-# ---------------------------------------------------------------------------
 def _signed_area_xy(pts: list[tuple[float, float]]) -> float:
     n = len(pts)
     return 0.5 * sum(pts[i][0] * pts[(i + 1) % n][1] - pts[(i + 1) % n][0] * pts[i][1] for i in range(n))
@@ -48,7 +48,6 @@ def ensure_cw(contour: Contour) -> Contour:
         if seg[0] == "L":
             pts.append(seg[1])
         else:
-            # Sample midpoint for accurate area sign on curved contours
             p0 = pts[-1]
             p1, p2, p3 = seg[1], seg[2], seg[3]
             mid = (0.125 * p0[0] + 0.375 * p1[0] + 0.375 * p2[0] + 0.125 * p3[0],
@@ -56,7 +55,6 @@ def ensure_cw(contour: Contour) -> Contour:
             pts.extend([mid, p3])
     if _signed_area_xy(pts) >= 0:
         return contour
-    # Reverse contour segments
     rev: list = [contour[-1][-1]]
     prev = contour[0]
     segs = []
@@ -117,7 +115,7 @@ def smart_contour(nodes: list[tuple]) -> Contour:
             if abs(bow) <= 1e-6 or L <= 1e-6:
                 segs.append(("L", (x1, y1)))
             else:
-                nx, ny = dy / L, -dx / L  # outward normal on CW y-down contour
+                nx, ny = dy / L, -dx / L
                 c1 = (x0 + dx * (1.0 / 3.0) + nx * bow, y0 + dy * (1.0 / 3.0) + ny * bow)
                 c2 = (x0 + dx * (2.0 / 3.0) + nx * bow, y0 + dy * (2.0 / 3.0) + ny * bow)
                 segs.append(("C", c1, c2, (x1, y1)))
@@ -269,7 +267,6 @@ def tapered_blade(p0: tuple[float, float], p1: tuple[float, float],
     b1, b0 = (p1[0] - nx * w1 * 0.5, p1[1] - ny * w1 * 0.5), (p0[0] - nx * w0 * 0.5, p0[1] - ny * w0 * 0.5)
     if abs(waist) < 1e-4 and abs(tip_flare) < 1e-4:
         return ensure_cw([a0, ("L", a1), ("L", b1), ("L", b0), ("L", a0)])
-    # Smooth quadratic-as-cubic inward waist along both sides
     m_a = ((a0[0] + a1[0]) * 0.5 - nx * waist, (a0[1] + a1[1]) * 0.5 - ny * waist)
     m_b = ((b0[0] + b1[0]) * 0.5 + nx * waist, (b0[1] + b1[1]) * 0.5 + ny * waist)
     c1a = (a0[0] + 2.0 / 3.0 * (m_a[0] - a0[0]), a0[1] + 2.0 / 3.0 * (m_a[1] - a0[1]))
@@ -314,9 +311,6 @@ def contour_bounds(contours: list[Contour]) -> tuple[float, float, float, float]
     return (min(xs), min(ys), max(xs), max(ys))
 
 
-# ---------------------------------------------------------------------------
-# 2. Exact Boolean CSG Supersampled Rasterizer (ZERO FontForge!)
-# ---------------------------------------------------------------------------
 def _trace_contours(ctx: cairo.Context, contours: tuple[Contour, ...] | list[Contour], ox: float) -> None:
     for c in contours:
         if not c:
@@ -366,10 +360,6 @@ def rasterize_glyph_ops(placed: list[tuple[GlyphOps, float]],
     return cov
 
 
-# ---------------------------------------------------------------------------
-# 3. Exact 2D Euclidean Distance Transform & Unified SDF Style Renderer
-#    Felzenszwalb & Huttenlocher (2012), pure NumPy O(W*H), zero scipy!
-# ---------------------------------------------------------------------------
 def _edt_1d(f: np.ndarray) -> np.ndarray:
     n, m = f.shape
     v = np.zeros((n, m), dtype=np.int32)
@@ -434,7 +424,6 @@ def render_sdf(fill_cov: np.ndarray, st: dict, scale: float, top_px: float, cap_
     F = np.clip(fill_cov, 0.0, 1.0)
     sdf = sdf_from_coverage(F)
 
-    # Ring 1 (inner crisp rim)
     ring_r = st.get("ring", 0.0) * s
     if ring_r > 0:
         R1 = np.clip(0.5 + (ring_r - sdf), 0.0, 1.0)
@@ -443,7 +432,6 @@ def render_sdf(fill_cov: np.ndarray, st: dict, scale: float, top_px: float, cap_
     else:
         R1 = np.zeros_like(F)
 
-    # Optional Ring 2 (outer border outside Ring 1)
     ring2_r = st.get("ring2", 0.0) * s
     if ring2_r > 0:
         R2 = np.clip(0.5 + (ring2_r - sdf), 0.0, 1.0)
@@ -452,7 +440,6 @@ def render_sdf(fill_cov: np.ndarray, st: dict, scale: float, top_px: float, cap_
     else:
         R2 = np.zeros_like(F)
 
-    # Outer Gaussian glow
     glow_r = st.get("glow", 0.0) * s
     if glow_r > 0:
         G = np.clip(0.5 + (glow_r - sdf), 0.0, 1.0)
@@ -461,7 +448,6 @@ def render_sdf(fill_cov: np.ndarray, st: dict, scale: float, top_px: float, cap_
     else:
         G = np.zeros_like(F)
 
-    # Fill gradient
     t = np.clip(((np.arange(h) + 0.5) - top_px) / max(1.0, cap_px), 0.0, 1.0)
     if "stops" in st:
         pts = [p for p, _ in st["stops"]]

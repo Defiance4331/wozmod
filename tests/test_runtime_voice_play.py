@@ -7,9 +7,9 @@ import ctypes
 import pytest
 
 
-ID, FLAGS, WAITING, WAITING_ID = 0xC + 0x10, 0xC + 0x1C, 0xB0, 0xB4  # buffer 0 (0x40 bytes a buffer), the waiting load
-LOADED, NONE, END = 0x8, 2, 0x150  # END: the voice mode's end marker, no line
-OLD, LINE, OTHER = 0x97D, 0x97F, 0x980  # what the buffer held before, the waiting line, another clip
+ID, FLAGS, WAITING, WAITING_ID = 0xC + 0x10, 0xC + 0x1C, 0xB0, 0xB4
+LOADED, NONE, END = 0x8, 2, 0x150
+OLD, LINE, OTHER = 0x97D, 0x97F, 0x980
 
 
 class Start(ctypes.Structure):
@@ -73,8 +73,10 @@ class Game:
         self.data, self.until, self.cur, self.busy, self.now = [OLD, OLD], [0, 0], 0, 0, 0
         self.heard, self.notes = [], []
         self.expected, self.order = END, []
-        self.named, self.plays = [], []  # voice_waits' ids per buffer at each frame's end; each play: (frame, buffer, line)
-        self._calls = (IDLE(self.free), START(self.start), NOTE(self.note))  # kept alive while C holds them
+        self.named, self.plays = [], []
+        # ctypes callbacks must stay referenced while C holds them:
+        # https://docs.python.org/3/library/ctypes.html#callback-functions
+        self._calls = (IDLE(self.free), START(self.start), NOTE(self.note))
         self.stock = Stock(*self._calls)
 
     def word(self, at):
@@ -92,7 +94,7 @@ class Game:
         if self.free():
             self.data[slot], self.busy = line, self.read
 
-    def play(self, slot):  # 0x5D7BF0 behind hook 109: only a loaded buffer starts, and then it is no longer loaded
+    def play(self, slot):  # 0x5D7BF0: only a loaded buffer starts, and then it is no longer loaded
         self.voice.keep(ctypes.byref(self.kept), self.m, slot, (ctypes.c_uint * 3)(0, 0, 0))
         flags = self.word(FLAGS + 0x40 * slot)
         if flags.value & LOADED:
@@ -101,14 +103,14 @@ class Game:
             self.plays.append((self.now, slot, self.data[slot]))
             self.until[slot] = self.now + self.lengths.get(self.data[slot], 1)
 
-    def start(self, play, next_):  # 0x513720 as stock: nothing done while the reader is busy
+    def start(self, play, next_):  # 0x513720: nothing done while the reader is busy
         if not self.free():
             return 0
         if play < END:
             self.play(self.cur)
         self.cur ^= 1
         if next_ < END:
-            if self.now < self.until[self.cur]:  # its buffer still plays: the load waits (0x5D7500)
+            if self.now < self.until[self.cur]:  # 0x5D7500: the load of a buffer that still plays waits
                 self.word(WAITING).value, self.word(WAITING_ID).value = self.cur, next_
             else:
                 self.load(self.cur, next_)
@@ -116,14 +118,14 @@ class Game:
 
     def scene(self, order):  # 0x4B2AA0: the first line is expected and its clip loaded
         self.expected, self.order = order[0], list(order[1:])
-        self.voice.start(ctypes.byref(self.kept), END, self.expected, END, ctypes.byref(self.stock))  # hook 135
+        self.voice.start(ctypes.byref(self.kept), END, self.expected, END, ctypes.byref(self.stock))
 
-    def speak(self, line):  # 0x4A6BC0: only the expected line starts; the runtime's start (hook 135) returns 1
+    def speak(self, line):  # 0x4A6BC0: only the expected line starts
         if line == self.expected:
             self.expected = self.order.pop(0) if self.order else END
             self.voice.start(ctypes.byref(self.kept), line, self.expected, END, ctypes.byref(self.stock))
 
-    def stop(self):  # 0x5D82A0 behind hook 136: both buffers stop and are no longer loaded
+    def stop(self):  # 0x5D82A0: both buffers stop and are no longer loaded
         self.voice.stop(ctypes.byref(self.kept), END, ctypes.byref(self.stock))
         for slot in (0, 1):
             self.word(FLAGS + 0x40 * slot).value &= ~LOADED
@@ -131,10 +133,10 @@ class Game:
 
     def frame(self, now, events):
         self.now = now
-        if self.voice.frame(ctypes.byref(self.kept), self.m, ctypes.byref(self.stock)):  # hook 110
+        if self.voice.frame(ctypes.byref(self.kept), self.m, ctypes.byref(self.stock)):
             self.play(self.kept.slot)
-            self.kept.slot = NONE  # the runtime makes the play and lets it go
-        slot = self.word(WAITING).value  # 0x5D8590's waiting load: made once its buffer is quiet
+            self.kept.slot = NONE
+        slot = self.word(WAITING).value  # 0x5D8590: the waiting load is made once its buffer is quiet
         if slot != NONE and now >= self.until[slot]:
             self.load(slot, self.word(WAITING_ID).value)
             self.word(WAITING).value, self.word(WAITING_ID).value = NONE, 0xFFFFFFFF
@@ -145,9 +147,6 @@ class Game:
         self.busy -= 1
 
 
-# Each row runs frames: the runtime's frame start, the game's voice frame (its waiting buffer quiet from frame `quiet`),
-# then the scene's plays and the game's own new waits. Expected: the clips the player hears, in order.
-#  name                           waits for    reader busy  quiet  plays {frame: slot}  new wait {frame: (slot, id)}  heard
 ROWS = [
     ("stage 93 line 139",          (1, LINE),   2,           3,     {1: 1},              {},                           [LINE]),
     ("loaded before its play",     (1, LINE),   0,           0,     {2: 1},              {},                           [LINE]),
@@ -160,9 +159,9 @@ ROWS = [
 
 @pytest.mark.parametrize("row", ROWS, ids=[r[0] for r in ROWS])
 def test_a_line_whose_load_waited_past_its_play_is_heard(voice, row):
-    # Bug: release 1 lost stage 93's line 139: its load waited behind the longer English line 137 past the line's play,
-    # so the play found nothing loaded, and the load, made after the next line's, was dropped by the unreaped reader.
-    # A play kept after the voice stopped (a skipped scene) would be heard after its scene.
+    """Bug: release 1 lost stage 93's line 139: its load waited behind the longer English line 137 past the line's play,
+    so the play found nothing loaded, and the load, made after the next line's, was dropped by the unreaped reader.
+    A play kept after the voice stopped (a skipped scene) would be heard after its scene."""
     _, waiting, busy, quiet, plays, waits, heard = row
     game = Game(voice, waiting=waiting)
     game.busy, game.until[waiting[0] % 2] = busy, quiet
@@ -180,12 +179,8 @@ def test_a_line_whose_load_waited_past_its_play_is_heard(voice, row):
     assert game.heard == heard
 
 
-A, B, C, D = 0x10, 0x11, 0x12, 0x13  # an event sub-scene's lines, in play order
+A, B, C, D = 0x10, 0x11, 0x12, 0x13
 
-# Each row plays one event sub-scene from frame 0: the scene start (its first clip loaded), then the speaks at their
-# frames. read: frames each load keeps the reader busy. Expected: the lines heard, and the runtime log's lines: a
-# start made once the reader was free, or dropped, with its line and the frames it waited.
-#  name                                      order         read  lengths  speaks {frame: line}  stop  heard      log
 SCENES = [
     ("212.1: a speak as the first clip loads", [A, B, C],    3,    {},      {0: A, 65: B, 130: C},  None, [A, B, C], [("made", A, 3)]),
     ("a slow disk at a tick-10 speak",       [A, B],       30,   {},      {10: A, 500: B},      None, [A, B],    [("made", A, 20)]),
@@ -198,10 +193,10 @@ SCENES = [
 
 @pytest.mark.parametrize("row", SCENES, ids=[r[0] for r in SCENES])
 def test_a_start_that_finds_the_reader_busy_still_voices_the_scene(voice, row):
-    # Bug: v0.2's 212.1 was silent: its first speak, moved to tick 0, met the read of the first clip, the stock voice
-    # start gave up on the busy reader, and the speak then ended the voice of the whole sub-scene. A slower disk does the
-    # same at Koei's tick 10. A start that waits must run once, never after the voice stopped, and only the newest
-    # waiting line may play (an older one's subtitle is gone).
+    """Bug: v0.2's 212.1 was silent: its first speak, moved to tick 0, met the read of the first clip, the stock voice
+    start gave up on the busy reader, and the speak then ended the voice of the whole sub-scene. A slower disk does the
+    same at Koei's tick 10. A start that waits must run once, never after the voice stopped, and only the newest
+    waiting line may play (an older one's subtitle is gone)."""
     _, order, read, lengths, speaks, stop, heard, log = row
     game = Game(voice, read=read, lengths=lengths)
 
@@ -220,10 +215,10 @@ def test_a_start_that_finds_the_reader_busy_still_voices_the_scene(voice, row):
 
 @pytest.mark.parametrize("row", SCENES, ids=[r[0] for r in SCENES])
 def test_a_play_that_waits_is_named_on_the_buffer_it_plays(voice, row):
-    # Bug: voice_waits (which lip_clock.h reads at a speak's hand-off) names a waiting start's line on the buffer that
-    # is current now rather than the one the start will play once the starts before it are made, or forgets the start:
-    # that line's mouths then keep the event clock and run ahead of its late voice. Each line heard after its start
-    # waited must have been named on its buffer at every frame from its speak until it played.
+    """Bug: voice_waits (which lip_clock.h reads at a speak's hand-off) names a waiting start's line on the buffer that
+    is current now rather than the one the start will play once the starts before it are made, or forgets the start:
+    that line's mouths then keep the event clock and run ahead of its late voice. Each line heard after its start
+    waited must have been named on its buffer at every frame from its speak until it played."""
     _, order, read, lengths, speaks, stop, _, log = row
     game = Game(voice, read=read, lengths=lengths)
 
@@ -245,14 +240,14 @@ def test_a_play_that_waits_is_named_on_the_buffer_it_plays(voice, row):
 
 
 def test_a_start_made_as_a_waiting_load_falls_due_leaves_the_reader_to_that_load(voice):
-    # Bug: were the waiting start made after the voice frame's reader check, the reader would look free, the start's
-    # read would begin, and the game's waiting load (line C, behind a long English line) would be dropped by the busy
-    # reader, so C's play would sound the buffer's old clip.
+    """Bug: were the waiting start made after the voice frame's reader check, the reader would look free, the start's
+    read would begin, and the game's waiting load (line C, behind a long English line) would be dropped by the busy
+    reader, so C's play would sound the buffer's old clip."""
     game = Game(voice, read=3, waiting=(1, C))
-    game.cur, game.busy, game.until[1] = 1, 5, 5  # C's buffer falls quiet as the reader frees, at frame 5
+    game.cur, game.busy, game.until[1] = 1, 5, 5
 
     def events(game, frame):
-        if frame == 1:  # C's speak finds the reader busy
+        if frame == 1:
             game.voice.start(ctypes.byref(game.kept), C, D, END, ctypes.byref(game.stock))
 
     for frame in range(20):
@@ -260,26 +255,26 @@ def test_a_start_made_as_a_waiting_load_falls_due_leaves_the_reader_to_that_load
     assert (game.heard, game.notes) == ([C], [("made", C, 4)])
 
 
-PENDING, STARTED = 0x2, 0x4  # a buffer's flags: its play waits for the voice frame; handed to the sound engine
+PENDING, STARTED = 0x2, 0x4
 
 
 @pytest.mark.parametrize("put_off", [0, 1, 3], ids=["started at once", "start put off a frame", "put off 3 frames"])
 def test_a_clip_loaded_over_a_started_one_keeps_its_id_until_its_channel_falls_quiet(voice, put_off):
-    # Bug: the load (0x5D8160) kept the replaced clip's started bit, and when the new clip's start was put off (its
-    # channel or the reader busy) the voice frame's end check wiped the waiting clip's id. The clip still played, but
-    # the lip clock lost its voice: sub-scene 1's first line, loaded over a battle voice, kept the event clock.
+    """Bug: the load (0x5D8160) kept the replaced clip's started bit, and when the new clip's start was put off (its
+    channel or the reader busy) the voice frame's end check wiped the waiting clip's id. The clip still played, but
+    the lip clock lost its voice: sub-scene 1's first line, loaded over a battle voice, kept the event clock."""
     m = (ctypes.c_ubyte * 0x100)()
     flags, ident = ctypes.c_uint.from_buffer(m, FLAGS), ctypes.c_uint.from_buffer(m, ID)
-    flags.value, ident.value = 0x10 | STARTED, OLD  # the battle voice before, its channel already quiet
-    flags.value |= LOADED | PENDING  # 0x5D8160 loads the scene's first clip over it
+    flags.value, ident.value = 0x10 | STARTED, OLD
+    flags.value |= LOADED | PENDING
     ident.value = LINE
-    voice.fresh(m, 0)  # hook 109, then 0x5D7BF0: the play of a loaded buffer leaves its start to the voice frame
+    voice.fresh(m, 0)  # 0x5D7BF0: the play of a loaded buffer leaves its start to the voice frame
     flags.value &= ~LOADED
     playing_until, seen = None, []
-    for frame in range(12):  # 0x5D8590's loop for this buffer, as decompiled
+    for frame in range(12):  # The stock voice frame's loop for this buffer (0x5D8590).
         quiet = playing_until is None or frame >= playing_until
         if flags.value & PENDING and quiet and frame >= put_off:
-            playing_until = frame + 5  # the engine reports the channel playing from its start
+            playing_until = frame + 5
             flags.value = flags.value & ~PENDING | STARTED
         quiet = playing_until is None or frame >= playing_until
         if flags.value & STARTED and quiet:

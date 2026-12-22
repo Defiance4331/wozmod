@@ -36,13 +36,14 @@ def test_missing_latin_glyphs_use_their_distinct_two_byte_surrogates() -> None:
 
 def test_data_header_keeps_group_lengths_terminator_and_hook_return_flags() -> None:
     """Bugs: an edit record or hook row loses its text-mode group, so the runtime installs it in the wrong mode; the
-    guard list exported is not the build's; a headroom hook trims a frame word other than the one holding its
-    volume; a volume hook takes the curve of an option byte other than its site's."""
+    guard list exported is not the build's; a headroom hook trims a frame word other than the one holding its volume; a
+    volume hook takes the curve of an option byte other than its site's. The return addresses of the widened writes and
+    draws are as read in the stock code."""
     image = pe_image(0x1200, (b".fixture", 0x1000, 0x9B000, 0x1000, 0x200), image_base=0x700000)
     edits = [(0, "CODE_EDITS", [(0x79B010, b"abc", b"xyz")]), (1, "settings rows", [(0x79B020, b"de", b"fg")]),
              (2, "settings rows", [(0x79B020, b"de", b"hi")])]
-    hooks = [(0x79B030, b"hello", 7, None, True), (0x79B040, b"later", 8, 4, False),
-             (0x79B050, b"after", 9, 0, True), (0x79B060, b"world", 10, None, False)]
+    hooks = [runtime.Hook(0x79B030, b"hello", 7, None, english=True), runtime.Hook(0x79B040, b"later", 8, 4),
+             runtime.Hook(0x79B050, b"after", 9, 0, english=True), runtime.Hook(0x79B060, b"world", 10, None)]
     features = [guards.Feature("text", "text", hooks=(7, 9), edits=("CODE_EDITS",)),
                 guards.Feature("rows", "rows", hooks=(8, 10), edits=("settings rows",))]
     for va, before, _ in [entry for _, _, group in edits for entry in group]:
@@ -63,11 +64,11 @@ def test_data_header_keeps_group_lengths_terminator_and_hook_return_flags() -> N
     assert layout.defines(header) == {"WIDTH_POINTER": 0x79BAC0, "GLYPH_LATIN": LATIN_GLYPH, "WIDE_TEXT": 1024,
                                       **layout.defines("\n".join(text_lanes.c_header())),
                                       "PROMPT_SLOTS": len(PROMPT_SLOTS), "PROMPT_ITEMS": len(PROMPT_SLOTS) + len(STICK_ITEMS),
-                                      "HEADROOM_FIRST": runtime.HEADROOM[0][2], "VOLUME_FIRST": runtime.VOLUME[0][2]}
+                                      **{f"HOOK_{h.name}": h.id for h in runtime.HOOKS},
+                                      "HEADROOM_FIRST": runtime.HEADROOM[0][0].id, "VOLUME_FIRST": runtime.VOLUME[0][0].id}
     assert [runtime.FRAME_WORDS[i] for i in layout.c_array("headroom_word", header)] == [
-        word for *_, word in runtime.HEADROOM]
-    assert list(layout.c_array("volume_option", header)) == [option for *_, option in runtime.VOLUME]
-    # The runtime matches the return address of each widened write and draw, as read in the stock code.
+        word for _, word in runtime.HEADROOM]
+    assert list(layout.c_array("volume_option", header)) == [option for _, option in runtime.VOLUME]
     wide = dict(re.findall(r"enrt_wide_(\w+)\[\] = \{([^}]*)\}", header))
     assert {name: sorted(int(v, 16) for v in values.split(",")) for name, values in wide.items()} == {
         "writes": [0x5851E3, 0x593B55, 0x593B7A, 0x598171, 0x5A1A6A], "reads": [0x593B98, 0x593B98, 0x59818B, 0x5A1AC2]}
@@ -86,7 +87,6 @@ def test_compiler_gets_every_header_and_the_requested_defines(tmp_path: Path, mo
         build = Path(kwargs["cwd"])
         assert (build / "enrt_data.h").read_text(encoding="utf-8") == "synthetic header\n"
         assert (build / "english_runtime.c").is_file()
-        # Bug: a header the runtime includes is left out of the compiler's folder.
         included = set(re.findall(r'#include "(\w+\.h)"', "".join(
             p.read_text(encoding="utf-8") for p in (REPO / "runtime").iterdir() if p.suffix in (".c", ".h")))) - {"enrt_data.h"}
         assert included and sorted(name for name in included if not (build / name).is_file()) == []
@@ -108,8 +108,8 @@ def _fake_compile(command: list[str], build: Path, ipa_report: str) -> None:
 
 
 def test_a_call_the_compiler_drops_as_unreachable_refuses_the_build(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    # Bug: the build misses gcc's report that it made a call unreachable (wrong report file or text), and ships a
-    # DLL with the call gone, as issue 27's bank reload was: the line is the one gcc 16 wrote for it.
+    """Bug: the build misses gcc's report that it made a call unreachable (wrong report file or text), and ships a
+    DLL with the call gone, as issue 27's bank reload was: the line is the one gcc 16 wrote for it."""
     monkeypatch.setattr(runtime.shutil, "which", lambda name: "/usr/bin/" + name)
     dropped = ("se_resident.h:51:72: optimized: discovered direct call to non-function in "
                "se_reload_other_language.constprop/1165, making it __builtin_unreachable\n")
@@ -148,7 +148,6 @@ def stock_builds(tmp_path_factory: pytest.TempPathFactory) -> tuple[bytes, dict[
     return stock, handed
 
 
-# The tests of what build_dll hands the compiler: it assembles the edits first.
 MINGW = pytest.mark.linux_only("the DLL is assembled with the MinGW cross tools, on the Linux machine that builds a release")
 
 
@@ -163,24 +162,24 @@ def edit_groups(header: str) -> dict[int, list[tuple[int, bytes, bytes]]]:
 
 
 def test_every_ground_pass_can_submit_a_full_visibility_grid() -> None:
-    # The ground pass stops at the first failed allocation. Stage 53 alone
-    # needed 3,739 quads in a view where the old list held only 1,024.
+    """Bug: a list too small for the grid; the ground pass stops at the first failed allocation (stage 53 needed 3,739
+    quads in one view)."""
     edits = {va: after for va, _, after in DRAW_DISTANCE}
     for commands, vertices in ((0x5B7231, 0x5B7236), (0x5B7250, 0x5B7255), (0x5B726B, 0x5B7270)):
         count = int.from_bytes(edits[commands], "little")
         size = int.from_bytes(edits[vertices], "little")
         assert count >= 96 * 96
-        assert size > count * 4 * 36  # 0x5B8D72 rejects an exact fit too
-        assert count * 4 <= 65536  # first vertex is stored in a 16-bit field
+        assert size > count * 4 * 36  # 0x5B8D72 rejects an exact fit
+        assert count * 4 <= 65536  # 0x5B8DB2 stores the first vertex in 16 bits
 
 
 def test_allies_take_the_ordinary_action_branch_against_the_enemy_commander() -> None:
-    # A jump into the middle of the diversion can still make allies sidestep instead of attacking.
+    """Bug: a jump into the middle of the diversion still makes allies sidestep instead of attacking."""
     (site, before, after), = ALLY_ATTACKS
     assert site == 0x447D14
-    assert before[0] == 0x75  # jne after checking the target's army
+    assert before[0] == 0x75
     assert after == b"\xeb" + before[1:]
-    assert site + 2 + struct.unpack("b", after[1:])[0] == 0x447D7A  # normal action selection
+    assert site + 2 + struct.unpack("b", after[1:])[0] == 0x447D7A
 
 
 @MINGW
@@ -222,6 +221,7 @@ _EVERY_FEATURE = guards.features(("ENRT_MOVING_FIX", "ENRT_TEST"))
 SYNTHETIC_HEADER = "\n".join([
     f"__declspec(dllexport) const u8 wozmod_guards[] = {{{','.join(map(str, guards.blob(_EVERY_FEATURE, [])))}}};",
     "static const u8 enrt_edits[] = {0xff};",
+    *runtime.hook_header(),
     "static const struct site enrt_hooks[] = {{0x5c9fd0, 0, 24, 0, 5, {0x83,0xec,0x1c,0x53,0x55}}};",
     "static const u8 enrt_widths[1] = {24};",
     "#define WIDTH_POINTER 0x79bac0", f"#define GLYPH_LATIN {LATIN_GLYPH}",
@@ -292,11 +292,14 @@ def test_repeated_dll_builds_do_not_add_wall_clock_timestamps(compiled, tmp_path
     assert (tmp_path / "again.dll").read_bytes() == compiled(TEST)
 
 
+HOOK_IDS = {h.name: h.id for h in runtime.HOOKS}
+
+
 def _dispatched(function: str) -> set[int]:
     """The case labels of the hook switch in C function ``function``."""
     code = re.sub(r"/\*.*?\*/|//[^\n]*", "", layout.SOURCE, flags=re.S)
     body = re.search(rf"^static \w+ {function}\(u32 id,[^)]*\)\n\{{\n(.*?)^\}}", code, re.M | re.S)[1]
-    return {int(label) for label in re.findall(r"\bcase (\d+):", body)}
+    return {HOOK_IDS[label] for label in re.findall(r"\bcase HOOK_(\w+):", body)}
 
 
 def test_every_hook_a_build_installs_has_a_case_in_the_dispatch_of_its_mode() -> None:
@@ -304,12 +307,13 @@ def test_every_hook_a_build_installs_has_a_case_in_the_dispatch_of_its_mode() ->
     never written, a case in the English-only switch for a hook that runs in both modes, or a display case outside
     the ids always() hands to display_hook, or an always() case inside them, which display_hook gets first), so the
     game jumps into the hook and nothing happens."""
-    low, high = map(int, re.search(r"if \(id >= (\d+) && id <= (\d+)\)\s*return display_hook\(", layout.SOURCE).groups())
+    low, high = (HOOK_IDS[name] for name in re.search(
+        r"if \(id >= HOOK_(\w+) && id <= HOOK_(\w+)\)\s*return display_hook\(", layout.SOURCE).groups())
     both = {i for i in _dispatched("always") if not low <= i <= high} \
         | {i for i in _dispatched("display_hook") if low <= i <= high}
     english = both | _dispatched("english_hook")
-    installed = {(hook_id, english_only) for defines in (RELEASE, TEST, ("ENRT_MOVING_FIX",))
-                 for _, _, hook_id, _, english_only in runtime.hook_sites(defines)}
+    installed = {(hook.id, hook.english) for defines in (RELEASE, TEST, ("ENRT_MOVING_FIX",))
+                 for hook in runtime.hook_sites(defines)}
     assert sorted(hook for hook, english_only in installed if hook not in (english if english_only else both)) == []
 
 
@@ -322,15 +326,13 @@ def test_scene_command_calls_the_scene_starter_the_games_own_scene_command_calls
     stock = exe.read_bytes()
     image = pe.layout(stock)
     play_scene = layout.DEFINES["PLAY_SCENE"]
-    start, end = 0x4F3020, 0x4F30C1  # the category-39 handler's helper, up to where it marks scripts waiting
+    start, end = 0x4F3020, 0x4F30C1
     code = stock[pe.file_offset(image, start):pe.file_offset(image, end)]
     targets = {start + at + 5 + struct.unpack_from("<i", code, at + 1)[0]
                for at in range(len(code) - 4) if code[at] == 0xE8}
     assert play_scene in targets
 
 
-# The instructions whose immediate the runtime rewrites (the pad prompt icon widths, guarded by controllers), which
-# runtime_writes lists without their bytes.
 INSTRUCTIONS = {"CODE3_WIDE_DRAW": b"\x74\x14", "CODE3_WIDE_MEASURE": b"\x74\x14",
                 "WIDE_LAST_DRAW": b"\x83\xf8\x14", "WIDE_LAST_MEASURE": b"\x83\xf8\x14",
                 "CODE3_TEXELS": b"\x6a\x3c", "WIDE_TEXELS": b"\x6a\x3c"}

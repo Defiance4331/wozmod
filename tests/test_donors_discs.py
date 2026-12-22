@@ -4,7 +4,7 @@ import json
 
 from wozmod.donors import DISCS
 
-PLATFORM = {"xdvdfs": "x360", "iso9660": "psp"}  # the decryption program's platform
+PLATFORM = {"xdvdfs": "x360", "iso9660": "psp"}
 
 
 def test_each_discs_program_pins_belong_to_its_donor():

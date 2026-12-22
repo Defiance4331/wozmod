@@ -67,11 +67,11 @@ def test_only_active_foot_soldiers_use_the_extra_storage(crowd):
 
 
 def test_hit_set_slots_do_not_collide_across_all_actors(crowd):
-    # Bug caught: keying 256-bit hit sets on slot[0x16F] (zero for every
-    # Full+ soldier) or wrapping/misindexing sub-characters into bit 0.
+    """Bug caught: keying 256-bit hit sets on slot[0x16F] (zero for every
+    Full+ soldier) or wrapping/misindexing sub-characters into bit 0."""
     base, stride = 0x9DE420, 0x2200
     slots = [crowd.slot_for_hit(base + i * stride) for i in range(255)]
     assert slots == list(range(255))
-    assert crowd.slot_for_hit(0xBE6E20) == 245  # first player sub-character
+    assert crowd.slot_for_hit(0xBE6E20) == 245
     for bad in (0, base - stride, base + 1, base + 255 * stride):
         assert crowd.slot_for_hit(bad) == 255

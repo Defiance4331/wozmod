@@ -21,8 +21,8 @@ import capstone
 import checkout
 from wozmod.formats import pe
 
-CODE = 0x20  # IMAGE_SCN_CNT_CODE
-REL32 = {b"\xe8": 5, b"\xe9": 5, **{bytes([0x0F, op]): 6 for op in range(0x80, 0x90)}}  # call, jmp, jcc: length
+CODE = 0x20
+REL32 = {b"\xe8": 5, b"\xe9": 5, **{bytes([0x0F, op]): 6 for op in range(0x80, 0x90)}}
 
 
 def stock_exe() -> Path:

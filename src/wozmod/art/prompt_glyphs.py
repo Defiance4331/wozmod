@@ -16,18 +16,19 @@ import math
 
 from PIL import Image, ImageDraw, ImageFilter
 
-SS = 8  # supersampling factor
-CELL = 32  # design units of an icon, and texels of a slot
-WINDOW = 30  # texels of a 32-texel slot the game shows
+SS = 8
+CELL = 32
+WINDOW = 30
 
-# slot -> texture width; every slot is 32 tall
-SLOT_WIDTH = {**{slot: 32 for slot in range(16)}, 3: 64, 13: 64, 14: 64, 15: 64, 178: 64, 179: 64}
+EAST, SOUTH, NORTH, WEST = range(4)
+START, BACK = 13, 14
+SLOT_WIDTH = {**{slot: 32 for slot in range(16)}, WEST: 64, START: 64, BACK: 64, 15: 64, 178: 64, 179: 64}
 
-BODY = (30, 31, 35, 255)  # button body
-RIM = (150, 153, 162, 255)  # thin light edge, for the dark prompt bar
-INK = (244, 244, 246, 255)  # labels and lit parts
-DIM = (78, 81, 90, 255)  # unlit D-pad arms, stick rings
-HALO = (0, 0, 0, 150)  # dark edge outside each icon, for bright menu art
+BODY = (30, 31, 35, 255)
+RIM = (150, 153, 162, 255)
+INK = (244, 244, 246, 255)
+DIM = (78, 81, 90, 255)
+HALO = (0, 0, 0, 150)
 
 XBOX_FACE = {"A": (108, 210, 74, 255), "B": (255, 84, 84, 255), "X": (66, 156, 255, 255), "Y": (255, 203, 46, 255)}
 PS_FACE = {
@@ -47,8 +48,8 @@ def _arc(cx, cy, rx, ry, start, end, steps=24):
     ]
 
 
-# Stroke alphabet: per character, its advance and polylines in a box one unit tall (y down).
 def _letters() -> dict[str, tuple[float, list[list[tuple[float, float]]]]]:
+    """Per character, its advance and its strokes as polylines, in a box one unit tall (y down)."""
     return {
         "A": (0.82, [[(0, 1), (0.41, 0), (0.82, 1)], [(0.16, 0.64), (0.66, 0.64)]]),
         "B": (0.66, [[(0, 0), (0, 1)],
@@ -75,10 +76,10 @@ class _Canvas:
     """A supersampled RGBA texture for one icon; every coordinate and width passed in is in design units, which the
     canvas maps onto the window the game shows, `scale` texels per 1x texel."""
 
-    scale = 1  # set by prompt_art for the textures it renders
+    scale = 1
 
     def __init__(self, width=CELL, height=CELL):
-        self.f = SS * self.scale * WINDOW / CELL  # canvas pixels per design unit
+        self.f = SS * self.scale * WINDOW / CELL
         self.image = Image.new("RGBA", (width * SS * self.scale, height * SS * self.scale), (0, 0, 0, 0))
         self.draw = ImageDraw.Draw(self.image)
 
@@ -147,7 +148,7 @@ class _Canvas:
         return Image.alpha_composite(halo, out)
 
 
-C = CELL / 2  # cell centre
+C = CELL / 2
 DISC_R = 14.2
 
 
@@ -190,7 +191,7 @@ def _xbox_dpad(lit: set[str]) -> Image.Image:
     _button(c)
     arm, reach = 4.4, 10.2
     bars = {"v": (C - arm, C - reach, C + arm, C + reach), "h": (C - reach, C - arm, C + reach, C + arm)}
-    for key in sorted(bars, key=lambda k: k in lit):  # unlit bar first, lit bar over it
+    for key in sorted(bars, key=lambda k: k in lit):
         c.rounded(bars[key], 1.6, INK if key in lit else DIM)
     c.disc(C, C, 1.6, BODY)
     return c.finish()
@@ -200,7 +201,7 @@ def _ps_dpad(lit: set[str]) -> Image.Image:
     """Four separate arrow keys pointing at the centre, the DualSense way, on the round base; lit keys white."""
     c = _Canvas()
     _button(c)
-    half, end, shoulder, tip = 4.4, 11.4, 5.8, 1.8  # the upper key, pointing down at the centre
+    half, end, shoulder, tip = 4.4, 11.4, 5.8, 1.8
     arrow = [(-half, -end), (half, -end), (half, -shoulder), (0, -tip), (-half, -shoulder)]
     for axis, angles in (("v", (0, 180)), ("h", (90, 270))):
         for a in angles:
@@ -243,7 +244,7 @@ def _stick_direction(label: str, direction: str) -> Image.Image:
     _button(c)
     c.ring(C, C, 10.4, 1.2, DIM)
     dx, dy = {"up": (0, -1), "down": (0, 1), "left": (-1, 0), "right": (1, 0)}[direction]
-    tip, base, half = 13.6, 8.4, 4.2  # from the centre: the arrow's tip, its base, half its base
+    tip, base, half = 13.6, 8.4, 4.2
     c.polygon([(C + dx * tip, C + dy * tip), (C + dx * base - dy * half, C + dy * base + dx * half),
                (C + dx * base + dy * half, C + dy * base - dx * half)], INK)
     c.text(label, C - dx * 1.6, C - dy * 1.6, 8.0 if len(label) > 1 else 9.6, 1.9, INK)
@@ -318,39 +319,38 @@ def _icons(family: str) -> dict[int, Image.Image]:
         face = {name: _face(name, XBOX_FACE[name]) for name in "ABXY"}
         dpad = _xbox_dpad
         icons = {
-            0: face["B"], 1: face["A"], 2: face["Y"], 3: face["X"],
+            EAST: face["B"], SOUTH: face["A"], NORTH: face["Y"], WEST: face["X"],
             7: _shoulder("LB", False), 8: _shoulder("LT", True),
             9: _shoulder("RB", False), 10: _shoulder("RT", True),
-            13: _xbox_menu(), 14: _xbox_view(),
+            START: _xbox_menu(), BACK: _xbox_view(),
             15: _stick("RS", False), 178: _stick("RS", True), 179: _stick("LS", True),
         }
     elif family == "nintendo":
-        # By position, east, south, north, west. Plus and minus are Start and Back.
-        icons = {slot: _face(letter, INK) for slot, letter in enumerate("ABXY")}
+        icons = {EAST: _face("A", INK), SOUTH: _face("B", INK), NORTH: _face("X", INK), WEST: _face("Y", INK)}
         dpad = _xbox_dpad
         icons.update({
             7: _shoulder("L", False), 8: _shoulder("ZL", True),
             9: _shoulder("R", False), 10: _shoulder("ZR", True),
             15: _stick("R", False), 178: _stick("R", True), 179: _stick("L", True),
         })
-        for slot in (13, 14):
+        for slot in (START, BACK):
             c = _Canvas()
             _button(c)
             c.stroke([(8, C), (24, C)], 3, INK)
-            if slot == 13:
+            if slot == START:
                 c.stroke([(C, 8), (C, 24)], 3, INK)
             icons[slot] = c.finish()
     elif family == "playstation":
         face = {name: _ps_face(name) for name in PS_FACE}
         dpad = _ps_dpad
         icons = {
-            0: face["circle"], 1: face["cross"], 2: face["triangle"], 3: face["square"],
+            EAST: face["circle"], SOUTH: face["cross"], NORTH: face["triangle"], WEST: face["square"],
             7: _shoulder("L1", False), 8: _shoulder("L2", True),
             9: _shoulder("R1", False), 10: _shoulder("R2", True),
-            13: _ps_pill("options"), 14: _ps_pill("create"),
+            START: _ps_pill("options"), BACK: _ps_pill("create"),
             15: _stick("R", False), 178: _stick("R3", True), 179: _stick("L3", True),
         }
     else:
         raise ValueError(f"unknown prompt family {family!r}")
-    icons.update({4: dpad({"h", "v"}), 5: dpad({"h"}), 6: dpad({"v"}), 11: icons[2], 12: icons[3]})
+    icons.update({4: dpad({"h", "v"}), 5: dpad({"h"}), 6: dpad({"v"}), 11: icons[NORTH], 12: icons[WEST]})
     return {slot: _place(icons[slot], width * _Canvas.scale) for slot, width in SLOT_WIDTH.items()}

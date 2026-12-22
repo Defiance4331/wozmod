@@ -21,13 +21,10 @@ if TYPE_CHECKING:
 
 NAME_TABLE = 0x6F6368
 NAME_PARTS = 890
-# Program tables whose slots a per-index override can give their own English where one stock string fills several
-# slots: (table, stock VA, slots, stride). Name parts (two officers' names spelled alike) and weapons (two weapons
-# named alike in Japanese, apart in every donor). table.bin lists their slots in this order.
 PART_TABLES = (("names", NAME_TABLE, NAME_PARTS, 8), ("weapons", 0x6FA5F8, 384, 8))
 SOURCES = frozenset(DISCS) | {"wo2-ps2", "edited", "authored"}
 FORMAT_SPEC = re.compile(rb"%[-+#0-9.]*[a-zA-Z]")
-PLACED_SPEC = re.compile(rb"%(?:(\d+)\$)?([-+#0-9.]*[a-zA-Z])")  # %2$d prints the second argument
+PLACED_SPEC = re.compile(rb"%(?:(\d+)\$)?([-+#0-9.]*[a-zA-Z])")
 ENGLISH_FORMAT_SPEC = re.compile(rb"%%|%s|%d|%02d")
 PRINTF_FORM = re.compile(rb"%[-+ #0-9.*]*(?:I64|ll|[hl])?[a-zA-Z]?")
 IBM_KANJI = {
@@ -42,7 +39,7 @@ class TableBuildError(ValueError):
     """A translation row cannot safely enter the runtime table."""
 
 
-# Icon codes the stock draw's jump table (0x549F48) handles; F0 48 takes two argument bytes.
+# The icon codes the stock draw's jump table (0x549F48) handles.
 DRAWABLE_ICONS = frozenset(range(0x40, 0x5A)) - {0x49, 0x4B, 0x56}
 
 
@@ -234,7 +231,6 @@ def resolved_text(stock: Path, donors: DonorResolver, data: Path) -> tuple[list[
     return rows, pairs, table_parts(game_files.exe(stock), pairs, overrides)
 
 
-# The files of data/text the text step reads, each named whole: its step key holds these and no other file there.
 TABLE, MOVIE_CAPTIONS, DUB_CAPTIONS = (resources.root() / name for name in (
     "data/text/table.json", "data/text/movie_captions.json", "data/text/dub_captions.json"))
 

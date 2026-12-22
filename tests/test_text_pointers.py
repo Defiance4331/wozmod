@@ -33,7 +33,6 @@ def table_rows() -> list[dict]:
     return json.loads(TABLE.read_text(encoding="utf-8"))["rows"]
 
 
-# Stock strings that are themselves placeholders or developer markers, so a placeholder translation fits them.
 PLACEHOLDER_STOCK = {
     "0ebb59da0ccaa5fe11a50907daca4b979e86cdabdb8c5278661bb35d4b43ef0a",
     "6dbcd5842497303708b440bc858873e49e09fc3081965e5704721f243099de0b",
@@ -43,16 +42,16 @@ PLACEHOLDER_STOCK = {
 
 
 def test_no_pointer_lands_on_a_donor_placeholder_record(resolver, table_rows):
-    # Catches a row pointed at a donor's unused placeholder record, which the game then shows as the English.
+    """Catches a row pointed at a donor's unused placeholder record, which the game then shows as the English."""
     placeholders = {row["key"] for row in table_rows if "ref" in row
                     and re.fullmatch(r"\s*\d*\s*dummy\s*", resolver.resolve_row(row), re.IGNORECASE)}
     assert placeholders - PLACEHOLDER_STOCK == set()
 
 
 def test_every_string_pointer_starts_at_a_donor_string(resolver, table_rows):
-    # Catches a pointer shifted into the middle of a donor string, or into another language's copy of it, which
-    # still resolves to plausible text. A string starts after the NUL that ends the one before it, or in an
-    # archive entry after the ffffffff marker that opens its record (an event line's after its id and length).
+    """Catches a pointer shifted into the middle of a donor string, or into another language's copy of it, which still
+    resolves to plausible text. A string starts after the NUL that ends the one before it, or in an archive entry after
+    the ffffffff marker that opens its record (an event line's after its id and length)."""
     mid = []
     for row in table_rows:
         for ref in [row.get("ref"), *(edit[2] for edit in row.get("edits", []) if isinstance(edit[2], list))]:
@@ -68,7 +67,6 @@ def test_every_string_pointer_starts_at_a_donor_string(resolver, table_rows):
     assert mid == []
 
 
-# The SHA-256 of the text each row showed before an edit pointer replaced its typed-in words.
 EDIT_POINTER_TEXT = {
     "5c409fd1bcfef11d44442680292fe620a0597231c48aea6e10cacccadf4d69f0":
         "b61c47aa06fbfeeb47444ee519ea51e7acffcc685752f948eb5610305b6a8ad1",
@@ -98,8 +96,9 @@ EDIT_POINTER_TEXT = {
 
 
 def test_rows_that_insert_a_donor_string_read_as_they_did(resolver, table_rows):
-    # Catches an edit pointer at the wrong string, or an insert on the wrong side of a space: the screen would show
-    # different text from the words the pointer replaced.
+    """Catches an edit pointer at the wrong string, or an insert on the wrong side of a space: the screen would show
+    different text from the words the pointer replaced. Oracle: EDIT_POINTER_TEXT, the SHA-256 of the text each row
+    showed with those words typed in."""
     import hashlib
 
     rows = {row["key"]: row for row in table_rows if any(isinstance(edit[2], list) for edit in row.get("edits", []))}
@@ -110,8 +109,8 @@ def test_rows_that_insert_a_donor_string_read_as_they_did(resolver, table_rows):
 
 @pytest.mark.slow_first
 def test_the_real_table_builds_from_the_shipped_rows(tmp_path, resolver, game_dir, table_rows):
-    # Catches a row whose donor text the renderer cannot draw or whose stock string is gone, which only the
-    # build from real files sees.
+    """Catches a row whose donor text the renderer cannot draw or whose stock string is gone, which only the build from
+    real files sees."""
     from wozmod.text.build import resolved_text, write_table
 
     rows, pairs, parts = resolved_text(game_dir, resolver, TABLE)
@@ -119,20 +118,19 @@ def test_the_real_table_builds_from_the_shipped_rows(tmp_path, resolver, game_di
     assert len(rows) == len(table_rows)
 
 
-# Western number minus Japanese number. The first Dynasty Warriors was a fighting game, so the Japanese
-# musou series counts one behind it; Samurai Warriors kept Japan's numbers.
 SERIES_OFFSET = {"Dynasty Warriors": 1, "Samurai Warriors": 0}
 
 
 def test_series_titles_use_the_western_number(resolver, game_dir, table_rows):
-    # Catches a title that carries the Japanese series number into English, such as an edit that renumbers
-    # the official title down by one or a pointer paired to the title with the same digit.
+    """Catches a title that carries the Japanese series number into English, such as an edit that renumbers the official
+    title down by one or a pointer paired to the title with the same digit. SERIES_OFFSET is the Western number minus
+    the Japanese one: the first Dynasty Warriors was a fighting game, so the Japanese musou series counts one behind
+    it, and Samurai Warriors kept Japan's numbers."""
     import unicodedata
 
     from wozmod.game_files import STRING as EXE_STRING
     from wozmod.text.keys import stock_key
 
-    # The gallery titles are program strings; scanning only the program keeps this test fast.
     stock = {}
     for match in EXE_STRING.finditer((game_dir / "OROCHI_Z.exe").read_bytes()):
         if keyed := stock_key(match.group()):
@@ -142,7 +140,6 @@ def test_series_titles_use_the_western_number(resolver, game_dir, table_rows):
         title = re.match(rf"({'|'.join(SERIES_OFFSET)})(?: (\d))?\b", resolver.resolve_row(row))
         if title is None:
             continue
-        # The stock title's number ends its first word; a title with none is the first game.
         japanese = unicodedata.digit(stock[row["key"]].split()[0][-1], 1)
         checked += 1
         if int(title[2] or 1) != japanese + SERIES_OFFSET[title[1]]:
@@ -152,15 +149,16 @@ def test_series_titles_use_the_western_number(resolver, game_dir, table_rows):
 
 @pytest.mark.slow_first
 def test_each_shown_notice_and_spoken_line_takes_the_donor_record_its_command_shows(resolver, game_dir, table_rows):
-    # Bugs: a notice or Dream line row paired by its place in its table, so a record MOZ inserts or drops (Dream stage
-    # 46's notices) puts every later row one donor record off; a pointer typed one record off; a shared string's row
-    # (one that points into another donor file than the stages that show it) whose words none of those stages gives.
-    # Oracle: stage_joins and notice_join, which pair records through the commands that show them, never through the
-    # tables. Each site (stage, record) a command shows is checked whose row points into a donor stage table. The row's
-    # words must be what the join gives that site or another site of the same stock string. Where the join gives a
-    # site of the string nothing, the row must not take a donor record the join gives another stock string. Story
-    # lines pair as Dream lines do, by the speak command's counterpart (WO1 82.11 shows the line its trigger speaks,
-    # decisions ledger text row 22), not by voice suffix.
+    """Bugs: a notice or Dream line row paired by its place in its table, so a record MOZ inserts or drops (Dream stage
+    46's notices) puts every later row one donor record off; a pointer typed one record off; a shared string's row
+    (one that points into another donor file than the stages that show it) whose words none of those stages gives.
+    Oracle: stage_joins and notice_join, which pair records through the commands that show them, never through the
+    tables. Each site (stage, record) a command shows is checked whose row points into a donor stage table. The row's
+    words must be what the join gives that site or another site of the same stock string. Where the join gives a
+    site of the string nothing, the row must not take a donor record the join gives another stock string. Story
+    lines pair as Dream lines do, by the speak command's counterpart (WO1 82.11 shows the line its trigger speaks),
+    not by voice suffix. A site in data/text/context_exceptions.json
+    (check "notice") is excused, and an entry whose site no longer fails is stale."""
     from wozmod import game_files
     from wozmod.formats.linkdata import decoded_member, ps2_members
     from wozmod.formats.scripts import NOTICE, SPEAK, donor_text, parse_script, quote_tables, quote_text
@@ -196,9 +194,6 @@ def test_each_shown_notice_and_spoken_line_takes_the_donor_record_its_command_sh
                 if (table, r) not in shown or not ref:
                     continue
                 if len(ref) != 5 or ref[3] not in ("notices", "dialog"):
-                    # A shown notice pointing at a quote table is only backed when that stock string is itself in
-                    # LINKDATA1 4084 (shared with battle quotes, where WO1 X360 outranks WO2 PSP); otherwise a
-                    # mispaired notice pointing at quotes (like stage 46.91 before its fix) must fail.
                     if table != "notices" or (ref[3] == "quotes" and key in quote_keys):
                         continue
                 joined = pairs.get((table, r))
@@ -207,8 +202,6 @@ def test_each_shown_notice_and_spoken_line_takes_the_donor_record_its_command_sh
                 if joined is not None:
                     backs.setdefault(key, set()).add(donor_text(theirs[joined].text_bytes))
                     claims.setdefault((*site, joined), set()).add(key)
-    # A reviewed site keeps its row although the join disputes it (data/text/context_exceptions.json, check "notice");
-    # an entry whose site no longer fails is stale.
     reviewed = {e["context"] for e in json.loads((TABLE.parent / "context_exceptions.json").read_text(encoding="utf-8"))["exceptions"]
                 if e["check"] == "notice"}
     wrong, excepted = [], set()
@@ -221,7 +214,6 @@ def test_each_shown_notice_and_spoken_line_takes_the_donor_record_its_command_sh
         elif claims.get(tuple(ref), {key}) - {key}:
             failure = f"{name}: row {ref[2]}.{ref[4]}, which the join gives another string"
         elif len(ref) != 5 or ref[3] not in ("notices", "dialog"):
-            # A shown notice whose row points to a quote/other string that no joined notice backs.
             if key not in backs:
                 failure = f"{name}: row points outside stage tables ({ref}) with no backing notice join"
         if failure and context in reviewed:
@@ -233,14 +225,14 @@ def test_each_shown_notice_and_spoken_line_takes_the_donor_record_its_command_sh
 
 
 def test_each_shown_notice_names_the_same_officer_as_stock(resolver, game_dir):
-    # Bugs: MOZ replaces a stage's officer (Battle of Honnoji, stage 124 notices 2/7/8/32/33: Toshiie Maeda ->
-    # Kazumasu Takigawa, issue #29; stage 61 notice 33: NPC Gyuki -> Coltan) and notice_join still pairs the rewritten
-    # Japanese notice with the old donor notice; a mispaired notice (stage 46.91) names a different force or drops the
-    # officer; or an English notice names an extra wrong officer/faction absent from stock Japanese (stage 5.47: second
-    # Himiko mistranslated as Da Ji; stage 42.54: WO2 fixed-team names on a free-team MOZ Dream stage; stage 126.2:
-    # Coalition Army mistranslated as Orochi Army).
-    # Oracle: NAME_TABLE in stock OROCHI_Z.exe resolved to English via table_parts plus LINKDATA1[65] cast records,
-    # checked both ways (stock JP [0N...] -> EN, and EN [0N...] -> stock JP) across every shown stage notice.
+    """Bugs: MOZ replaces a stage's officer (Battle of Honnoji, stage 124 notices 2/7/8/32/33: Toshiie Maeda ->
+    Kazumasu Takigawa, issue #29; stage 61 notice 33: NPC Gyuki -> Coltan) and notice_join still pairs the rewritten
+    Japanese notice with the old donor notice; a mispaired notice (stage 46.91) names a different force or drops the
+    officer; or an English notice names an extra wrong officer/faction absent from stock Japanese (stage 5.47: second
+    Himiko mistranslated as Da Ji; stage 42.54: WO2 fixed-team names on a free-team MOZ Dream stage; stage 126.2:
+    Coalition Army mistranslated as Orochi Army).
+    Oracle: NAME_TABLE in stock OROCHI_Z.exe resolved to English via table_parts plus LINKDATA1[65] cast records,
+    checked both ways (stock JP [0N...] -> EN, and EN [0N...] -> stock JP) across every shown stage notice."""
     import struct
 
     from wozmod import game_files
@@ -263,9 +255,7 @@ def test_each_shown_notice_names_the_same_officer_as_stock(resolver, game_dir):
             name_ja[idx], name_en[idx] = j, e
             part_en.setdefault(j, set()).add(e)
 
-    # Ignore generic troop/role descriptors in NAME_TABLE whose English wording varies by notice context.
     generic = {"\u9060\u5442\u667a\u5175", "\u5996\u8853\u5175"}
-    # Strip trailing army/unit suffixes when matching a tagged officer name; skip generic words as 2-part splits.
     skip_prefix = {"\u6575", "\u5473\u65b9", "\u5168", "\u5404", "\u7dcf", "\u672c", "\u897f", "\u6771", "\u5357",
                    "\u5317", "\u5927", "\u5c0f", "\u65b0", "\u65e7"}
     skip_suffix = {"\u8ecd", "\u5c06", "\u5175", "\u968a", "\u9663", "\u57ce", "\u9580", "\u7826", "\u5c06\u8ecd"}
@@ -273,8 +263,6 @@ def test_each_shown_notice_names_the_same_officer_as_stock(resolver, game_dir):
     fold = str.maketrans({"\u014c": "O", "\u014d": "o", "\u016a": "U", "\u016b": "u", "\u00ef": "i",
                           "\u0410": "O", "\u0411": "o", "\u0412": "U", "\u0413": "u", "\u0414": "i"})
 
-    # Map every named officer in LINKDATA1[65] (casts < 640 exclude generic soldier/unit classes) from folded English
-    # to the Japanese substring required in stock (the full 1-part name, or the given name of a 2-part Japanese name).
     c65 = archive(stock / "LINKDATA1").read([65])[65]
     cast_count = min(struct.unpack_from("<I", c65, 0)[0], 640)
     en_officer_to_ja: dict[str, set[str]] = {}
@@ -350,11 +338,11 @@ def test_each_shown_notice_names_the_same_officer_as_stock(resolver, game_dir):
 
 
 def test_each_briefing_takes_the_donor_string_its_stage_shows(resolver, game_dir, table_rows):
-    # Bugs: a briefing paired by its place among the 40 blocks, so a count one off where the PSP blocks start (block
-    # 28, PSP member 61) gives every PSP stage its neighbour's briefing; a briefing pointer typed into the wrong entry.
-    # Oracle: the stage each program shows a briefing for, read from the programs: MOZ block s - 0x28, or s - 0x68
-    # from 0x84 (0x548C4F to 0x548C5B); WO2 X360 ENS s + 0xF0D - 0xEEA (0x822B05D0); WO2 PSP member s - 11 for its
-    # stages from 0x48 (0x2111CC, 0x2111DC), its stage s being the one whose script is member s + 198 (0x1524E4).
+    """Bugs: a briefing paired by its place among the 40 blocks, so a count one off where the PSP blocks start (block
+    28, PSP member 61) gives every PSP stage its neighbour's briefing; a briefing pointer typed into the wrong entry.
+    Oracle: the stage each program shows a briefing for, read from the programs: MOZ block s - 0x28, or s - 0x68
+    from 0x84 (0x548C4F to 0x548C5B); WO2 X360 ENS s + 0xF0D - 0xEEA (0x822B05D0); WO2 PSP member s - 11 for its
+    stages from 0x48 (0x2111CC, 0x2111DC), its stage s being the one whose script is member s + 198 (0x1524E4)."""
     import struct
 
     from wozmod.formats.linkdata import archive
@@ -365,17 +353,17 @@ def test_each_briefing_takes_the_donor_string_its_stage_shows(resolver, game_dir
     exe = (game_dir / "OROCHI_Z.exe").read_bytes()
     x360, psp = resolver.donors.program("wo2-x360"), resolver.donors.program("wo2-psp")
 
-    def moz(va: int, size: int) -> int:  # the immediate ending a MOZ instruction of `size` bytes
+    def moz(va: int, size: int) -> int:
         from wozmod.formats import pe
         at = pe.file_offset(pe.layout(exe), va)
         return int.from_bytes(exe[at + size - (4 if size == 5 else 1):at + size], "little")
 
-    def ppc(va: int) -> int:  # addi's signed immediate in the flat X360 image
+    def ppc(va: int) -> int:
         word = struct.unpack_from(">I", x360, va - 0x82000000)[0]
         assert word >> 26 == 14, hex(va)
         return (word & 0xFFFF) - ((word & 0x8000) << 1)
 
-    def mips(va: int, opcode: int) -> int:  # the signed immediate of a PSP instruction (code segment at file 0x54)
+    def mips(va: int, opcode: int) -> int:
         word = struct.unpack_from("<I", psp, 0x54 + va)[0]
         assert word >> 26 == opcode, hex(va)
         return (word & 0xFFFF) - ((word & 0x8000) << 1)
