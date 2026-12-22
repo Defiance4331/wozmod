@@ -803,11 +803,13 @@ def main(argv):
             print(problem, file=sys.stderr)
         return int(bool(problems))
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("--commit", metavar="REV")
-    parser.add_argument("--plan", action="store_true")
-    parser.add_argument("--rerun", action="store_true")
-    parser.add_argument("mode", nargs="?", choices=["ref", "release"])
-    parser.add_argument("steps", nargs="*")
+    parser.add_argument("--commit", metavar="REV", help="verify this commit, which must sit on top of main, and record the "
+                        "receipt main needs to move to it; without it, a run tests the working tree and cannot authorize a landing")
+    parser.add_argument("--plan", action="store_true", help="print the checks and missing inputs, and run nothing")
+    parser.add_argument("--rerun", action="store_true", help="with --commit: run again despite a current receipt")
+    parser.add_argument("mode", nargs="?", choices=["ref", "release"], help="ref: build the named steps and run the tests "
+                        "that read them; release: the full suite, only at the README's release step")
+    parser.add_argument("steps", nargs="*", help="with ref: text, voices or art (default: all three)")
     args = parser.parse_args(argv)
     if (args.mode and args.commit) or (args.rerun and not args.commit):
         parser.error("use --rerun with --commit, and ref or release separately")

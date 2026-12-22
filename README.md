@@ -262,6 +262,8 @@ Install [uv](https://docs.astral.sh/uv/) and [ffmpeg](https://ffmpeg.org/),
 and [Rust](https://rustup.rs) for the faster native build. wozmod needs
 Python 3.14 or later, which uv installs if it is missing. In the repository folder:
 
+- `git config core.hooksPath tools/githooks` sets up a new clone, so commits are
+  checked and main accepts only verified ones.
 - `uv run --extra native wozmod install ...` installs, with the options
   above, plus `--lettering` and `--dll` (the two release files, which the
   repository does not hold), and `--speech` and `--separator` (the speech

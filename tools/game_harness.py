@@ -2768,6 +2768,14 @@ def tour_diff(one: Path, two: Path) -> list[dict]:
     return rows
 
 
+DESCRIPTIONS = {
+    "recheck": "Judge a saved run's evidence by an edited spec, for a changed static rule. A change to rendering, sound, "
+               "timing or navigation needs new evidence from a new run.",
+    "preview": "Load a prepared text table into a running game (run_check.py --to SCREEN) and check that it draws the new "
+               "label. Start a new session after eight reloads, or to check startup or a DLL.",
+}
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="action", required=True)
@@ -2775,7 +2783,7 @@ def main(argv: list[str] | None = None) -> int:
                    "find", "screen", "wait", "say", "notice", "win", "lose", "scripts", "script", "scene", "spawn", "mount", "switch",
                    "teleport", "keep", "unlock", "crash", "slow-voice", "av-probe", "lip-test", "stock-voices",
                    "reload", "preview", "tour", "route", "check", "recheck", "stop", "_audio", "_serve"):
-        command = commands.add_parser(action)
+        command = commands.add_parser(action, description=DESCRIPTIONS.get(action))
         command.add_argument("--root", required=True, type=Path,
                              help="the run directory, or a bare run name under work/runtime-tests")
         command.add_argument("--timeout", type=bounded, default=1800 if action == "run" else 30)
@@ -2895,7 +2903,7 @@ def main(argv: list[str] | None = None) -> int:
                                       "it or by id (repeat, up to 3; the rest are filled in); battle-camp-2p onward: up to 6, "
                                       "player 1's three, then player 2's")
         if action in ("check", "recheck"):
-            command.add_argument("spec", type=Path, help="a check file such as data/checks/menus.toml")
+            command.add_argument("spec", type=Path, help="a check file such as data/checks/layout.toml")
             command.add_argument("--only", type=lambda value: value.split(","), metavar="SCREEN,...",
                                  help="run only these screens of the spec")
         if action == "recheck":
