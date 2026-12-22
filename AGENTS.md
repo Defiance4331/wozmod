@@ -114,16 +114,3 @@ Changes:
   other session's landing.
 - To land, squash the branch to one commit on top of main, run
   `tools/verify.py --commit HEAD`, then `git merge --ff-only` in the main checkout.
-
-## Root causes
-
-Trace every defect back to the code, data or asset that produces it, and change
-that. A change that only offsets the symptom (a compensating shift, a special
-case, a clamp, a widened tolerance, a test exception) is not allowed, even when
-the result looks right. When the root cause is out of reach or the real fix
-needs a decision, report what you found and ask.
-
-## Decisions
-
-Make implementation and workflow decisions yourself. Ask the user about anything
-players see or anything that changes what the repo publishes.

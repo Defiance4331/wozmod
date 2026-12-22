@@ -41,7 +41,7 @@ An explicit decision of the project owner outranks every rule here.
 6. **One rule per kind of element.** The same kind of element (a list row, a tab, a card) has the same geometry on
    every screen. A screen does not get its own exception.
 7. **Derived, not tuned.** Every grown width is computed from the content it holds and the tokens below. A
-   measured offset that only makes one screen look right is a workaround (AGENTS.md, Root causes).
+   measured offset that only makes one screen look right is not allowed: fix the input it corrects for.
 8. **Art behind text shares the text's numbers.** Art drawn behind text (a strip, a plate, a bar) is sized from the
    same x and width as the text, and the ink sits inside the art's solid body with its kind's padding. A geometry
    change goes to the input both draws share, never to the text's quad alone. Example: stock 0x533200 draws a camp
