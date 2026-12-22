@@ -165,8 +165,8 @@ def _install(game: Path, release_files: dict[str, Path], force: bool = False):
     for flag, path in release_files.items():
         command += [f"--{flag}", str(path)]
     start = None if KEPT else time.perf_counter()
-    # A first install builds the art as on a player's machine: no font tools (build.FONT_PYTHON), whatever this
-    # machine has. Bug: the art stage makes the glyph outlines with FontForge through the system Python, which players
+    # A first install builds the art as on a player's machine: no font tools (lettering.font_python), whatever this
+    # machine has. Bug: the art stage makes the glyph outlines with FontForge through the font Python, which players
     # do not have, so every install from a release zip stops at the art stage (this install then fails, and every
     # test here with it). A kept art step reads the setting as the reference build did: its key holds it.
     font_tools = dict(os.environ, **({} if KEPT else {"WOZMOD_FONT_PYTHON": str(game.parent / "no-font-python")}))

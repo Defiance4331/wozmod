@@ -771,10 +771,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--game", type=Path, default=os.environ.get("WOZMOD_GAME"))
     parser.add_argument("--wo1-x360-iso", type=Path, default=os.environ.get("WOZMOD_WO1_X360_ISO"))
     parser.add_argument("--wo2-x360-iso", type=Path, default=os.environ.get("WOZMOD_WO2_X360_ISO"))
-    parser.add_argument("--font-python", default=lettering.FONT_PYTHON)
     parser.add_argument("--cache-dir", type=Path)
     args = parser.parse_args(argv)
-    lettering.FONT_PYTHON = args.font_python
     working = args.output_dir or args.preview_dir or args.entries_dir
     if (bool(args.entries) == bool(args.output_dir)) or (args.entries and not (args.preview_dir or args.entries_dir)) \
             or (args.entries_dir and not args.entries):

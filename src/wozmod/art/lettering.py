@@ -16,6 +16,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar
+from functools import cache
 import hashlib
 import io
 import json
@@ -31,7 +32,7 @@ from PIL import Image
 
 from wozmod import platform
 
-FONT_PYTHON = os.environ.get("WOZMOD_FONT_PYTHON", "/usr/bin/python3")
+PREPARE_RENDERER = Path(__file__).resolve().parents[3] / "tools/sdk/prepare-renderer"  # developers only
 MENU_BATCH = "wozmod.fonts.menu_batch"
 BUTTON_CAP = 25.0
 ACTIVE = None
@@ -43,6 +44,17 @@ _UNTRACKED = ContextVar("untracked", default=0)  # this thread's: a squish on on
 def key(request: dict) -> str:
     return hashlib.sha256(json.dumps(request, sort_keys=True, separators=(",", ":"),
                                      ensure_ascii=False).encode()).hexdigest()
+
+
+@cache
+def _pinned_renderer() -> str:
+    return platform.run_hidden([PREPARE_RENDERER], stdout=subprocess.PIPE, encoding="utf-8", check=True).stdout.strip()
+
+
+def font_python() -> str:
+    """The font Python: the pinned renderer, which drew the release's lettering, made on its first use. The system's own
+    FontForge draws other pixels after an update of its package. WOZMOD_FONT_PYTHON names another."""
+    return os.environ.get("WOZMOD_FONT_PYTHON") or _pinned_renderer()
 
 
 def font_environment() -> dict[str, str]:
@@ -65,7 +77,7 @@ def rendering_entry() -> Iterator[None]:
         def draw(module: str, args: tuple[str, ...]) -> str:
             nonlocal child
             if child is None:
-                command = [PRODUCER.python or FONT_PYTHON, "-u", "-m", "wozmod.art.lettering", "--entry"]
+                command = [font_python(), "-u", "-m", "wozmod.art.lettering", "--entry"]
                 child = platform.ProcessTree(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                              encoding="utf-8", env=font_environment())
                 stack.callback(child.close)
@@ -87,14 +99,11 @@ def rendering_entry() -> Iterator[None]:
 class FontProcess:
     """The production producer: draw with the font Python."""
 
-    def __init__(self, python: str | None = None):
-        self.python = python  # None: FONT_PYTHON when it runs
-
     def run(self, module: str, *args: str) -> str:
         """`python -m module args` under the font Python; its stdout."""
         if self is PRODUCER and module in {"wozmod.art.lettering", "wozmod.fonts.menu"} and (draw := _ENTRY.get()):
             return draw(module, args)
-        run = platform.run_hidden([self.python or FONT_PYTHON, "-m", module, *args], capture_output=True,
+        run = platform.run_hidden([font_python(), "-m", module, *args], capture_output=True,
                           text=True, encoding="utf-8", env=font_environment())
         if run.returncode:
             sys.stderr.write(run.stderr)

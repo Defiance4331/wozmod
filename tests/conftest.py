@@ -38,7 +38,7 @@ tempfile.tempdir = None  # read TMPDIR again
 # Why each test that uses c_library is linux_only.
 C_LIBRARY = "C logic compiled for the host with cc; the Wine stand-in exes cover the DLL on Windows"
 # Why each test that uses font_python is linux_only.
-FONT_PYTHON = ("draws with the font Python (FontForge and Cairo under the Linux system Python), a developer tool; "
+FONT_PYTHON = ("draws with the font Python (the pinned renderer, tools/sdk/prepare-renderer), a developer tool; "
                "players get what it draws in lettering.zip")
 # The fixtures whose users are linux_only, and why.
 LINUX_FIXTURES = {"c_library": C_LIBRARY, "font_python": FONT_PYTHON}
@@ -207,20 +207,14 @@ def c_library(tmp_path_factory):
 
 @pytest.fixture(scope="session")
 def font_python() -> str:
-    """The font Python (lettering.FONT_PYTHON) when it has FontForge, Cairo, NumPy and Pillow.
+    """The font Python (lettering.font_python), made on its first use.
 
     Its users are linux_only (FONT_PYTHON)."""
     from wozmod.art import lettering
 
-    python = lettering.FONT_PYTHON
-    if not Path(python).is_file():
-        pytest.skip("font Python absent")
-    probe = subprocess.run([python, "-c", "import importlib.util; print([m for m in ('fontforge', 'cairo', 'numpy', "
-                                          "'PIL', 'psMat') if importlib.util.find_spec(m) is None])"],
-                           capture_output=True, encoding="utf-8")
-    if probe.stdout.strip() != "[]":
-        pytest.skip(f"font libraries absent: {probe.stdout.strip() or probe.stderr.strip()}")
-    return python
+    if missing := [tool for tool in ("docker", "bwrap") if not shutil.which(tool)]:
+        pytest.skip(f"the pinned font renderer needs {' and '.join(missing)}")
+    return lettering.font_python()
 
 
 @pytest.fixture

@@ -1,17 +1,27 @@
 #!/bin/bash
-# Install a private /usr next to the launcher. Keep caller paths and stdin usable for the font worker.
+# Print the font Python that draws the lettering (wozmod.art.lettering.font_python runs this): the FontForge, Cairo and
+# NumPy of renderer/Dockerfile in a private /usr, so an update of this machine's own never changes a drawn pixel. It is
+# made once per version, with Docker, in the main checkout's work/sdk/, which every worktree shares.
 set -euo pipefail
-cd "$(dirname "$0")/../.."
-mkdir -p work/sdk
-image=$(docker build -q - < tools/sdk/renderer/Dockerfile)
-target=work/sdk/renderer-${image#sha256:}-$(sha256sum tools/sdk/font-python | cut -c1-12)
-if [[ ! -x "$target/font-python" ]]; then
-    stage=$(mktemp -d work/sdk/stage.XXXXXXXX)
+here=$(dirname "$(realpath "$0")")
+sdk=$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import checkout; print(checkout.work() / "sdk")' "$here/..")
+target=$sdk/renderer-$(cat "$here/renderer/Dockerfile" "$here/font-python" | sha256sum | cut -c1-16)
+if [[ ! -x $target/font-python ]]; then
+    mkdir -p "$sdk"
+    exec 9>"$sdk/renderer.lock"
+    flock 9  # another run that needs it waits and uses the one made here
+fi
+if [[ ! -x $target/font-python ]]; then
+    echo "Preparing the lettering renderer in $target (once, about 1 GB)" >&2
+    stage=$sdk/renderer.partial
+    rm -rf "$stage"  # what a stopped run left: the lock says no other run is making one
+    mkdir "$stage"
+    image=$(docker build -q - < "$here/renderer/Dockerfile")
     container=$(docker create "$image")
     trap 'docker rm "$container" >/dev/null' EXIT
-    docker cp "$container:/usr" "$stage/"
-    cp tools/sdk/font-python "$stage/"
-    "$stage/font-python" -c 'import fontforge, psMat, cairo, numpy, PIL' >&2
-    mv -Tn "$stage" "$target"
+    docker cp -q "$container:/usr" "$stage/"
+    cp "$here/font-python" "$stage/"
+    "$stage/font-python" -c 'import fontforge, psMat, cairo, numpy, PIL'
+    mv -T "$stage" "$target"
 fi
-realpath "$target/font-python"
+echo "$target/font-python"

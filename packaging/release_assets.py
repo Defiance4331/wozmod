@@ -1,16 +1,16 @@
 """Make the release d3d9.dll and lettering.zip in work/release-assets/ and write their pins.
 
 Releases are built on the developer machine: the DLL build reads the stock game, the lettering render needs
-FontForge, Cairo and NumPy, and work/release-assets/ also holds the proven ffmpeg (packaging/ffmpeg/README.md), none of
-which a hosted runner has. Run this first, then packaging/build.py and packaging/build_windows.sh, which take all
-three from work/release-assets/:
+Docker and Bubblewrap for its pinned FontForge (tools/sdk/prepare-renderer), and work/release-assets/ also holds the
+proven ffmpeg (packaging/ffmpeg/README.md), none of which a hosted runner has. Run this first, then packaging/build.py
+and packaging/build_windows.sh, which take all three from work/release-assets/:
 
     uv run python packaging/release_assets.py --build --game "<stock Musou Orochi Z folder>" \
         --donors "<donors folder, as the installer lays it out>"
     uv run python packaging/release_assets.py --dll PATH --lettering PATH
 
---build renders both files (32-bit MinGW-w64, for the DLL, the system python3 with FontForge, Cairo and
-NumPy for the lettering, which reads the menu words from the donors); --dll and --lettering take files made before.
+--build renders both files (32-bit MinGW-w64, for the DLL, the pinned renderer for the lettering, which
+reads the menu words from the donors); --dll and --lettering take files made before.
 Either way both land in work/release-assets/ and their pins in packaging/pins.json (packaging/pins.py), which the
 release commit carries: a release pins what it ships (installer decision 55). A changed DLL pin needs a play-test of
 that DLL before the release.

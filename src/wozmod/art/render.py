@@ -281,7 +281,7 @@ def _render_batch(producer, requests: dict[str, dict], kind: str) -> dict[str, t
     return {identity: layer for (identity, _), layer in zip(ordered, drawn, strict=True)}
 
 
-def render(bundle: str | Path, jobs: int | None = None, font_python: str | None = None,
+def render(bundle: str | Path, jobs: int | None = None,
            full_width: bool = False, cache: Path | None = None) -> dict:
     """Render the recipe without loading stock or donor art.
 
@@ -297,8 +297,8 @@ def render(bundle: str | Path, jobs: int | None = None, font_python: str | None 
     requests, recipe_sha256, metrics_only = _load_requests()
     output = Path(bundle)
     output.parent.mkdir(parents=True, exist_ok=True)
-    producer = lettering.PRODUCER if font_python is None else lettering.FontProcess(font_python)
-    store = cache and LayerCache(cache, font_python or lettering.FONT_PYTHON)
+    producer = lettering.PRODUCER
+    store = cache and LayerCache(cache, lettering.font_python())
     with tempfile.TemporaryDirectory(prefix="lettering-render-", dir=output.parent) as temporary:
         folder, layers = Path(temporary), {}
         drawn = {identity: request for identity, request in requests.items() if request["kind"] != "squish"}
@@ -344,7 +344,6 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output_bundle", type=Path, nargs="?")
     parser.add_argument("--jobs", type=int, help="layers drawn at once (default: CPU count)")
-    parser.add_argument("--font-python", default=lettering.FONT_PYTHON)
     parser.add_argument("--full-width", action="store_true",
                         help="developer oracle bundle: keep every full-width layer (not for release)")
     parser.add_argument("--cache", type=Path, metavar="DIR",
@@ -361,7 +360,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.output_bundle is None:
         parser.error("give the output bundle path")
-    result = render(args.output_bundle, jobs=args.jobs, font_python=args.font_python,
+    result = render(args.output_bundle, jobs=args.jobs,
                     full_width=args.full_width, cache=args.cache)
     print(json.dumps(result, sort_keys=True))
     return 0

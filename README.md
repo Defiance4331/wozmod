@@ -292,8 +292,9 @@ Without `--extra native`, or with `WOZMOD_NATIVE=0`, wozmod uses its slower
 Python code, and builds the same files.
 
 Releases are built on the developer machine: the DLL build reads the stock game, the lettering render needs
-FontForge, Cairo and NumPy, and the proven ffmpeg and voice library live in `work/release-assets/`
-(`packaging/ffmpeg/README.md`). Run `uv sync --extra native --group build`, then:
+Docker and Bubblewrap (it draws with a pinned FontForge, which `tools/sdk/prepare-renderer` sets up on first
+use), and the proven ffmpeg and voice library live in `work/release-assets/` (`packaging/ffmpeg/README.md`).
+Run `uv sync --extra native --group build`, then:
 
 1. `uv run python packaging/release_assets.py --build --game <stock folder> --donors <donors folder>` makes
    `d3d9.dll` and `lettering.zip` in `work/release-assets/` and writes their pins in `packaging/pins.json`, which

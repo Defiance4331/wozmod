@@ -50,7 +50,7 @@ def test_the_font_process_draws_the_release_lettering_layers(monkeypatch, font_p
     release, donors = (Path(os.environ.get(name, "")) for name in ("WOZMOD_LETTERING", "WOZMOD_DONORS"))
     if not release.is_file() or not (donors / "wo2-x360").is_dir():
         pytest.skip("set WOZMOD_LETTERING and WOZMOD_DONORS")
-    font = lettering.FontProcess(font_python)
+    font = lettering.FontProcess()
     monkeypatch.setattr(words, "DONORS", words.DONORS)
     words.use(donors)
     requests, _, _ = render._load_requests()

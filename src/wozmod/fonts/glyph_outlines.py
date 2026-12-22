@@ -9,7 +9,7 @@ baseline, x-height and cap height, each with the overshoot of round letters, and
 All lengths are font units: 1200 to the 24-unit cell, y up from the baseline. `extract` (fontforge) runs under
 the font Python and writes the outlines as JSON, which lettering.zip carries to the installer; `from_json` and
 `encode` need no fontforge:
-    PYTHONPATH=src $WOZMOD_FONT_PYTHON -m wozmod.fonts.glyph_outlines OUT.json
+    PYTHONPATH=src $(tools/sdk/prepare-renderer) -m wozmod.fonts.glyph_outlines OUT.json
 """
 
 from __future__ import annotations

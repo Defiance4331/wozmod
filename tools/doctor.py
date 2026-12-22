@@ -15,7 +15,7 @@ import cleanup
 import video_encoder
 import wine_template
 import verify
-from wozmod.art.lettering import FONT_PYTHON
+from wozmod.art.lettering import font_python
 from wozmod.art.render import renderer_key
 
 sys.path.insert(0, str(checkout.REPO / "packaging"))
@@ -80,7 +80,7 @@ def main() -> int:
     errors = []
     for command in ("rustc", "rustup", "cargo", "i686-w64-mingw32-gcc", "i686-w64-mingw32-as",
                     "x86_64-w64-mingw32-gcc", "wine", "wineboot", "wineserver", "winepath", "Xvfb",
-                    "xvfb-run", "bwrap", "gamescope", "gamescopectl", "dbus-run-session", "pipewire",
+                    "xvfb-run", "bwrap", "docker", "gamescope", "gamescopectl", "dbus-run-session", "pipewire",
                     "wireplumber", "pipewire-pulse", "pactl", "parecord", "ffmpeg", "ffprobe", "mkvmerge"):
         if not shutil.which(command):
             errors.append(f"{command} missing from PATH")
@@ -91,7 +91,7 @@ def main() -> int:
         ("Xbox", lambda: controller("x360")),
         ("PlayStation", lambda: controller("ds4")),
         ("MinGW notices", owner),
-        ("Renderer", lambda: renderer_key(FONT_PYTHON)),
+        ("Renderer", lambda: renderer_key(font_python())),
         ("Storage", lambda: ", ".join(sorted(cleanup.storage(checkout.work())[0]))),
         ("DXVK", lambda: wine_template.dxvk(checkout.work())),
         ("1080p60 capture", lambda: " ".join(video_encoder.encoder(1920, 1080, 60))),
