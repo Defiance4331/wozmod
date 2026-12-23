@@ -489,6 +489,11 @@ static void tick(int walks, u32 game_count)
         distant_hook(HOOK_ARMY_MOVED, &f);
     distant_hook(HOOK_BATTLE_TICKED, &f);
 }
+static int steps_as_seen(u8 *actor)
+{
+    struct frame f = {.edi = (u32)actor};
+    return distant_hook(HOOK_ACTOR_WITHOUT_MODEL, &f);
+}
 int main(void)
 {
     if (game > (u8 *)0x7C0000)
@@ -504,6 +509,16 @@ int main(void)
     float before = idle_at_length(battle_tick, 5, 0, 60);
     tick(0, 1);
     printf("decided %d\n", idle_at_length(battle_tick, 5, 0, 60) == before + 1);
+    u8 *man = (u8 *)0x9DE420 + 7 * 0x2200, *horse = man + 0x2200, *u = UNIT(9);
+    RP(u, 0x14) = man, RP(u, 0x10) = SQUAD(5), RWORD(u, 0xbc) = 1, *(u16 *)(man + 0xf24) = 9;
+    RP(man, 0x1944) = horse, RP(horse, 0x1948) = man;
+    bindings[9] = (struct binding){5, 3, new_identity()};
+    owners[5].active = 1u << 3;
+    int man_steps = steps_as_seen(man);
+    owners[5].active = 1u << (3 + NO_MEMBER);
+    printf("raised %d\n", man_steps && steps_as_seen(horse));
+    owners[5].active = 0;
+    printf("unseen %d\n", !steps_as_seen(man) && !steps_as_seen(horse));
     distance_limits(1);
     printf("stage %d\n", !kept_for(5, kept + 5));
     return 0;
@@ -532,6 +547,20 @@ def test_a_musou_keeps_the_distant_men_where_they_stand(battle):
 def test_distant_men_still_breathe_once_the_battle_is_decided(battle):
     """Bug: the ticks are counted in the walk, which stops at the result while the game's men move on (0x4AFB70)."""
     assert battle["decided"]
+
+
+@pytest.mark.linux_only("runs the runtime's hooks through MinGW and Wine")
+@pytest.mark.skipif(os.environ.get("WOZMOD_RUNTIME_COMPILE") != "1", reason="set WOZMOD_RUNTIME_COMPILE=1")
+def test_a_man_in_sight_neither_stops_nor_leaps_when_the_game_takes_him_over(battle):
+    """Bug: he has no model yet, so the game steps him as one nobody sees: not at all, or six steps in one tick."""
+    assert battle["raised"]
+
+
+@pytest.mark.linux_only("runs the runtime's hooks through MinGW and Wine")
+@pytest.mark.skipif(os.environ.get("WOZMOD_RUNTIME_COMPILE") != "1", reason="set WOZMOD_RUNTIME_COMPILE=1")
+def test_the_men_nobody_sees_keep_the_game_s_cheap_step(battle):
+    """Bug: every man without a model steps in every tick, which costs time for men out of sight."""
+    assert battle["unseen"]
 
 
 @pytest.mark.linux_only("runs the runtime's hooks through MinGW and Wine")

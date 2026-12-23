@@ -5627,6 +5627,7 @@ static int always(u32 id, struct frame *f, u32 *replace)
     case HOOK_SQUAD_RESERVED:
     case HOOK_ARMY_MOVED:
     case HOOK_BATTLE_TICKED:
+    case HOOK_ACTOR_WITHOUT_MODEL:
     case HOOK_UNIT_LOCOMOTION:
     case HOOK_UNIT_RECYCLED:
         if (distant_enabled)

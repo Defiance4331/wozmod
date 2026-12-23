@@ -257,6 +257,17 @@ static void submit_actor(u32 *sp)
     if (known)
         owners[h->squad].active &= ~(1u << (h->slot + (mount ? NO_MEMBER : 0)));
 }
+/** Whether the extra pass still draws actor a, a man or a horse, because the game has not drawn it since its raise. */
+static int in_extra_pass(const u8 *a)
+{
+    const u8 *man = RP(a, 0x1948) && linked_horse(RP(a, 0x1948)) == a ? RP(a, 0x1948) : a;
+    unsigned k = *(const u16 *)(man + 0xf24);
+    if (k >= 222 || !UNIT_USED(UNIT(k)) || RP(UNIT(k), 0x14) != man)
+        return 0;
+    unsigned i = (RWORD(UNIT(k), 0x10) - (u32)SQUAD(0)) / 0x88;
+    unsigned j = i < SQUADS ? bound_member(k, i) : NO_MEMBER;
+    return j < NO_MEMBER && owners[i].active >> (j + (man == a ? 0 : NO_MEMBER)) & 1;
+}
 /** The opacity of an actor's overhead HUD, which fades in after it takes over from the extra pass. */
 static unsigned hud_alpha(const u8 *a)
 {
@@ -741,6 +752,10 @@ static int distant_hook(unsigned id, struct frame *f)
     case HOOK_BATTLE_TICKED:
         battle_tick++;
         break;
+    case HOOK_ACTOR_WITHOUT_MODEL:
+        /* The game takes an actor without a model for one that nobody sees, and steps it six ticks at a time, one tick
+           in six (0x506E80). A raised actor gets its model only after its first step (0x507890). */
+        return in_extra_pass((const u8 *)f->edi);
     case HOOK_UNIT_LOCOMOTION:
         handover(f);
         break;

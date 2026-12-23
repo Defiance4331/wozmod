@@ -141,6 +141,7 @@ ALWAYS_HOOKS = [
     _hook(0x440964, "33c03bd08944243c", 193, None, "SQUAD_RESERVED"),
     _hook(0x4421F9, "e9e2faffff", 194, None, "ARMY_MOVED"),
     _hook(0x507631, "8305d4129d0001", 204, None, "BATTLE_TICKED"),
+    _hook(0x506E38, "8b962c0a0000", 205, 0, "ACTOR_WITHOUT_MODEL", resume=0x506EED),
     _hook(0x44071B, "8b86bc000000", 195, None, "UNIT_LOCOMOTION"),
     _hook(0x4444A0, "568b742408", 196, None, "UNIT_RECYCLED"),
     _hook(0x4639E9, "8a886f010000", 198, 0, "MELEE_HIT_BIT", resume=NEXT),
