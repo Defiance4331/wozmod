@@ -745,7 +745,7 @@ static struct kept_member *leaves(unsigned motion, float frame, struct pose_blen
     RP(0x8f3048 + 9 * 0x14d8, 8) = motions[0], RWORD(0x8f3058, 9 * 0x14d8) = 1;
     for (unsigned i = 0; i < 0x21; i++) {
         clips[i][3] = 1, RWORD(0x8f30d8, 4 * (9 * 0x536 + i)) = (u32)clips[i];
-        *(u16 *)(motions[i] + 2) = i, motions[i][0x10] = 0xff;
+        *(u16 *)motions[i] = *(u16 *)(motions[i] + 2) = i, motions[i][0x10] = 0xff;
     }
     *(short *)(motions[0] + 6) = 8;
     memset(s, 0, 0x88), memset(u, 0, 0xd0), memset(a, 0, 0x2200);
@@ -791,6 +791,93 @@ static void changes(void)
     m->input = 1, *(float *)(SQUAD(8) + 0x30) = 10;
     printf("starts %d\n", stands && shows(1, 0, 0, 0, 0));
 }
+static u32 last_frame(void) { return 30; }
+static void sets_motion(u8 *a, u32 motion, u32 cut)
+{
+    RP(a, 0x18cc) = RP(RP(a, 0xe98), 8) + 36 * motion, *(float *)(a + 0x18d8) = 0, RWORD(a, 0x1938) |= 0x40;
+}
+static u8 model[2][0x200];
+static void gives_model(u8 *a, u8 *slot)
+{
+    memset(slot, 0x3f, 0x200), *(float *)(slot + 0x17c) = *(float *)(slot + 0x180) = 0, RP(a, 0xea4) = slot;
+}
+/* The rest of a tick in which the game steps an actor, of set 9 or a horse, and gives him a model or none. */
+static void steps(u8 *a, u8 *slot)
+{
+    if (!(RWORD(a, 0x1938) & 0x40))
+        *(float *)(a + 0x18d8) += 1;
+    RWORD(a, 0x1938) = 0;
+    if (slot)
+        gives_model(a, slot);
+}
+static void ends_tick(void)
+{
+    struct frame f = {0};
+    distant_hook(HOOK_BATTLE_TICKED, &f);
+    distant_hook(HOOK_MODELS_GIVEN, &f);
+}
+/* Squad 8's man, one tick after he left the field at frame 0 of a motion with 6 of 8 frames to go from frame 17 of
+   motion 5, comes back in the next. */
+static u8 *comes_back(unsigned motion)
+{
+    u8 *s = SQUAD(8), *u = UNIT(20), *a = (u8 *)0x9DE420 + 11 * 0x2200;
+    stand_in(0x4031a0, last_frame), stand_in(0x4089e0, sets_motion);
+    leaves(motion, 0, (struct pose_blend){5, 17, 6, 8});
+    tick(1, 900);
+    RP(u, 0x14) = a, RP(a, 0xea4) = NULL, RP(a, 0x18cc) = RP(RP(a, 0xe98), 8), *(u16 *)(a + 0xf24) = 20;
+    initializing = 8;
+    distant_hook(HOOK_IDLE_INITIALIZED, &(struct frame){.edi = (u32)a, .ebp = (u32)s, .esi = (u32)u});
+    bindings[20] = (struct binding){8, 0, kept[8].m[0].identity};
+    return a;
+}
+/* Whether an actor is posed at frame 0 of a motion with left of 8 frames to go from frame 17 of motion 5. */
+static int changes_on(const u8 *a, unsigned motion, float left)
+{
+    struct pose_blend b = change_of(a);
+    const u8 *slot = RP(a, 0xea4);
+    return motion_index(a) == motion && *(float *)(a + 0x18d8) == 0 && b.motion == 5 && b.frame == 17 &&
+           b.left == left && b.total == 8 && (!slot || !RWORD(slot, 0x194) && RWORD(slot, 0x198) == motion);
+}
+static void comes_back_in_a_change(void)
+{
+    u8 *a = comes_back(0);
+    steps(a, model[0]), ends_tick();
+    int stands = changes_on(a, 0, 4);
+    a = comes_back(0x20);
+    steps(a, model[0]), ends_tick();
+    printf("back %d\n", stands && changes_on(a, 0x20, 4));
+
+    a = comes_back(0);
+    int waiting = 1;
+    for (int left = 4; left > 1; left--) {
+        steps(a, NULL), ends_tick();
+        waiting &= changes_on(a, 0, left);
+    }
+    steps(a, model[0]), ends_tick();
+    printf("waiting %d\n", waiting && changes_on(a, 0, 1));
+
+    a = comes_back(0);
+    bindings[20].identity = new_identity();
+    steps(a, model[0]), ends_tick();
+    int dropped = *(float *)(a + 0x18d8) == 1 && change_of(a).left == 0;
+    a = comes_back(0);
+    RP(UNIT(20), 0x14) = a + 0x2200;
+    steps(a, model[0]), ends_tick();
+    dropped &= change_of(a).left == 0;
+    a = comes_back(0);
+    for (int motion = 1; motion >= 0; motion--)
+        sets_motion(a, motion, 0), steps(a, NULL), ends_tick();
+    printf("dropped %d\n", dropped && change_of(a).left == 0);
+
+    a = comes_back(0);
+    u8 *horse = a + 0x2200;
+    memcpy(horse, a, 0x2200);
+    RP(a, 0x1944) = horse, RP(horse, 0x1948) = a;
+    kept[8].m[0].mounted = 1, kept[8].m[0].ride = (struct ride){.gait = 2, .seat = 7, .change = kept[8].m[0].blend};
+    hand_over_horses(SQUAD(8), 20);
+    steps(a, model[0]), steps(horse, model[1]), ends_tick();
+    printf("rider %d\n", changes_on(a, 7, 4) && changes_on(horse, 2, 4));
+}
 int main(void)
 {
     if (game > (u8 *)0x402850)
@@ -823,6 +910,7 @@ int main(void)
     waits();
     strays();
     changes();
+    comes_back_in_a_change();
     printf("placed %d\n", kept_after_a_move_of(40) && !kept_after_a_move_of(3000));
     return 0;
 }
@@ -962,6 +1050,36 @@ def test_a_man_who_halts_comes_to_stand_from_the_step_he_was_seen_in(battle):
 def test_a_man_who_sets_off_again_before_he_stands_goes_at_once(battle):
     """Bug: he keeps the change to his stand, and slides along for its frames before he takes a step."""
     assert battle["starts"]
+
+
+@pytest.mark.linux_only("runs the runtime's hooks through MinGW and Wine")
+@pytest.mark.skipif(os.environ.get("WOZMOD_RUNTIME_COMPILE") != "1", reason="set WOZMOD_RUNTIME_COMPILE=1")
+def test_a_man_who_comes_back_to_the_field_in_a_change_of_motion_goes_on_with_it(battle):
+    """Bug: the model he gets knows of no change, and he jumps to his new motion. Or the change loses or repeats a
+    step, as a man who stands is stepped after he comes back and a man in any other motion is not."""
+    assert battle["back"]
+
+
+@pytest.mark.linux_only("runs the runtime's hooks through MinGW and Wine")
+@pytest.mark.skipif(os.environ.get("WOZMOD_RUNTIME_COMPILE") != "1", reason="set WOZMOD_RUNTIME_COMPILE=1")
+def test_a_man_who_waits_for_a_model_changes_his_motion_meanwhile(battle):
+    """Bug: he is drawn in his new motion until the game has a model for him, and then falls back into the change."""
+    assert battle["waiting"]
+
+
+@pytest.mark.linux_only("runs the runtime's hooks through MinGW and Wine")
+@pytest.mark.skipif(os.environ.get("WOZMOD_RUNTIME_COMPILE") != "1", reason="set WOZMOD_RUNTIME_COMPILE=1")
+def test_a_man_does_not_get_the_change_of_motion_of_the_one_before_him(battle):
+    """Bug: a man is gone, or does something else, before he has a model, and whoever the game puts in his place starts
+    out of a motion he never was in."""
+    assert battle["dropped"]
+
+
+@pytest.mark.linux_only("runs the runtime's hooks through MinGW and Wine")
+@pytest.mark.skipif(os.environ.get("WOZMOD_RUNTIME_COMPILE") != "1", reason="set WOZMOD_RUNTIME_COMPILE=1")
+def test_a_rider_and_his_horse_come_back_in_step(battle):
+    """Bug: only one of the two waits for the end of the change, and the rider bobs against his horse."""
+    assert battle["rider"]
 
 
 @pytest.mark.linux_only("runs the runtime's hooks through MinGW and Wine")

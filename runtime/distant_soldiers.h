@@ -570,6 +570,7 @@ static void formations(void *dev)
                 sin_cos(facing, &sn, &cs);
                 unsigned pm, ps, motion = 0;
                 float frame;
+                struct pose_blend change = actor ? change_of(actor) : spots[j].blend;
                 if (actor && RP(actor, 0xe98) && RP(actor, 0x18cc)) {
                     pm = RWORD(actor, 0xea0), ps = RP(actor, 0xe98)[0x1c];
                     motion = motion_index(actor), frame = *(float *)(actor + 0x18d8);
@@ -617,7 +618,7 @@ static void formations(void *dev)
                         continue;
                 }
                 int draw_body = !live || (owners[i].active & (1u << j));
-                if (draw_body && !queue_pose(pm, ps, motion, frame, actor ? NULL : &spots[j].blend)) {
+                if (draw_body && !queue_pose(pm, ps, motion, frame, &change)) {
                     pose_count = begin;
                     continue;
                 }
@@ -756,6 +757,9 @@ static int distant_hook(unsigned id, struct frame *f)
         /* The game takes an actor without a model for one that nobody sees, and steps it six ticks at a time, one tick
            in six (0x506E80). A raised actor gets its model only after its first step (0x507890). */
         return in_extra_pass((const u8 *)f->edi);
+    case HOOK_MODELS_GIVEN:
+        hand_over_changes();
+        break;
     case HOOK_UNIT_LOCOMOTION:
         handover(f);
         break;

@@ -193,6 +193,52 @@ static void lay_body(u8 *a, const struct kept_member *m)
     *(float *)(a + 0xc0) = *(const float *)(a + 0x40) + m->pivot_x;
     *(float *)(a + 0xc8) = *(const float *)(a + 0x48) + m->pivot_z;
 }
+/** The change of motion that an actor came back in, as it stands after tick. It waits for his model, which the game
+    gives him only after his first step (0x507961). unit and identity are the man's, for his horse too. Until the change
+    is over, the actor stays at frame of the motion at entry. */
+struct raised_change {
+    unsigned unit, identity, tick;
+    const u8 *entry;
+    float frame;
+    struct pose_blend blend;
+};
+static struct raised_change raised_changes[255];
+/** Has actor a, who comes back as m with a unit, go on with a change. */
+static void keep_change(const u8 *a, unsigned unit, const struct kept_member *m, struct pose_blend blend, unsigned tick)
+{
+    raised_changes[((u32)a - 0x9de420) / 8704] =
+        (struct raised_change){unit, m->identity, tick, RP(a, 0x18cc), *(const float *)(a + 0x18d8), blend};
+}
+/** The change that actor a is in, with a model or still without one. */
+static struct pose_blend change_of(const u8 *a)
+{
+    return RP(a, 0xea4) ? blend_of(a) : raised_changes[((u32)a - 0x9de420) / 8704].blend;
+}
+/** Hook at 0x507979: the game has given out this tick's models (0x505D00), and poses them next (0x41D820). Fills the
+    model of a raised actor as 0x405930 does at a change. */
+static void hand_over_changes(void)
+{
+    for (unsigned k = 0; k < 255; k++) {
+        struct raised_change *c = raised_changes + k;
+        if (!(c->blend.left > 0))
+            continue;
+        u8 *a = (u8 *)(0x9de420 + 8704 * k), *man = RP(UNIT(c->unit), 0x14), *slot = RP(a, 0xea4);
+        if (c->identity != bindings[c->unit].identity || (man != a && (!man || linked_horse(man) != a)) ||
+            RP(a, 0x18cc) != c->entry) {
+            c->blend = (struct pose_blend){0};
+            continue;
+        }
+        if (c->tick != battle_tick)
+            c->tick = battle_tick, step_blend(&c->blend, tr.step);
+        *(float *)(a + 0x18d8) = c->frame;
+        if (!slot)
+            continue;
+        *(float *)(slot + 0x17c) = c->blend.left, *(float *)(slot + 0x180) = c->blend.total;
+        *(float *)(slot + 0x18c) = c->blend.frame, *(u32 *)(slot + 0x190) = c->blend.motion;
+        *(float *)(slot + 0x194) = 0, *(u32 *)(slot + 0x198) = *(const u16 *)c->entry;
+        c->blend = (struct pose_blend){0};
+    }
+}
 /** Hook at 0x44071B: the game has set up the route and waypoint, and the actor has its final yaw. */
 static void handover(struct frame *f)
 {
@@ -246,7 +292,7 @@ static void hand_over_horses(const u8 *s, unsigned first)
     if (!k || first >= 222)
         return;
     for (const u8 *u = UNIT(first); u && steps < 13; u = RP(u, 4), steps++) {
-        unsigned j = bound_member((unsigned)(u - UNIT(0)) / 0xd0, i);
+        unsigned unit = (unsigned)(u - UNIT(0)) / 0xd0, j = bound_member(unit, i);
         u8 *a = RP(u, 0x14), *horse = a ? linked_horse(a) : NULL;
         if (j >= k->n || !horse || !k->m[j].mounted)
             continue;
@@ -257,9 +303,11 @@ static void hand_over_horses(const u8 *s, unsigned first)
         play_from(horse, m->ride.gait, m->ride.gait_frame);
         lay_body(horse, m);
         play_from(a, m->ride.seat, m->ride.seat_frame);
+        keep_change(horse, unit, m, m->ride.change, battle_tick);
+        keep_change(a, unit, m, m->blend, battle_tick);
     }
 }
-static int seed_busy(u8 *a, const struct kept_member *m)
+static int seed_busy(u8 *a, unsigned unit, const struct kept_member *m)
 {
     struct pe_busy sample = m->busy, *b = &sample;
     struct pose_blend blend = m->blend;
@@ -277,7 +325,7 @@ static int seed_busy(u8 *a, const struct kept_member *m)
     u8 *slot = RP(a, 0xea4);
     if (slot && *(const float *)(slot + 0x180) > 0)
         *(float *)(slot + 0x17c) = 0, *(float *)(slot + 0x180) = 0;
-
+    keep_change(a, unit, m, blend, battle_tick + 1);
     return 1;
 }
 static void seed_idle(struct frame *f)
@@ -295,12 +343,16 @@ static void seed_idle(struct frame *f)
                      : "st", GAME_CALL_CLOBBERS);
     struct spot p = {0};
     const struct kept *k = kept_for(i, kept + i);
-    if (k && j < k->n)
-        p.frame_off = k->m[j].frame_off, p.blend = k->m[j].blend;
-    if (k && j < k->n && k->m[j].busy.active && seed_busy(a, k->m + j))
+    const struct kept_member *m = k && j < k->n ? k->m + j : NULL;
+    unsigned unit = (unsigned)(u - UNIT(0)) / 0xd0;
+    if (m && m->busy.active && seed_busy(a, unit, m))
         return;
+    if (m)
+        p.frame_off = m->frame_off, p.blend = m->blend;
     float frame = spot_frame(&p, battle_tick, i, j, pe_idle_length(i, j));
     while (frame >= last + 1.f)
         frame -= last + 1.f;
     *(float *)(a + 0x18d8) = frame;
+    if (m)
+        keep_change(a, unit, m, m->blend, battle_tick);
 }
