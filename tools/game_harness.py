@@ -788,7 +788,7 @@ def teleport(memory: int, block: int, x: float, z: float, facing: float, relativ
 
 
 def keep(memory: int, block: int, names: list[str]) -> dict:
-    """Hold battle state every frame until the battle ends: the player's life, the clock, no defeat."""
+    """Hold battle state every frame until the battle ends: the player's life, the time left, no defeat."""
     unknown = set(names) - set(KEEPS)
     if unknown:
         raise ValueError(f"keep takes {', '.join(KEEPS)} (none: stop keeping), not {', '.join(sorted(unknown))}")

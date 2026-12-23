@@ -593,10 +593,12 @@ static enum test_result mount_player(u32 slot)
 /* y grows downward: 0x4EE3E7 takes a character whose y is above this value as fallen. */
 #define RING_OUT_Y (*(const float *)0x7098EC)
 #define CHR_Y(c) (*(const volatile float *)((c) + 0xC4))
+/* The game ends the battle when its clock reaches this limit (0x4AFB58). Squads march and come to life by the clock. */
 #define CLOCK (*(volatile u32 *)0x801ECC)
+#define CLOCK_LIMIT (*(volatile u32 *)0x801ED0)
 #define LIFE(u) (*(volatile short *)((u) + 0x82))
 #define LIFE_MAX(u) (*(volatile short *)((u) + 0x80))
-static u32 test_keep, test_clock;
+static u32 test_keep, test_time_left;
 static volatile u32 test_voice_delay;
 static volatile u32 test_lip_stall, test_lip_event_clock;
 static volatile u32 test_stock_voices;
@@ -612,7 +614,7 @@ static void keep_battle(void)
     if (test_keep & KEEP_RIVAL && LIFE(UNIT(1)) > 0)
         LIFE(UNIT(1)) = LIFE_MAX(UNIT(1));
     if (test_keep & KEEP_CLOCK)
-        CLOCK = test_clock;
+        CLOCK_LIMIT = CLOCK + test_time_left;
 }
 
 
@@ -1105,7 +1107,7 @@ static void test_frame(void)
         if (!STAGE_DATA || BATTLE_FLAGS & 0x2000000)
             break;
         test_keep = b->arg & (KEEP_LIFE | KEEP_CLOCK | KEEP_NO_DEFEAT | KEEP_NO_VICTORY | KEEP_RIVAL);
-        test_clock = CLOCK;
+        test_time_left = CLOCK_LIMIT - CLOCK;
         b->result = TEST_RESULT_OK;
         break;
     case TEST_OP_CRASH:
