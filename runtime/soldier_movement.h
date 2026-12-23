@@ -277,15 +277,15 @@ static void formation_upto(unsigned i, unsigned last, struct spot *out)
 /** A member of a squad off the field. slot is its formation slot, which a swap changes, not its index. Positions are
     world units, but requested, wpx and wpz are map x, z. state is 0 standing, 1 in a run start, 2 running. L holds the
     last frame of motions 1 to 5, or -1. pivot is the posed body from the root. frame_off is added to the idle clock.
-    along: follow_squad has it going straight through walls. */
+    along: follow_squad has it going straight through walls. marches: the squad's march carries the leader. */
 struct kept_member {
     unsigned identity;
     float x, y, z, yaw, frame_off;
-    u8 body, state, motion, moved, input, bit2, bit8, along;
+    u8 body, state, motion, marches, input, bit2, bit8, along;
     float L[6];
     float start_frame, speed, radius2, mvx, mvz, tx, tz;
     float before[3];
-    float pivot_x, pivot_z;
+    float pivot_x, pivot_y, pivot_z;
     u32 motion_flags;
     float raw_x, raw_z;
     float requested[2];
@@ -434,7 +434,7 @@ static void note_leave(struct frame *f)
         struct kept_member *m = k->m + nj;
         m->x = *(const float *)(a + 0x40), m->y = *(const float *)(a + 0x44), m->z = *(const float *)(a + 0x48);
         m->yaw = *(const float *)(a + 0x54);
-        m->pivot_x = *(float *)(a + 0x80), m->pivot_z = *(float *)(a + 0x88);
+        m->pivot_x = *(float *)(a + 0x80), m->pivot_y = *(float *)(a + 0x84), m->pivot_z = *(float *)(a + 0x88);
         m->slot = u[0x7f];
         cast = member_cast(s, nj);
         int idle = cast && RP(a, 0xe98) && RP(a, 0x18cc) && motion_index(a) == 0;
@@ -616,25 +616,6 @@ static const struct spot *squad_targets(unsigned i, int *changed)
     return c->at;
 }
 
-/** The point of the body, which 0x44C7F0 and 0x44C8D0 plan from. Arrival and steering use the root, x and z. */
-static void posed_position(const struct kept_member *m, float out[4])
-{
-    out[0] = m->x + m->pivot_x, out[1] = m->y, out[2] = m->z + m->pivot_z, out[3] = 1;
-}
-static void prepare_followers(unsigned i, float body_yaw, const struct kept *k)
-{
-    const u8 *s = SQUAD(i);
-    float base[4];
-    if (k->m[0].body)
-        posed_position(k->m, base);
-    else {
-        float anchor[2];
-        spawn_anchor(s, anchor, anchor + 1);
-        to_world(base, anchor);
-    }
-    base[3] = 1;
-    plan_followers(&tgt_cache[i].follow, s, base, body_yaw, stage_generation());
-}
 /** The formation of a unit, the first argument of 0x442A40. */
 static u32 formation_kind(u32 flags, const u8 *record)
 {
@@ -710,7 +691,7 @@ static int drawn_off_field(const u8 *s)
 /** Whether a leader's steps wait: his squad carries him, but it stands, and he does not turn to a side (0x447080). */
 static int steps_wait(const struct kept_member *m)
 {
-    return m->body && !m->moved && !(m->c0 & 0x30);
+    return m->body && !m->marches && !(m->c0 & 0x30);
 }
 static struct spot walker_spot(const struct kept *k, unsigned j)
 {
@@ -773,6 +754,17 @@ static void seed_record(const u8 *s, unsigned j, u8 *rec)
     *(float *)(rec + 0x20) = (SQUAD_FLAGS(s) & 0x8000) ? 0.f : (j & 1) ? 1.f : 0.f;
 }
 
+/** Finds the posed body of a member that has not stepped yet. */
+static void pose_seed(struct kept_member *m, const u8 *record)
+{
+    float root[4] = {m->x, m->y, m->z, 1}, angles[4] = {0, m->yaw, 0, 0}, body[4];
+    unsigned model, set;
+    pe_resolve(record, &model, &set);
+    if (m->mounted)
+        pose_horse(walkers, m, 0);
+    else if (!pe_body_point(walkers, model, set, 0, 0, angles, root, body))
+        m->pivot_x = body[0] - m->x, m->pivot_y = body[1] - m->y, m->pivot_z = body[2] - m->z;
+}
 static void seed_member(unsigned i, unsigned j, struct kept_member *m, const struct spot *t)
 {
     const u8 *s = SQUAD(i);
@@ -787,6 +779,7 @@ static void seed_member(unsigned i, unsigned j, struct kept_member *m, const str
     m->mounted = t->mounted;
     if (m->mounted)
         seed_ride(m, record[8]);
+    pose_seed(m, record);
     m->radius2 = seed_radius2(m);
     seed_record(s, j, m->rec);
     motion_lengths(pe_set_of(record[7]), m->L);
@@ -902,7 +895,6 @@ static void change_origin(struct kept_member *m, int fixed)
         return;
     m->x += m->pivot_x;
     m->z += m->pivot_z;
-    m->moved = 1;
 }
 
 static void displace_member(struct kept_member *m, float dt, float pace, float mvx, float mvz)
@@ -915,7 +907,7 @@ static void displace_member(struct kept_member *m, float dt, float pace, float m
         dx = fs, dz = fc;
     else
         dx = mvx, dz = mvz;
-    m->x += dx * step, m->z += dz * step, m->moved = 1;
+    m->x += dx * step, m->z += dz * step;
 }
 /** The forward vector of a yaw, and the yaw 0x447080 reads back from it. */
 struct facing {
@@ -1059,7 +1051,7 @@ static void follow_squad(struct kept_member *m, const struct spot *t)
     if (m->along)
         head_for(m, t->x, t->z);
 }
-/** Puts the leader on the squad position, plus its push-apart offset, and sets moved while the march carries it. Its
+/** Puts the leader on the squad position, plus its push-apart offset, and sets marches while the march carries it. Its
     own steering only turns it. */
 static void step_body(unsigned i, struct kept *k, struct kept_member *m, float dt, unsigned now)
 {
@@ -1081,7 +1073,7 @@ static void step_body(unsigned i, struct kept *k, struct kept_member *m, float d
         m->x = p[0], m->z = p[2];
         m->y = wall_top(s, p[0], m->before[1], p[2], p[1]) ? m->before[1] : p[1];
     }
-    m->moved = m->body_move && (now - m->body_move) * dt <= 1.f;
+    m->marches = m->body_move && (now - m->body_move) * dt <= 1.f;
 }
 
 static void reseed(unsigned i, struct kept *k, unsigned now)

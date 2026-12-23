@@ -21,7 +21,7 @@ static void pose_horse(struct walk_scratch *scratch, struct kept_member *m, int 
     float x = body[0] - m->x, z = body[2] - m->z;
     if (carried)
         m->x += m->pivot_x - x, m->z += m->pivot_z - z;
-    m->pivot_x = x, m->pivot_z = z;
+    m->pivot_x = x, m->pivot_y = body[1] - m->y, m->pivot_z = z;
 }
 
 /** Starts a motion of the horse as 0x4089E0 does: from the posed body, and turned at once where its clip begins turned
@@ -58,7 +58,7 @@ static void step_ride(struct walk_scratch *scratch, struct kept_member *m, unsig
     struct ride *r = &m->ride;
     u32 sector = 0;
     step_seat(r, set, dt);
-    if (m->input && (!carried || m->moved)) {
+    if (m->input && (!carried || m->marches)) {
         *(float *)(scratch->actor + 0x54) = m->yaw;
         RWORD(scratch->actor, 0xedc) = 0;
         ((void (*)(u8 *, const float *))0x408110)(scratch->actor, (float[]){m->mvx, 0, m->mvz, 0});
@@ -107,7 +107,8 @@ static void take_ride(struct kept_member *m, const u8 *a, const u8 *horse)
     const u8 *unit = UNIT(*(const short *)(horse + 0xf24));
     m->x = *(const float *)(horse + 0x40), m->y = *(const float *)(horse + 0x44), m->z = *(const float *)(horse + 0x48);
     m->yaw = *(const float *)(horse + 0x54);
-    m->pivot_x = *(const float *)(horse + 0x80), m->pivot_z = *(const float *)(horse + 0x88);
+    m->pivot_x = *(const float *)(horse + 0x80), m->pivot_y = *(const float *)(horse + 0x84);
+    m->pivot_z = *(const float *)(horse + 0x88);
     m->speed = ((float(__fastcall *)(const u8 *))0x401da0)(unit);
     m->ride = (struct ride){.gait = motion_index(horse),
                             .seat = motion_index(a),

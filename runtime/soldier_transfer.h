@@ -34,7 +34,7 @@ static void walk_tick(void)
         float root[3] = {leader->x, leader->y, leader->z}, goal[3] = {leader->tx, 0, leader->tz};
         int lead_away = leader->body && !reached(root, goal, leader->radius2);
         if (think)
-            prepare_followers(i, lead_yaw, k);
+            plan_followers(&tgt_cache[i].follow, s, k->m, lead_yaw, stage_generation());
         if (s[0x79] == 3 || s[0x79] == 4)
             guard = facing_of(*(const float *)(s + 0x20));
         struct walk_job *job = &batch.jobs[batch.count++];

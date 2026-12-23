@@ -6,13 +6,20 @@ struct follow_plan {
     float aim[14][2];
 };
 
-/** Fixes the leader position (base) and facing that follow_target uses. Call it before step_body moves the leader. */
-static void plan_followers(struct follow_plan *p, const u8 *s, const float base[4], float yaw, u32 gen)
+/** The point of the body at the hip, which 0x44C7F0 and 0x44C8D0 plan from. Arrival and steering use the root, x and
+    z. */
+static void posed_position(const struct kept_member *m, float out[4])
 {
+    out[0] = m->x + m->pivot_x, out[1] = m->y + m->pivot_y, out[2] = m->z + m->pivot_z, out[3] = 1;
+}
+/** Fixes the place and facing of the leader that follow_target uses. Call it before step_body moves him. */
+static void plan_followers(struct follow_plan *p, const u8 *s, const struct kept_member *leader, float yaw, u32 gen)
+{
+    float base[4];
+    posed_position(leader, base);
     u32 lead_n = *(const u16 *)(s + 0x4e);
-    if (p->ready && p->anchor[0] == base[0] && p->anchor[2] == base[2] && p->yaw == yaw &&
-        p->leader == RWORD(s, 8) && p->troop == RWORD(s, 12) && p->size == s[0x74] &&
-        p->lead_n == lead_n && p->generation == gen)
+    if (p->ready && !memcmp(p->anchor, base, sizeof p->anchor) && p->yaw == yaw && p->leader == RWORD(s, 8) &&
+        p->troop == RWORD(s, 12) && p->size == s[0x74] && p->lead_n == lead_n && p->generation == gen)
         return;
     p->ready = 1;
     p->generation = gen;

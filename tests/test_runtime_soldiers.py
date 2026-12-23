@@ -86,13 +86,15 @@ static void place_follower(const u8 *s, unsigned slot, float v[4], float yaw) {
         v[2] += yaw + v[1];
     }
 }
+struct kept_member { float x, y, z, before[3], pivot_x, pivot_y, pivot_z; };
 #include "soldier_follow.h"
 static struct follow_plan plan;
 static u8 squad[0x88];
-void prepare(int x, int y, int yaw, int size, int generation) {
-    float anchor[4] = {x, y, 100, 1};
+/* The leader's body leans 1 to the side of his feet and has its hip at hip. */
+void prepare(int x, int hip, int yaw, int size, int generation) {
+    struct kept_member leader = {.x = x - 1, .y = 50, .z = 100, .pivot_x = 1, .pivot_y = hip - 50};
     squad[0x74] = size;
-    plan_followers(&plan, squad, anchor, yaw, generation);
+    plan_followers(&plan, squad, &leader, yaw, generation);
 }
 unsigned query_count(void) { return queries; }
 void target(unsigned slot, float *out) {
@@ -118,6 +120,16 @@ static int sweep_clear(const float *from, const float *to, float radius) {
 }
 #include "soldier_slide.h"
 #include "soldier_facing.h"
+#include "soldier_yield.h"
+/* Whether the man nearer to the player steps aside, with these fields of the pair. */
+int nearer_yields(const u8 *nearer, const u8 *farther) {
+    struct pusher men[2];
+    const u8 *of[2] = {nearer, farther};
+    for (int i = 0; i < 2; i++)
+        men[i] = (struct pusher){.ef0 = i, .keeps = of[i][0], .hold = of[i][1], .cls = of[i][2], .runs = of[i][3],
+                                 .lvl = of[i][4]};
+    return steps_aside(men, men + 1);
+}
 /* The leader stands nearest to the man at 0, the man of slot n is n steps farther, and gone has fallen. */
 int fights(unsigned slot, int seeks_leader, unsigned gone) {
     struct foe foes[13];
@@ -129,7 +141,6 @@ int fights(unsigned slot, int seeks_leader, unsigned gone) {
     return foe ? foe->slot : -1;
 }
 /* Ground 300 up from x=-200 on. The sweep's wall, whose face a man meets at x=-35, makes the rest of it a wall's top. */
-struct kept_member { float x, y, z, before[3]; };
 #define STEP_UP 50.f
 static void to_map(float *map, const float *world) { map[0] = world[0] + 1000, map[1] = world[2] + 1000; }
 static void to_world(float *world, const float *map) {
@@ -355,6 +366,8 @@ def test_stock_bar_nearby_and_clear_of_the_head_at_distance(soldiers, height, bo
 
 
 def test_followers_query_only_final_slots_and_share_the_original_anchor(soldiers):
+    """Looking for the places from the leader's feet, every slope hid them, and his men crowded onto him."""
+
     def target(slot):
         out = (ctypes.c_float * 2)()
         soldiers.target(slot, out)
@@ -376,8 +389,24 @@ def test_followers_query_only_final_slots_and_share_the_original_anchor(soldiers
     assert target(3) == (40, 100)
     assert soldiers.query_count() == 5
     soldiers.prepare(40, 9, 2, 4, 2)
-    assert target(2) == (42, 109)
+    assert target(2) == (42, 111)
     assert soldiers.query_count() == 6
+
+
+def test_men_who_stand_make_way_for_one_who_runs_to_his_place(soldiers):
+    """Whoever stood nearer to the player once stopped him for good, and he ran on the spot."""
+    keeps, holds, officer = (1, 0, 7, 0, 0), (0, 1, 7, 0, 0), (0, 0, 0, 0, 0)
+    stands, runs, veteran = (0, 0, 7, 0, 0), (0, 0, 7, 1, 0), (0, 0, 7, 0, 9)
+
+    def nearer_yields(nearer, farther):
+        return bool(soldiers.nearer_yields(bytes(nearer), bytes(farther)))
+
+    for loose in (stands, veteran, holds):
+        assert nearer_yields(loose, runs) and not nearer_yields(runs, loose)
+    for firm in (keeps, officer):
+        assert nearer_yields(runs, firm) and not nearer_yields(firm, runs)
+    assert nearer_yields(stands, holds) and not nearer_yields(holds, stands)
+    assert not nearer_yields(stands, stands) and not nearer_yields(runs, runs)
 
 
 def test_contact_cells_include_the_lower_edge_on_both_sides_of_zero(soldiers):

@@ -1,18 +1,7 @@
 #include "soldier_slide.h"
 #include "soldier_facing.h"
+#include "soldier_yield.h"
 
-/** A body in push-apart. x, z is its centre as pushed so far, x0, z0 before, ox, oz from the root; yc is its height, h
-    half the body's. ef0 is the squared distance to the nearer player. keeps: it never yields. hold: its motion holds
-    its ground. live: a character of the game's, which never moves here. */
-struct pusher {
-    struct kept_member *m;
-    struct kept *k;
-    float x, z, yc, r, h, ef0, x0, z0, ox, oz;
-    int cx, cz;
-    u16 npush, bucket;
-    u8 cls, lvl, body, live, keeps, hold, horse;
-    float yaw;
-};
 #define PUSH_CAP (SQUADS * 13 + 255)
 #define PUSH_SIDE 256u
 #define PUSH_HASH (PUSH_SIDE * PUSH_SIDE)
@@ -82,6 +71,11 @@ static unsigned foes_of(const u8 *s, struct foe foes[13])
             foes[n] = (struct foe){k->m[n].before[0], k->m[n].before[2], k->m[n].slot};
     }
     return n;
+}
+/** The class of m of squad s in push-apart, chr+0x1826: 7 for a man of the ranks, less for an officer. */
+static u8 push_class(const u8 *s, const struct kept_member *m)
+{
+    return (m->uflags & 0x200) ? (s[0x7a] < 4 ? s[0x7a] : 3) : 7;
 }
 /** Which way m of squad s faces his opponent. Returns 0 when he has none. */
 static int facing_opponent(const u8 *s, const struct kept_member *m, struct facing *out)
@@ -153,7 +147,7 @@ static void walk_range(const struct walk_batch *batch, unsigned lane, unsigned l
                 }
             }
             struct pusher *q = pushers + n;
-            q->m = m, q->k = k, q->body = m->body, q->npush = 0;
+            q->m = m, q->k = k, q->body = m->body, q->runs = m->along, q->npush = 0;
             {
                 float c[4] = {m->x, m->y, m->z, 1}, base[4] = {m->x, m->y, m->z, 1}, angles[4] = {0, m->yaw, 0, 0};
                 struct spot at = walker_spot(k, j);
@@ -162,7 +156,7 @@ static void walk_range(const struct walk_batch *batch, unsigned lane, unsigned l
                 float frame = motion ? at.mframe : member_idle(at.frame_off, now, i, j, idle_length[w]);
                 if (e)
                     pe_body_point(scratch, pm2[w], ps2[w], motion, frame, angles, base, c);
-                m->pivot_x = c[0] - m->x, m->pivot_z = c[2] - m->z;
+                m->pivot_x = c[0] - m->x, m->pivot_y = c[1] - m->y, m->pivot_z = c[2] - m->z;
                 m->motion_flags = e ? RWORD(e, 0x1c) : 0;
                 q->horse = 0, q->live = 0, q->keeps = 0, q->hold = 0;
                 /* A motion with both flags holds its ground (0x4207D0). */
@@ -172,7 +166,7 @@ static void walk_range(const struct walk_batch *batch, unsigned lane, unsigned l
                 q->x = q->x0 = c[0], q->z = q->z0 = c[2];
                 q->r = rr2[w], q->h = hh2[w], q->yc = c[1] + q->h, q->lvl = lv2[w];
             }
-            q->cls = (m->uflags & 0x200) ? (s[0x7a] < 4 ? s[0x7a] : 3) : 7;
+            q->cls = push_class(s, m);
             q->ef0 = 0;
             for (unsigned r = 0; r < batch->np; r++) {
                 float dx = batch->pl[r][0] - m->x, dz = batch->pl[r][2] - m->z, d = dx * dx + dz * dz;
@@ -192,6 +186,8 @@ static void horse_contact(struct pusher *q, float x, float y, float z, float yaw
 {
     *q = (struct pusher){.x = x,
                          .z = z,
+                         .x0 = x,
+                         .z0 = z,
                          .yc = y + height,
                          .h = height,
                          .live = 1,
@@ -229,12 +225,16 @@ static void walk_push(struct walk_batch *batch)
     unsigned n = batch->contacts, np = batch->np;
     const float **pl = batch->pl;
     for (unsigned at = 0; at < batch->count; at++) {
-        const struct kept *k = kept + batch->jobs[at].squad;
+        struct kept *k = kept + batch->jobs[at].squad;
+        const u8 *s = SQUAD(batch->jobs[at].squad);
         for (unsigned j = 0; j < k->n; j++) {
-            const struct kept_member *m = k->m + j;
+            struct kept_member *m = k->m + j;
             if (m->mounted) {
                 const u8 *type = type_record(HORSE_MODEL, push_ai_eee);
-                horse_contact(pushers + n++, m->x, m->y, m->z, m->yaw, *(const float *)(type + 0x84) * .5f);
+                struct pusher *q = pushers + n++;
+                horse_contact(q, m->x, m->y, m->z, m->yaw, *(const float *)(type + 0x84) * .5f);
+                q->m = m, q->k = k, q->body = m->body, q->r = *(const float *)(type + 0x88), q->cls = push_class(s, m);
+                q->live = 0, q->hold = 1, q->keeps = q->runs = m->along;
             }
         }
     }
@@ -263,7 +263,7 @@ static void walk_push(struct walk_batch *batch)
         if (k >= 222)
             continue;
         q->horse = 0;
-        q->m = NULL, q->k = NULL, q->body = 0, q->npush = 0;
+        q->m = NULL, q->k = NULL, q->body = q->runs = 0, q->npush = 0;
         q->live = 1, q->keeps = obj || (la[0x17f0] & 1) || (RWORD(la, 0x17e8) & 0x800) || la[0xeee] < 2;
         q->hold = (RWORD(RP(la, 0x18cc), 0x1c) & 0x20) && (RWORD(RP(la, 0x18cc), 0x1c) & 0x800);
         float h = *(const float *)(tr + 0x84);
@@ -303,7 +303,7 @@ static void walk_push(struct walk_batch *batch)
                 for (unsigned q = push_head[c]; q != PUSH_END; q = push_next[PUSH_LINKED(q)]) {
                     unsigned b = PUSH_LINKED(q);
                     struct pusher *B = pushers + b;
-                    if (b == a || (A->live && B->live) || B->cx != acx + gx || B->cz != acz + gz)
+                    if (b == a || (B->live && (A->live || A->horse)) || B->cx != acx + gx || B->cz != acz + gz)
                         continue;
                     float dx = B->x - ax, dy = B->yc - ay, dz = B->z - az, rr = A->r + B->r;
                     if (A->horse) {
@@ -318,15 +318,7 @@ static void walk_push(struct walk_batch *batch)
                     float dist = __builtin_sqrtf(dx * dx + dz * dz), pen = rr - dist, nx = dx, nz = dz;
                     if (dist < (float)*(const double *)0x6cecf8 || dist > (float)*(const double *)0x6cecf0)
                         nx = dx / dist, nz = dz / dist;
-                    /* 0x420EF0's order: who never yields, who holds its ground, the class, the level, the distance to a
-                       player. */
-                    int b_moves = A->keeps           ? 1
-                                  : B->keeps         ? 0
-                                  : A->hold          ? 1
-                                  : B->hold          ? 0
-                                  : A->cls != B->cls ? B->cls > A->cls
-                                  : A->lvl != B->lvl ? B->lvl < A->lvl
-                                                     : B->ef0 > A->ef0;
+                    int b_moves = steps_aside(B, A);
                     if ((b_moves ? B : A)->live) {
                         continue;
                     }
@@ -342,7 +334,7 @@ static void walk_push(struct walk_batch *batch)
         if (P->live)
             continue;
         struct kept_member *m = P->m;
-        if (!P->npush && m->before[0] == m->x && m->before[2] == m->z)
+        if (!P->npush && (P->horse || (m->before[0] == m->x && m->before[2] == m->z)))
             continue;
         if (!(m->busy.active && m->busy.airborne)) {
             float y = m->before[1] - STEP_UP;
@@ -356,8 +348,6 @@ static void walk_push(struct walk_batch *batch)
                 keep_off_edge(SQUAD(P->k - kept), m, P->x0 - P->ox, P->z0 - P->oz);
         } else
             m->x = P->x - P->ox, m->z = P->z - P->oz;
-        if (P->npush)
-            m->moved = 1;
         if (P->body) {
             struct kept *k = P->k;
             float x = P->x0 - P->ox - k->pox, z = P->z0 - P->oz - k->poz;
