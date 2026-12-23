@@ -105,6 +105,12 @@ static int sweep_clear(const float *from, const float *to, float radius)
     return r;
 }
 
+/** Nonzero when men can walk in the cell of a map position (0x4AE3A0). */
+static int cell_open(const float *map)
+{
+    return ((int (*)(const float *))0x4ae3a0)(map);
+}
+
 #include "soldier_gait.h"
 
 /** Where a member is and what it plays. A mounted one plays motion at mframe, on a horse that plays gait at gait_frame.

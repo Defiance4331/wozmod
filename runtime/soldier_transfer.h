@@ -111,20 +111,15 @@ static const struct spot *squad_spots(unsigned i)
         at[j] = walker_spot(k, j);
     return at;
 }
-/** Puts the member of squad s behind unit u at world, unless a wall holds him there: he is below the ground or his cell
-    is closed (0x4AE3A0), and a sweep to him from the game's own spot meets a wall (0x51FE80, radius 45). He then takes
-    that spot, on his slot round the middle of the squad's last open cell (0x440658, 0x44C210). */
-static void place_in_reach(const u8 *s, u8 *u, float *world)
+/** Takes member j of squad s at world out of a wall, within reach of his leader, whom the middle of the squad's last
+    open cell (0x440658) reaches. */
+static void place_in_reach(const u8 *s, const struct kept *k, unsigned j, float *world)
 {
-    float spot[4], map[2];
+    float middle[4], leader[3] = {k->m[0].x, k->m[0].y, k->m[0].z};
     save_query();
-    cell_middle(s, spot);
-    ((void (*)(u8 *, float *, float, int))0x44c210)(u, spot, *(const float *)(s + 0x20), 0);
-    float level[4] = {world[0], spot[1], world[2], 1};
-    to_map(map, level);
-    int inside = ground_at(world[0], world[2]) < world[1] - STEP_UP;
-    if ((inside || !((int (*)(const float *))0x4ae3a0)(map)) && !sweep_clear(spot, level, 45.f))
-        memcpy(world, spot, 3 * sizeof *world);
+    cell_middle(s, middle);
+    leave_wall(middle, leader);
+    leave_wall(j ? leader : middle, world);
     restore_query();
 }
 /** Hook at 0x4406DF: after the formation placement, before set_actor_position. */
@@ -141,7 +136,7 @@ static void note_spawn(struct frame *f)
     push_ai_eee = a[0xeee];
     if (member) {
         pos[0] = member->x, pos[1] = member->y, pos[2] = member->z;
-        place_in_reach(s, u, pos);
+        place_in_reach(s, kk, j, pos);
         *(float *)(a + 0x54) = *(float *)(a + 0x18f4) = member->yaw;
         if (member->path)
             u[0x7d] = 1;

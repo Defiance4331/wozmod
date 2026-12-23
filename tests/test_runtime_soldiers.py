@@ -135,7 +135,13 @@ static void to_map(float *map, const float *world) { map[0] = world[0] + 1000, m
 static void to_world(float *world, const float *map) {
     world[0] = map[0] - 1000, world[1] = map[0] < 800 ? 0 : -300, world[2] = map[1] - 1000, world[3] = 1;
 }
+static int cell_open(const float *map) { return map[0] < 940 || map[0] > 1000; }
 #include "soldier_ground.h"
+float moved_at_a_raise(float x, float y) {
+    float at[3] = {x, -y, -500};
+    leave_wall((float[]){-600, 0, -500}, at);
+    return __builtin_sqrtf((at[0] - x) * (at[0] - x) + (at[2] + 500) * (at[2] + 500));
+}
 float height_at(float x, float y) {
     return -level_at(squad, &(struct kept_member){.before = {0, -y, -500}}, x, -500);
 }
@@ -222,7 +228,7 @@ unsigned battle(int phase) {
 }
 ''')
     lib.cell.argtypes = [ctypes.c_float]
-    for heights in lib.height_at, lib.pushed_to:
+    for heights in lib.height_at, lib.pushed_to, lib.moved_at_a_raise:
         heights.argtypes = [ctypes.c_float] * 2
         heights.restype = ctypes.c_float
     lib.behind_after.argtypes = [ctypes.c_int, ctypes.c_float, ctypes.c_float]
@@ -675,6 +681,20 @@ def test_the_men_around_a_soldier_cannot_push_him_over_a_drop(soldiers):
     """Bug: a push moves him off the edge of high ground, and he drops to the foot of it in one tick."""
     assert soldiers.pushed_to(-150, -160) == -150
     assert soldiers.pushed_to(-250, -160) == -160
+
+
+def test_a_man_in_a_wall_comes_out_at_the_nearest_open_ground_his_leader_reaches(soldiers):
+    """Bug: he comes to life at his place round the middle of the squad's cell, far from where the player saw him, or
+    nearer but behind the wall or in a closed cell."""
+    inside, height = 0, 0
+    assert soldiers.moved_at_a_raise(inside, height) == pytest.approx(80, abs=.1)
+
+
+def test_a_man_outside_every_wall_comes_to_life_where_he_stood(soldiers):
+    """Bug: a closed cell counts as a wall, so a man in plain sight jumps hundreds of units at the moment his squad
+    comes to life."""
+    closed, height = -40, 300
+    assert soldiers.moved_at_a_raise(closed, height) == 0
 
 
 def test_windows_can_create_the_soldier_shader():

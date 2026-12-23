@@ -40,3 +40,28 @@ static void keep_off_edge(const u8 *s, struct kept_member *m, float x, float z)
     if (m->y > y + STEP_UP)
         m->x = x, m->y = y, m->z = z;
 }
+
+/** Takes a man at world out of a wall, where the ground is more than STEP_UP above his feet: to the nearest open ground
+    that a straight walk from from reaches, or to from itself when there is none within 1,600. Everywhere else he stays,
+    in a closed cell too, as the game's own men do. It writes the query workspace. */
+static void leave_wall(const float *from, float *world)
+{
+    if (ground_at(world[0], world[2]) >= world[1] - STEP_UP)
+        return;
+    float start[4] = {from[0], ground_at(from[0], from[2]) - STEP_UP, from[2], 1};
+    for (float away = 40; away <= 1600; away += 40) {
+        float x = 1, z = 0;
+        for (int turn = 0; turn < 16; turn++) {
+            float at[4] = {world[0] + away * x, 0, world[2] + away * z, 1}, map[2];
+            to_map(map, at);
+            at[1] = ground_at(at[0], at[2]) - STEP_UP;
+            if (cell_open(map) && sweep_clear(start, at, 45.f)) {
+                world[0] = at[0], world[1] = at[1] + STEP_UP, world[2] = at[2];
+                return;
+            }
+            float turned = x * .92387953f - z * .38268343f;
+            z = x * .38268343f + z * .92387953f, x = turned;
+        }
+    }
+    world[0] = start[0], world[1] = start[1] + STEP_UP, world[2] = start[2];
+}
