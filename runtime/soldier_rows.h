@@ -4,12 +4,19 @@
 #define PE_H 16384
 #define FIGURE_LIMIT (SQUADS * 13)
 _Static_assert(FIGURE_LIMIT * 3 <= PE_H, "pose texture must fit every member");
+/** The pose another one comes from in a change of motion: a clip at a frame, or clip 0 for none, and how many frames of
+    the change are left of how many. */
+struct pose_source {
+    unsigned clip;
+    float frame, left, total;
+};
 /** A pose to draw. riding: the request before it poses this rider's horse. */
 struct pose_request {
-    unsigned model, set, clip, lines;
+    u8 model, set, lines, riding;
+    unsigned clip;
     const u8 *entry;
     float frame;
-    unsigned riding;
+    struct pose_source from;
 };
 static struct pose_request requests[FIGURE_LIMIT];
 static unsigned pose_count;
@@ -40,15 +47,17 @@ static int place_poses(void)
     for (unsigned i = 0; i < pose_count; ++i) {
         struct pose_request p = requests[i];
         unsigned parent = p.riding ? (unsigned)(pose_v[i - 1] * PE_H) + 1 : 0;
-        unsigned bits;
+        unsigned bits, from[2];
         memcpy(&bits, &p.frame, sizeof bits);
+        memcpy(from, &p.from.frame, sizeof from);
+        bits ^= (from[0] * 31 + from[1]) * 40503u;
         unsigned key =
             ((bits ^ (bits >> 16) ^ (p.clip >> 4) ^ p.model ^ parent) * 2654435761u) >> (32 - __builtin_ctz(2 * PE_H));
         struct pose_slot *slot = atlas + key;
         while (slot->pose.clip) {
             struct pose_request *q = &slot->pose;
             if (q->clip == p.clip && q->model == p.model && q->entry == p.entry && q->frame == p.frame &&
-                q->set == p.set && slot->parent == parent)
+                q->set == p.set && slot->parent == parent && !memcmp(&q->from, &p.from, sizeof p.from))
                 break;
             key = (key + 1) % (2 * PE_H);
             slot = atlas + key;

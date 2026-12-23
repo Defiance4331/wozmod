@@ -46,6 +46,7 @@ static void start_gait(struct kept_member *m, unsigned gait, int going, int carr
         yaw += (float)*(const double *)0x6ce448;
     if (!carried)
         m->x += m->pivot_x, m->z += m->pivot_z, m->pivot_x = m->pivot_z = 0;
+    start_blend(&m->ride.change, HORSE_SET, m->ride.gait, m->ride.gait_frame, gait, 0);
     m->yaw = yaw, m->ride.gait = gait, m->ride.gait_frame = 0;
 }
 
@@ -57,7 +58,7 @@ static void step_ride(struct walk_scratch *scratch, struct kept_member *m, unsig
 {
     struct ride *r = &m->ride;
     u32 sector = 0;
-    step_seat(r, set, dt);
+    step_seat(r, &m->blend, set, dt);
     if (m->input && (!carried || m->marches)) {
         *(float *)(scratch->actor + 0x54) = m->yaw;
         RWORD(scratch->actor, 0xedc) = 0;
@@ -74,7 +75,8 @@ static void step_ride(struct walk_scratch *scratch, struct kept_member *m, unsig
     if (!entry)
         return;
     float last = pe_last_frame(HORSE_SET, r->gait);
-    r->gait_frame += dt;
+    if (!step_blend(&r->change, dt))
+        r->gait_frame += dt;
     if (ended(r->gait_frame, last)) {
         unsigned after = *(const u16 *)(entry + 4), dice;
         if (after && after == r->gait)
@@ -114,7 +116,8 @@ static void take_ride(struct kept_member *m, const u8 *a, const u8 *horse)
                             .seat = motion_index(a),
                             .gait_frame = *(const float *)(horse + 0x18d8),
                             .seat_frame = *(const float *)(a + 0x18d8),
-                            .turn = horse_turn(*(const short *)(unit + 0x8e))};
+                            .turn = horse_turn(*(const short *)(unit + 0x8e)),
+                            .change = blend_of(horse)};
 }
 
 /** Gives a member without a horse of the game's the one the spawn would: mount is his record's number for it, and the

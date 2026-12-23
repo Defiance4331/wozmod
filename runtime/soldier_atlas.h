@@ -1,6 +1,8 @@
 static u16 figure_pose[CAP];
 
-static int queue_pose(unsigned model, unsigned set, unsigned motion, float frame)
+/** Asks for the pose of model at a frame of a motion, on the way there from the one in blend. Returns 0 when the game
+    has none. */
+static int queue_pose(unsigned model, unsigned set, unsigned motion, float frame, const struct pose_blend *blend)
 {
     set = pe_set_of(set);
     const u8 *entry = pe_entry_of(set, motion);
@@ -15,7 +17,17 @@ static int queue_pose(unsigned model, unsigned set, unsigned motion, float frame
     if (!clip || !RP(clip, 12) || !pe_model_entries(model) || !RP(RP(0x8b6b3c, 188 * model), 64))
         return 0;
     unsigned lines = (pe_models[model].n + PE_LINE - 1) / PE_LINE;
-    requests[pose_count++] = (struct pose_request){model, set, clip, lines, entry, frame};
+    struct pose_source from = {0};
+    if (blend && blend->left > 0 && pe_entry_of(set, blend->motion)) {
+        from = (struct pose_source){pe_clip_of(set, pe_entry_of(set, blend->motion)), blend->frame, blend->left,
+                                    blend->total};
+        /* A change leads to frame 0, whichever frame the motion then starts at (0x405B8B). */
+        if (from.clip)
+            frame = 0;
+        else
+            from = (struct pose_source){0};
+    }
+    requests[pose_count++] = (struct pose_request){model, set, lines, 0, clip, entry, frame, from};
     return 1;
 }
 
@@ -59,7 +71,7 @@ static int upload_poses(void *dev)
             struct pose_slot *slot = missing[i];
             struct pose_request p = slot->pose;
             const float *root = slot->parent ? saddle[slot->parent - 1] : (const float *)0x140a2f0;
-            unsigned bones = pe_eval_at(&draw_pose, p.model, p.set, p.entry, p.clip, p.frame, root);
+            unsigned bones = pe_eval_at(&draw_pose, p.model, p.set, p.entry, p.clip, p.frame, &p.from, root);
             if (!bones) {
                 ok = 0;
                 break;

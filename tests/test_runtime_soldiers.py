@@ -234,24 +234,30 @@ int bar_y(int anchor, unsigned h, int depth) {
     return soldier_bar_anchor(anchor, h, pos, matrix);
 }
 
-/* The rider's motions 0x57 to 0x5F: each goes on as itself, 0x5D (a blow) as 0x57. */
+/* The rider's motions 0x57 to 0x5F: each goes on as itself, 0x5D (a blow) as 0x57. A change to 0x57 takes 2 frames. */
 static const u8 *pe_entry_of(unsigned set, unsigned motion) {
-    static u8 entry[36];
-    *(short *)(entry + 4) = motion == 0x5d ? 0x57 : motion;
+    static u8 entries[0x60][36];
+    u8 *entry = entries[motion];
+    entry[0] = motion, entry[4] = motion == 0x5d ? 0x57 : motion, entry[6] = motion == 0x57 ? 2 : 0;
     return entry;
 }
+static u32 pe_clip_of(unsigned set, const u8 *entry) { return entry[0]; }
 static float pe_last_frame(unsigned set, unsigned motion) { return motion == 0x5d ? 2 : 30; }
+#include "soldier_blend.h"
 #include "soldier_gait.h"
 unsigned gait_after(unsigned gait, unsigned sector) { return next_gait(gait, sector); }
 static struct ride ridden;
+static struct pose_blend seat_change;
 void mount_as(unsigned gait, unsigned seat, int frame) {
-    ridden = (struct ride){.gait = gait, .seat = seat, .seat_frame = frame};
+    ridden = (struct ride){.gait = gait, .seat = seat, .seat_frame = frame}, seat_change = (struct pose_blend){0};
 }
 unsigned sit(unsigned gait) {
     ridden.gait = gait;
-    step_seat(&ridden, 0, 1);
+    step_seat(&ridden, &seat_change, 0, 1);
     return ridden.seat << 8 | (unsigned)ridden.seat_frame;
 }
+
+float sat_at(unsigned seat) { return seat_change.left > 0 && seat_change.motion == seat ? seat_change.frame : -1; }
 
 unsigned assign(unsigned unit, unsigned squad, unsigned member) {
     bindings[unit] = (struct binding){squad, member, new_identity()};
@@ -275,7 +281,11 @@ int mounted(int leader_count, unsigned j, unsigned flags, unsigned record, unsig
 void begin(void) { empty_atlas(); pose_count = 0; pe_rows = PE_ROWS_FIRST; }
 unsigned texture_rows(void) { return pe_rows; }
 void pose(int model, int set, int entry, float frame, int lines) {
-    requests[pose_count++] = (struct pose_request){model, set, 1, lines, units + entry, frame};
+    requests[pose_count++] = (struct pose_request){model, set, lines, 0, 1, units + entry, frame};
+}
+void change(int clip, float frame, float left) {
+    pose(1, 2, 3, 0, 2);
+    requests[pose_count - 1].from = (struct pose_source){clip, frame, left, 8};
 }
 void ride(int gait) {
     pose(146, 129, gait, 0, 2);
@@ -298,6 +308,7 @@ unsigned battle(int phase) {
     lib.behind_after.restype = ctypes.c_float
     lib.vertex_layout.restype = ctypes.POINTER(ctypes.c_uint16 * 4)
     lib.pose.argtypes = [ctypes.c_int] * 3 + [ctypes.c_float, ctypes.c_int]
+    lib.change.argtypes = [ctypes.c_int] + [ctypes.c_float] * 2
     lib.base_tint.argtypes = [ctypes.c_uint, ctypes.POINTER(ctypes.c_float), ctypes.c_float,
                               ctypes.POINTER(ctypes.c_float)]
     lib.tint_surface.argtypes = [ctypes.POINTER(ctypes.c_float)] * 3
@@ -330,6 +341,15 @@ def test_fractional_poses_share_only_an_identical_motion(soldiers):
     assert [soldiers.row(i) for i in range(6)] == [0, 2, 0, 4, 6, 8]
 
 
+def test_men_share_a_pose_in_a_change_of_motion_only_at_the_same_point_of_it(soldiers):
+    """Bug: the row is found by the motion a man goes to, and everyone in a change to it shows one pose."""
+    soldiers.begin()
+    soldiers.pose(1, 2, 3, 0, 2)
+    for clip, frame, left in [(5, 12, 8), (5, 12, 7), (5, 11, 8), (4, 12, 8), (5, 12, 8)]:
+        soldiers.change(clip, frame, left)
+    assert [soldiers.upload(), *(soldiers.row(i) for i in range(6))] == [5, 0, 2, 4, 6, 8, 2]
+
+
 def test_officer_mount_does_not_spread_to_the_escort_or_a_replacement(soldiers):
     """Stage 135, squad 7: the officer's record alone does not request a horse."""
     assert soldiers.mounted(1, 0, 0x80c09, 2, 0)
@@ -354,9 +374,16 @@ def test_a_rider_follows_his_horse_but_finishes_a_blow(soldiers):
     soldiers.mount_as(7, 0x58, 12)
     assert soldiers.sit(7) == 0x58 << 8 | 13
     assert soldiers.sit(8) == 0x57 << 8 | 0
-    assert soldiers.sit(8) == 0x57 << 8 | 1
     soldiers.mount_as(7, 0x5d, 1)
     assert [soldiers.sit(7) for _ in range(3)] == [0x5d << 8 | 2, 0x57 << 8 | 0, 0x58 << 8 | 0]
+
+
+def test_a_rider_sits_down_from_the_seat_he_was_seen_in(soldiers):
+    """Bug: he sits at once when his horse halts, or the new seat plays on during the change and he jumps after it."""
+    soldiers.sat_at.restype = ctypes.c_float
+    soldiers.mount_as(7, 0x58, 12)
+    seen = [(soldiers.sit(8) & 0xff, soldiers.sat_at(0x58)) for _ in range(4)]
+    assert seen == [(0, 12), (0, 12), (0, -1), (1, -1)]
 
 
 def test_a_horse_stays_visible_until_its_own_fade_is_through(soldiers):
@@ -548,8 +575,8 @@ int main(void)
 
 @pytest.fixture(scope="module")
 def battle(tmp_path_factory, private_display):
-    """What a Musou, the end of a battle and a new stage do to a distant man, by the runtime's own hooks: name to
-    whether it held. The program's zeroed data covers the game's addresses."""
+    """What a Musou, the end of a battle, a new stage and a change of motion do to a distant man, by the runtime's own
+    hooks: name to whether it held. The program's zeroed data covers the game's addresses."""
     if not (shutil.which("i686-w64-mingw32-gcc") and shutil.which("wine")):
         pytest.skip("i686-w64-mingw32-gcc or wine absent")
     folder = tmp_path_factory.mktemp("battle")
@@ -702,9 +729,71 @@ static int kept_after_a_move_of(float distance)
     tick(1, 900);
     return !!kept_for(6, kept + 6);
 }
+static int frames_of(u32 clip) { return 31; }
+static float no_turn(float a, float b) { return 0; }
+static void straight_on(float angle, float *sine, float *cosine) { *sine = 0, *cosine = 1; }
+/* Squad 8 leaves the field. It is one man, unit 20, at a frame of a motion of set 9, in a change to it or none. Only a
+   change to motion 0 has frames, 8 of them, and motion 0x20 leads there. */
+static struct kept_member *leaves(unsigned motion, float frame, struct pose_blend change)
+{
+    static u8 motions[0x21][36], set[32], slot[0x200], cast[32] = {[7] = 9};
+    static u32 clips[0x21][4];
+    u8 *s = SQUAD(8), *u = UNIT(20), *a = (u8 *)0x9DE420 + 11 * 0x2200;
+    stand_in(0x4ac400, flat_map), stand_in(0x4ac3c0, flat_world);
+    stand_in(0x4be400, frames_of), stand_in(0x402850, no_turn), stand_in(0x407230, map_of);
+    stand_in(0x412cb0, straight_on);
+    RP(0x8f3048 + 9 * 0x14d8, 8) = motions[0], RWORD(0x8f3058, 9 * 0x14d8) = 1;
+    for (unsigned i = 0; i < 0x21; i++) {
+        clips[i][3] = 1, RWORD(0x8f30d8, 4 * (9 * 0x536 + i)) = (u32)clips[i];
+        *(u16 *)(motions[i] + 2) = i, motions[i][0x10] = 0xff;
+    }
+    *(short *)(motions[0] + 6) = 8;
+    memset(s, 0, 0x88), memset(u, 0, 0xd0), memset(a, 0, 0x2200);
+    RP(s, 8) = cast, *(short *)(s + 0x4e) = 1, RWORD(s, 0x14) = 20, SQUAD_FLAGS(s) = 1;
+    RP(u, 0x14) = a, RP(u, 0x10) = s;
+    RP(set, 8) = motions[0], set[0x1c] = 9;
+    RP(a, 0xe98) = set, RP(a, 0xea4) = slot, RP(a, 0x18cc) = motions[motion];
+    *(float *)(a + 0x18d8) = frame, *(float *)(a + 0x18f0) = *(float *)(a + 0x1914) = 1;
+    RWORD(slot, 0x190) = change.motion, *(float *)(slot + 0x18c) = change.frame;
+    *(float *)(slot + 0x17c) = change.left, *(float *)(slot + 0x180) = change.total;
+    u32 stack[2] = {0, (u32)s};
+    note_leave(&(struct frame){.esp = (u32)stack});
+    RP(u, 0x14) = NULL;
+    return kept[8].m;
+}
+/* Whether squad 8's man is drawn after the next tick at a frame of a motion, with left of 8 frames to go from another
+   motion, or none, at from. */
+static int shows(unsigned motion, float frame, unsigned old, float from, float left)
+{
+    tick(1, 900);
+    struct spot p = squad_spots(8)[0];
+    if (!p.busy && !p.running)
+        p.motion = 0, p.mframe = spot_frame(&p, battle_tick, 8, 0, pe_idle_length(8, 0));
+    return p.motion == motion && p.mframe == frame && p.blend.left == left &&
+           (!left || p.blend.motion == old && p.blend.frame == from && p.blend.total == 8);
+}
+static void changes(void)
+{
+    leaves(0x20, 12, (struct pose_blend){0});
+    printf("goes_on %d\n", shows(0x20, 13, 0, 0, 0));
+    leaves(0, 0, (struct pose_blend){5, 17, 2, 8});
+    printf("half_way %d\n", shows(0, 0, 5, 17, 1) && shows(0, 0, 0, 0, 0) && shows(0, 1, 0, 0, 0));
+    leaves(0x20, 30, (struct pose_blend){0});
+    printf("ends %d\n", shows(0, 0, 0x20, 30, 8) && shows(0, 0, 0x20, 30, 7));
+    leaves(5, 9, (struct pose_blend){0})->input = 1;
+    *(float *)(SQUAD(8) + 0x30) = 10;
+    int halts = shows(5, 10, 0, 0, 0) && shows(5, 11, 0, 0, 0);
+    for (int left = 8; left >= 0; left--)
+        halts &= shows(0, 0, 5, 11, left);
+    printf("halts %d\n", halts && shows(0, 1, 0, 0, 0));
+    struct kept_member *m = leaves(0, 0, (struct pose_blend){5, 17, 6, 8});
+    int stands = shows(0, 0, 5, 17, 5);
+    m->input = 1, *(float *)(SQUAD(8) + 0x30) = 10;
+    printf("starts %d\n", stands && shows(1, 0, 0, 0, 0));
+}
 int main(void)
 {
-    if (game > (u8 *)0x7C0000)
+    if (game > (u8 *)0x402850)
         return 1;
     GRAPHICS_QUALITY = 3;
     distance_limits(1);
@@ -733,11 +822,12 @@ int main(void)
     marches();
     waits();
     strays();
+    changes();
     printf("placed %d\n", kept_after_a_move_of(40) && !kept_after_a_move_of(3000));
     return 0;
 }
 """]), encoding="utf-8")
-    subprocess.run(["i686-w64-mingw32-gcc", "-std=gnu11", "-O0", "-w", "-Wl,--image-base,0x400000",
+    subprocess.run(["i686-w64-mingw32-gcc", "-std=gnu11", "-O0", "-w", "-Wl,--image-base,0x3e0000",
                     "-Wl,--disable-dynamicbase", "-I.", "-I", str(layout.C_SOURCE.parent), "battle.c",
                     "-o", "battle.exe"], cwd=folder, check=True)
     env = {**os.environ, "WINEPREFIX": str(folder / "prefix"), "WINEDEBUG": "-all",
@@ -835,6 +925,43 @@ def test_a_leader_who_leaves_his_line_at_a_wall_walks_back_to_it(battle):
 def test_a_man_held_up_by_what_he_cannot_see_gets_past_it(battle):
     """Bug: something too small for his way to go round holds him for the rest of the battle."""
     assert battle["held"]
+
+
+@pytest.mark.linux_only("runs the runtime's hooks through MinGW and Wine")
+@pytest.mark.skipif(os.environ.get("WOZMOD_RUNTIME_COMPILE") != "1", reason="set WOZMOD_RUNTIME_COMPILE=1")
+def test_a_man_moves_on_in_the_tick_his_squad_leaves_the_field(battle):
+    """Bug: his frame is taken as that of the tick itself, though the game steps him after the army layer (0x4AF960),
+    and he shows his last one again."""
+    assert battle["goes_on"]
+
+
+@pytest.mark.linux_only("runs the runtime's hooks through MinGW and Wine")
+@pytest.mark.skipif(os.environ.get("WOZMOD_RUNTIME_COMPILE") != "1", reason="set WOZMOD_RUNTIME_COMPILE=1")
+def test_a_man_who_leaves_the_field_half_way_through_a_change_of_motion_finishes_it(battle):
+    """Bug: the change is dropped, and he jumps to his new motion. Or its frames run on beneath it, and he jumps when it
+    is over."""
+    assert battle["half_way"]
+
+
+@pytest.mark.linux_only("runs the runtime's hooks through MinGW and Wine")
+@pytest.mark.skipif(os.environ.get("WOZMOD_RUNTIME_COMPILE") != "1", reason="set WOZMOD_RUNTIME_COMPILE=1")
+def test_a_motion_leads_to_the_next_one_over_the_game_s_frames(battle):
+    """Bug: at the last frame of a blow he stands at once."""
+    assert battle["ends"]
+
+
+@pytest.mark.linux_only("runs the runtime's hooks through MinGW and Wine")
+@pytest.mark.skipif(os.environ.get("WOZMOD_RUNTIME_COMPILE") != "1", reason="set WOZMOD_RUNTIME_COMPILE=1")
+def test_a_man_who_halts_comes_to_stand_from_the_step_he_was_seen_in(battle):
+    """Bug: he stands at once when his squad halts, or his idle does not start at its first frame after the change."""
+    assert battle["halts"]
+
+
+@pytest.mark.linux_only("runs the runtime's hooks through MinGW and Wine")
+@pytest.mark.skipif(os.environ.get("WOZMOD_RUNTIME_COMPILE") != "1", reason="set WOZMOD_RUNTIME_COMPILE=1")
+def test_a_man_who_sets_off_again_before_he_stands_goes_at_once(battle):
+    """Bug: he keeps the change to his stand, and slides along for its frames before he takes a step."""
+    assert battle["starts"]
 
 
 @pytest.mark.linux_only("runs the runtime's hooks through MinGW and Wine")

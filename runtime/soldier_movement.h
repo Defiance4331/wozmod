@@ -121,7 +121,7 @@ static int cell_open(const float *map)
 /** Where a member is and what it plays. A mounted one plays motion at mframe, on a horse that plays gait at gait_frame.
     flags are the unit flags 0x44C210 reads. stood: y already is its height. sx, sz is the game's own spot, before
     refused_spot. frame_off is added to the idle clock. motion and mframe hold while running or busy, and mframe of
-    motion 5 is unwrapped. */
+    motion 5 is unwrapped. blend is the change he is in. */
 struct spot {
     float x, y, z;
     u32 flags;
@@ -138,6 +138,7 @@ struct spot {
     float mframe;
     u16 gait;
     float gait_frame;
+    struct pose_blend blend;
 };
 
 /** The cast record the spawn (0x440850) takes for member j, and the unit flags that choose its formation: 0x2000,
@@ -282,6 +283,7 @@ static void formation_upto(unsigned i, unsigned last, struct spot *out)
 /** A member of a squad off the field. slot is its formation slot, which a swap changes, not its index. Positions are
     world units, but requested, wpx and wpz are map x, z. state is 0 standing, 1 in a run start, 2 running. L holds the
     last frame of motions 1 to 5, or -1. pivot is the posed body from the root. frame_off is added to the idle clock.
+    blend is the change of motion he is in, and steps the motion of 1 to 5 he was last seen in, or 0, at steps_frame.
     along: follow_squad has it going to its place in the squad. found: how (enum way), as of tick looked. It waits while
     WAY_SHUT and its place is at way. blocked: something was in its way. held: for how many ticks that has stopped it,
     less a quarter of those since. marches: the squad's march carries the leader. astray: he left its line for something
@@ -310,6 +312,9 @@ struct kept_member {
     u8 slot;
     float run_frame;
     struct ride ride;
+    struct pose_blend blend;
+    u16 steps;
+    float steps_frame;
 
     struct pe_busy busy;
 };
@@ -406,6 +411,13 @@ static void motion_lengths(unsigned set, float *L)
         L[mo] = (float)(e[0x10] != 0xff && e[0x10] < frames ? e[0x10] : frames);
     }
 }
+/** The frame_off with which man j of squad i, who stands, shows frame in tick now, and on until the change he is in is
+    over. */
+static float idle_offset(float frame, const struct pose_blend *blend, unsigned now, unsigned i, unsigned j)
+{
+    unsigned steps = blend->left > 0 ? (unsigned)__builtin_ceilf((blend->left - BLEND_OVER) / tr.step) : 0;
+    return frame - idle_frame(now + steps, i, j);
+}
 /** Hook at despawn_squad's entry (0x43EA70), while the members still have actors. */
 static void note_leave(struct frame *f)
 {
@@ -451,11 +463,13 @@ static void note_leave(struct frame *f)
         int idle = cast && RP(a, 0xe98) && RP(a, 0x18cc) && motion_index(a) == 0;
         m->motion_flags = RP(a, 0x18cc) ? RWORD(RP(a, 0x18cc), 0x1c) : 0;
         float frame = *(const float *)(a + 0x18d8);
-        m->frame_off = idle ? frame - idle_frame(now, i, nj) : 0;
+        m->blend = blend_of(a);
+        m->frame_off = idle ? idle_offset(frame, &m->blend, now, i, nj) : 0;
         const u8 *horse = linked_horse(a);
         m->mounted = horse != NULL;
+        /* The army layer despawns him before the character loop of the same tick steps him (0x4AF960). */
         if (!horse)
-            pe_busy_capture(a, &m->busy, now);
+            pe_busy_capture(a, &m->busy, now - 1);
         unsigned id = unit_index(u, i);
         m->identity = id < NO_MEMBER ? bindings[(u - UNIT(0)) / 0xd0].identity : new_identity();
         if (RP(a, 0xe98) && RP(a, 0x18cc)) {
@@ -464,6 +478,7 @@ static void note_leave(struct frame *f)
                 m->state = motion == 5 ? 2 : 1;
                 m->motion = motion;
                 m->start_frame = m->run_frame = frame;
+                m->steps = motion, m->steps_frame = frame;
             }
         }
         m->body = u == UNIT(leader);
@@ -538,9 +553,10 @@ static float member_idle(float offset, unsigned now, unsigned i, unsigned j, uns
     return frame;
 }
 
-static float spot_frame(const struct spot *p, unsigned now, unsigned i, unsigned j)
+/** The idle frame of member j of squad i at p. length is his clip's. */
+static float spot_frame(const struct spot *p, unsigned now, unsigned i, unsigned j, unsigned length)
 {
-    return member_idle(p->frame_off, now, i, j, pe_idle_length(i, j));
+    return p->blend.left > 0 ? 0 : member_idle(p->frame_off, now, i, j, length);
 }
 
 static int reached(const float *p, const float *g, float r2)
@@ -704,6 +720,20 @@ static int steps_wait(const struct kept_member *m)
 {
     return m->body && !m->marches && !(m->c0 & 0x30);
 }
+/** The motion of 1 to 5 that m is seen in, or 0 while he stands. */
+static unsigned steps_of(const struct kept_member *m)
+{
+    return !m->state || steps_wait(m) ? 0 : m->state == 1 ? m->motion : 5;
+}
+/** Has man j of squad i stand from the next frame on, which is that of tick now + 1, after a motion of his set at a
+    frame. */
+static void stand_after(unsigned i, unsigned j, struct kept_member *m, unsigned set, unsigned motion, float frame,
+                        unsigned now)
+{
+    if (motion)
+        start_blend(&m->blend, set, motion, frame, 0, 0), frame = 0;
+    m->frame_off = idle_offset(frame, &m->blend, now + 1, i, j);
+}
 static struct spot walker_spot(const struct kept *k, unsigned j)
 {
     struct spot r = {0};
@@ -711,8 +741,7 @@ static struct spot walker_spot(const struct kept *k, unsigned j)
     r.x = m->x, r.y = m->y, r.z = m->z, r.yaw = m->yaw;
     r.mounted = m->mounted;
     r.stood = 1, r.frame_off = m->frame_off;
-    r.running = m->state && !steps_wait(m);
-    r.motion = m->state == 1 ? m->motion : m->state == 2 ? 5 : 0;
+    r.motion = steps_of(m), r.running = r.motion != 0, r.blend = m->blend;
     r.mframe = m->state == 1 ? m->start_frame : m->run_frame;
     if (m->mounted)
         r.running = 0, r.motion = m->ride.seat, r.mframe = m->ride.seat_frame, r.gait = m->ride.gait,

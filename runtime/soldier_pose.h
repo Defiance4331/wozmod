@@ -71,6 +71,7 @@ static u32 pe_clip_of(unsigned set, const u8 *e)
            : (f & 0x80000000) ? RWORD(0x8f40d8, 4 * (set * 0x536 + idx))
                               : RWORD(0x8f30d8, 4 * (set * 0x536 + idx));
 }
+#include "soldier_blend.h"
 /** The last frame of a motion, as 0x4031A0 returns it while it plays; -1 for a missing one. */
 static float pe_last_frame(unsigned set, unsigned motion)
 {
@@ -98,11 +99,32 @@ static int pe_local(const u8 *skel, unsigned id)
     return (int)id < *(const short *)(h + 6) ? *(const short *)(h + 0xc + 2 * id) : -1;
 }
 
-/** Poses model at a frame of motion entry e into scratch->mats, with the game's own functions. root places it; the
-    game's own is at 0x140A2F0. With NULL the joints stay local, and only the root and the hip are sure to be filled.
-    Returns the bone count, or 0. */
+/** Fills a character's pose, at +0x160, on the way from one clip to another, as 0x41CB40 does: 0x41C9F0 blends every
+    bone's turn, place and size, and 0x41DBF0 has the hip stand where the new clip has it. */
+static void blend_locals(u8 *chr, const struct pose_source *from, u32 clip, float frame, float *hip)
+{
+    const struct {
+        u32 clip;
+        float from, to, left, total;
+    } arguments = {from->clip, from->frame, frame, from->left, from->total};
+    const void *at = &arguments;
+    u32 function = 0x41c9f0;
+    __asm__ volatile("push 16(%0)\n\tpush 12(%0)\n\tpush 8(%0)\n\tpush 4(%0)\n\tpush (%0)\n\tcall *%1\n\t"
+                     "add $20, %%esp"
+                     : "+a"(at), "+c"(function)
+                     : "b"(clip), "S"(chr), "D"(chr + 0x160)
+                     : "st", GAME_CALL_CLOBBERS);
+    if (hip)
+        hip[12] = *(const float *)(chr + 0xe80), hip[14] = *(const float *)(chr + 0xe88);
+}
+/** The bones 0x41C9F0 has room for. */
+enum { BLEND_BONES = 0x1800 / 0x30 };
+
+/** Poses model at a frame of motion entry e into scratch->mats, on the way there from another pose if from has a clip,
+    with the game's own functions. root places it; the game's own is at 0x140A2F0. With NULL the joints stay local, and
+    only the root and the hip are sure to be filled. Returns the bone count, or 0. */
 static unsigned pe_eval_at(struct pose_scratch *scratch, unsigned model, unsigned set, const u8 *e, u32 clip,
-                           float frame, const float *root)
+                           float frame, const struct pose_source *from, const float *root)
 {
     const u8 *md = RP(0x8b6b3c, 188 * model), *skel = pe_skeleton(md);
     if (!skel || !RP(skel, 0) || !RP(skel, 4))
@@ -134,9 +156,14 @@ static unsigned pe_eval_at(struct pose_scratch *scratch, unsigned model, unsigne
         }
     }
     /* The order of 0x41CBA0, then of 0x41D8D0 for a character neither linked nor riding. */
-    ((pe_fill_fn)0x6202d0)(pose);
-    float t = ((pe_secs_fn)0x4be0e0)(frame);
-    ((pe_sample_fn)0x621580)(pose, 0, clip, t);
+    int b1 = pe_local(skel, 1);
+    if (from && from->clip && bones <= BLEND_BONES)
+        blend_locals(pe_chr, from, clip, frame, b1 >= 0 ? pe_mats[b1] : NULL);
+    else {
+        ((pe_fill_fn)0x6202d0)(pose);
+        float t = ((pe_secs_fn)0x4be0e0)(frame);
+        ((pe_sample_fn)0x621580)(pose, 0, clip, t);
+    }
     *(const u8 **)(pose + 0xc) = md;
     {
         u8 *c = pe_chr;
@@ -157,7 +184,6 @@ static unsigned pe_eval_at(struct pose_scratch *scratch, unsigned model, unsigne
         const double *by = (RWORD(e, 0x20) & 0x40000000) ? (const double *)0x6cebd8
                            : set - 0x60u < 0xc           ? (const double *)0x6cebd0
                                                          : NULL;
-        int b1 = pe_local(skel, 1);
         if (by && b1 >= 0) {
             u32 rec = model;
             __asm__ volatile("call *%1" : "+a"(rec) : "r"(0x460ae0) : "ecx", "st", GAME_CALL_CLOBBERS);
@@ -510,7 +536,7 @@ static int sample_body(struct walk_scratch *scratch, unsigned model, unsigned se
        whole hierarchy. */
     if (hip > 1 || (RWORD(RP(skel, 0), 0) & 0xfffe) || (hip && RWORD(RP(skel, 4), 0x3c))) {
 
-        if (!pe_eval_at(&scratch->pose, model, set, e, clip, frame, root))
+        if (!pe_eval_at(&scratch->pose, model, set, e, clip, frame, NULL, root))
             return 3;
         memcpy(out, scratch->pose.mats[hip] + 12, 16);
         return 0;
@@ -528,7 +554,7 @@ static int sample_body(struct walk_scratch *scratch, unsigned model, unsigned se
     {
 
         b = scratch->samples[index] + (scratch->next[index] ^= 1);
-        if (!pe_eval_at(&scratch->pose, model, set, e, clip, frame, NULL))
+        if (!pe_eval_at(&scratch->pose, model, set, e, clip, frame, NULL, NULL))
             return 3;
         *b = (struct body_sample){model, set, clip, e, skel, frame};
         memcpy(b->local, scratch->pose.mats, (hip + 1) * 64);
@@ -575,14 +601,12 @@ static int pe_body_point(struct walk_scratch *scratch, unsigned model, unsigned 
     return sample_body(scratch, model, set, e, clip, frame, euler, pos, out);
 }
 /** The motion a soldier was busy in at the despawn, played on without its actor: the pose and the height move, x and z
-    hold. It ends where the game would decide or roll the next motion, and never rolls. queued is a motion + 1, or 0.
-    While blend is above 0 the frame holds. */
+    hold. It ends where the game would decide or roll the next motion, and never rolls. queued is a motion + 1, or 0. */
 struct pe_busy {
     u8 active, end, airborne, pad;
     u16 model, set, motion, queued;
     u32 tick, loops;
     float frame, rate, dt;
-    float blend;
     float y, v, ground, thrown;
 };
 enum { PE_BUSY_IDLE = 1, PE_BUSY_DECISION, PE_BUSY_HOLD, PE_BUSY_BODYLAND, PE_BUSY_REFUSED, PE_BUSY_WALK };
@@ -597,18 +621,29 @@ static int pe_generic_set(unsigned set)
 {
     return set < 0x30 || set == 0x4e || set == 0x5e || set - 0x60 < 0xc || set - 0x4f < 4;
 }
-/** Starts a motion as 0x4089E0 does. Returns 0 when the set lacks it. */
-static int pe_busy_start(struct pe_busy *b, unsigned motion)
+/** Starts a motion as 0x4089E0 does, with the change to it in blend. Returns 0 when the set lacks it. */
+static int pe_busy_start(struct pe_busy *b, struct pose_blend *blend, unsigned motion)
 {
     const u8 *e = pe_entry_of(b->set, motion), *r;
     if (!e || *(const short *)(e + 2) == -1)
         return 0;
+    start_blend(blend, b->set, b->motion, b->frame, motion, b->v);
     r = RP(e, 0x18);
     b->motion = (u16)motion, b->frame = r && (RWORD(r, 0x30) & 0x800000) ? (float)r[5] : 0, b->rate = 1, b->loops = 0;
     return 1;
 }
-/** Records the motion of actor a. Returns 0 when the walkers play it themselves (0 to 5). */
-static int pe_busy_capture(const u8 *a, struct pe_busy *b, unsigned now)
+/** The change that actor a is in. */
+static struct pose_blend blend_of(const u8 *a)
+{
+    const u8 *slot = RP(a, 0xea4);
+    if (!slot || !(*(const float *)(slot + 0x180) > 0))
+        return (struct pose_blend){0};
+    return (struct pose_blend){RWORD(slot, 0x190), *(const float *)(slot + 0x18c), *(const float *)(slot + 0x17c),
+                               *(const float *)(slot + 0x180)};
+}
+/** Records the motion of actor a, whose last step was in tick stepped. Returns 0 when the walkers play it themselves (0
+    to 5). */
+static int pe_busy_capture(const u8 *a, struct pe_busy *b, unsigned stepped)
 {
     memset(b, 0, sizeof *b);
     if (!RP(a, 0xe98) || !RP(a, 0x18cc) || RWORD(a, 0xea0) >= 146)
@@ -616,20 +651,17 @@ static int pe_busy_capture(const u8 *a, struct pe_busy *b, unsigned now)
     unsigned motion = motion_index(a);
     if (motion <= 5)
         return 0;
-    const u8 *e = RP(a, 0x18cc), *q = RP(a, 0x18d4), *slot = RP(a, 0xea4);
+    const u8 *e = RP(a, 0x18cc), *q = RP(a, 0x18d4);
     b->model = (u16)RWORD(a, 0xea0), b->set = RP(a, 0xe98)[0x1c], b->motion = (u16)motion;
     b->queued = q ? (u16)((q - RP(RP(a, 0xe98), 8)) / 36 + 1) : 0;
     b->frame = *(const float *)(a + 0x18d8), b->rate = *(const float *)(a + 0x18f0), b->loops = RWORD(a, 0x18dc);
     /* An actor with neither a model nor root motion steps one tick in six, by six times the dt (0x506E28). */
-    int distant = !slot && !(RWORD(e, 0x1c) & 0x40020);
+    int distant = !RP(a, 0xea4) && !(RWORD(e, 0x1c) & 0x40020);
     b->dt = *(const float *)(a + 0x1914) / (distant ? 6.f : 1.f);
-    b->blend = slot && slot != (const u8 *)-0x17c && *(const float *)(slot + 0x180) > 0 && !(RWORD(a, 0x1938) & 0x20)
-                   ? *(const float *)(slot + 0x17c)
-                   : 0;
     b->airborne = !!(RWORD(a, 0x1938) & 2);
     b->y = *(const float *)(a + 0x44), b->v = *(const float *)(a + 0x18e0), b->ground = *(const float *)(a + 0x130);
     b->thrown = *(const float *)(a + 0x18e8);
-    b->tick = now, b->active = 1;
+    b->tick = stepped, b->active = 1;
     return 1;
 }
 static void pe_busy_finish(struct pe_busy *b, int why)
@@ -637,7 +669,7 @@ static void pe_busy_finish(struct pe_busy *b, int why)
     b->active = 0, b->end = (u8)why;
 }
 /* The chooser with no commands (0x40D300), the frame step (0x40D3A0) and the fall (0x40F930). */
-static void pe_busy_tick(struct pe_busy *b)
+static void pe_busy_tick(struct pe_busy *b, struct pose_blend *blend)
 {
     const u8 *e = pe_entry_of(b->set, b->motion), *r;
     if (!e) {
@@ -656,22 +688,18 @@ static void pe_busy_tick(struct pe_busy *b)
         return;
     } else if (m == 0xb || (m >= 0x48 && m <= 0x4c) || (m == 0x24 && b->loops > 3) ||
                ((m == 0x38 || m == 0x39) && b->loops >= 6)) {
-        if (!pe_busy_start(b, m == 0xb ? 0xc : m == 0x24 ? 0x3e : m == 0x38 ? 0x6f : m == 0x39 ? 0x71 : 0x4d))
+        if (!pe_busy_start(b, blend, m == 0xb ? 0xc : m == 0x24 ? 0x3e : m == 0x38 ? 0x6f : m == 0x39 ? 0x71 : 0x4d))
             pe_busy_finish(b, PE_BUSY_REFUSED);
         return;
     }
     float s = b->rate * b->dt;
-    if (b->blend > 0) {
-        b->blend -= s;
-        if (b->blend < 1e-5f)
-            b->blend = 0;
-    } else {
+    if (!step_blend(blend, s)) {
         float last = pe_last_frame(b->set, m);
         unsigned next = *(const u16 *)(e + 4);
         b->frame += s;
         if (last >= 0 && (RWORD(e, 0x20) & 0x40)) {
             if (b->loops >= 4) {
-                if (!pe_busy_start(b, next))
+                if (!pe_busy_start(b, blend, next))
                     pe_busy_finish(b, PE_BUSY_REFUSED);
             } else if (last < b->frame)
                 b->frame = s <= last ? b->frame - (last + 1) : 0, b->loops++;
@@ -687,7 +715,7 @@ static void pe_busy_tick(struct pe_busy *b)
                 b->frame = last;
                 unsigned to = b->queued ? b->queued - 1u : next;
                 b->queued = 0;
-                if (!pe_busy_start(b, to))
+                if (!pe_busy_start(b, blend, to))
                     pe_busy_finish(b, PE_BUSY_REFUSED);
             }
         }
@@ -727,7 +755,7 @@ static void pe_busy_tick(struct pe_busy *b)
                            : mm == 0xb3                             ? 0xb4
                            : fast                                   ? 0xf
                                                                     : 0xe;
-                if (land != mm && !pe_busy_start(b, land))
+                if (land != mm && !pe_busy_start(b, blend, land))
                     pe_busy_finish(b, PE_BUSY_REFUSED);
             }
         }
@@ -736,10 +764,11 @@ static void pe_busy_tick(struct pe_busy *b)
         pe_busy_finish(b, PE_BUSY_IDLE);
 }
 /** Plays on to tick now and gives the motion, frame and height. Returns 0 once it has ended. */
-static int pe_busy_at(struct pe_busy *b, unsigned now, unsigned *motion, float *frame, float *y)
+static int pe_busy_at(struct pe_busy *b, struct pose_blend *blend, unsigned now, unsigned *motion, float *frame,
+                      float *y)
 {
     while (b->active && b->tick < now)
-        b->tick++, pe_busy_tick(b);
+        b->tick++, pe_busy_tick(b, blend);
     *motion = b->motion, *frame = b->frame, *y = b->y;
     return b->active;
 }

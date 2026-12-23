@@ -580,7 +580,7 @@ static void formations(void *dev)
                         if (spots[j].running && motion == 5)
                             frame = pe_wrap(frame, pe_last_frame(ps, 5));
                     } else
-                        frame = actor ? idle_frame(now, i, j) : spot_frame(spots + j, now, i, j);
+                        frame = actor ? idle_frame(now, i, j) : spot_frame(spots + j, now, i, j, pe_idle_length(i, j));
                 }
                 unsigned k = pm;
                 u8 *horse = actor ? linked_horse(actor) : NULL;
@@ -613,11 +613,11 @@ static void formations(void *dev)
                     coat = ((const u8 *)0x7925ec)[selector];
                     if (HORSE_MODEL + coat >= WEAPON_BASE)
                         continue;
-                    if (!queue_pose(HORSE_MODEL, HORSE_SET, gait, phase))
+                    if (!queue_pose(HORSE_MODEL, HORSE_SET, gait, phase, NULL))
                         continue;
                 }
                 int draw_body = !live || (owners[i].active & (1u << j));
-                if (draw_body && !queue_pose(pm, ps, motion, frame)) {
+                if (draw_body && !queue_pose(pm, ps, motion, frame, actor ? NULL : &spots[j].blend)) {
                     pose_count = begin;
                     continue;
                 }

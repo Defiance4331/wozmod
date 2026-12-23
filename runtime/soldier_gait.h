@@ -1,8 +1,9 @@
 /** What a horse and its rider play, by the motion numbers of their sets. turn is the most the horse turns in a 60 Hz
-    period. */
+    period. change is the horse's change of gait: it holds the frame, but the game does not blend a horse (0x41D050). */
 struct ride {
     u16 gait, seat;
     float gait_frame, seat_frame, turn;
+    struct pose_blend change;
 };
 enum { GAIT_START = 3, GAIT_STOP = 8, ANY_IDLE = 0xffff, SEAT_IDLE = 0x57 };
 
@@ -66,17 +67,21 @@ static int ended(float frame, float last)
     return (float)(int)(frame + 1 / 1024.f) > last;
 }
 
-/** One step of the rider's motion, before the horse's (0x506BC0 steps riders first). set is his motion set. */
-static void step_seat(struct ride *r, unsigned set, float dt)
+/** One step of the rider's motion, before the horse's (0x506BC0 steps riders first). set is his motion set, and blend
+    the change he is in. */
+static void step_seat(struct ride *r, struct pose_blend *blend, unsigned set, float dt)
 {
     const u8 *entry = pe_entry_of(set, r->seat);
     unsigned wanted = seat_for(r->gait);
     if (!entry)
         return;
     if (wanted && wanted != r->seat && !RP(entry, 0x18) && !(RWORD(entry, 0x1c) & 0x800) && r->seat != 0x5d) {
+        start_blend(blend, set, r->seat, r->seat_frame, wanted, 0);
         r->seat = wanted, r->seat_frame = 0;
         return;
     }
+    if (step_blend(blend, dt))
+        return;
     float last = pe_last_frame(set, r->seat);
     int after = *(const short *)(entry + 4);
     r->seat_frame += dt;
@@ -84,6 +89,10 @@ static void step_seat(struct ride *r, unsigned set, float dt)
         return;
     if (after < 0)
         r->seat_frame = last < 0 ? 0 : last;
-    else
-        r->seat_frame = after == r->seat && dt <= last ? r->seat_frame - (last + 1) : 0, r->seat = after;
+    else if (after == r->seat)
+        r->seat_frame = dt <= last ? r->seat_frame - (last + 1) : 0;
+    else {
+        start_blend(blend, set, r->seat, last, after, 0);
+        r->seat_frame = 0, r->seat = after;
+    }
 }

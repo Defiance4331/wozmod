@@ -66,16 +66,15 @@ static void walk_tick(void)
             if (m->busy.active) {
                 unsigned bm;
                 float bf, by;
-                int on = pe_busy_at(&m->busy, now, &bm, &bf, &by);
+                int on = pe_busy_at(&m->busy, &m->blend, now, &bm, &bf, &by);
                 m->y = by;
                 if (on && !pe_idle_motion(bm)) {
                     continue;
                 }
-                if (!on) {
-                    const u8 *cast = member_cast(s, j);
-                    m->frame_off = cast ? (bm == 0 ? bf : 0) - idle_frame(now, i, j) : 0;
-                }
-            }
+                if (!on)
+                    stand_after(i, j, m, m->busy.set, bm, bf, now);
+            } else if (!m->mounted)
+                step_blend(&m->blend, dt);
             if (m->body) {
                 step_body(i, k, m, dt, now);
                 job->pace = __builtin_sqrtf(k->march[0] * k->march[0] + k->march[1] * k->march[1]) * dt;
@@ -260,12 +259,13 @@ static void hand_over_horses(const u8 *s, unsigned first)
         play_from(a, m->ride.seat, m->ride.seat_frame);
     }
 }
-static int seed_busy(u8 *a, const struct pe_busy *saved)
+static int seed_busy(u8 *a, const struct kept_member *m)
 {
-    struct pe_busy sample = *saved, *b = &sample;
+    struct pe_busy sample = m->busy, *b = &sample;
+    struct pose_blend blend = m->blend;
     unsigned motion;
     float frame, y;
-    if (!pe_busy_at(b, battle_tick, &motion, &frame, &y) || RP(a, 0xe98)[0x1c] != b->set)
+    if (!pe_busy_at(b, &blend, battle_tick, &motion, &frame, &y) || RP(a, 0xe98)[0x1c] != b->set)
         return 0;
     ((void(__cdecl *)(u8 *, u32, u32))0x4089e0)(a, motion, 0);
     *(float *)(a + 0x18d8) = frame, *(u32 *)(a + 0x18dc) = b->loops;
@@ -296,10 +296,10 @@ static void seed_idle(struct frame *f)
     struct spot p = {0};
     const struct kept *k = kept_for(i, kept + i);
     if (k && j < k->n)
-        p.frame_off = k->m[j].frame_off;
-    if (k && j < k->n && k->m[j].busy.active && seed_busy(a, &k->m[j].busy))
+        p.frame_off = k->m[j].frame_off, p.blend = k->m[j].blend;
+    if (k && j < k->n && k->m[j].busy.active && seed_busy(a, k->m + j))
         return;
-    float frame = spot_frame(&p, battle_tick, i, j);
+    float frame = spot_frame(&p, battle_tick, i, j, pe_idle_length(i, j));
     while (frame >= last + 1.f)
         frame -= last + 1.f;
     *(float *)(a + 0x18d8) = frame;

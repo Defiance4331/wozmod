@@ -107,11 +107,16 @@ static void advance_walker(struct walk_scratch *scratch, const struct walk_job *
     int engaged = !m->path && facing_opponent(s, m, &opponent);
     unit_turn(s, m, engaged ? &opponent : NULL, &job->lead, &job->guard, dt);
     step_member(scratch, m, dt, m->along ? job->pace : 0, m->body && !m->astray);
-    if (m->busy.active && m->state) {
-        const u8 *cast = member_cast(s, j);
+    if (m->busy.active && m->state)
         pe_busy_finish(&m->busy, PE_BUSY_WALK);
-        m->frame_off = cast ? -idle_frame(now, i, j) : 0;
-    }
+    unsigned steps = steps_of(m);
+    const u8 *cast = member_cast(s, j);
+    if (m->steps && !steps && cast)
+        stand_after(i, j, m, pe_set_of(cast[7]), m->steps, m->steps_frame, now);
+    else if (steps)
+        /* The game cuts to motions 1 to 5: their entries in every set have 0 frames for a change, at +6 (0x405720). */
+        m->blend = (struct pose_blend){0};
+    m->steps = steps, m->steps_frame = m->state == 1 ? m->start_frame : pe_wrap(m->run_frame, m->L[5]);
 }
 /** Steps every lanes-th job from lane on, and fills its slice of pushers. It runs on the pool threads, so it writes
     only its own squads and slice, and must not query the stage: the query workspace is shared. */
@@ -155,7 +160,7 @@ static void walk_range(const struct walk_batch *batch, unsigned lane, unsigned l
                 struct spot at = walker_spot(k, j);
                 unsigned motion = at.busy || at.running ? at.motion : 0;
                 const u8 *e = pc2[w] ? pe_entry_of(ps2[w], motion) : NULL;
-                float frame = motion ? at.mframe : member_idle(at.frame_off, now, i, j, idle_length[w]);
+                float frame = motion ? at.mframe : spot_frame(&at, now, i, j, idle_length[w]);
                 if (e)
                     pe_body_point(scratch, pm2[w], ps2[w], motion, frame, angles, base, c);
                 m->pivot_x = c[0] - m->x, m->pivot_y = c[1] - m->y, m->pivot_z = c[2] - m->z;
