@@ -145,6 +145,7 @@ FEATURES = (
     Feature("ally_attacks", "allied attacks on enemy commanders", edits=("ALLY_ATTACKS",)),
     Feature("paths", "path cell lists", shown="unit path finding", edits=("PATH_CELLS",)),
     Feature("high_memory", "memory above 2 GB", shown="shaders and battle drawing", edits=("SHADER_HANDLES", "LINE_LIST")),
+    Feature("shots", "ends of shots", shown="arrows and other shots", edits=("SHOTS_END",)),
     Feature("rings", "ground rings", shown="battle ground drawing",
             hooks=tuple(range(53, 65))),
     Feature("batches", "effect batches", shown="effect drawing", hooks=(23,)),

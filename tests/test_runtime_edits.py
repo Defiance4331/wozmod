@@ -382,3 +382,62 @@ def test_a_new_line_list_above_2_gb_holds_no_lines() -> None:
     machine.regs["ecx"] = scene
     machine.run(0x5B348B, stop=0x5B34A5)
     assert machine.regs["eax"] == 0
+
+
+SHOTS, SHOT_BYTES, NEXT_SLOT = 0x9D12D8, 0x128, 0x9D1274
+END_SHOTS_OF_ESI, ALL_ENDED = 0x46759B, 0x4675C9
+START_SHOT, PLAY_SHOT_SOUND = 0x42B290, 0x42A3A0
+STORE_ATTACK_SHOOTER_AND_LIVE_BIT = bytes.fromhex("8b442404 8b4c2408 898890000000 8b4c2414 8988a8000000 8088bc00000001 c3")
+OUTSIDE_THE_MACHINE = [(START_SHOT, b"", STORE_ATTACK_SHOOTER_AND_LIVE_BIT), (PLAY_SHOT_SOUND, b"", b"\xc3"),
+                       (0x42A1B7, b"", b"\x90" * 2), (0x42A20C, b"", b"\x90" * 6)]
+
+
+class _Shots:
+    """The game's 64 shot slots, and one shooter whose attack 1 starts attack 2 as it ends."""
+
+    def __init__(self, edits: list, cursor: int, live: list[int]):
+        self.machine = _stock_machine([*edits, *OUTSIDE_THE_MACHINE])
+        self.shooter, table, body = 0x20000, 0x30000, 0x40000
+        self.first, self.second = (table + 0x10 + 0x58 * attack for attack in (1, 2))
+        put = self.machine.write
+        put(0x7C8E50, 4, table)
+        put(self.shooter + 0x18CC, 4, body)
+        put(body + 0x18, 4, 1)
+        put(self.first + 0x38, 4, 2)
+        put(self.first + 0x4E, 2, 2)
+        for attack in (self.first, self.second):
+            put(attack + 0x54, 2, 0xFFFF)
+        for slot in live:
+            put(SHOTS + slot * SHOT_BYTES + 0x90, 4, self.first)
+            put(SHOTS + slot * SHOT_BYTES + 0xA8, 4, self.shooter)
+            put(SHOTS + slot * SHOT_BYTES + 0xBC, 4, 1)
+        put(NEXT_SLOT, 4, cursor)
+        self.machine.regs.update(esp=0xFFF00, esi=self.shooter)
+
+    def flying(self) -> dict[int, tuple[int, int]]:
+        """The attack and the flags of each slot in use."""
+        slots = [(slot, SHOTS + slot * SHOT_BYTES) for slot in range(64)]
+        read = self.machine.read
+        return {slot: (read(at + 0x90, 4), read(at + 0xBC, 4)) for slot, at in slots if read(at + 0xBC, 4)}
+
+
+@pytest.mark.parametrize("next_slot", [3, 12, 63])
+def test_a_character_who_leaves_leaves_no_shot_behind(next_slot: int) -> None:
+    """Bug: the crash at 0x41A73A, a shot whose shooter is gone: his first shot, in slot 12, starts the next one in a
+    slot the pass has left behind."""
+    shots = _Shots(runtime_edits.SHOTS_END, next_slot, live=[12, 40])
+    stack = shots.machine.regs["esp"]
+    shots.machine.run(END_SHOTS_OF_ESI, stop=ALL_ENDED)
+    assert shots.flying() == {}
+    assert (shots.machine.regs["esi"], shots.machine.regs["esp"]) == (shots.shooter, stack)
+
+
+def test_a_shot_that_ends_starts_the_next_in_another_slot() -> None:
+    """Bugs: the stack overflow at 0x42BA00, a shot in the slot the game hands out next, which ends itself for its own
+    next shot, and so on; an ended slot that stays reserved, so the game runs out of them."""
+    shots = _Shots(runtime_edits.SHOTS_END, cursor=12, live=[12])
+    shots.machine.push(SHOTS + 12 * SHOT_BYTES)
+    shots.machine.push(0xDEAD0000)
+    shots.machine.run(0x42BA00)
+    assert shots.flying() == {13: (shots.second, 1)}
+    assert (shots.machine.regs["eip"], shots.machine.regs["esi"]) == (0xDEAD0000, shots.shooter)

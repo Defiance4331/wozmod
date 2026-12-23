@@ -18,7 +18,7 @@ from .latin_font import WIDTHS
 from . import camp_plate
 from .runtime_edits import (
     ALLY_ATTACKS, CODE_EDITS, FONT_ROUTE, LINE_LIST, PAD_CAMERA, PATH_CELLS, SAVED_PAD, SE_PRECISION, SHADER_HANDLES,
-    SOUND_3D, STAGE_DUCK, STANDARD_CAMERA, SYNC_INPUT_AFTER_PRESENT, V101_FIXES, camp_plate_edits,
+    SHOTS_END, SOUND_3D, STAGE_DUCK, STANDARD_CAMERA, SYNC_INPUT_AFTER_PRESENT, V101_FIXES, camp_plate_edits,
     settings_rows,
 )
 
@@ -31,7 +31,8 @@ def edit_lists(camp_width: int, *, moving_fix: bool = False) -> list[tuple[int, 
             ("SYNC_INPUT_AFTER_PRESENT", SYNC_INPUT_AFTER_PRESENT),
             ("V101_FIXES", V101_FIXES), ("SOUND_3D", SOUND_3D), ("PATH_CELLS", PATH_CELLS),
             ("SE_PRECISION", SE_PRECISION), ("STAGE_DUCK", STAGE_DUCK), ("ALLY_ATTACKS", ALLY_ATTACKS),
-            ("SHADER_HANDLES", SHADER_HANDLES), ("LINE_LIST", LINE_LIST)]
+            ("SHADER_HANDLES", SHADER_HANDLES), ("LINE_LIST", LINE_LIST),
+            ("SHOTS_END", SHOTS_END)]
     return [
         (ENGLISH, "FONT_ROUTE", FONT_ROUTE), (ENGLISH, "CODE_EDITS", CODE_EDITS),
         (ENGLISH, "camp plate", camp_plate_edits(camp_width)),

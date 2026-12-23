@@ -1140,6 +1140,16 @@ LINE_LIST = [
     (0x5B9E07, bytes.fromhex("896e08"), bytes.fromhex("894608")),
 ]
 
+# Ending a shot (0x42BA00) can start its shooter's next one, in the first of 64 slots without flag 4 (0x5044D8).
+# 0x4675A5 walks the slots once to end a leaving character's shots, so it misses a shot started behind it; it now starts
+# over after each. 0x5044E5 ends the shot in a slot before it moves on, so a shot that takes its own slot ends without
+# end; a shot now sets flag 4 as it ends, and 0x42A1B0 clears it.
+SHOTS_END = [
+    (0x4675BB, bytes.fromhex("83c404"), bytes.fromhex("59 eb") + bytes([0x46759B - 0x4675BE & 0xFF])),
+    *detour(0x42BA04, bytes.fromhex("8b742418 8b86a8000000"), CAVE + 0xCA0, 0x42BA0E,
+            bytes.fromhex("8b742418 808ebc00000004 8b86a8000000")),
+]
+
 STANDARD_CAMERA = [
     *detour(0x47544C, bytes.fromhex("24f8 6a01 6a00"), CAVE + 0xA40, 0x475452,
             bytes.fromhex("24f8 0c01 6a01 6a00")),

@@ -1448,3 +1448,31 @@ def test_windows_can_create_the_soldier_vertex_layout(soldiers):
         places.append(tuple(layout[len(places)][:2]))
     assert len(places) == len(soldier_shader.INPUTS)
     assert places == sorted(places)
+
+
+def test_a_motion_without_a_clip_has_none(c_library):
+    """Bug: a soldier in a motion his set has no clip for takes whatever lies behind the game's clip table for one."""
+    lib = c_library("motions", r'''
+#include <stddef.h>
+#include <stdint.h>
+typedef unsigned char u8;
+typedef unsigned short u16;
+typedef unsigned u32;
+enum { TABLES = 0x8f3048, CLIPS = 0x8f30d8, TABLES_END = 0x9f0000 };
+static u8 tables[TABLES_END - TABLES];
+static void *in_game(uintptr_t at) { return at >= TABLES && at < TABLES_END ? tables + (at - TABLES) : (void *)at; }
+#define RWORD(x, n) (*(u32 *)in_game((uintptr_t)(x) + (n)))
+#define RP(x, n) (*(u8 **)in_game((uintptr_t)(x) + (n)))
+#include "soldier_motion.h"
+u32 clip(unsigned set, unsigned number) {
+    static u32 entries[2][9];
+    entries[1][0] = number << 16;
+    RP(TABLES + set * 0x14d8, 8) = (u8 *)entries;
+    for (u32 at = CLIPS; at < TABLES_END; at += 4)
+        if (at < TABLES + set * 0x14d8 || at >= TABLES + set * 0x14d8 + 16)
+            RWORD(at, 0) = at;
+    return pe_clip_of(set, pe_entry_of(set, 1));
+}
+''')
+    assert lib.clip(126, 5) == 0x8F30D8 + 4 * (126 * 0x536 + 5)
+    assert lib.clip(126, 0xFFFF) == 0

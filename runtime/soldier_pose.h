@@ -1,5 +1,6 @@
 #include "soldier_rows.h"
 #include "soldier_mesh.h"
+#include "soldier_motion.h"
 #define PE_BONES 256
 typedef void(__attribute__((thiscall)) * pe_fill_fn)(void *pose);
 typedef void(__attribute__((thiscall)) * pe_sample_fn)(void *pose, int sub, u32 clip, float seconds);
@@ -58,19 +59,6 @@ static void pe_resolve(const u8 *cast, unsigned *model, unsigned *set)
     *model = pe_model_of(cast[6]), *set = pe_set_of(cast[7]);
 }
 
-static const u8 *pe_entry_of(unsigned set, unsigned motion)
-{
-    const u8 *table = set < 256 ? RP(0x8f3048 + set * 0x14d8, 8) : NULL;
-    return table && motion < 1024 ? table + 36 * motion : NULL;
-}
-/** The clip of motion entry e, as 0x41C0B0 finds it, or 0. */
-static u32 pe_clip_of(unsigned set, const u8 *e)
-{
-    u32 f = RWORD(e, 0x20), idx = *(const u16 *)(e + 2);
-    return (f & 0x40000000)   ? RWORD(0x9abfe8, 4 * idx)
-           : (f & 0x80000000) ? RWORD(0x8f40d8, 4 * (set * 0x536 + idx))
-                              : RWORD(0x8f30d8, 4 * (set * 0x536 + idx));
-}
 #include "soldier_blend.h"
 /** The last frame of a motion, as 0x4031A0 returns it while it plays; -1 for a missing one. */
 static float pe_last_frame(unsigned set, unsigned motion)
