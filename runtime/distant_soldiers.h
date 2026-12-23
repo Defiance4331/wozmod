@@ -5,6 +5,9 @@ static int distant_enabled;
 #include "soldier_hud.h"
 #define RWORD(x, n) (*(u32 *)((u8 *)(x) + (n)))
 #define RP(x, n) (*(u8 **)((u8 *)(x) + (n)))
+/** What a function of the game may change beside eax, ecx and st, for the __asm__ that calls it: the compiler keeps
+    values on the x87 stack across one that does not say so, and the game's own numbers then overflow it. */
+#define GAME_CALL_CLOBBERS "edx", "cc", "memory", "st(1)", "st(2)", "st(3)", "st(4)", "st(5)", "st(6)", "st(7)"
 #define RC(x, i, n) COM(x, i, n)
 typedef long(__stdcall *res7)(void *, u32, u32, u32, u32, u32, u32);
 #define R7(x, i) ((res7)(*(void ***)(x))[i])
@@ -733,9 +736,6 @@ static int distant_hook(unsigned id, struct frame *f)
         retire_squad(s, WALK_SPAWNED);
         return 1;
     }
-    case HOOK_SQUAD_WARP:
-        retire_squad((u8 *)f->esi, WALK_REPLACED);
-        break;
     case HOOK_BATTLE_RESTORE:
         forget_kept();
         break;

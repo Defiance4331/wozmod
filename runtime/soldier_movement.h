@@ -101,8 +101,13 @@ static int sweep_clear(const float *from, const float *to, float radius)
     __asm__ volatile("push $0\n\tpush %3\n\tcall *%4\n\tadd $8, %%esp"
                      : "=a"(r)
                      : "S"(from), "b"(to), "r"(bits), "r"(0x51f790)
-                     : "ecx", "edx", "cc", "memory");
+                     : "ecx", "st", GAME_CALL_CLOBBERS);
     return r;
+}
+/** Nonzero when an object was in the way of the last sweep_clear (0x4C51B0 sets the bit). */
+static u32 object_hit(void)
+{
+    return *(const u32 *)0xc257e0 & 0x10;
 }
 
 /** Nonzero when men can walk in the cell of a map position (0x4AE3A0). */
@@ -147,7 +152,7 @@ static const u8 *member_record(const u8 *s, unsigned j, u32 *flags)
     int large = 0;
     if (with_leader >= 1 && (RWORD(leader, 0x20) & 0xfc)) {
         int index = ((int)leader - (int)RWORD(0x9c8fd0, 0)) / 0x24, size;
-        __asm__ volatile("call *%1" : "=a"(size) : "r"(0x43d380), "a"(index) : "ecx", "edx", "cc", "memory");
+        __asm__ volatile("call *%1" : "=a"(size) : "r"(0x43d380), "a"(index) : "ecx", "st", GAME_CALL_CLOBBERS);
         large = (unsigned)(size * 4 / 5) <= count;
     }
     const u8 *record = member_cast(s, j);
@@ -277,11 +282,16 @@ static void formation_upto(unsigned i, unsigned last, struct spot *out)
 /** A member of a squad off the field. slot is its formation slot, which a swap changes, not its index. Positions are
     world units, but requested, wpx and wpz are map x, z. state is 0 standing, 1 in a run start, 2 running. L holds the
     last frame of motions 1 to 5, or -1. pivot is the posed body from the root. frame_off is added to the idle clock.
-    along: follow_squad has it going straight through walls. marches: the squad's march carries the leader. */
+    along: follow_squad has it going to its place in the squad. found: how (enum way), as of tick looked. It waits while
+    WAY_SHUT and its place is at way. blocked: something was in its way. held: for how many ticks that has stopped it,
+    less a quarter of those since. marches: the squad's march carries the leader. astray: he left its line for something
+    in the way, and walks back to it. in_step: a follower goes the way and at the pace of the squad's march. */
 struct kept_member {
     unsigned identity;
     float x, y, z, yaw, frame_off;
-    u8 body, state, motion, marches, input, bit2, bit8, along;
+    u8 body, state, motion, marches, input, bit2, bit8, along, blocked, found, astray, in_step;
+    u32 looked;
+    float held, way[2];
     float L[6];
     float start_frame, speed, radius2, mvx, mvz, tx, tz;
     float before[3];
@@ -304,8 +314,9 @@ struct kept_member {
     struct pe_busy busy;
 };
 /** A squad off the field; tick is 0 when it has no record. ax, az is squad+0x30 at the despawn in map x, z, wx, wz the
-    same in world units, and pax, paz where the body last saw it. bx, by, bz is where the leader stood, and pox, poz how
-    far pushes and walls hold it from there, at most its arrival radius. */
+    same in world units, and pax, paz where the body last saw it. bx, by, bz is where the leader stood, place where the
+    squad position has him now, and pox, poz how far pushes and walls hold him from there, at most his arrival radius
+    unless he is astray. march is how far it goes in a tick in world x and z, over the last ticks. */
 struct kept {
     u32 tick, leader, troop, n;
     float ax, az, yaw;
@@ -314,7 +325,7 @@ struct kept {
     float bx, by, bz;
     float pax, paz;
     u32 body_seen;
-    float pox, poz;
+    float place[3], march[2], pox, poz;
     struct kept_member m[13];
 };
 
@@ -714,6 +725,7 @@ static struct spot walker_spot(const struct kept *k, unsigned j)
 /** How far up a man steps in one tick of the game's own walk (0x6CE508). Up is towards smaller y. */
 #define STEP_UP ((float)*(const double *)0x6ce508)
 #include "soldier_ground.h"
+#include "soldier_way.h"
 
 /** unit+0xBC as the spawn (0x440850, 0x440340) would set it for member j. flags come from member_record. */
 static u32 seed_unit_flags(const u8 *s, unsigned j, u32 flags)
@@ -877,12 +889,10 @@ static void turn_member(struct walk_scratch *scratch, struct kept_member *m, flo
     *(float *)(actor + 0x18ec) = rate;
     u32 bits;
     memcpy(&bits, &dt, 4);
-    /* 0x407230 uses the whole x87 stack. */
     __asm__ volatile("push %0; call *%1; add $4, %%esp"
                      :
                      : "r"(bits), "r"(0x407230), "S"(actor)
-                     : "eax", "ecx", "edx", "cc", "memory", "st", "st(1)", "st(2)", "st(3)", "st(4)", "st(5)",
-                       "st(6)", "st(7)");
+                     : "eax", "ecx", "st", GAME_CALL_CLOBBERS);
     m->yaw = *(float *)(actor + 0x54);
     m->x = *(float *)(actor + 0x40);
     m->z = *(float *)(actor + 0x48);
@@ -899,7 +909,7 @@ static void change_origin(struct kept_member *m, int fixed)
 
 static void displace_member(struct kept_member *m, float dt, float pace, float mvx, float mvz)
 {
-    float fs, fc, dx, dz, own = m->speed * dt, step = own > pace ? own : pace;
+    float fs, fc, dx, dz, own = m->in_step ? 0 : m->speed * dt, step = own > pace ? own : pace;
     sin_cos(m->yaw, &fs, &fc);
     /* 0x408660 moves along the facing until that matches the move vector. */
     float dot = mvx * fs + mvz * fc;
@@ -1037,43 +1047,91 @@ static inline void restart_route_at(struct kept_member *m, const float *p)
 {
     m->wpx = p[0], m->wpz = p[1], m->bit2 = 0, m->bit8 = 0;
 }
-/** Keeps a follower with his squad: he stands within his arrival radius of his spot t, and past it goes straight there
-    through walls, as the squad's march does, so that the next spawn finds him in his squad's place. */
-static void follow_squad(struct kept_member *m, const struct spot *t)
+/** For how many ticks something that his way does not allow for holds a man up before he goes through it. */
+#define HELD_UP 60.f
+/** Keeps member m of k with his squad: he stands within his arrival radius of his spot t, and past it goes there, round
+    what is in the way. */
+static void follow_squad(const struct kept *k, struct kept_member *m, const struct spot *t, unsigned now)
 {
-    float here[2];
-    to_map(here, (float[]){m->x, m->y, m->z, 1});
+    float here[2], at[3] = {m->x, m->y, m->z}, spot[3] = {t->x, t->y, t->z};
+    const float *mover = m->found == WAY_SHUT ? spot : at;
+    float x = m->way[0] - mover[0], z = m->way[1] - mover[2];
+    int arrived = reached(at, spot, m->radius2), look = 0;
+    to_map(here, at);
     restart_route_at(m, here);
     m->tx = t->x, m->tz = t->z;
-    to_map(m->requested, (float[]){t->x, t->y, t->z, 1});
-    m->along = !reached((float[]){m->x, m->y, m->z}, (float[]){t->x, t->y, t->z}, m->radius2);
+    to_map(m->requested, spot);
+    if (arrived)
+        m->held = m->blocked = m->found = 0;
+    /* The squad marches slower than its men run (0x439820): one who has caught up would stop and start all the time. */
+    m->in_step = !m->body && arrived && m->input && m->state &&
+                 k->march[0] * k->march[0] + k->march[1] * k->march[1] > 1.f;
+    if (m->found == WAY_STRAIGHT)
+        look = m->blocked;
+    else if (m->found == WAY_SHUT)
+        look = x * x + z * z > 200.f * 200.f;
+    else
+        look = m->found == WAY_UNSURE ||
+               now - m->looked >= (x * x + z * z < AT_WAY * AT_WAY || m->found == WAY_INSIDE ? 4 : 32);
+    if (m->held > HELD_UP) {
+        if (m->found < WAY_ROUND)
+            m->way[0] = t->x, m->way[1] = t->z;
+        m->found = WAY_THROUGH, m->held = 0;
+    } else if (look) {
+        spot[1] = ground_at(t->x, t->z);
+        m->found = look_for_way(at, spot, m->way), m->looked = now, m->blocked = 0;
+    }
+    m->along = m->in_step || (!arrived && m->found != WAY_SHUT);
     m->input = m->path = m->refresh = m->along;
-    if (m->along)
+    if (m->in_step)
+        head_for(m, m->x + k->march[0], m->z + k->march[1]);
+    else if (m->along && m->found < WAY_ROUND)
         head_for(m, t->x, t->z);
+    else if (m->along)
+        head_for(m, m->way[0], m->way[1]);
 }
+/** Walks an astray leader back to the squad position. Returns 0 when he is there. */
+static int rejoin_squad(struct kept *k, struct kept_member *m, unsigned now)
+{
+    struct spot place = {.x = k->place[0], .y = m->y, .z = k->place[2]};
+    follow_squad(k, m, &place, now);
+    if (m->along || m->found == WAY_SHUT)
+        return 1;
+    m->astray = 0, k->pox = m->x - place.x, k->poz = m->z - place.z;
+    return 0;
+}
+#define MARCH_TICKS 8.f
 /** Puts the leader on the squad position, plus its push-apart offset, and sets marches while the march carries it. Its
-    own steering only turns it. */
+    own steering only turns it, unless it is astray. */
 static void step_body(unsigned i, struct kept *k, struct kept_member *m, float dt, unsigned now)
 {
     const u8 *s = SQUAD(i);
-    float ax = *(const float *)(s + 0x30), az = *(const float *)(s + 0x34);
+    float ax = *(const float *)(s + 0x30), az = *(const float *)(s + 0x34), moved[2] = {0, 0};
     if (!k->body_seen || ax != k->pax || az != k->paz) {
         float p[3];
-        k->body_seen = 1, k->pax = ax, k->paz = az;
         body_position(i, k, p);
-        p[0] += k->pox, p[2] += k->poz;
         if (m->mounted)
             p[0] -= m->pivot_x, p[2] -= m->pivot_z;
-        if (p[0] != m->x || p[2] != m->z) {
-            float w[4] = {p[0], p[1], p[2], 1}, mp[2];
-            to_map(mp, w);
-            restart_route_at(m, mp);
-            m->body_move = now;
+        if (k->body_seen)
+            moved[0] = p[0] - k->place[0], moved[1] = p[2] - k->place[2];
+        k->body_seen = 1, k->pax = ax, k->paz = az;
+        memcpy(k->place, p, sizeof p);
+        p[0] += k->pox, p[2] += k->poz;
+        if (!m->astray) {
+            if (p[0] != m->x || p[2] != m->z) {
+                float w[4] = {p[0], p[1], p[2], 1}, mp[2];
+                to_map(mp, w);
+                restart_route_at(m, mp);
+                m->body_move = now;
+            }
+            m->x = p[0], m->z = p[2];
+            m->y = wall_top(s, p[0], m->before[1], p[2], p[1]) ? m->before[1] : p[1];
         }
-        m->x = p[0], m->z = p[2];
-        m->y = wall_top(s, p[0], m->before[1], p[2], p[1]) ? m->before[1] : p[1];
     }
-    m->marches = m->body_move && (now - m->body_move) * dt <= 1.f;
+    m->marches = m->astray || (m->body_move && (now - m->body_move) * dt <= 1.f);
+    float share = dt < MARCH_TICKS ? dt / MARCH_TICKS : 1;
+    for (int axis = 0; axis < 2; axis++)
+        k->march[axis] += (moved[axis] / dt - k->march[axis]) * share;
 }
 
 static void reseed(unsigned i, struct kept *k, unsigned now)

@@ -74,6 +74,16 @@ def test_every_stock_code_address_the_runtime_names_is_guarded() -> None:
     assert (red, stale) == ([], [])
 
 
+def test_every_inline_call_into_the_game_tells_the_compiler_what_it_changes() -> None:
+    """Bug: the compiler keeps values on the x87 stack across the call, the game's own sums overflow it, and a man at a
+    wall gets a place that is not a number."""
+    calls = [(path.name, statement) for path in sorted((REPO / "runtime").glob("*.[ch]"))
+             for statement in re.findall(r"__asm__ volatile\(.*?\);\n", path.read_text(encoding="utf-8"), re.S)
+             if "call *" in statement]
+    assert len(calls) >= 8
+    assert not [(name, statement) for name, statement in calls if "GAME_CALL_CLOBBERS" not in statement]
+
+
 def test_every_stock_byte_the_runtime_rewrites_is_guarded() -> None:
     """Bug: the runtime writes stock code (the prompt icon widths, the display's sites) where no guard checks the
     bytes, so with another mod's code there it writes into the middle of their instructions. Each write must lie

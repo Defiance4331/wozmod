@@ -1,3 +1,18 @@
+/** The place in the round of decisions, which are 0x140A388 of the game's 255 units a tick (0x4482C0). */
+static unsigned decision_round;
+/** Whether member j of squad i decides in this tick where it goes. */
+static int decides(unsigned i, unsigned j)
+{
+    return (i * 13 + j + 255 - decision_round) % 255 < RWORD(0x140a388, 0);
+}
+/** Whether squad s was placed elsewhere since the last tick, by any of the game's ways to (0x43ADF0, 0x4F2A30,
+    0x434E90): no march goes that far. */
+static int placed_elsewhere(const u8 *s, const struct kept *k)
+{
+    float x = *(const float *)(s + 0x30) - (k->body_seen ? k->pax : k->ax);
+    float z = *(const float *)(s + 0x34) - (k->body_seen ? k->paz : k->az);
+    return (k->body_seen || !k->seeded) && x * x + z * z > 500.f * 500.f;
+}
 static void walk_tick(void)
 {
     unsigned now = battle_tick;
@@ -6,10 +21,11 @@ static void walk_tick(void)
     update_stage_generation();
     begin_batch();
     struct walk_batch batch = {0};
+    search_left = SEARCH_MOST;
     for (unsigned i = 2; i < SQUADS; i++) {
         const u8 *s = SQUAD(i);
         struct kept *k = kept + i;
-        if (!(SQUAD_FLAGS(s) & 1) && k->tick)
+        if (k->tick && (!(SQUAD_FLAGS(s) & 1) || placed_elsewhere(s, k)))
             retire_squad(s, WALK_REPLACED);
         if (!drawn_off_field(s))
             continue;
@@ -62,39 +78,47 @@ static void walk_tick(void)
             }
             if (m->body) {
                 step_body(i, k, m, dt, now);
-                float x = m->x - m->before[0], z = m->z - m->before[2];
-                job->pace = __builtin_sqrtf(x * x + z * z);
+                job->pace = __builtin_sqrtf(k->march[0] * k->march[0] + k->march[1] * k->march[1]) * dt;
+                if (m->astray)
+                    job->pace *= CATCH_UP;
             }
-            if (think) {
+            if (think && decides(i, j)) {
                 struct spot t = {.y = m->y};
                 float at[4];
-                m->along = 0;
+                m->along = m->in_step = 0;
+                int astray = m->body && m->astray && rejoin_squad(k, m, now);
                 if (!m->body && m->slot) {
                     if (lead_away)
                         swap_member(s, m, j, lead_yaw);
                     const float *aim = follow_target(&tgt_cache[i].follow, s, m->slot);
                     t.x = aim[0], t.z = aim[1];
-                    follow_squad(m, &t);
-                } else if (m->body && leader_goal(s, m, at) && !area_stop(s, m)) {
+                    follow_squad(k, m, &t, now);
+                } else if (!astray && m->body && leader_goal(s, m, at) && !area_stop(s, m)) {
                     float body[4];
                     to_world(at, (float[]){at[0], at[1]});
                     t.x = at[0], t.z = at[2];
                     posed_position(m, body);
                     decide_route(m, &t, body);
-                } else
+                } else if (!astray)
                     /* Every stand clears unit+0x7D: 0x447DA0 with nothing to engage, and 0x447E30's exit at 0x447F24. */
                     m->input = 0, m->path = 0;
             }
             if (m->mounted) {
                 advance_walker(&walkers[0], job, j);
-                if (m->x != m->before[0] || m->z != m->before[2])
-                    m->y = level_at(s, m, m->x, m->z);
+                if (m->x != m->before[0] || m->z != m->before[2]) {
+                    float x = m->x, z = m->z;
+                    int hit = go_round(s, m, x, z, *(const float *)(type_record(HORSE_MODEL, push_ai_eee) + 0x88));
+                    if (m->body)
+                        leash_leader(k, m, x, z, hit);
+                }
             } else
                 job->moving |= 1u << j;
         }
     }
     walk_push(&batch);
     end_batch();
+    if (think)
+        decision_round = (decision_round + RWORD(0x140a388, 0)) % 255;
 }
 /** Where the members of squad i stand, by member number. The array is valid until the next call. */
 static const struct spot *squad_spots(unsigned i)
@@ -265,7 +289,10 @@ static void seed_idle(struct frame *f)
     u32 last;
     /* 0x4031A0 takes the motion entry in eax and the actor in ecx. */
     u8 *self = a;
-    __asm__ volatile("call *%2" : "=a"(last), "+c"(self) : "r"(0x4031a0), "a"(RP(a, 0x18cc)) : "edx", "cc", "memory");
+    __asm__ volatile("call *%2"
+                     : "=a"(last), "+c"(self)
+                     : "r"(0x4031a0), "a"(RP(a, 0x18cc))
+                     : "st", GAME_CALL_CLOBBERS);
     struct spot p = {0};
     const struct kept *k = kept_for(i, kept + i);
     if (k && j < k->n)

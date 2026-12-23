@@ -135,7 +135,6 @@ ALWAYS_HOOKS = [
     _hook(0x440658, "f686bc00000060", 187, 0, "SPAWN_ANCHOR", resume=0x440673),
     _hook(0x440626, "83c420f686bc0000000c", 188, None, "IDLE_INITIALIZED"),
     _hook(0x440C44, "e84742ffff", 189, 0, "SQUAD_PUBLISHED", resume=NEXT),
-    _hook(0x43AE8C, "8b44240c8b4c2410", 190, None, "SQUAD_WARP"),
     _hook(0x4415F0, "81ecc8000000", 191, None, "BATTLE_RESTORE"),
     _hook(0x43EA70, "83ec085356", 192, None, "SQUAD_RELEASE"),
     _hook(0x440964, "33c03bd08944243c", 193, None, "SQUAD_RESERVED"),

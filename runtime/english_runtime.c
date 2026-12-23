@@ -5723,7 +5723,6 @@ static int always(u32 id, struct frame *f, u32 *replace)
     case HOOK_SPAWN_ANCHOR:
     case HOOK_IDLE_INITIALIZED:
     case HOOK_SQUAD_PUBLISHED:
-    case HOOK_SQUAD_WARP:
     case HOOK_BATTLE_RESTORE:
     case HOOK_SQUAD_RELEASE:
     case HOOK_SQUAD_RESERVED:

@@ -2,6 +2,8 @@
 #include "soldier_facing.h"
 #include "soldier_yield.h"
 
+/** How much faster than his squad's march an astray leader and his men walk. */
+#define CATCH_UP 1.15f
 #define PUSH_CAP (SQUADS * 13 + 255)
 #define PUSH_SIDE 256u
 #define PUSH_HASH (PUSH_SIDE * PUSH_SIDE)
@@ -16,7 +18,7 @@ static unsigned push_ai_eee = 0xff;
 static const u8 *type_record(u32 type, u32 eee)
 {
     const u8 *r;
-    __asm__ volatile("call *%1" : "=a"(r) : "r"(0x460a50), "a"(type), "c"(eee) : "edx", "cc", "memory");
+    __asm__ volatile("call *%2" : "=a"(r), "+c"(eee) : "r"(0x460a50), "a"(type) : "st", GAME_CALL_CLOBBERS);
     return r;
 }
 /** The level the spawn gives a member, unit+0x7B (0x44050C). */
@@ -98,13 +100,13 @@ static void advance_walker(struct walk_scratch *scratch, const struct walk_job *
     if (m->mounted) {
         const u8 *rider = member_cast(s, j);
         if (rider)
-            step_ride(scratch, m, pe_set_of(rider[7]), dt, m->along ? job->pace : 0, m->body);
+            step_ride(scratch, m, pe_set_of(rider[7]), dt, m->along ? job->pace : 0, m->body && !m->astray);
         return;
     }
     struct facing opponent;
     int engaged = !m->path && facing_opponent(s, m, &opponent);
     unit_turn(s, m, engaged ? &opponent : NULL, &job->lead, &job->guard, dt);
-    step_member(scratch, m, dt, m->along ? job->pace : 0, m->body);
+    step_member(scratch, m, dt, m->along ? job->pace : 0, m->body && !m->astray);
     if (m->busy.active && m->state) {
         const u8 *cast = member_cast(s, j);
         pe_busy_finish(&m->busy, PE_BUSY_WALK);
@@ -210,6 +212,45 @@ static inline void index_cells_in_ascending_order(unsigned n)
         push_next[a] = push_head[cell];
         push_head[cell] = PUSH_LINK(a);
     }
+}
+
+/** Steps m of squad s from where it stood to world x, z, along what is in the way, or through it. Returns nonzero when
+    something was. The game sweeps a man 50 above his feet and a horse 100 (0x422F90). One on his way steps over what is
+    lower than STEP_UP, and up a slope. */
+static int go_round(const u8 *s, struct kept_member *m, float x, float z, float radius)
+{
+    float y = m->before[1] - (m->mounted ? 100.f : m->along || m->body ? STEP_UP + radius : STEP_UP);
+    float from[4] = {m->before[0], y, m->before[2], 1}, to[4] = {x, y, z, 1};
+    int hit = m->found < WAY_THROUGH && walk_slide(from, to, radius, (const float *)0xc257e8);
+    float asked[2] = {x - from[0], z - from[2]}, got[2] = {to[0] - from[0], to[2] - from[2]};
+    m->x = to[0], m->z = to[2];
+    if (m->along && hit)
+        m->blocked = 1;
+    if (m->along && hit && got[0] * got[0] + got[1] * got[1] < .25f * (asked[0] * asked[0] + asked[1] * asked[1]))
+        m->held += tr.step;
+    else if (m->held > 0)
+        m->held -= .25f * tr.step;
+    m->y = level_at(s, m, m->x, m->z);
+    return hit;
+}
+/** Keeps leader m within his arrival radius of the squad's place, for a step that would have ended at world x, z. One
+    whom something hit farther from it goes astray. */
+static void leash_leader(struct kept *k, struct kept_member *m, float x, float z, int hit)
+{
+    if (m->astray)
+        return;
+    x -= k->pox, z -= k->poz;
+    k->pox = m->x - x, k->poz = m->z - z;
+    float pox = k->pox, poz = k->poz;
+    if (!hold_within(&k->pox, &k->poz, m->radius2))
+        return;
+    if (hit) {
+        k->pox = pox, k->poz = poz, m->astray = m->blocked = 1, m->found = WAY_STRAIGHT;
+        return;
+    }
+    m->x = x + k->pox, m->z = z + k->poz;
+    if (!(m->busy.active && m->busy.airborne))
+        m->y = level_at(SQUAD(k - kept), m, m->x, m->z);
 }
 
 /** The game's push-apart (0x422200) for a batch, once a tick after the steps. Pairs resolve in record order, and each
@@ -336,27 +377,14 @@ static void walk_push(struct walk_batch *batch)
         struct kept_member *m = P->m;
         if (!P->npush && (P->horse || (m->before[0] == m->x && m->before[2] == m->z)))
             continue;
+        int hit = 0;
         if (!(m->busy.active && m->busy.airborne)) {
-            float y = m->before[1] - STEP_UP;
-            float from[4] = {m->before[0], y, m->before[2], 1};
-            float to[4] = {P->x - P->ox, y, P->z - P->oz, 1};
-            if (!m->along)
-                walk_slide(from, to, P->r, (const float *)0xc257e8);
-            m->x = to[0], m->z = to[2];
-            m->y = level_at(SQUAD(P->k - kept), m, m->x, m->z);
+            hit = go_round(SQUAD(P->k - kept), m, P->x - P->ox, P->z - P->oz, P->r);
             if (P->npush && !P->body)
                 keep_off_edge(SQUAD(P->k - kept), m, P->x0 - P->ox, P->z0 - P->oz);
         } else
             m->x = P->x - P->ox, m->z = P->z - P->oz;
-        if (P->body) {
-            struct kept *k = P->k;
-            float x = P->x0 - P->ox - k->pox, z = P->z0 - P->oz - k->poz;
-            k->pox = m->x - x, k->poz = m->z - z;
-            if (hold_within(&k->pox, &k->poz, m->radius2)) {
-                m->x = x + k->pox, m->z = z + k->poz;
-                if (!(m->busy.active && m->busy.airborne))
-                    m->y = level_at(SQUAD(P->k - kept), m, m->x, m->z);
-            }
-        }
+        if (P->body)
+            leash_leader(P->k, m, P->x0 - P->ox, P->z0 - P->oz, hit);
     }
 }

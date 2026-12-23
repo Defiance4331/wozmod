@@ -46,7 +46,7 @@ static int score_off_field(const struct squad_ranking *r, u8 *s, float *score)
     __asm__ volatile("push %1\n\tcall *%2\n\tadd $4, %%esp"
                      : "=t"(*score)
                      : "r"(bits), "r"(0x436D60), "S"(s)
-                     : "eax", "ecx", "edx", "cc", "memory");
+                     : "eax", "ecx", GAME_CALL_CLOBBERS);
     return 1;
 }
 

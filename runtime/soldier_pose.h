@@ -140,7 +140,7 @@ static unsigned pe_eval_at(struct pose_scratch *scratch, unsigned model, unsigne
     *(const u8 **)(pose + 0xc) = md;
     {
         u8 *c = pe_chr;
-        __asm__ volatile("call *%1" : "+a"(c) : "r"(0x41c1d0) : "ecx", "edx", "cc", "memory");
+        __asm__ volatile("call *%1" : "+a"(c) : "r"(0x41c1d0) : "ecx", "st", GAME_CALL_CLOBBERS);
     }
     /* The bones 0x41D8D0 copies for these models (0x403A30). */
     if (model < 0x30 || model - 0x51 < 2) {
@@ -160,7 +160,7 @@ static unsigned pe_eval_at(struct pose_scratch *scratch, unsigned model, unsigne
         int b1 = pe_local(skel, 1);
         if (by && b1 >= 0) {
             u32 rec = model;
-            __asm__ volatile("call *%1" : "+a"(rec) : "r"(0x460ae0) : "ecx", "edx", "cc", "memory");
+            __asm__ volatile("call *%1" : "+a"(rec) : "r"(0x460ae0) : "ecx", "st", GAME_CALL_CLOBBERS);
             float h = *(const float *)(rec + 0x80), k;
             __asm__ volatile("flds %1\n\tfdivl %2\n\tfstps %0" : "=m"(k) : "m"(h), "m"(*by));
             __asm__ volatile("flds %1\n\tfmuls %2\n\tfstps %0" : "=m"(pe_mats[b1][13]) : "m"(k), "m"(pe_mats[b1][13]));
