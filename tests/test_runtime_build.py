@@ -23,7 +23,7 @@ from wozmod.runtime.prompts import PROMPT_SLOTS, STICK_ITEMS
 from wozmod.runtime.draw_distance import DRAW_DISTANCE
 from wozmod.runtime.runtime_edits import (
     ALLY_ATTACKS, CODE_EDITS, FONT_ROUTE, LINE_LIST, PAD_CAMERA, PATH_CELLS, SAVED_PAD, SE_PRECISION, SHADER_HANDLES,
-    SOUND_3D, STAGE_DUCK, STANDARD_CAMERA, SYNC_INPUT_AFTER_PRESENT, V101_FIXES, VOICE_EDITS, camp_plate_edits,
+    SOUND_3D, STAGE_DUCK, STANDARD_CAMERA, SYNC_INPUT_AFTER_PRESENT, V101_FIXES, camp_plate_edits,
     settings_rows,
 )
 from wozmod.runtime import camp_plate
@@ -166,11 +166,10 @@ def test_every_ground_pass_can_submit_a_full_visibility_grid() -> None:
     """Bug: a list too small for the grid; the ground pass stops at the first failed allocation (stage 53 needed 3,739
     quads in one view)."""
     edits = {va: after for va, _, after in DRAW_DISTANCE}
-    for commands, vertices in ((0x5B7231, 0x5B7236), (0x5B7250, 0x5B7255), (0x5B726B, 0x5B7270)):
+    for commands in (0x5B7231, 0x5B7250, 0x5B726B):
         count = int.from_bytes(edits[commands], "little")
-        size = int.from_bytes(edits[vertices], "little")
         assert count >= 96 * 96
-        assert size > count * 4 * 36  # 0x5B8D72 rejects an exact fit
+        assert layout.DEFINES["GROUND_RING_ROOM"] > count * 4 * 36  # 0x5B8D72 rejects an exact fit
         assert count * 4 <= 65536  # 0x5B8DB2 stores the first vertex in 16 bits
 
 
@@ -186,12 +185,11 @@ def test_allies_take_the_ordinary_action_branch_against_the_enemy_commander() ->
 @MINGW
 @pytest.mark.parametrize("variant", OPTIONS)
 def test_build_puts_each_edit_list_in_its_text_mode_group(stock_builds, variant: str) -> None:
-    """Bugs: a release build keeps the cursor slot of a compiled-out row (MOVING CAMERA FIX); an install with the
-    English voice banks keeps the stock sound pool, which they overflow; the Japanese text mode (no English group)
-    leaves the Xbox defaults without the camera, version 1.01's menu fixes, enemy sounds that mute past their max
-    distance, the path search's empty cell lists, or the crashes above 2 GB; an edit outside these lists reaches a
-    build; a requested define or its hooks do not reach the compiler. The build also checks each edit and hook against the
-    stock bytes it replaces, so a shifted address fails the fixture."""
+    """Bugs: a release build keeps the cursor slot of a compiled-out row (MOVING CAMERA FIX); the Japanese text mode (no
+    English group) leaves the Xbox defaults without the camera, version 1.01's menu fixes, enemy sounds that mute past
+    their max distance, the path search's empty cell lists, or the crashes above 2 GB; an edit outside these lists
+    reaches a build; a requested define or its hooks do not reach the compiler. The build also checks each edit and hook
+    against the stock bytes it replaces, so a shifted address fails the fixture."""
     options, expected_defines = OPTIONS[variant]
     header, defines = stock_builds[1][variant]
     assert defines == expected_defines
@@ -207,7 +205,6 @@ def test_build_puts_each_edit_list_in_its_text_mode_group(stock_builds, variant:
              "STAGE_DUCK": (STAGE_DUCK, {1, 2}), "ALLY_ATTACKS": (ALLY_ATTACKS, {1, 2}),
              "SHADER_HANDLES": (SHADER_HANDLES, {1, 2}), "LINE_LIST": (LINE_LIST, {1, 2}),
              "DRAW_DISTANCE": (DRAW_DISTANCE, {1, 2}),
-             "VOICE_EDITS": (VOICE_EDITS, {2}),
              "camp plate": (camp_plate_edits(camp_plate.width(camp_plate.stock_plate(Path(os.environ["WOZMOD_GAME"])))),
                             {0})}
     groups = {group: set(edits) for group, edits in edit_groups(header).items()}

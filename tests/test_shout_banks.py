@@ -10,7 +10,9 @@ from pathlib import Path
 
 import pytest
 
-from wozmod.formats.shouts import ShoutBankError, moz_se_banks, psp_se_entries, se_entries, se_plan, wo2_se_entries
+from wozmod.formats.shouts import (
+    ShoutBankError, moz_se_banks, pool_growth, psp_se_entries, se_entries, se_plan, wo2_se_entries,
+)
 
 RATE, SPAN = 4000, 1 << 14
 
@@ -199,6 +201,26 @@ def test_english_shouts_are_pcm_at_their_donor_volume_and_keep_the_other_stock_f
             entry, old = header[entry_at:entry_at + 40], stock_entry(k if moz == 9 else 3)
             assert (struct.unpack_from("<III", entry, 16), struct.unpack_from("<h", entry, 34)[0]) == ((4, 8 * k, 8), volume)
             assert entry[:16] + entry[28:34] + entry[36:] == old[:6] + struct.pack("<HHH", 0x4800, 2, 1) + old[12:16] + old[28:34] + old[36:]
+
+
+def test_pool_growth_counts_the_banks_one_battle_can_hold_and_no_more() -> None:
+    """Bugs: a bank outside the officers' is left out, or an officer's falls in the other channel, so the pool is too
+    small and shouts go silent; every officer is counted at once, which takes 45 MB no battle uses; or a block's
+    16-byte header and rounding are left out."""
+    stock = [(bytes(16), bytes(16))] * 122
+    first, second = range(9, 9 + 0x30), range(9 + 0x30, 9 + 0x60)
+    grown = lambda banks: {bank: (bytes(16), bytes(32)) for bank in banks}
+    cases = {
+        "every officer": (grown([*first, *second]), (17 + 17 + 6) * 16),
+        "the last 20 of the first channel": (grown(first[-20:]), (17 + 6) * 16),
+        "the first 20 of the second channel": (grown(second[:20]), (17 + 6) * 16),
+        "the banks around the officers'": (grown([8, 105]), 2 * 16),
+        "one byte more": ({8: (bytes(16), bytes(17))}, 16),
+        "a smaller bank": ({8: (bytes(16), bytes(1))}, 0),
+    }
+    wrong = {name: got for name, (english, want) in cases.items() if (got := pool_growth(stock, english)) != want}
+    assert not wrong, wrong
+    assert pool_growth([(b"", b"")] * 122, {8: (bytes(1), b"")}) == 32
 
 
 def test_se_index_reads_header_and_data_as_pairs_without_swapping_offsets() -> None:

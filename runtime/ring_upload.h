@@ -22,8 +22,9 @@ typedef long (RU_CALL *ru_lock_fn)(void *, unsigned, unsigned, void **, unsigned
 typedef long (RU_CALL *ru_unlock_fn)(void *);
 typedef long (RU_CALL *ru_desc_fn)(void *, unsigned *);
 
-/** One ring: the engine's slot field for its base (0: free), and the vertex buffer last locked for it, which a device
-    Reset replaces. */
+/** A copy, and the lock it stands in for while locked is set: the engine's slot field for the ring's base, and the
+    vertex buffer. A copy holds nothing after the Unlock, so the engine's 18 rings share as many as it has open at
+    once. */
 struct ru_slot {
     void **field;
     void *buffer;
@@ -31,10 +32,12 @@ struct ru_slot {
     unsigned size, locked;
 };
 
-/** Zero it and set resize, which grows old (0 at first) to size bytes, or returns 0. full counts the locks that found
-    no slot or memory and went to the buffer itself. */
+/** Zero it and set resize, which grows old (0 at first) to size bytes, or returns 0. A copy has room bytes or more, and
+    may outgrow the buffer: see ru_open. full counts the locks that found no slot or memory and went to the buffer
+    itself. */
 struct ring_upload {
     void *(*resize)(void *old, unsigned size);
+    unsigned room;
     unsigned full;
     struct ru_slot slot[RU_SLOTS];
 };
@@ -45,25 +48,38 @@ struct ring_upload {
     reads the write cursor beside it. */
 static long ru_lock(struct ring_upload *u, void *buffer, unsigned size, void **out, unsigned flags)
 {
-    unsigned desc[6] = {0}, i;
-    struct ru_slot *s = 0, *free = 0;
+    unsigned desc[6] = {0}, i, need;
+    struct ru_slot *s = 0;
     void *grown;
-    for (i = 0; i < RU_SLOTS && !s; i++)
-        if (u->slot[i].field == out)
+    for (i = 0; i < RU_SLOTS; i++)
+        if (u->slot[i].locked && u->slot[i].field == out) {
             s = &u->slot[i];
-        else if (!u->slot[i].field && !free)
-            free = &u->slot[i];
+            break;
+        } else if (!u->slot[i].locked && !s)
+            s = &u->slot[i];
     if (RU_METHOD(ru_desc_fn, buffer, RU_DESC)(buffer, desc) < 0 || !(desc[2] & RU_DYNAMIC))
         return RU_METHOD(ru_lock_fn, buffer, RU_LOCK)(buffer, 0, size, out, flags);
-    if (!s && (s = free))
-        s->field = out;
     size = size ? size : desc[4];
-    if (s && s->size < size && (grown = u->resize(s->copy, size)))
-        s->copy = grown, s->size = size;
-    if (!s || s->size < size)
+    need = size > u->room ? size : u->room;
+    if (s && s->size < need && (grown = u->resize(s->copy, need)))
+        s->copy = grown, s->size = need;
+    if (!s || s->size < need)
         return u->full++, RU_METHOD(ru_lock_fn, buffer, RU_LOCK)(buffer, 0, size, out, flags);
-    s->buffer = buffer, s->locked = 1;
+    s->field = out, s->buffer = buffer, s->locked = 1;
     *out = s->copy;
+    return 0;
+}
+
+/** The slot of the copy that stands in for this buffer until its Unlock, or 0. When used is more than the buffer holds,
+    set the slot's buffer to a larger one and unlock that. */
+static inline struct ru_slot *ru_open(struct ring_upload *u, void *buffer, unsigned *used)
+{
+    unsigned i;
+    for (i = 0; i < RU_SLOTS; i++)
+        if (u->slot[i].locked && u->slot[i].buffer == buffer) {
+            *used = (unsigned)((char *)u->slot[i].field[RU_CURSOR_FIELD] - u->slot[i].copy);
+            return &u->slot[i];
+        }
     return 0;
 }
 
@@ -74,7 +90,7 @@ static long ru_lock(struct ring_upload *u, void *buffer, unsigned size, void **o
 static long ru_unlock(struct ring_upload *u, void *buffer)
 {
     struct ru_slot *s = 0;
-    unsigned i, used;
+    unsigned desc[6] = {0}, i, used;
     void *to;
     long r;
     for (i = 0; i < RU_SLOTS && !s; i++)
@@ -85,6 +101,8 @@ static long ru_unlock(struct ring_upload *u, void *buffer)
     s->locked = 0;
     if (!(used = (unsigned)((char *)s->field[RU_CURSOR_FIELD] - s->copy)))
         return 0;
+    if (RU_METHOD(ru_desc_fn, buffer, RU_DESC)(buffer, desc) >= 0 && used > desc[4])
+        used = desc[4];
     if ((r = RU_METHOD(ru_lock_fn, buffer, RU_LOCK)(buffer, 0, used, &to, RU_DISCARD)) < 0)
         return r;
     __builtin_memcpy(to, s->copy, used);

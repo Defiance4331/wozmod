@@ -53,6 +53,7 @@ struct fake *make(unsigned usage, unsigned size)
 }
 long lock(struct fake *f, unsigned size, void **out, unsigned flags) { return ru_lock(&u, f, size, out, flags); }
 long unlock(struct fake *f) { return ru_unlock(&u, f); }
+unsigned copies(void) { unsigned i, n = 0; for (i = 0; i < RU_SLOTS; i++) n += u.slot[i].copy != 0; return n; }
 ''')
     lib.make.restype = ctypes.POINTER(Fake)
     lib.make.argtypes = [ctypes.c_uint, ctypes.c_uint]
@@ -134,6 +135,36 @@ def test_after_a_reset_a_slot_uploads_into_its_new_buffer(rings):
     slot.unlock(new)
     assert (old.contents.locks, new.contents.locks) == (1, 1)
     assert bytes(new.contents.mem[:4 * VERTEX * 4]) == tiles(4, 4)
+
+
+def test_rings_share_copies_but_never_while_both_are_open(rings):
+    """Bugs: every ring keeps a copy of its own again, 46 MB for the 18 of them; or a ring is handed the copy another
+    still writes, so one patch of ground is drawn with the other's tiles."""
+    rings.reset()
+    pairs = [[(rings.make(DYNAMIC | WRITEONLY, RING), Slot(rings)) for _ in range(2)] for _ in range(3)]
+    for turn, pair in enumerate(pairs):
+        for buffer, slot in pair:
+            slot.lock(buffer)
+        for seed, (buffer, slot) in enumerate(pair):
+            slot.write(tiles(5, 10 * turn + seed))
+        for buffer, slot in pair:
+            slot.unlock(buffer)
+    size = 4 * VERTEX * 5
+    assert [[bytes(buffer.contents.mem[:size]) for buffer, _ in pair] for pair in pairs] == [
+        [tiles(5, 10 * turn + seed) for seed in range(2)] for turn in range(3)]
+    assert rings.copies() == 2
+
+
+def test_a_copy_that_outgrew_its_buffer_uploads_what_the_buffer_holds(rings):
+    """Bug: when Direct3D refuses the larger buffer, the whole copy is written into the small one, past its end."""
+    rings.reset()
+    small = 4 * VERTEX * 2
+    buffer, slot = rings.make(DYNAMIC | WRITEONLY, small), Slot(rings)
+    slot.lock(buffer)
+    slot.write(tiles(5, 1))
+    slot.unlock(buffer)
+    fake = buffer.contents
+    assert (fake.last_size, bytes(fake.mem[small:small + 4])) == (small, bytes([FILL] * 4))
 
 
 def test_ground_batches_keep_strip_winding_texture_order_and_vertex_range(c_library):

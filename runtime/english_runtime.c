@@ -73,6 +73,7 @@ enum {
     SURFACE_GET_DESC = 12,
     SURFACE_LOCK_RECT = 13,
     SURFACE_UNLOCK_RECT = 14,
+    BUFFER_GET_DEVICE = 3,
     BUFFER_LOCK = 11,
     BUFFER_UNLOCK = 12
 };
@@ -2233,7 +2234,7 @@ static struct voice_play kept_play = {VOICE_NONE, 0, {0}, VOICE_NONE, 0, {{0}}, 
 #define SE_KEY 0xFD9
 #define SE_BANK L"voice\\SE.bin"
 static HANDLE se_bank = INVALID_HANDLE_VALUE;
-static u32 *se_table, se_banks;
+static u32 *se_table, se_banks, se_growth;
 static struct se_held se_held;
 #define SE_LOAD ((int (*)(u32, u32, u32))0x5D65A0)
 static int se_load(u32 channel, u32 slot, u32 bank)
@@ -2292,10 +2293,24 @@ static struct dialogue_level dialogue;
 static u8 *lips;
 static u32 lips_size;
 
+/** The pushes of the sound pool's size: the first allocates it, once, at boot. */
+#define SOUND_POOL_ALLOCATE 0x5C9E43
+#define SOUND_POOL_CREATE 0x5CA4D8
+#define STOCK_SOUND_POOL 0x6300000
+/** Adds to the pool what the English banks add to the most a battle loads. Call before the game boots. */
+static int grow_sound_pool(void)
+{
+    u32 size = STOCK_SOUND_POOL + se_growth;
+    note_value("sound pool:", size);
+    return write_at(SOUND_POOL_ALLOCATE + 1, (const u8 *)&size, 4)
+           && write_at(SOUND_POOL_CREATE + 1, (const u8 *)&size, 4);
+}
+
 /** Opens the voice files. Runs at start, before anything is patched; 0 after logging a refusal for each bad one. */
 static int open_voices(void)
 {
     WCHAR name[MAX_PATH];
+    DWORD got;
     int ok = 1;
     voice_bank = open_bank(VOICE_BANK, 0x10000, 2, &voice_table, &voice_ids);
     if (voice_bank == INVALID_HANDLE_VALUE)
@@ -2316,7 +2331,8 @@ static int open_voices(void)
     else
         note_value("Lips.bin bytes:", lips_size);
     se_bank = open_bank(SE_BANK, 0x7E, 4, &se_table, &se_banks);
-    if (se_bank == INVALID_HANDLE_VALUE)
+    if (se_bank == INVALID_HANDLE_VALUE || !ReadFile(se_bank, &se_growth, 4, &got, 0) || got != 4 || !se_growth
+        || se_growth > 0x8000000)
         ok = 0, note_text("refused: wozmod\\voice\\SE.bin is missing or damaged");
     else
         note_value("English SE banks:", se_banks);
@@ -2838,15 +2854,17 @@ typedef long(__stdcall *com5)(void *, u32, u32, u32, u32);
 
 /** A stock texture's lettering. w, h, band (a band's height, a minimum width << 16), crop_xy and crop_wh (x | y <<
     16) are in stock texels; crop_wh 0 is uncropped. scale (with the HIRES_ flags), sheet and origin are the active
-    packing's; origin is x | y << 16, in level-0 texels. */
+    packing's; origin is x | y << 16, in level-0 texels. stock_slot and stock_key are the registry record of the stock
+    texture it was last drawn for; key 0 is none. */
 struct hires {
     u32 entry, item, scale, w, h, band, per_col;
     u32 crop_xy, crop_wh;
     u32 sheet, origin;
+    u32 stock_slot, stock_key;
 };
 /** shape is log2 w | log2 h << 8 | levels << 16. A level_sz below the level's w * h is raw deflate. While texture is
     set it is in *cell and the engine's to release, and stand_in is ours; otherwise *cell holds stand_in. object and
-    cell are good only while hires_slot_kept. */
+    cell are good only while hires_slot_kept. drawn is hires_frame at the last draw. */
 struct hires_sheet_rec {
     u32 shape;
     u32 level_off[HIRES_LEVELS];
@@ -2856,6 +2874,7 @@ struct hires_sheet_rec {
     const void *object;
     void **cell;
     void *stand_in, *texture;
+    u32 drawn;
 };
 /* The registry finds a texture by its key alone (0x5CC800) and an empty slot's key is 0 (0x5CCBE0), so each stand-in
    needs a key of its own, never 0. */
@@ -2885,6 +2904,7 @@ static struct hires_sheet_rec *hires_sheet;
 static u32 hires_sheets;
 static u32 hires_active_bank, hires_active_level;
 static void *hires_device;
+static u32 hires_frame;
 
 #define HIRES_PLACE(b, i) (hires_place + (((b) * hires_row_cap + (i)) * 2))
 
@@ -3020,12 +3040,17 @@ static int hires_slot_kept(u32 s)
     return *(const u32 *)r == HIRES_KEY + s && *(const void *const *)(r + 4) == hires_sheet[s].object;
 }
 
-/** Nonzero when sheet s can be drawn from. Its first use uploads it. */
-static int hires_ensure_sheet(u32 s)
+/** Nonzero when row r can be drawn. stock is the handle of the game's texture it is drawn for, or 0 for our own rows.
+    The first use of its sheet uploads that, and hires_sweep frees it. */
+static int hires_ensure_sheet(struct hires *r, u32 stock)
 {
     HANDLE file;
+    u32 s = r->sheet, slot = stock & 0xFFFF;
     if (s >= hires_sheets)
         return 0;
+    if (stock && slot < 0x800)
+        r->stock_slot = slot, r->stock_key = *(const u32 *)(TEXTURE_RECORDS + slot * 0x28);
+    hires_sheet[s].drawn = hires_frame;
     if (hires_sheet[s].texture)
         return 1;
     if (!hires_device || hires_sheet[s].bank != hires_active_bank || !hires_slot_kept(s)
@@ -3039,6 +3064,41 @@ static int hires_ensure_sheet(u32 s)
         return 0;
     *hires_sheet[s].cell = hires_sheet[s].texture;
     return 1;
+}
+
+/** Frees sheet s's texture and puts its stand-in back. */
+static void hires_release(u32 s)
+{
+    if (hires_slot_kept(s) && *hires_sheet[s].cell == hires_sheet[s].texture) {
+        *hires_sheet[s].cell = hires_sheet[s].stand_in;
+        COM(hires_sheet[s].texture, UNKNOWN_RELEASE, 1)(hires_sheet[s].texture);
+    } else {
+        COM(hires_sheet[s].stand_in, UNKNOWN_RELEASE, 1)(hires_sheet[s].stand_in);
+        hires_sheet[s].stand_in = 0;
+    }
+    hires_sheet[s].texture = 0;
+}
+
+/** Frees each sheet once the game has freed every stock texture it was drawn for: a screen's close (0x5CCBE0) or the
+    sweep of idle textures (0x5CCB80) clears the texture's registry slot. A sheet drawn for none, such as the Options
+    rows', goes after two frames without a draw, as in that sweep. Call once a frame, after its draws. */
+static void hires_sweep(void *device)
+{
+    u8 held[HIRES_SHEETS] = {0};
+    u32 i;
+    if (!hires_device || device != hires_device)
+        return;
+    hires_frame++;
+    for (i = 0; i < hires_rows; i++) {
+        struct hires *r = hires_row + i;
+        if (r->stock_key && *(const u32 *)(TEXTURE_RECORDS + r->stock_slot * 0x28) == r->stock_key)
+            held[r->sheet] = 1;
+        else
+            r->stock_key = 0;
+    }
+    for (i = 0; i < hires_sheets; i++)
+        if (hires_sheet[i].texture && !held[i] && hires_frame - hires_sheet[i].drawn > 2)
+            hires_release(i);
 }
 
 /** Takes the packing and level for the display's size. Call at load and after each Reset. */
@@ -3072,16 +3132,8 @@ static void hires_detach(void)
     for (stage = 0; stage < 8; stage++)
         COM(hires_device, DEVICE_SET_TEXTURE, 3)(hires_device, stage, 0);
     for (s = 0; s < hires_sheets; s++)
-        if (hires_sheet[s].texture) {
-            if (hires_slot_kept(s) && *hires_sheet[s].cell == hires_sheet[s].texture) {
-                *hires_sheet[s].cell = hires_sheet[s].stand_in;
-                COM(hires_sheet[s].texture, UNKNOWN_RELEASE, 1)(hires_sheet[s].texture);
-            } else {
-                COM(hires_sheet[s].stand_in, UNKNOWN_RELEASE, 1)(hires_sheet[s].stand_in);
-                hires_sheet[s].stand_in = 0;
-            }
-            hires_sheet[s].texture = 0;
-        }
+        if (hires_sheet[s].texture)
+            hires_release(s);
 }
 
 /** The cell the engine's 2D draw (0x5CD241 to 0x5CD2D8) takes sheet s's texture from, or 0 when the slot is not its
@@ -3440,7 +3492,7 @@ static int hires_hud_cell(u32 *texture, u32 *rect, int pickup)
     if (!PROMPT_TABLE)
         return 0;
     for (i = 0; i < hires_rows; i++) {
-        const struct hires *r = hires_row + i;
+        struct hires *r = hires_row + i;
         u32 cx, cy, cw, ch;
         if (pickup ? (r->item < 143 || r->item > 148) : (r->item != 30 && r->item != 32))
             continue;
@@ -3450,7 +3502,7 @@ static int hires_hud_cell(u32 *texture, u32 *rect, int pickup)
         cx = r->crop_xy & 0xFFFF, cy = r->crop_xy >> 16;
         cw = r->crop_wh ? r->crop_wh & 0xFFFF : r->w;
         ch = r->crop_wh ? r->crop_wh >> 16 : r->h;
-        if (x >= cx && y >= cy && x + w <= cx + cw && y + h <= cy + ch && hires_ensure_sheet(r->sheet)) {
+        if (x >= cx && y >= cy && x + w <= cx + cw && y + h <= cy + ch && hires_ensure_sheet(r, texture[0])) {
             hires_source(r, texture, rect, x - cx, y - cy, w, h);
             return 1;
         }
@@ -3478,7 +3530,7 @@ static void hires_quad(u32 id, struct frame *f)
     if (hires_native)
         return;
     for (i = 0; i < hires_rows; i++) {
-        const struct hires *r = hires_row + i;
+        struct hires *r = hires_row + i;
         u32 scale = r->scale & HIRES_SCALE_MASK, minimum = r->band >> 16;
         u32 original_w = w, expanded;
         if (r->entry == HIRES_KEY_ENTRY) {
@@ -3525,7 +3577,7 @@ static void hires_quad(u32 id, struct frame *f)
         }
         if (r->crop_wh && !hires_crop_intersects(r, x, y, w, h))
             continue;
-        if (!hires_ensure_sheet(r->sheet))
+        if (!hires_ensure_sheet(r, f->arg[0]))
             return;
         if (r->scale & HIRES_OVERLAY) {
             u32 *a = f->arg, *plate;
@@ -4716,6 +4768,7 @@ static long __stdcall present(void *device, const void *from, const void *to, vo
     long result;
     grip_frame(device, 0);
     distant_drawn = 0;
+    hires_sweep(device);
     hfr_stats.presents++;
     view = rect_refused ? present_window(DISPLAY_WINDOW) : 0;
     if (display_mode == BORDERLESS && !to && !window)
@@ -5313,10 +5366,10 @@ static const u32 untinted = 0x80808080;
 
 static void sheet_text(u32 row_plus_1, u32 band, u32 w, int x, u32 y, u32 tint)
 {
-    const struct hires *r = hires_row + row_plus_1 - 1;
+    struct hires *r = hires_row + row_plus_1 - 1;
     unsigned long long handle;
     u32 *quad, scale = r->scale & HIRES_SCALE_MASK;
-    if (!hires_ensure_sheet(r->sheet))
+    if (!hires_ensure_sheet(r, 0))
         return;
     handle = hires_sheet[r->sheet].handle;
     hires_native = 1;
@@ -5457,24 +5510,66 @@ static void *ring_resize(void *old, unsigned size)
 {
     return old ? HeapReAlloc(GetProcessHeap(), 0, old, size) : HeapAlloc(GetProcessHeap(), 0, size);
 }
-static struct ring_upload rings = {ring_resize};
+/** The most a ring can hold: the 96 x 96 ground blocks of the long distance, two tiles of four 36-byte vertices
+    each. */
+#define GROUND_RING_ROOM 0x288000
+static struct ring_upload rings = {ring_resize, GROUND_RING_ROOM};
+/** The engine's record of a ring's vertex buffer, one field before the ring's base. It locks size bytes, takes the
+    ring's end from size after the Lock (0x5B3FA7), and makes the buffer again at size after a Reset. */
+struct ground_buffer {
+    u32 stock[3];
+    void *buffer;
+    u32 more, size;
+};
+#define GROUND_BUFFER(field) (((struct ground_buffer **)(field))[-1])
 
+/** A larger buffer for an open ring that holds used bytes, in place of the one it had. */
+static void ring_grow(struct ru_slot *s, u32 used)
+{
+    typedef long(__stdcall *create_fn)(void *, u32, u32, u32, u32, void **, void *);
+    static int noted;
+    struct ground_buffer *g = GROUND_BUFFER(s->field);
+    u32 desc[6] = {0}, size = (used + used / 4 + 0xFFFF) & ~0xFFFFu;
+    void *device = 0, *larger = 0;
+    long result;
+    COM(s->buffer, RU_DESC, 2)(s->buffer, (u32)desc);
+    g->size = desc[4];
+    if (used <= desc[4] || COM(s->buffer, BUFFER_GET_DEVICE, 2)(s->buffer, (u32)&device) < 0)
+        return;
+    size = size < GROUND_RING_ROOM ? size : GROUND_RING_ROOM;
+    result = ((create_fn)(*(void ***)device)[DEVICE_CREATE_VERTEX_BUFFER])(device, size, desc[2], desc[5], desc[3],
+                                                                           &larger, 0);
+    COM(device, UNKNOWN_RELEASE, 1)(device);
+    if (result < 0) {
+        if (!noted)
+            noted = 1, note_value("ground ring: not grown, part of the ground is missing", (u32)result);
+        return;
+    }
+    COM(s->buffer, UNKNOWN_RELEASE, 1)(s->buffer);
+    g->buffer = s->buffer = larger, g->size = size;
+}
 
 static long __stdcall ring_lock(void *buffer, u32 offset, u32 size, void **out, u32 flags)
 {
     static int noted;
+    u32 used;
     long r = ru_lock(&rings, buffer, size, out, flags);
     /* All six ring Locks push offset 0 (0x5B3F99 to 0x5B42ED). */
     (void)offset;
     if (rings.full && !noted)
         noted = 1, note_value("ground rings: a ring locked in place, with no room for its copy", rings.full);
+    if (r >= 0 && ru_open(&rings, buffer, &used))
+        GROUND_BUFFER(out)->size = GROUND_RING_ROOM;
     return r;
 }
 
 static long __stdcall ring_unlock(void *buffer)
 {
-    long r = ru_unlock(&rings, buffer);
-    return r;
+    u32 used;
+    struct ru_slot *s = ru_open(&rings, buffer, &used);
+    if (s)
+        ring_grow(s, used), buffer = s->buffer;
+    return ru_unlock(&rings, buffer);
 }
 
 #define STAGE_LINE_MUSIC 0x4F4FF4
@@ -6985,6 +7080,8 @@ static int patch(void)
     for (e = enrt_edits; *e != 0xFF; e = EDIT_NEXT(e))
         if (wanted(*e) && !write_at(EDIT_VA(e), e + 7 + EDIT_LEN(e), EDIT_LEN(e)))
             return note_value("failed: could not write", EDIT_VA(e)), 0;
+    if (!grow_sound_pool())
+        return note_value("failed: could not write", SOUND_POOL_ALLOCATE), 0;
     for (i = 0, p = hook_stubs; i < HOOK_COUNT; i++) {
         const struct site *s = &enrt_hooks[i];
         if (!hooked(s))

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import io
 import struct
+from dataclasses import replace
 
 import pytest
 from PIL import Image
@@ -119,8 +120,8 @@ def test_bank_writer_refuses_each_bank_the_runtime_refuses_whole_and_takes_one_a
         ("packings at HIRES_BANKS", {"HIRES_BANKS": 2}, two, False),
         ("packings past HIRES_BANKS", {"HIRES_BANKS": 1}, two, True),
         ("no packing", {"HIRES_PACKINGS": ()}, two, True),
-        ("sheets at HIRES_SHEETS", {"HIRES_SHEETS": 2}, two, False),
-        ("sheets past HIRES_SHEETS", {"HIRES_SHEETS": 1}, two, True),
+        ("sheets at HIRES_SHEETS", {"HIRES_SHEETS": 2 * len(hires.HIRES_PACKINGS)}, two, False),
+        ("sheets past HIRES_SHEETS", {"HIRES_SHEETS": 2 * len(hires.HIRES_PACKINGS) - 1}, two, True),
         ("scales at their bounds", {"HIRES_PACKINGS": ((hires.HIRES_SCALE_MIN, 1), (hires.HIRES_SCALE_MAX, 1))},
          two, False),
         ("scale under HIRES_SCALE_MIN", {"HIRES_PACKINGS": ((hires.HIRES_SCALE_MIN - 1, 1),)}, two, True),
@@ -148,6 +149,20 @@ def test_bank_writer_refuses_each_bank_the_runtime_refuses_whole_and_takes_one_a
         if got != ("refused" if refused else "written"):
             failures.append((condition, got))
     assert not failures, failures
+
+
+def test_a_sheet_holds_the_images_of_one_archive_entry_only():
+    """Bug: the images of two menus share a sheet, even through their identical pixels, so the runtime keeps a closed
+    menu's sheets for the rest of the battle and the game runs out of memory."""
+    entries = [4060, 4079, hires.HIRES_KEY_ENTRY]
+    rows = [replace(blank_row(entry, w), item=w) for entry in entries for w in (8, 16)]
+    blob = bank(rows)
+    places = 16 + len(rows) * hires.HIRES_ROW.size + 4 * len(hires.HIRES_PACKINGS)
+    owners: dict[int, set[int]] = {}
+    for k in range(len(rows) * len(hires.HIRES_PACKINGS)):
+        sheet, _ = hires.HIRES_PLACE.unpack_from(blob, places + k * hires.HIRES_PLACE.size)
+        owners.setdefault(sheet, set()).add(rows[k % len(rows)].entry)
+    assert all(len(held) == 1 for held in owners.values()), owners
 
 
 def test_cropped_row_round_trips_and_refuses_out_of_bounds_or_banded_crop():

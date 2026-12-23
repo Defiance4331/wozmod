@@ -68,10 +68,10 @@ _EFFECT_TESTS = (0x4CA18F, 0x4CA21E, 0x4CA2AC, 0x4CA348, 0x4CA458, 0x4CA4EC, 0x4
 _EFFECT_ROWS = (0x4CA170, 0x4CA1FF, 0x4CA28D, 0x4CA324, 0x4CA434, 0x4CA4CD, 0x4CA560, 0x4CA600)
 _MARK = bytes.fromhex("ba03000000 d3e2 0914 86 095486 04 8d448604")
 
+_RING_TILES = (0x5B7230, 0x5B724F, 0x5B726A)
+
 DRAW_DISTANCE = [
-    *((site + offset, p32(32**2 * stride), p32(96**2 * stride))
-      for site in (0x5B7230, 0x5B724F, 0x5B726A)
-      for offset, stride in ((1, 1), (6, 2 * 4 * 36))),
+    *((site + 1, p32(32**2), p32(96**2)) for site in _RING_TILES),
     (HELPERS, b"\xcc" * (HELPERS_END - HELPERS), b"".join(code for _, code in _HELPER_CODE)),
     (0x517ECC, bytes.fromhex("b81f000000 c70504fbc0001c000000"),
      b"\xa1" + p32(BATTLE_WINDOW) + bytes.fromhex("a304fbc000 a1") + p32(WIDE_WINDOW)),

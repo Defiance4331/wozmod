@@ -31,9 +31,21 @@ static float saddle[PE_H][16] __attribute__((aligned(16)));
 static int upload_poses(void *dev)
 {
     typedef long(__stdcall * com9)(void *, u32, u32, u32, u32, u32, u32, u32, u32);
-    if (!pe_tex && RC(dev, 23, 9)(dev, PE_W, PE_H, 1, 0, 116, 1, (u32)&pe_tex, 0) < 0)
-        return 0;
+    static unsigned made, refused;
     unsigned first = plan_rows();
+    if (pe_tex && made != pe_rows)
+        drop_gpu(&pe_tex);
+    if (!pe_tex) {
+        long result = RC(dev, 23, 9)(dev, PE_W, pe_rows, 1, 0, 116, 1, (u32)&pe_tex, 0);
+        if (result < 0) {
+            if (refused != pe_rows)
+                note_value("distant soldiers: not drawn, Direct3D refused their pose texture:", (u32)result);
+            refused = pe_rows, pe_tex = 0;
+            empty_atlas();
+            return 0;
+        }
+        made = pe_rows, refused = 0;
+    }
     if (!missing_count)
         return 1;
     struct {
@@ -74,7 +86,7 @@ static int upload_poses(void *dev)
 /** Binds the pose texture to vertex sampler 0. Returns nonzero when the device refuses it. */
 static int pe_bind(void *dev)
 {
-    static const float c5[4] = {1.f / PE_W, 0, 0, 0};
+    const float c5[4] = {1.f / PE_W, 0, (float)PE_H / pe_rows, 0};
     if (!pe_tex)
         return 0;
     if (RC(dev, 65, 3)(dev, 257, (u32)pe_tex) < 0)

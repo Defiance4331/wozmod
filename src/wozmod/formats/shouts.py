@@ -14,6 +14,9 @@ class ShoutBankError(ValueError):
     """Invalid sound-bank structure."""
 
 
+OFFICER_BANKS = range(9, 9 + 0x60)
+CHANNEL_BANKS, TEAM_OFFICERS = 17, 6
+POOL_BLOCK_HEADER = 16
 SE_BANKS = 122
 
 
@@ -241,6 +244,7 @@ def english_se_bank(seidx: bytes, se: bytes, wo1_hdx: bytes, wo1_bdx: Path, wo2_
     banks = {moz: _se_bank(stock[moz][0], [(next(converted), volume) for volume in volumes[moz]]) for moz in work}
     table = bytearray(_aligned(4 + 16 * SE_BANKS))
     struct.pack_into("<I", table, 0, SE_BANKS)
+    struct.pack_into("<I", table, 4 + 16 * SE_BANKS, pool_growth(stock, banks))
     parts, at = [table], len(table)
     for moz, (header, data) in sorted(banks.items()):
         struct.pack_into("<4I", table, 4 + 16 * moz, at, len(header), at + _aligned(len(header)), len(data))
@@ -253,6 +257,27 @@ def _read(stream, offset: int, size: int) -> bytes:
     """The caller has checked that the stream holds offset + size bytes."""
     stream.seek(offset)
     return stream.read(size)
+
+
+def pool_growth(stock: list[tuple[bytes, bytes]], english: dict[int, tuple[bytes, bytes]]) -> int:
+    """How many bytes more than stock's the game's sound pool needs for the English banks of any one battle; SE.bin
+    holds it after its table. A bank the pool has no room for stays silent (0x66DCC0 returns 0).
+
+    An officer's bank is his type plus 9 (0x513363). 0x512900 gives the types below 0x30 one channel and the rest
+    another. A channel has 15 slots of its own (0x5E1E50) and one the rest share, whose next bank loads before the old
+    one goes (0x5D61B0): 17 banks at once. 0x513D20 loads three officers for each of two players besides. Every other
+    bank stays loaded."""
+    def blocks(bank: tuple[bytes, bytes]) -> int:
+        return sum(_aligned(len(part) + POOL_BLOCK_HEADER) for part in bank if part)
+
+    growth = {bank: max(0, blocks(parts) - blocks(stock[bank])) for bank, parts in english.items()}
+
+    def largest(banks: range, count: int) -> int:
+        return sum(sorted((growth.get(bank, 0) for bank in banks), reverse=True)[:count])
+
+    resident = sum(size for bank, size in growth.items() if bank not in OFFICER_BANKS)
+    return (resident + largest(OFFICER_BANKS[:0x30], CHANNEL_BANKS) + largest(OFFICER_BANKS[0x30:], CHANNEL_BANKS)
+            + largest(OFFICER_BANKS, TEAM_OFFICERS))
 
 
 def _aligned(size: int) -> int:

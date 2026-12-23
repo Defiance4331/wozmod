@@ -1048,12 +1048,6 @@ def settings_rows(rows: int, moving_fix: bool = False) -> list:
     ]
 
 
-# 0x5C9E43 allocates the sound pool once, at boot, and 0x5CA4D8 pushes the same size. 0x66DCC0 returns 0 for an effect
-# bank that does not fit in it.
-STOCK_SOUND_POOL = 0x6300000
-SOUND_POOL = 0xD000000
-VOICE_EDITS = [(va, b"\x68" + p32(STOCK_SOUND_POOL), b"\x68" + p32(SOUND_POOL)) for va in (0x5C9E43, 0x5CA4D8)]
-
 DSBCAPS_CTRL3D, DSBCAPS_MUTE3DATMAXDISTANCE = 0x10, 0x20000
 SOUND_3D = [(0x67ACF4, bytes.fromhex("814c241c") + p32(DSBCAPS_CTRL3D | DSBCAPS_MUTE3DATMAXDISTANCE),
              bytes.fromhex("814c241c") + p32(DSBCAPS_CTRL3D)),

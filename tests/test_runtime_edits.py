@@ -47,24 +47,37 @@ def test_settings_rows_does_not_leave_default_at_the_old_index(
                     or not os.environ.get("WOZMOD_DONORS") or not os.environ.get("WOZMOD_GAME"),
                     reason="set WOZMOD_AUDIO=1, WOZMOD_DONORS and WOZMOD_GAME, with ffmpeg")
 def test_sound_pool_holds_every_english_effect_bank_on_top_of_the_stock_ones(tmp_path, built) -> None:
-    """Bug: the English effect banks grow (more clips, another format) past the pool the voice installs size at boot;
-    the pool fills at battle start and the game crashes. Each bank's header and data are pool blocks with a 16-byte
-    header, rounded to 16 (a stock 8,140,732-byte bank takes 8,140,752)."""
-    from wozmod.formats.shouts import SE_BANKS, moz_se_banks
+    """Bug: SE.bin's pool size is too small for the banks a real stage loads, so its officers fight without a shout;
+    or it counts banks no battle holds together, which fills the memory the game needs. A stage places officers by
+    their number in the cast table, whose byte +5 is the type that picks the bank (0x5132D2)."""
     from wozmod.formats.linkdata import moz_entries
+    from wozmod.formats.shouts import OFFICER_BANKS, SE_BANKS, TEAM_OFFICERS, moz_se_banks
 
     game = Path(os.environ["WOZMOD_GAME"])
-    seidx, se = moz_entries(game / "LINKDATA1.BIN", game / "LINKDATA1.IDX", [4056, 4057]).values()
+    cast, seidx, se = moz_entries(game / "LINKDATA1.BIN", game / "LINKDATA1.IDX", [65, 4056, 4057]).values()
+    stages = moz_entries(game / "LINKDATA2.BIN", game / "LINKDATA2.IDX", list(range(144)))
     bank = (built("voices", tmp_path) / "out/wozmod/voice/SE.bin").read_bytes()
+    pool, = struct.unpack_from("<I", bank, 4 + 16 * SE_BANKS)
     block = lambda size: (size + 16 + 15) // 16 * 16 if size else 0
-    growth = 0
+    growth = {}
     for b, (header, data) in enumerate(moz_se_banks(seidx, se)):
         _, header_size, _, data_size = struct.unpack_from("<4I", bank, 4 + 16 * b)
-        if data_size:
-            growth += max(0, block(header_size) + block(data_size) - block(len(header)) - block(len(data)))
+        english = block(header_size) + block(data_size) if data_size else 0
+        growth[b] = max(0, english - block(len(header)) - block(len(data)))
+    people = struct.unpack_from("<I", cast)[0]
+    resident = sum(size for b, size in growth.items() if b not in OFFICER_BANKS)
 
-    assert SE_BANKS == len(moz_se_banks(seidx, se))
-    assert runtime_edits.SOUND_POOL >= runtime_edits.STOCK_SOUND_POOL + growth, hex(growth)
+    needs = {}
+    for number, stage in stages.items():
+        squads = struct.unpack_from("<I", stage, 4)[0]
+        count, = struct.unpack_from("<I", stage, squads)
+        placed = {struct.unpack_from("<H", stage, squads + 16 + 32 * k + field)[0]
+                  for k in range(count - 2) for field in (0, 0x14)}
+        banks = {cast[4 + 36 * who + 5] + 9 for who in placed if who < people} & set(OFFICER_BANKS)
+        team = sorted((growth[b] for b in OFFICER_BANKS if b not in banks), reverse=True)[:TEAM_OFFICERS]
+        needs[number] = resident + sum(growth[b] for b in banks) + sum(team)
+    assert SE_BANKS == len(growth)
+    assert max(needs.values()) <= pool < sum(growth.values()), (hex(pool), max(needs, key=needs.get))
 
 
 def _options_byte_after(code: bytes, value: int) -> int:

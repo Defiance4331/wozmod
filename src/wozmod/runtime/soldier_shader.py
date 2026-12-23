@@ -68,6 +68,7 @@ def evaluated():
         )
         vs += op(MOV, dst(R, 10, 2), src(V, 8, sw))
         vs += op(ADD, dst(R, 10, 2), src(R, 10), src(V, 4, W))
+        vs += op(MUL, dst(R, 10, 2), src(R, 10), src(C, 5, Z))
         vs += op(MOV, dst(R, 10, 12), src(C, 5, Y))
         for k in range(3):
             vs += op(TEXLDL, dst(R, 4), src(R, 10), src(S, 0))

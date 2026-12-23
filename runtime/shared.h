@@ -16,7 +16,7 @@
 /** hires.bin (wozmod.art.hires): the limits past which the runtime refuses the whole file, then its row flags. A scale
     is texels per stock texel. HIRES_KEY_ENTRY marks a row matched by its G1T registry key instead of its roots. */
 #define HIRES_MAX 2048
-#define HIRES_SHEETS 256
+#define HIRES_SHEETS 320
 #define HIRES_BANKS 4
 #define HIRES_SCALE_MIN 2
 #define HIRES_SCALE_MAX 7

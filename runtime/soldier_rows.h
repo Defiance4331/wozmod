@@ -24,6 +24,9 @@ _Static_assert(sizeof atlas / sizeof *atlas > PE_H, "place_poses must reach an e
 static unsigned atlas_rows;
 static struct pose_slot *missing[FIGURE_LIMIT];
 static unsigned missing_count;
+/** The pose texture's height: twice what the largest frame so far needed, or more. pose_v stays in units of PE_H. */
+#define PE_ROWS_FIRST 1024
+static unsigned pe_rows = PE_ROWS_FIRST;
 
 static void empty_atlas(void)
 {
@@ -52,7 +55,7 @@ static int place_poses(void)
         }
         if (!slot->pose.clip) {
             unsigned lines = p.lines;
-            if (atlas_rows + lines > PE_H)
+            if (atlas_rows + lines > pe_rows)
                 return 0;
             *slot = (struct pose_slot){p, atlas_rows, parent};
             atlas_rows += lines;
@@ -63,13 +66,15 @@ static int place_poses(void)
     return 1;
 }
 
-/** Gives every request its row, in pose_v, and returns the first row to upload. A full atlas starts over from row 0. */
+/** Gives every request its row, in pose_v, and returns the first row to upload. A full atlas starts over from row 0,
+    in a texture twice as high when this frame alone fills more than half of it. */
 static unsigned plan_rows(void)
 {
     unsigned first = atlas_rows;
     if (place_poses())
         return first;
     empty_atlas();
-    place_poses();
+    while ((!place_poses() || atlas_rows > pe_rows / 2) && pe_rows < PE_H)
+        empty_atlas(), pe_rows *= 2;
     return 0;
 }

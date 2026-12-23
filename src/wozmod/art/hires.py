@@ -35,6 +35,9 @@ HIRES_PLACE = struct.Struct("<2I")
 HIRES_SHEET = struct.Struct(f"<I{2 * HIRES_LEVELS}I")
 DXT_BLOCK_SIDE = 4
 GUTTER = DXT_BLOCK_SIDE << (max(levels for _, levels in HIRES_PACKINGS) - 1)
+SHEET_TEXELS = 2048 * 2048
+SHEET_COST = 1 << 18
+KEYED_GROUP = 3 << 16
 _DEFLATE_LEVEL = 1
 
 
@@ -199,24 +202,58 @@ def _inflate_raw(stored: bytes, raw_size: int) -> bytes:
     return out
 
 
-def _fit(sky: list[list[int]], w: int, h: int) -> tuple[int, int, int] | None:
-    """The lowest, then leftmost, place on a skyline (segments x, top y, width) for a w x h image and its gutter."""
+def _fit(sky: list[list[int]], w: int, h: int, wide: int, high: int) -> tuple[int, int, int] | None:
+    """The lowest, then leftmost, place on a skyline (segments x, top y, width) for a w x h image and its gutter, in a
+    wide x high sheet."""
     best = None
     for i, (x, _, _) in enumerate(sky):
-        if x + w > UV_CAP:
+        if x + w > min(wide, UV_CAP):
             break
         y, j, reach = 0, i, x
         while reach < x + w + GUTTER and j < len(sky):
             y, reach, j = max(y, sky[j][1]), sky[j][0] + sky[j][2], j + 1
-        if reach >= x + w + GUTTER and y + h <= UV_CAP and (best is None or (y, x) < best[:2]):
+        if reach >= x + w + GUTTER and y + h <= min(high, UV_CAP) and (best is None or (y, x) < best[:2]):
             best = (y, x, i)
     return best
 
 
-def _pack(sizes: list[tuple[int, int]]) -> tuple[list[tuple[int, int, int]], list[tuple[int, int]]]:
-    """Skyline packing, tallest first, into the first sheet with room: each image's sheet and origin, and each
-    sheet's used width and height. Far edges stay within the UV cap, so the last texel row and column of a 4096 sheet
-    stay empty."""
+def _power(n: int) -> int:
+    return 1 << max(n - 1, 0).bit_length()
+
+
+def _groups(rows: list[HiresRow]) -> list[int]:
+    """Each row's group: the rows whose stock textures the game holds at the same time. The game loads the textures of
+    one archive entry together. Each keyed texture comes and goes by itself, so keyed rows go in file order into small
+    groups of one stock width, KEYED_GROUP stock texels each."""
+    groups, keyed, width, texels = [], 0, 0, 0
+    for row in rows:
+        if row.entry != HIRES_KEY_ENTRY:
+            groups.append(row.entry)
+            continue
+        w, h = _validate_crop(row.w, row.h, row.per_col, row.crop)
+        if row.w != width or texels + w * h > KEYED_GROUP:
+            keyed, width, texels = keyed + 1, row.w, 0
+        texels += w * h
+        groups.append(-keyed)
+    return groups
+
+
+def _pack_group(sizes: list[tuple[int, int]]) -> tuple[list[tuple[int, int, int]], list[tuple[int, int]]]:
+    """_pack in the sheet size that takes the fewest texels, counting SHEET_COST for each sheet, of the sizes up to
+    SHEET_TEXELS (or up to what the largest image needs). The runtime holds a whole sheet while the game holds one
+    stock texture in it."""
+    wide, high = _power(max(w for w, _ in sizes)), _power(max(h for _, h in sizes))
+    sides = [1 << n for n in range(HIRES_SIDE_MIN_LOG2, HIRES_SIDE_MAX_LOG2 + 1)]
+    tries = [_pack(sizes, w, h) for w in sides for h in sides
+             if w >= wide and h >= high and w * h <= max(SHEET_TEXELS, wide * high)] or [_pack(sizes, wide, high)]
+    return min(tries, key=lambda t: sum(_power(w) * _power(h) + SHEET_COST for w, h in t[1]))
+
+
+def _pack(sizes: list[tuple[int, int]], wide: int, high: int
+          ) -> tuple[list[tuple[int, int, int]], list[tuple[int, int]]]:
+    """Skyline packing, tallest first, into the first wide x high sheet with room: each image's sheet and origin, and
+    each sheet's used width and height. Far edges stay within the UV cap, so the last texel row and column of a 4096
+    sheet stay empty."""
     order = sorted(range(len(sizes)), key=lambda i: (-sizes[i][1], -sizes[i][0], i))
     places: list = [None] * len(sizes)
     skies: list[list[list[int]]] = []
@@ -224,14 +261,14 @@ def _pack(sizes: list[tuple[int, int]]) -> tuple[list[tuple[int, int, int]], lis
     for i in order:
         w, h = sizes[i]
         for sheet, sky in enumerate(skies):
-            spot = _fit(sky, w, h)
+            spot = _fit(sky, w, h, wide, high)
             if spot:
                 break
         else:
-            skies.append([[0, 0, UV_CAP + 1 + GUTTER]])
+            skies.append([[0, 0, wide + GUTTER]])
             used.append([0, 0])
             sheet, sky = len(skies) - 1, skies[-1]
-            spot = _fit(sky, w, h)
+            spot = _fit(sky, w, h, wide, high)
         y, x, at = spot
         places[i] = (sheet, x, y)
         used[sheet] = [max(used[sheet][0], x + w), max(used[sheet][1], y + h)]
@@ -263,13 +300,14 @@ def hires_bank(rows: list[HiresRow], out: BinaryIO) -> None:
         scale = HIRES_SCALE | HIRES_OVERLAY * row.overlay | HIRES_RIGHT_GROW * row.right_grow
         fields.append(HIRES_ROW.pack(row.entry, row.item, scale, row.w, row.h, row.band | row.minimum << 16,
                                      row.per_col, cx | cy << 16, cw | ch << 16))
-    places, dims, laid = [], [], []
+    places, dims, laid, groups = [], [], [], _groups(rows)
     for bank, (scale, levels) in enumerate(HIRES_PACKINGS):
         unique_sizes: list[tuple[int, int]] = []
         unique_rows: list[HiresRow] = []
         row_to_unique: list[int] = []
-        seen: dict[tuple[tuple[int, int], bytes], int] = {}
-        for row in rows:
+        seen: dict[tuple[int, tuple[int, int], bytes], int] = {}
+        members: dict[int, list[int]] = {}
+        for row, group in zip(rows, groups, strict=True):
             name = f"hi-res {row.entry}.{row.item} at {scale}x"
             size = hires_extent(scale, row.w, row.h, row.band, row.per_col, levels, row.crop)
             _require(size[0] <= UV_CAP and size[1] <= UV_CAP,
@@ -278,17 +316,24 @@ def hires_bank(rows: list[HiresRow], out: BinaryIO) -> None:
             got = [len(b) for b in row.blocks[bank]]
             _require(got == want, f"{name}: levels of {got} bytes, not {want}")
             digest = hashlib.sha256(b"".join(row.blocks[bank])).digest()
-            dedup_key = (size, digest)
+            dedup_key = (group, size, digest)
             uid = seen.get(dedup_key)
             if uid is None:
                 uid = len(unique_sizes)
                 seen[dedup_key] = uid
                 unique_sizes.append(size)
                 unique_rows.append(row)
+                members.setdefault(group, []).append(uid)
             row_to_unique.append(uid)
-        spots, used = _pack(unique_sizes)
         first = len(dims)
-        dims += [(*(1 << max(n - 1, 0).bit_length() for n in u), levels) for u in used]
+        spots: list = [None] * len(unique_sizes)
+        used: list[tuple[int, int]] = []
+        for uids in members.values():
+            at, sheets = _pack_group([unique_sizes[uid] for uid in uids])
+            for uid, (sheet, x, y) in zip(uids, at, strict=True):
+                spots[uid] = (len(used) + sheet, x, y)
+            used += sheets
+        dims += [(*(_power(n) for n in u), levels) for u in used]
         laid += [(bank, []) for _ in used]
         for (sheet, x, y), size, row in zip(spots, unique_sizes, unique_rows, strict=True):
             laid[first + sheet][1].append((row, size, x, y))

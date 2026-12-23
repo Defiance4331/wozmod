@@ -221,7 +221,8 @@ int mounted(int leader_count, unsigned j, unsigned flags, unsigned record, unsig
     *(short *)(s + 0x4e) = leader_count;
     return requests_mount(s, j, record, mode);
 }
-void begin(void) { empty_atlas(); pose_count = 0; }
+void begin(void) { empty_atlas(); pose_count = 0; pe_rows = PE_ROWS_FIRST; }
+unsigned texture_rows(void) { return pe_rows; }
 void pose(int model, int set, int entry, float frame, int lines) {
     requests[pose_count++] = (struct pose_request){model, set, 1, lines, units + entry, frame};
 }
@@ -328,6 +329,16 @@ def test_rider_row_follows_the_current_horse_pose(soldiers):
     soldiers.battle(5000)
     soldiers.ride(0)
     assert soldiers.upload() == 2
+
+
+def test_the_pose_texture_is_as_high_as_the_battle_needs(soldiers):
+    """Bug: a skirmish takes the 64 MB a full battle needs, or a full battle does not fit and its soldiers vanish."""
+    soldiers.begin()
+    soldiers.ride(0)
+    soldiers.upload()
+    assert soldiers.texture_rows() == 1024
+    soldiers.battle(0)
+    assert soldiers.texture_rows() == 16384
 
 
 def test_cache_rollover_reuploads_the_entire_visible_battle(soldiers):
