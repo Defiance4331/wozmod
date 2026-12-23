@@ -26,6 +26,16 @@ static unsigned new_identity(void)
     return last_identity;
 }
 
+enum { MAN = 1, HORSE = 2 };
+/** The opacity (128 is full) of a body that takes over from the extra pass: full until the game's fade is through.
+    entering holds the bodies still in their fade, since the game fades a man and his horse apart (0x46A9D0). */
+static unsigned entering_alpha(unsigned *entering, unsigned body, unsigned alpha)
+{
+    if (alpha == 128)
+        *entering &= ~body;
+    return *entering & body ? 128 : alpha;
+}
+
 static unsigned bound_member(unsigned unit, unsigned squad)
 {
     if (unit >= 222 || !squad || bindings[unit].squad != squad)

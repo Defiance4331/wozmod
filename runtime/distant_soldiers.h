@@ -228,13 +228,11 @@ static unsigned body_alpha(const u8 *a)
         unsigned i = (RWORD(u, 16) - (u32)SQUAD(0)) / 136, j = unit_index(u, i);
         if (i >= SQUADS || j >= 13 || owners[i].kind[j] != RWORD(a, 0xea0))
             return body[0xeed];
-        *h = (struct handoff){pending[k], i, j, RWORD(a, 0xea0), now, 1, bindings[pending[k]].identity};
+        *h = (struct handoff){pending[k], i, j, RWORD(a, 0xea0), now, MAN | HORSE, bindings[pending[k]].identity};
     }
     if (!same_actor(h, a))
         return body[0xeed];
-    if (a == body && a[0xeed] == 128)
-        h->entering = 0;
-    return h->entering ? 128 : body[0xeed];
+    return entering_alpha(&h->entering, a == body ? MAN : HORSE, body[0xeed]);
 }
 /** Ends the extra pass's ownership of an actor the game submits. sp is the stack at 0x5B6430's entry. */
 static void submit_actor(u32 *sp)
@@ -593,12 +591,8 @@ static void formations(void *dev)
                         gait = motion_index(horse);
                         phase = *(float *)(horse + 0x18d8);
                     } else {
-                        int moving = spots[j].running;
-                        gait = moving ? 7 : 0;
-                        motion = moving ? 0x58 : 0x57;
-                        float clock = (float)now * 60 / tr.rate;
-                        phase = pe_wrap(clock, pe_last_frame(HORSE_SET, gait));
-                        frame = pe_wrap(clock, pe_last_frame(ps, motion));
+                        gait = spots[j].gait, phase = spots[j].gait_frame;
+                        motion = spots[j].motion, frame = spots[j].mframe;
                     }
                     /* The mount (0x43FE13) maps to its coat at 0x4B3800. */
                     selector = horse ? horse[0xf3c] : cast[8];
@@ -724,6 +718,7 @@ static int distant_hook(unsigned id, struct frame *f)
         u8 *s = *(u8 **)f->esp;
         RWORD(s, 0x14) = *(u32 *)(f->esp + 4);
         SQUAD_FLAGS(s) |= SQUAD_ON_FIELD;
+        hand_over_horses(s, RWORD(s, 0x14));
         retire_squad(s, WALK_SPAWNED);
         return 1;
     }

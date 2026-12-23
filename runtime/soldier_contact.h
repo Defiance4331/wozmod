@@ -101,6 +101,12 @@ static void advance_walker(struct walk_scratch *scratch, const struct walk_job *
     const u8 *s = SQUAD(i);
     struct kept_member *m = kept[i].m + j;
     float dt = tr.step;
+    if (m->mounted) {
+        const u8 *rider = member_cast(s, j);
+        if (rider)
+            step_ride(scratch, m, pe_set_of(rider[7]), dt, m->along ? job->pace : 0, m->body);
+        return;
+    }
     struct facing opponent;
     int engaged = !m->path && facing_opponent(s, m, &opponent);
     unit_turn(s, m, engaged ? &opponent : NULL, &job->lead, &job->guard, dt);

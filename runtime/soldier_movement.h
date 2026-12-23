@@ -105,9 +105,12 @@ static int sweep_clear(const float *from, const float *to, float radius)
     return r;
 }
 
-/** Where a member is and what it plays. flags are the unit flags 0x44C210 reads. stood: y already is its height. sx, sz
-    is the game's own spot, before refused_spot. frame_off is added to the idle clock. motion and mframe hold while
-    running or busy, and mframe of motion 5 is unwrapped. */
+#include "soldier_gait.h"
+
+/** Where a member is and what it plays. A mounted one plays motion at mframe, on a horse that plays gait at gait_frame.
+    flags are the unit flags 0x44C210 reads. stood: y already is its height. sx, sz is the game's own spot, before
+    refused_spot. frame_off is added to the idle clock. motion and mframe hold while running or busy, and mframe of
+    motion 5 is unwrapped. */
 struct spot {
     float x, y, z;
     u32 flags;
@@ -122,6 +125,8 @@ struct spot {
     u16 motion;
     u8 busy;
     float mframe;
+    u16 gait;
+    float gait_frame;
 };
 
 /** The cast record the spawn (0x440850) takes for member j, and the unit flags that choose its formation: 0x2000,
@@ -251,6 +256,7 @@ static struct spot member_spot(unsigned i, unsigned j, const struct spot *prior)
     if (requests_mount(s, j, RWORD(record, 0x20), BATTLE_FLAGS)) {
         float placed[4] = {r.x, pos[1], r.z, 1};
         r.mounted = !CELL_FLAG(placed, 8);
+        r.motion = r.mounted ? SEAT_IDLE : 0;
     }
     restore_query();
     return r;
@@ -287,6 +293,7 @@ struct kept_member {
     float ivx, ivz;
     u8 slot;
     float run_frame;
+    struct ride ride;
 
     struct pe_busy busy;
 };
@@ -304,6 +311,15 @@ struct kept {
     float pox, poz;
     struct kept_member m[13];
 };
+
+/** The speed a spawn gives a unit for a record's speed v, within the game's limits (0x4400DC, 0x43FE13). */
+static float unit_speed(double v)
+{
+    float f = (float)v;
+    return f < 1.f ? 1.f : f > *(const float *)0x6ce83c ? *(const float *)0x6ce83c : f;
+}
+
+#include "soldier_mount.h"
 
 static struct kept kept[SQUADS];
 static u32 initializing = ~0u, kept_last_tick;
@@ -338,8 +354,7 @@ static float walk_speed(const u8 *record, u32 flags)
         v = (double)((record[6] == 0x50 ? s16 : s16 / 3) + 0x50) * *(const double *)0x6ce890;
     else
         v = (double)s16 * *(const double *)0x6ce890;
-    float f = (float)v;
-    return f < 1.f ? 1.f : f > *(const float *)0x6ce83c ? *(const float *)0x6ce83c : f;
+    return unit_speed(v);
 }
 
 /** The square of the distance at which a unit has arrived (0x44BB20). */
@@ -425,8 +440,9 @@ static void note_leave(struct frame *f)
         m->motion_flags = RP(a, 0x18cc) ? RWORD(RP(a, 0x18cc), 0x1c) : 0;
         float frame = *(const float *)(a + 0x18d8);
         m->frame_off = idle ? frame - idle_frame(now, i, nj) : 0;
-        m->mounted = linked_horse(a) != NULL;
-        if (!m->mounted)
+        const u8 *horse = linked_horse(a);
+        m->mounted = horse != NULL;
+        if (!horse)
             pe_busy_capture(a, &m->busy, now);
         unsigned id = unit_index(u, i);
         m->identity = id < NO_MEMBER ? bindings[(u - UNIT(0)) / 0xd0].identity : new_identity();
@@ -441,6 +457,8 @@ static void note_leave(struct frame *f)
         m->body = u == UNIT(leader);
         m->tx = *(float *)(u + 0x20), m->tz = *(float *)(u + 0x28);
         m->speed = *(const float *)(u + 0x90);
+        if (horse)
+            take_ride(m, a, horse);
         m->radius2 = arrival_radius2(u);
         m->uflags = RWORD(u, 0xbc);
         memcpy(m->requested, u + 0x18, sizeof m->requested);
@@ -460,6 +478,8 @@ static void note_leave(struct frame *f)
                 m->L[mo] = -1;
         if (m->body) {
             k->bx = m->x, k->by = m->y, k->bz = m->z;
+            if (horse)
+                k->bx += m->pivot_x, k->bz += m->pivot_z;
         }
     }
 }
@@ -702,6 +722,9 @@ static struct spot walker_spot(const struct kept *k, unsigned j)
     r.running = m->state && !steps_wait(m);
     r.motion = m->state == 1 ? m->motion : m->state == 2 ? 5 : 0;
     r.mframe = m->state == 1 ? m->start_frame : m->run_frame;
+    if (m->mounted)
+        r.running = 0, r.motion = m->ride.seat, r.mframe = m->ride.seat_frame, r.gait = m->ride.gait,
+        r.gait_frame = m->ride.gait_frame;
     if (m->busy.active)
         r.busy = 1, r.running = 0, r.motion = m->busy.motion, r.mframe = m->busy.frame;
     return r;
@@ -762,6 +785,8 @@ static void seed_member(unsigned i, unsigned j, struct kept_member *m, const str
     m->uflags = seed_unit_flags(s, j, flags);
     m->speed = walk_speed(record, m->uflags);
     m->mounted = t->mounted;
+    if (m->mounted)
+        seed_ride(m, record[8]);
     m->radius2 = seed_radius2(m);
     seed_record(s, j, m->rec);
     motion_lengths(pe_set_of(record[7]), m->L);
@@ -1045,6 +1070,8 @@ static void step_body(unsigned i, struct kept *k, struct kept_member *m, float d
         k->body_seen = 1, k->pax = ax, k->paz = az;
         body_position(i, k, p);
         p[0] += k->pox, p[2] += k->poz;
+        if (m->mounted)
+            p[0] -= m->pivot_x, p[2] -= m->pivot_z;
         if (p[0] != m->x || p[2] != m->z) {
             float w[4] = {p[0], p[1], p[2], 1}, mp[2];
             to_map(mp, w);

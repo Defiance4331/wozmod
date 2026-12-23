@@ -88,7 +88,7 @@ static void walk_tick(void)
             }
             if (m->mounted) {
                 advance_walker(&walkers[0], job, j);
-                if (!m->body && (m->x != m->before[0] || m->z != m->before[2]))
+                if (m->x != m->before[0] || m->z != m->before[2])
                     m->y = level_at(s, m, m->x, m->z);
             } else
                 job->moving |= 1u << j;
@@ -158,6 +158,24 @@ static void note_spawn(struct frame *f)
     sin_cos(*(float *)(a + 0x54), (float *)(a + 0x70), (float *)(a + 0x78));
     *(float *)(a + 0x74) = 0;
 }
+/** Has actor a play a motion of its set from a frame, facing as it does. */
+static void play_from(u8 *a, unsigned motion, float frame)
+{
+    *(u8 **)(a + 0x18d0) = RP(a, 0x18cc);
+    *(u8 **)(a + 0x18cc) = RP(RP(a, 0xe98), 8) + motion * 0x24;
+    *(float *)(a + 0x18d8) = frame;
+    *(u32 *)(a + 0x18dc) = 0;
+    *(float *)(a + 0x18ec) = 0;
+    *(float *)(a + 0x18f4) = *(const float *)(a + 0x54);
+    *(u32 *)(a + 0x1938) &= ~0x40u;
+}
+/** Lays actor a's body where m's is. The game moves the root there when the next motion starts (0x405670). */
+static void lay_body(u8 *a, const struct kept_member *m)
+{
+    *(float *)(a + 0x80) = m->pivot_x, *(float *)(a + 0x88) = m->pivot_z;
+    *(float *)(a + 0xc0) = *(const float *)(a + 0x40) + m->pivot_x;
+    *(float *)(a + 0xc8) = *(const float *)(a + 0x48) + m->pivot_z;
+}
 /** Hook at 0x44071B: the game has set up the route and waypoint, and the actor has its final yaw. */
 static void handover(struct frame *f)
 {
@@ -170,9 +188,6 @@ static void handover(struct frame *f)
     if (!kk || j >= kk->n)
         return;
     const struct kept_member *m = kk->m + j;
-    if (m->mounted || (RWORD(u, 0xbc) & 0x800)) {
-        return;
-    }
     if (steps_wait(m))
         return;
     int impulse = !m->input && (m->c0 & 0x30);
@@ -200,14 +215,31 @@ static void handover(struct frame *f)
         ((void (*)(u8 *, float *))0x408110)(a, v);
     }
     if (m->state && RP(a, 0xe98) && RP(RP(a, 0xe98), 8)) {
-        unsigned id = m->state == 1 ? m->motion : 5;
-        *(u8 **)(a + 0x18d0) = RP(a, 0x18cc);
-        *(u8 **)(a + 0x18cc) = RP(RP(a, 0xe98), 8) + id * 0x24;
-        *(float *)(a + 0x18d8) = m->state == 1 ? m->start_frame : m->run_frame;
-        *(u32 *)(a + 0x18dc) = 0;
-        *(float *)(a + 0x18ec) = 0;
-        *(float *)(a + 0x18f4) = *(const float *)(a + 0x54);
-        *(u32 *)(a + 0x1938) &= ~0x40u;
+        int starting = m->state == 1;
+        play_from(a, starting ? m->motion : 5, starting ? m->start_frame : m->run_frame);
+        lay_body(a, m);
+    }
+}
+/** Hands each rider of squad s his horse as it was: the spawn turns it to the squad (0x43FF57), lays that on the rider
+    (0x46A730), and starts both from their first motion. first is the number of the leader's unit. */
+static void hand_over_horses(const u8 *s, unsigned first)
+{
+    unsigned i = (unsigned)(s - SQUAD(0)) / 0x88, steps = 0;
+    const struct kept *k = kept_for(i, kept + i);
+    if (!k || first >= 222)
+        return;
+    for (const u8 *u = UNIT(first); u && steps < 13; u = RP(u, 4), steps++) {
+        unsigned j = bound_member((unsigned)(u - UNIT(0)) / 0xd0, i);
+        u8 *a = RP(u, 0x14), *horse = a ? linked_horse(a) : NULL;
+        if (j >= k->n || !horse || !k->m[j].mounted)
+            continue;
+        const struct kept_member *m = k->m + j;
+        *(float *)(a + 0x54) = *(float *)(horse + 0x54) = m->yaw;
+        sin_cos(m->yaw, (float *)(horse + 0x70), (float *)(horse + 0x78));
+        *(float *)(horse + 0x74) = 0;
+        play_from(horse, m->ride.gait, m->ride.gait_frame);
+        lay_body(horse, m);
+        play_from(a, m->ride.seat, m->ride.seat_frame);
     }
 }
 static int seed_busy(u8 *a, const struct pe_busy *saved)

@@ -164,10 +164,32 @@ int bar_y(int anchor, unsigned h, int depth) {
     return soldier_bar_anchor(anchor, h, pos, matrix);
 }
 
+/* The rider's motions 0x57 to 0x5F: each goes on as itself, 0x5D (a blow) as 0x57. */
+static const u8 *pe_entry_of(unsigned set, unsigned motion) {
+    static u8 entry[36];
+    *(short *)(entry + 4) = motion == 0x5d ? 0x57 : motion;
+    return entry;
+}
+static float pe_last_frame(unsigned set, unsigned motion) { return motion == 0x5d ? 2 : 30; }
+#include "soldier_gait.h"
+unsigned gait_after(unsigned gait, unsigned sector) { return next_gait(gait, sector); }
+static struct ride ridden;
+void mount_as(unsigned gait, unsigned seat, int frame) {
+    ridden = (struct ride){.gait = gait, .seat = seat, .seat_frame = frame};
+}
+unsigned sit(unsigned gait) {
+    ridden.gait = gait;
+    step_seat(&ridden, 0, 1);
+    return ridden.seat << 8 | (unsigned)ridden.seat_frame;
+}
+
 unsigned assign(unsigned unit, unsigned squad, unsigned member) {
     bindings[unit] = (struct binding){squad, member, new_identity()};
     return bindings[unit].identity;
 }
+static unsigned entering;
+void take_over(void) { entering = MAN | HORSE; }
+unsigned drawn(int horse, unsigned alpha) { return entering_alpha(&entering, horse ? HORSE : MAN, alpha); }
 void retire(unsigned unit) { release_binding(UNIT(unit)); }
 unsigned find(unsigned unit, unsigned squad) { return unit_index(UNIT(unit), squad); }
 int replan(int previous, int goal, int destination) {
@@ -245,6 +267,33 @@ def test_officer_mount_does_not_spread_to_the_escort_or_a_replacement(soldiers):
     assert not soldiers.mounted(1, 0, 0xc09, 2, 0)
     assert not soldiers.mounted(1, 0, 0x80c09, 2, 4)
     assert soldiers.mounted(1, 1, 0xc09, 4, 0)
+
+
+def test_a_horse_starts_and_stops_through_its_own_motions(soldiers):
+    """A stop cut to idle, or a start that ignores its side, turns a distant horse on the spot."""
+    any_idle, forward, back, left, right = 0xffff, 1 << 26, 1 << 27, 1 << 28, 1 << 29
+    standing = [soldiers.gait_after(1, way) for way in (0, forward, back, left, right, forward | left, back | right)]
+    assert standing == [1, 3, 4, 5, 6, 3, 4]
+    assert [soldiers.gait_after(gait, forward) for gait in (3, 6, 7, 8)] == [3, 6, 7, 8]
+    assert [soldiers.gait_after(gait, 0) for gait in (3, 6, 7, 8)] == [any_idle, any_idle, 8, 8]
+
+
+def test_a_rider_follows_his_horse_but_finishes_a_blow(soldiers):
+    """A rider handed over in the middle of a gait must neither restart it nor lose his blow."""
+    soldiers.mount_as(7, 0x58, 12)
+    assert soldiers.sit(7) == 0x58 << 8 | 13
+    assert soldiers.sit(8) == 0x57 << 8 | 0
+    assert soldiers.sit(8) == 0x57 << 8 | 1
+    soldiers.mount_as(7, 0x5d, 1)
+    assert [soldiers.sit(7) for _ in range(3)] == [0x5d << 8 | 2, 0x57 << 8 | 0, 0x58 << 8 | 0]
+
+
+def test_a_horse_stays_visible_until_its_own_fade_is_through(soldiers):
+    """The game fades a horse in under a rider who is full from the start: his handover once hid the horse."""
+    soldiers.take_over()
+    assert soldiers.drawn(0, 128) == 128
+    assert [soldiers.drawn(1, alpha) for alpha in (0, 8, 128, 64)] == [128, 128, 128, 64]
+    assert soldiers.drawn(0, 64) == 64
 
 
 def test_rider_row_follows_the_current_horse_pose(soldiers):

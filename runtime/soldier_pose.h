@@ -563,7 +563,7 @@ static int pe_body_point(struct walk_scratch *scratch, unsigned model, unsigned 
 {
     set = pe_set_of(set);
     const u8 *e = pe_entry_of(set, motion);
-    if (!e || model >= 146)
+    if (!e || model > HORSE_MODEL)
         return 1;
     u32 clip = pe_clip_of(set, e);
     if (!clip) {
