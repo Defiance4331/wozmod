@@ -144,6 +144,7 @@ ALWAYS_HOOKS = [
     _hook(0x506E38, "8b962c0a0000", 205, 0, "ACTOR_WITHOUT_MODEL", resume=0x506EED),
     _hook(0x44071B, "8b86bc000000", 195, None, "UNIT_LOCOMOTION"),
     _hook(0x4444A0, "568b742408", 196, None, "UNIT_RECYCLED"),
+    _hook(0x4378EF, "e85c8f0000", 206, 0, "SQUAD_RAISED", resume=NEXT),
     _hook(0x4639E9, "8a886f010000", 198, 0, "MELEE_HIT_BIT", resume=NEXT),
     _hook(0x46A603, "0fb6b16f010000", 199, 0, "HIT_BLOCKED_BIT", resume=NEXT),
     _hook(0x42196F, "0fb6b86f010000", 200, 0, "PROJECTILE_TEST_BIT", resume=NEXT),

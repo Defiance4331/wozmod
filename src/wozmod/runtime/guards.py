@@ -155,6 +155,8 @@ FEATURES = (
                    0x41E7C0, 0x5EB38E, 0x4089E0, 0x421070, 0x401DA0) + _c("CELL_FLAG"),
             returns=(0x440BDF, 0x46B243, 0x46B659, 0x4419C9),
             spans=((0x44065F, 0x440673 - 0x44065F), (0x440850, 0x16), (0x506E3E, 0x506EED - 0x506E3E))),
+    Feature("squad_budget", "squads on the field", shown="soldiers entering the field", hooks=(206,),
+            calls=(0x436E60, 0x436D60)),
     Feature("distance", "battle visibility", hooks=(175, 176, 177, 178, 179, 180), edits=("DRAW_DISTANCE",),
             calls=(0x5B8040, 0x6057E0, 0x606000, 0x607380), spans=((0x5B2F22, 0x5B2F98 - 0x5B2F22),),
             returns=(0x56E189, 0x56E197, 0x56C2DE)),

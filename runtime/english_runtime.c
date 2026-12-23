@@ -4794,6 +4794,7 @@ static void boot_beat(void)
 #define VISIBILITY_LIMITS 0x1413E00
 #include "ground.h"
 #include "distant_soldiers.h"
+#include "squad_budget.h"
 
 static long __stdcall reset(void *device, void *params)
 {
@@ -5638,6 +5639,9 @@ static int always(u32 id, struct frame *f, u32 *replace)
     case HOOK_UNIT_RECYCLED:
         if (distant_enabled)
             *replace = distant_hook(id, f);
+        return 1;
+    case HOOK_SQUAD_RAISED:
+        *replace = distant_enabled && !squad_would_stay((const struct squad_ranking *)(f->esp + 4), f->edi);
         return 1;
     case HOOK_MELEE_HIT_BIT:
         f->ecx = (f->ecx & ~255u) | hit_slot(f->ebp), *replace = 1;

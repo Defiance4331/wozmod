@@ -478,7 +478,7 @@ def battle(tmp_path_factory, private_display):
         "static void note_value(const char *s, u32 value) {}",
         "static void ground_stage(int extended) {}",
         "static long __stdcall grip_draw(void *d, u32 a, u32 b, u32 c, u32 e, u32 f, u32 g) { return 0; }",
-        '#include "distant_soldiers.h"',
+        '#include "distant_soldiers.h"', '#include "squad_budget.h"',
         re.search(r"^static void distance_limits\(int extended\)\n\{.*?^\}$", source, re.M | re.S)[0],
         r"""
 static void tick(int walks, u32 game_count)
@@ -493,6 +493,39 @@ static int steps_as_seen(u8 *actor)
 {
     struct frame f = {.edi = (u32)actor};
     return distant_hook(HOOK_ACTOR_WITHOUT_MODEL, &f);
+}
+static u32 __attribute__((regparm(1))) in_reach(const u8 *rooms, u8 *s, float *score, const float *player,
+                                                const u32 *paths, const u32 *areas, u32 home)
+{
+    *score = *(float *)(s + 0x28);
+    return 1;
+}
+static float score_as_it_is(float score) { return score; }
+static void stand_in(u32 va, void *function)
+{
+    DWORD was;
+    VirtualProtect((void *)va, 5, PAGE_EXECUTE_READWRITE, &was);
+    *(u8 *)va = 0xe9, *(u32 *)(va + 1) = (u32)function - va - 5;
+}
+static u8 *squad_of(u32 i, u32 soldiers, float distance, u32 flags)
+{
+    u8 *s = SQUAD(i);
+    s[0x74] = soldiers, *(float *)(s + 0x28) = distance, SQUAD_FLAGS(s) = 1 | flags;
+    return s;
+}
+static void raises(void)
+{
+    static struct squad_ranking r = {.count = 2, .score = {30, 100}};
+    stand_in(0x436e60, in_reach), stand_in(0x436d60, score_as_it_is);
+    *(u32 *)0x140a340 = 20;
+    r.squad[0] = squad_of(14, 7, 30, SQUAD_ON_FIELD);
+    r.squad[1] = squad_of(12, 5, 100, 0);
+    squad_of(13, 9, 50, 0);
+    int beaten = squad_would_stay(&r, 1);
+    squad_of(13, 9, 50, 0x40000);
+    printf("sent_off %d\n", !beaten && squad_would_stay(&r, 1));
+    squad_of(13, 9, 90, 0);
+    printf("holds %d\n", squad_would_stay(&r, 1));
 }
 int main(void)
 {
@@ -521,6 +554,7 @@ int main(void)
     printf("unseen %d\n", !steps_as_seen(man) && !steps_as_seen(horse));
     distance_limits(1);
     printf("stage %d\n", !kept_for(5, kept + 5));
+    raises();
     return 0;
 }
 """]), encoding="utf-8")
@@ -568,6 +602,22 @@ def test_the_men_nobody_sees_keep_the_game_s_cheap_step(battle):
 def test_a_new_stage_forgets_the_men_of_the_last_battle(battle):
     """Bug: the stage load leaves the records, and a squad of the new battle stands where the last one's stood."""
     assert battle["stage"]
+
+
+@pytest.mark.linux_only("runs the runtime's hooks through MinGW and Wine")
+@pytest.mark.skipif(os.environ.get("WOZMOD_RUNTIME_COMPILE") != "1", reason="set WOZMOD_RUNTIME_COMPILE=1")
+def test_a_squad_that_a_nearer_one_would_send_off_does_not_come_in(battle):
+    """Bug: the game ranks a tenth of the squads off the field in each tick, so one comes in for a tick or two until
+    the tenth with a nearer squad is ranked. A squad the game never ranks sends nobody off."""
+    assert battle["sent_off"]
+
+
+@pytest.mark.linux_only("runs the runtime's hooks through MinGW and Wine")
+@pytest.mark.skipif(os.environ.get("WOZMOD_RUNTIME_COMPILE") != "1", reason="set WOZMOD_RUNTIME_COMPILE=1")
+def test_a_squad_that_would_hold_its_place_on_the_field_comes_in(battle):
+    """Bug: the squad is compared as if it stayed off the field, where its score is higher, and it stays away though the
+    game would have kept it."""
+    assert battle["holds"]
 
 
 def test_distant_surface_tint_uses_stage_light_not_character_buff(soldiers):
