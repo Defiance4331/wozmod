@@ -12,7 +12,8 @@ typedef u32 tr_u32;
 /** The battle's clock at rate ticks a second. A stock tick is 1/60 s: tick60 is 1 on the ticks that complete one,
     step is the share of one a tick covers, n (nf) how many the call being made covers, once whether a stock call
     would fall in it, and lod its length in ticks. frame60 is 1 when the pass, or a skipped frame's stand-in,
-    completes one. frame_dt is the game time in seconds since the last present, limit the most presents a second. */
+    completes one. frame_dt is the game time in seconds a drawn frame covers: its ticks, or a frame's own length on a
+    screen that runs none. limit is the most presents a second. */
 struct tr_clock {
     tr_u32 rate;
     tr_u32 phase;
@@ -47,7 +48,7 @@ static void tr_set_rate(struct tr_clock *c, tr_u32 rate)
     c->frame60 = 1;
     c->owed = 0;
     c->frame_ticks = 0;
-    c->frame_dt = 0.0f;
+    c->frame_dt = 1.0f / c->rate;
     c->limit = c->rate;
     c->step_d = 60.0 / c->rate;
     c->step = (float)c->step_d;
@@ -67,13 +68,25 @@ static void tr_tick(struct tr_clock *c)
     c->frame_dt = (float)c->frame_ticks / c->rate;
 }
 
-/** Call once a present, with the real seconds since the previous one. It sets frame60 for the pass, and leaves the
-    further 1/60 s periods it covers to tr_skipped. */
+/** Starts the next frame's time. Call once a present. */
+static void tr_present(struct tr_clock *c)
+{
+    c->frame_ticks = 0;
+    c->frame_dt = 1.0f / c->rate;
+}
+
+/** Call in a pass of a running battle that has no tick: its frame repeats the last one, and covers no time. */
+static void tr_repeat(struct tr_clock *c)
+{
+    c->frame_dt = 0.0f;
+}
+
+/** Call instead of tr_present above 60 Hz, with the real seconds since the previous present. It sets frame60 for the
+    pass, and leaves the further 1/60 s periods it covers to tr_skipped. */
 static void tr_frame(struct tr_clock *c, double seconds)
 {
     int n;
-    c->frame_ticks = 0;
-    c->frame_dt = 0.0f;
+    tr_present(c);
     c->fphase += seconds * 60;
     n = (int)c->fphase;
     c->fphase -= n;

@@ -6,12 +6,15 @@ from __future__ import annotations
 import ctypes
 import os
 import re
+import shutil
 import struct
+import subprocess
 from pathlib import Path
 
 import pytest
 
-from wozmod.runtime import true_rate
+from synthetic import pe_image
+from wozmod.runtime import layout, true_rate
 
 GLUE = r'''
 #include "true_rate.h"
@@ -21,6 +24,7 @@ unsigned int tick(void) { tr_tick(&c); return c.tick60; }
 unsigned int frame(double seconds) { tr_frame(&c, seconds); return c.frame60; }
 unsigned int skipped(void) { tr_skipped(&c); return c.frame60; }
 float frame_dt(void) { return c.frame_dt; }
+void repeat(void) { tr_repeat(&c); }
 float step(void) { return c.step; }
 double transform(int kind, double x, double s) { return tr_transform(kind, x, s); }
 unsigned int gate(unsigned char *out, unsigned int at, const unsigned char *code, const unsigned char *alt,
@@ -76,8 +80,22 @@ def test_the_frame_time_is_the_seconds_of_the_ticks_since_the_last_present(clock
     for k in (1, 4, 0, 2, 0, 60, 1):
         for _ in range(k):
             clock.tick()
+        if not k:
+            clock.repeat()
         assert clock.frame_dt() == pytest.approx(k / rate)
         clock.frame(1.0 / rate)
+
+
+@pytest.mark.parametrize("rate", RATES)
+def test_a_screen_that_runs_no_tick_moves_on_by_the_length_of_its_frame(clock, rate):
+    """Bug: the frame time counts ticks alone, so hair and effects stand still on a screen the game draws without a
+    battle tick, where the stock game moves them on."""
+    clock.set_rate(rate)
+    assert clock.frame_dt() == pytest.approx(1 / rate)
+    clock.tick()
+    clock.tick()
+    clock.frame(1.0 / rate)
+    assert clock.frame_dt() == pytest.approx(1 / rate)
 
 
 @pytest.mark.parametrize("rate", (120, 240))
@@ -315,6 +333,121 @@ def test_a_patch_resolves_its_symbols_and_branches(clock):
     listing = _disasm(bytes(out[:n]), 0x20000000)
     assert listing == [(0x20000000, "fmul", "dword ptr [0x10000000]"), (0x20000006, "call", "0x69cab0"),
                        (0x2000000B, "jmp", "0x412449")]
+
+
+def _run_rows(tmp_path: Path, vas: tuple[int, ...], rate: int, program: str) -> list[str]:
+    """The lines ``program`` (C, given the rate) prints with the rows at ``vas`` in memory at their own addresses."""
+    if not (shutil.which("i686-w64-mingw32-gcc") and shutil.which("wine")):
+        pytest.skip("i686-w64-mingw32-gcc or wine absent")
+    source = layout.C_SOURCE.read_text(encoding="utf-8")
+    rows = [site for site in true_rate.load() if site.va in vas]
+    image = pe_image(0x240200, (b".text", 0x240000, 0x1000, 0x240000, 0x200))
+    for site in rows:
+        at = site.va - 0x401000 + 0x200
+        image[at:at + len(site.stock)] = site.stock
+    (tmp_path / "rows.c").write_text("\n".join([
+        "#include <windows.h>", "#include <stdio.h>",
+        "typedef unsigned int u32; typedef unsigned short u16; typedef unsigned char u8;",
+        "static u8 game[0x1020000];", "#define TR_U8", '#include "true_rate.h"',
+        re.search(r"^enum \{ TR_OPERAND.*?^struct tr_slot \{.*?^\};$", source, re.M | re.S)[0],
+        true_rate.header(bytes(image), rows),
+        *re.findall(r"^#define (?:TICK_RATE|FRAME_STEP)\b.*$", source, re.M),
+        "static int vsync;",
+        "static u32 monitor_refresh(void) { return 60; }",
+        "static int note_value(const char *s, u32 value) { return 0; }",
+        "static int note_text(const char *s) { return 0; }",
+        "static int write_at(u32 va, const u8 *bytes, u32 n) { memcpy((void *)va, bytes, n); return 1; }",
+        source[source.index("static struct tr_clock tr = {"):source.index("/** Moves the battle's clock on by one")],
+        program]), encoding="utf-8")
+    subprocess.run(["i686-w64-mingw32-gcc", "-std=gnu11", "-w", "-Wl,--image-base,0x400000",
+                    "-Wl,--disable-dynamicbase", "-I", str(layout.C_SOURCE.parent), "rows.c", "-o", "rows.exe"],
+                   cwd=tmp_path, check=True)
+    env = {**os.environ, "WINEPREFIX": str(tmp_path / "prefix"), "WINEDEBUG": "-all",
+           "WINEDLLOVERRIDES": "winedbg.exe=d;mscoree,mshtml="}
+    done = subprocess.run(["wine", "rows.exe", str(rate)], cwd=tmp_path, env=env, capture_output=True,
+                          encoding="utf-8", check=True, timeout=120)
+    return done.stdout.splitlines()
+
+
+runs_rows = [pytest.mark.linux_only("runs the rows through MinGW and Wine"),
+             pytest.mark.skipif(os.environ.get("WOZMOD_RUNTIME_COMPILE") != "1", reason="set WOZMOD_RUNTIME_COMPILE=1")]
+
+
+class TestHair:
+    pytestmark = runs_rows
+
+    @pytest.mark.parametrize("rate", (60, 240))
+    def test_it_steps_once_a_pass_over_the_time_of_all_its_ticks(self, tmp_path, private_display, rate):
+        """Bug: a catch-up of k ticks steps the hair in its first tick, by one tick's time, so the next step finds the
+        man k ticks ahead and flings the hair at k times his speed; at 60, where most rows are off, as well."""
+        lines = _run_rows(tmp_path, (0x41E00F, 0x46B1B0), rate, r"""
+static float stepped_by;
+static void land(u32 va, int stepped)
+{
+    u8 store[] = {0xD9, 0x1D, 0, 0, 0, 0, 0xB8, 1, 0, 0, 0, 0xC3}, skip[] = {0x31, 0xC0, 0xC3};
+    tr_put32(store + 2, (u32)&stepped_by);
+    memcpy((void *)va, stepped ? store : skip, stepped ? sizeof store : sizeof skip);
+}
+int main(int argc, char **argv)
+{
+    static const int passes[] = {1, 7, 1, 2};
+    DWORD old;
+    u32 rate = atoi(argv[1]);
+    if (game > (u8 *)0x41E00F || !VirtualProtect(game, sizeof game, PAGE_EXECUTE_READWRITE, &old) || !tr_build())
+        return 1;
+    land(0x41E015, 1), land(0x41E047, 0), land(0x46B1B6, 1);
+    tr_apply(rate);
+    for (int i = 0; i < 4; i++) {
+        int k = passes[i];
+        for (int j = 1; j <= k; j++) {
+            *(u8 *)0x7AB0C8 = k > 1, *(u8 *)0x7AB0C9 = k > 1 && j == k;
+            tr_tick(&tr);
+            if (((int (*)(void))0x41E00F)())
+                printf("%d/%d %.2f ", j, k, stepped_by * rate);
+        }
+        ((int (*)(void))0x46B1B0)();
+        printf("%.2f\n", stepped_by * rate);
+        tr_present(&tr);
+    }
+    return 0;
+}
+""")
+        assert lines == ["1/1 1.00 1.00", "7/7 7.00 7.00", "1/1 1.00 1.00", "2/2 2.00 2.00"]
+
+    @pytest.mark.parametrize("rate", (60, 240))
+    def test_it_snaps_to_rest_at_the_same_distance_off_the_path_at_every_rate(self, tmp_path, private_display, rate):
+        """Bug: the snap's limit is an acceleration, so over a step of 1/240 s a sixteenth of the distance stock allows
+        snaps the hair on every start and stop; or a long catch-up step changes the limit too."""
+        lines = _run_rows(tmp_path, (0x628992,), rate, r"""
+int main(int argc, char **argv)
+{
+    static const float limit = 72000, ticks[] = {1, 4, 8}, share[] = {0.95, 1.05};
+    DWORD old;
+    u32 rate = atoi(argv[1]);
+    if (game > (u8 *)0x628992 || !VirtualProtect(game, sizeof game, PAGE_EXECUTE_READWRITE, &old) || !tr_build())
+        return 1;
+    tr_apply(rate);
+    static const u8 back[] = {0xDD, 0xD8, 0xC3};
+    memcpy((void *)0x628998, back, sizeof back);
+    *(float *)0x6D3A70 = 1 / 60.0f;
+    for (int i = 0; i < 3; i++) {
+        float step = ticks[i] / rate, over = step < 1 / 60.0f ? 1 / 60.0f : step;
+        for (int j = 0; j < 2; j++) {
+            float stack[80] = {0}, *frame = stack + 1;
+            float change = share[j] * limit * over * over / step / step, square = change * change;
+            u16 status;
+            u32 site = 0x628992, top;
+            frame[1] = frame[7] = limit * limit, frame[74] = step;
+            __asm__ volatile("movl %%esp, %1; movl %2, %%esp; flds %3; call *%4; fnstsw %0; movl %1, %%esp"
+                             : "=a"(status), "=S"(top) : "D"(frame), "m"(square), "b"(site) : "ecx", "edx", "memory");
+            printf("%d%d", status >> 8 & 1, frame[1] < square);
+        }
+        printf("\n");
+    }
+    return 0;
+}
+""")
+        assert lines == ["0011"] * 3
 
 
 def test_the_catalogue_loads_with_known_kinds_and_classes():

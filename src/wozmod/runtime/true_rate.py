@@ -51,7 +51,8 @@ class Site:
     """``operand`` (the offset of the constant's address in the instruction), ``type``, ``transform`` and ``slot`` (a
     [[slot]] by name, instead of its own) are for operands. ``code`` replaces the stock bytes of a patch or gate (a
     gate's default: the stock bytes); ``alt`` runs on a gate's other ticks. ``when`` a gate runs: tick60, a tick's
-    step; once, a step inside a character's update; frame60, a stock frame's step (1/60 s of real time)."""
+    step; once, a step inside a character's update; frame60, a stock frame's step (1/60 s of real time). ``every_rate``:
+    in place at 60 too, for a step the stock game takes wrong at 60 as well."""
     va: int
     stock: bytes
     kind: str
@@ -64,6 +65,7 @@ class Site:
     code: str = ""
     alt: str = ""
     when: str = "tick60"
+    every_rate: bool = False
 
 
 @dataclass
@@ -232,8 +234,8 @@ def pack(exe: bytes, sites: list[Site], slots: list[Slot] = ()) -> Packed:
             p.pool += records(code, slot_of)
             alt_at = len(p.pool)
             p.pool += records(s.alt, slot_of)
-        p.sites.append((s.va, len(s.stock), KINDS.index(s.kind), s.operand, SYMBOLS[s.when], slot, code_at, alt_at,
-                        s.stock))
+        p.sites.append((s.va, len(s.stock), KINDS.index(s.kind), s.operand, SYMBOLS[s.when], int(s.every_rate), slot,
+                        code_at, alt_at, s.stock))
     return p
 
 
@@ -242,8 +244,9 @@ def header(exe: bytes | None, sites: list[Site] | None = None) -> str:
     p = pack(exe, load() if sites is None else sites, load_slots() if sites is None else ()) if exe else Packed()
     hexs = lambda data: ",".join(f"0x{b:02x}" for b in data) or "0"
     stocks, rows = bytearray(), []
-    for va, n, kind, operand, when, slot, code, alt, stock in p.sites:
-        rows.append(f"    {{{va:#x}, {n}, TR_{KINDS[kind].upper()}, {operand}, {when}, {slot}, {code}, {alt}, {len(stocks)}}},")
+    for va, n, kind, operand, when, every_rate, slot, code, alt, stock in p.sites:
+        rows.append(f"    {{{va:#x}, {n}, TR_{KINDS[kind].upper()}, {operand}, {when}, {every_rate}, "
+                    f"{slot}, {code}, {alt}, {len(stocks)}}},")
         stocks += stock
     slots = [f"    {{{va:#x}, {int(f64)}, {transform}}}," for va, f64, transform in p.slots]
     return "\n".join([

@@ -86,11 +86,12 @@ struct site {
 #define TR_U8
 #include "true_rate.h"
 enum { TR_OPERAND, TR_PATCH, TR_GATE };
-/** A row of data/true_rate/. A gate runs code or alt by the symbol when; both lie in tr_pool, stock in tr_stock. */
+/** A row of data/true_rate/. A gate runs code or alt by the symbol when; both lie in tr_pool, stock in tr_stock. A row
+    is in place above 60 ticks a second, and with every_rate at 60 too. */
 struct tr_site {
     u32 va;
     u16 len;
-    u8 kind, operand, when;
+    u8 kind, operand, when, every_rate;
     u16 slot;
     u32 code, alt, stock;
 };
@@ -4207,9 +4208,11 @@ static void __cdecl tr_touch_reset(void)
 static u32 (__cdecl *const tr_touch_at)(u32, u32) = tr_touch_contact;
 static void (__cdecl *const tr_touch_reset_at)(void) = tr_touch_reset;
 static struct tr_press tr_pressed;
-/** Keeps a pass's button presses for the next tick. Call it in a pass that runs no tick. */
+/** Keeps a pass's button presses for the next tick, and draws its frame as a repeat. Call it in a pass of a running
+    battle that has no tick. */
 static void __cdecl tr_press_skip(void)
 {
+    tr_repeat(&tr);
     tr_press_keep(&tr_pressed, *(volatile u32 *)0xC87F70, *(volatile u32 *)(0xC87F70 + 0xF0));
 }
 static void (__cdecl *const tr_press_keep_at)(void) = tr_press_skip;
@@ -4264,10 +4267,11 @@ static int tr_build(void)
 /** A tr.limit in presents a second that no game reaches, which switches the stock limiter off. */
 #define TR_LIMIT_OFF 1000
 
-/** Runs the battle at rate ticks a second; 60 puts every site back to its stock bytes. Call between ticks only. */
+/** Runs the battle at rate ticks a second; 60 puts the sites that are not for every rate back to their stock bytes.
+    Call between ticks only. */
 static void tr_apply(u32 rate)
 {
-    u32 i, k, on;
+    u32 i, k;
     static u8 code[1024];
     tr_set_rate(&tr, rate);
     tr_touch_clear(&tr_touched);
@@ -4276,7 +4280,6 @@ static void tr_apply(u32 rate)
        would now and then miss a refresh. */
     if (rate != 60 && VSYNC_PACES(rate))
         tr.limit = TR_LIMIT_OFF;
-    on = rate != 60 && tr_sites_on;
 #ifdef ENRT_TEST
     rates_disarm_all();
 #endif
@@ -4290,6 +4293,7 @@ static void tr_apply(u32 rate)
     }
     for (i = 0; i < TR_SITES; i++) {
         const struct tr_site *s = &tr_sites[i];
+        u32 on = tr_sites_on && (rate != 60 || s->every_rate);
         for (k = 0; k < s->len && k < sizeof code; k++)
             code[k] = tr_stock[s->stock + k];
 #ifdef ENRT_TEST
@@ -4352,6 +4356,8 @@ static void tr_pump(void)
         tr_apply(n);
     else if (tr.rate != 60)
         tr_frame(&tr, (double)(now.QuadPart - was.QuadPart) / (double)hz.QuadPart);
+    else
+        tr_present(&tr);
     was = now;
 #ifdef ENRT_TEST
     true_rate.applied = tr.rate, true_rate.ticks = tr.ticks, true_rate.periods = tr.periods;
@@ -5942,8 +5948,9 @@ static int always(u32 id, struct frame *f, u32 *replace)
     case HOOK_MUSOU_VIEW_STEP:
     case HOOK_CUT_IN_STEP:
     case HOOK_EVENT_RETURN_STEP:
+        tr_tick(&tr);
         if (tr.rate != 60)
-            tr_tick(&tr), tr_press_tick(&tr_pressed);
+            tr_press_tick(&tr_pressed);
 #ifdef ENRT_TEST
         rates_window();
 #endif
@@ -5960,8 +5967,10 @@ static int always(u32 id, struct frame *f, u32 *replace)
 #endif
         return 1;
     case HOOK_BATTLE_PASS_WITHOUT_TICK:
-        if (tr.rate != 60 && !f->arg[1]) {
-            tr_tick(&tr), tr_press_tick(&tr_pressed);
+        if (!f->arg[1])
+            tr_tick(&tr);
+        if (!f->arg[1] && tr.rate != 60) {
+            tr_press_tick(&tr_pressed);
             /* 0x4B2730 never pays its tick from the frame clock's debt. Above 60 Hz the true-rate edit
                at 0x5D999E carries that debt into the event scene, which would run the lead-in's time a second time. */
             ((void (__fastcall *)(void *))0x5E8710)((void *)0x7AB080);
@@ -6995,6 +7004,7 @@ static int patch(void)
     }
     if (english && !write_at(WIDTH_POINTER, (const u8 *)&widths, 4))
         return note_value("failed: could not write", WIDTH_POINTER), 0;
+    tr_apply(60);
     FlushInstructionCache(GetCurrentProcess(), 0, 0);
     note_value(english ? "installed: English text, hooks" : "installed: Japanese text, hooks", count);
     note_value("entries served:", loose_count);

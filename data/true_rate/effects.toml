@@ -756,12 +756,13 @@ fld dword ptr [ecx + 0xc242ac]; fmul dword ptr [{step}]; fadd dword ptr [ecx + 0
 # ---- Particle effect containers (ksg2, 0x6387B0: the dt it gets is the time its effects advance). Their callers run
 # once a drawn frame. Stock passes a tick's length, or (0x47DC90) the ticks the frame's pass ran over 60. Effects
 # spawn every tick, so all four advance by the frame time: the ticks since the last present, k after a catch-up of k,
-# none on a frame that repeats.
+# none on a frame that repeats, and a frame's length on a screen that runs no tick.
 [[site]]
 va = 0x47E2CD
 stock = "d905703a6d00"
 kind = "patch"
 class = "e"
+every_rate = true
 what = "particle container 0x822D88 advances by the frame time (0x47E290)"
 code = "fld dword ptr [{frame_dt}]"
 
@@ -770,6 +771,7 @@ va = 0x47F540
 stock = "d905703a6d00"
 kind = "patch"
 class = "e"
+every_rate = true
 what = "particle containers of 0x47F4D0 advance by the frame time"
 code = "fld dword ptr [{frame_dt}]"
 
@@ -778,6 +780,7 @@ va = 0x47F660
 stock = "d905703a6d00"
 kind = "patch"
 class = "e"
+every_rate = true
 what = "particle containers of 0x47F5D0 advance by the frame time"
 code = "fld dword ptr [{frame_dt}]"
 
@@ -932,16 +935,38 @@ class = "c"
 what = "particle step 0x64F9F0 hands its dt (at [esp+0x20]) to the sub-effect count 0x6593E0"
 code = "mov edx, dword ptr [esp+0x20]; {call:0x6593e0}"
 
-# ---- Cloth and hair (ksg2 0x627540 and 0x41EA90 -> 0x627540, once a rendered frame per character; the solvers are
-# real-time accumulators). Their dt is chr+0xF14, a stock tick's length (1/60 s) written once when the character is
-# made (0x45FC6D), or the 1/60 constant itself.
+# ---- Cloth and hair (ksg2 0x627540: substeps of 1/120 s from an accumulator, 0x62B860 and 0x62E9C0, with the anchor's
+# speed as its distance over the step, 0x6283E0). Stock steps a character once a presented frame (0x5D8EC0 against
+# +0x1E4), by a tick's length (chr+0xF14, 1/60 s from 0x45FC6D, or the constant itself). The catch-up (0x4B0480) moves
+# him by every tick of the pass, so after k ticks his hair is flung at k times his speed. The steps of a battle and an
+# event scene take the frame time instead, the ticks since the last present. The pose stage (0x41DFD0) runs in every
+# tick, and steps in the pass's last: 0x7AB0C8 is 1 in a pass of several ticks and 0x7AB0C9 in its last (stock's own
+# test, 0x497A20). A tick's length stays in 0x41E180, which sets a battle's first camera outside its ticks (0x4B1499,
+# 0x4B16EA), in 0x469930, which nothing calls, and in 0x46E610, a menu's (0x54108F).
+# The step snaps hair and cloth to rest when the anchor's acceleration passes a limit (0x6285A0: [esp+0x20] in a line,
+# [esp+8] in a turn, both squared; the step's length is [esp+0x12C]). Over stock's 1/60 s the 72,000 of 0x72C0A4 are 20
+# units off the anchor's path. A motion that starts 18 units off the last one keeps the hair's swing at 60, but over
+# 1/N s it is (N/60)^2 times that acceleration, and snapped at N. Below 1/60 s the limit stays 20 units a step: the
+# limits' squares over (60 x the step)^4.
+[[site]]
+va = 0x628992
+stock = "d9442420d8d9"
+kind = "patch"
+class = "e"
+what = "the limit that snaps hair and cloth to rest is a distance off the anchor's path, as at stock (0x6285A0)"
+code = """fld dword ptr [esp+0x12c]; fdiv dword ptr [0x6d3a70]; fld1; fcomi st(0), st(1); jbe 1f; fxch st(1);
+1: fstp st(1); fmul st(0), st(0); fmul st(0), st(0); fld dword ptr [esp+8]; fdiv st(0), st(1); fstp dword ptr [esp+8];
+fld dword ptr [esp+0x20]; fdivrp st(1), st(0); fcomp st(1)"""
+
 [[site]]
 va = 0x41E00F
 stock = "d980140f0000"
 kind = "patch"
 class = "e"
-what = "cloth step chr+0xF14 is a stock tick's length (1/60 s): times the tick's share (0x41DFD0)"
-code = "fld dword ptr [eax+0xf14]; fmul dword ptr [{step}]"
+every_rate = true
+what = "cloth step of the pose stage: in the pass's last tick, by the frame time (0x41DFD0)"
+code = """cmp byte ptr [0x7ab0c8], 0; je 1f; cmp byte ptr [0x7ab0c9], 0; jne 1f; push 0x41e047; ret;
+1: fld dword ptr [{frame_dt}]"""
 
 [[site]]
 va = 0x41E227
@@ -972,24 +997,27 @@ va = 0x46B1B0
 stock = "d983140f0000"
 kind = "patch"
 class = "e"
-what = "cloth step chr+0xF14 is a stock tick's length (1/60 s): times the tick's share (0x46ACB0)"
-code = "fld dword ptr [ebx+0xf14]; fmul dword ptr [{step}]"
+every_rate = true
+what = "cloth step of a character's draw: by the frame time (0x46ACB0)"
+code = "fld dword ptr [{frame_dt}]"
 
 [[site]]
 va = 0x46BA21
 stock = "d986140f0000"
 kind = "patch"
 class = "e"
-what = "cloth step chr+0xF14 is a stock tick's length (1/60 s): times the tick's share (0x46ACB0, second)"
-code = "fld dword ptr [esi+0xf14]; fmul dword ptr [{step}]"
+every_rate = true
+what = "cloth step of a character's draw: by the frame time (0x46ACB0, second)"
+code = "fld dword ptr [{frame_dt}]"
 
 [[site]]
 va = 0x46BB7A
 stock = "d983140f0000"
 kind = "patch"
 class = "e"
-what = "cloth step chr+0xF14 is a stock tick's length (1/60 s): times the tick's share (0x46ACB0 -> 0x41EA90)"
-code = "fld dword ptr [ebx+0xf14]; fmul dword ptr [{step}]"
+every_rate = true
+what = "cloth step of a character's draw: by the frame time (0x46ACB0 -> 0x41EA90)"
+code = "fld dword ptr [{frame_dt}]"
 
 [[site]]
 va = 0x46EBB5
@@ -1014,32 +1042,26 @@ what = "cloth step (0x46E5C0, second) is a stock tick's length (1/60 s)"
 [[site]]
 va = 0x4A4E90
 stock = "d905703a6d00"
-kind = "operand"
-operand = 2
-type = "f32"
-transform = "scale"
+kind = "patch"
 class = "e"
-what = "cloth step (0x4A4D10 -> 0x41EA90) is a stock tick's length (1/60 s)"
+what = "cloth step of an event scene's draw: by the frame time (0x4A4D10 -> 0x41EA90)"
+code = "fld dword ptr [{frame_dt}]"
 
 [[site]]
 va = 0x4A51FC
 stock = "d905703a6d00"
-kind = "operand"
-operand = 2
-type = "f32"
-transform = "scale"
+kind = "patch"
 class = "e"
-what = "cloth step (0x4A5180) is a stock tick's length (1/60 s)"
+what = "cloth step of an event scene's draw: by the frame time (0x4A5180)"
+code = "fld dword ptr [{frame_dt}]"
 
 [[site]]
 va = 0x4A5347
 stock = "d905703a6d00"
-kind = "operand"
-operand = 2
-type = "f32"
-transform = "scale"
+kind = "patch"
 class = "e"
-what = "cloth step (0x4A5260) is a stock tick's length (1/60 s)"
+what = "cloth step of an event scene's draw: by the frame time (0x4A5260)"
+code = "fld dword ptr [{frame_dt}]"
 
 # The rotating screen overlay (0x483320, from the effects draw 0x483D00 while 0x790438 is 1 or 2, a hit sets 2) steps
 # once a drawn frame: its angle 0x833AF8 gains 1 degree (0x6D1B00, f64), and its size 0x833AF4 moves toward 48.0 by
