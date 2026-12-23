@@ -219,7 +219,7 @@ static unsigned body_alpha(const u8 *a)
     unsigned d = (unsigned)a - 0x9de420;
     if (!distant_enabled || d >= 255 * 8704 || d % 8704)
         return body[0xeed];
-    unsigned k = d / 8704, now = *(u32 *)0x9d12d4;
+    unsigned k = d / 8704, now = battle_tick;
     if (sampled_tick != now)
         find_pending(now);
     struct handoff *h = handoffs + k;
@@ -264,7 +264,7 @@ static unsigned hud_alpha(const u8 *a)
     unsigned opacity = a[0xeed];
     if (!distant_enabled || d >= 255 * 8704 || d % 8704 || !same_actor(handoffs + d / 8704, a))
         return opacity;
-    unsigned elapsed = *(u32 *)0x9d12d4 - handoffs[d / 8704].start;
+    unsigned elapsed = battle_tick - handoffs[d / 8704].start;
     float t = elapsed / (.9f * tr.rate);
     if (t >= 1)
         return opacity;
@@ -487,7 +487,7 @@ static void formations(void *dev)
     memset(totals, 0, next_key * sizeof *totals);
 
     figures = pose_count = 0;
-    u32 now = *(u32 *)0x9d12d4;
+    u32 now = battle_tick;
     scan_live(now);
     for (int pass = 0; pass < 2; pass++) {
         for (int i = 2; i < SQUADS; i++) {
@@ -737,6 +737,9 @@ static int distant_hook(unsigned id, struct frame *f)
         break;
     case HOOK_ARMY_MOVED:
         walk_tick();
+        break;
+    case HOOK_BATTLE_TICKED:
+        battle_tick++;
         break;
     case HOOK_UNIT_LOCOMOTION:
         handover(f);

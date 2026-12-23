@@ -1,9 +1,8 @@
 static void walk_tick(void)
 {
-    unsigned now = *(u32 *)0x9d12d4;
+    unsigned now = battle_tick;
     int think = !!tr.tick60;
     float dt = tr.step;
-    kept_epoch(now);
     update_stage_generation();
     begin_batch();
     struct walk_batch batch = {0};
@@ -247,7 +246,7 @@ static int seed_busy(u8 *a, const struct pe_busy *saved)
     struct pe_busy sample = *saved, *b = &sample;
     unsigned motion;
     float frame, y;
-    if (!pe_busy_at(b, *(u32 *)0x9d12d4, &motion, &frame, &y) || RP(a, 0xe98)[0x1c] != b->set)
+    if (!pe_busy_at(b, battle_tick, &motion, &frame, &y) || RP(a, 0xe98)[0x1c] != b->set)
         return 0;
     ((void(__cdecl *)(u8 *, u32, u32))0x4089e0)(a, motion, 0);
     *(float *)(a + 0x18d8) = frame, *(u32 *)(a + 0x18dc) = b->loops;
@@ -278,7 +277,7 @@ static void seed_idle(struct frame *f)
         p.frame_off = k->m[j].frame_off;
     if (k && j < k->n && k->m[j].busy.active && seed_busy(a, &k->m[j].busy))
         return;
-    float frame = spot_frame(&p, *(u32 *)0x9d12d4, i, j);
+    float frame = spot_frame(&p, battle_tick, i, j);
     while (frame >= last + 1.f)
         frame -= last + 1.f;
     *(float *)(a + 0x18d8) = frame;

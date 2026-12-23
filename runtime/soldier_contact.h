@@ -97,7 +97,7 @@ static int facing_opponent(const u8 *s, const struct kept_member *m, struct faci
 }
 static void advance_walker(struct walk_scratch *scratch, const struct walk_job *job, unsigned j)
 {
-    unsigned i = job->squad, now = *(u32 *)0x9d12d4;
+    unsigned i = job->squad, now = battle_tick;
     const u8 *s = SQUAD(i);
     struct kept_member *m = kept[i].m + j;
     float dt = tr.step;
@@ -132,7 +132,7 @@ static void walk_range(const struct walk_batch *batch, unsigned lane, unsigned l
         const u8 *pc2[2] = {NULL, NULL};
         unsigned idle_length[2] = {1, 1};
         unsigned pm2[2] = {0, 0}, ps2[2] = {0, 0};
-        unsigned now = *(u32 *)0x9d12d4;
+        unsigned now = battle_tick;
         for (unsigned j = 0; j < k->n; j++) {
             struct kept_member *m = k->m + j;
             if (job->moving & (1u << j))

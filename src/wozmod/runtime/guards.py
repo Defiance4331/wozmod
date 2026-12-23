@@ -148,7 +148,7 @@ FEATURES = (
     Feature("rings", "ground rings", shown="battle ground drawing",
             hooks=tuple(range(53, 65))),
     Feature("batches", "effect batches", shown="effect drawing", hooks=(23,)),
-    Feature("formations", "distant soldiers", hooks=tuple(range(181, 197)),
+    Feature("formations", "distant soldiers", hooks=(*range(181, 197), 204),
             calls=(0x442A40, 0x412CB0, 0x44C210, 0x4AC3C0, 0x43D380, 0x4031A0, 0x4AC400, 0x4AE3A0,
                    0x51F790, 0x4AA1A0, 0x4AA220, 0x4AA4E0, 0x4BE400, 0x408110, 0x4130A0, 0x402850,
                    0x407230, 0x460A50, 0x6202D0, 0x621580, 0x622960, 0x4BE0E0, 0x41C1D0, 0x460AE0,

@@ -322,7 +322,10 @@ static float unit_speed(double v)
 #include "soldier_mount.h"
 
 static struct kept kept[SQUADS];
-static u32 initializing = ~0u, kept_last_tick;
+static u32 initializing = ~0u;
+/** The battle's ticks, from 1. The game's own count, 0x9D12D4, goes back to 0 in mid battle: when a Musou starts
+    (0x4045E0) or ends (0x404920), and in every tick of a slow camera (0x429790). */
+static u32 battle_tick = 1;
 enum { WALK_SPAWNED, WALK_REPLACED };
 
 /** Drops all private motion and ownership. Call it for a new stage and for a restored battle. */
@@ -334,15 +337,8 @@ static void forget_kept(void)
     forget_body_samples();
     memset(bindings, 0, sizeof bindings);
     clear_owners();
-    initializing = ~0u, kept_last_tick = 0;
+    initializing = ~0u, battle_tick = 1;
     forget_targets();
-}
-
-static void kept_epoch(unsigned now)
-{
-    if (now < kept_last_tick)
-        forget_kept();
-    kept_last_tick = now;
 }
 
 /** unit+0x90 as the spawn sets it (0x4400DC), in world units per 60 Hz period. */
@@ -397,10 +393,9 @@ static void motion_lengths(unsigned set, float *L)
 static void note_leave(struct frame *f)
 {
     u8 *s = *(u8 **)(f->esp + 4);
-    unsigned off = (unsigned)(s - SQUAD(0)), i = off / 0x88, now = *(u32 *)0x9d12d4;
+    unsigned off = (unsigned)(s - SQUAD(0)), i = off / 0x88, now = battle_tick;
     if (off % 0x88 || i >= SQUADS)
         return;
-    kept_epoch(now);
     struct kept *k = kept + i;
     unsigned leader = RWORD(s, 0x14), steps = 0;
     if (leader >= 222 || !RP(UNIT(leader), 0x14))
@@ -495,7 +490,6 @@ static int formation_supported(const u8 *s)
 /** Hook at 0x440964, once every reservation of a spawn succeeded. caller is the return address of 0x440850. */
 static void begin_spawn(const u8 *s, u32 caller)
 {
-    kept_epoch(*(u32 *)0x9d12d4);
     /* The saved-battle loader (0x4415F0) moves the leader after its spawn. */
     initializing = caller != 0x4419c9 && formation_supported(s) ? (unsigned)(s - SQUAD(0)) / 0x88 : ~0u;
 }

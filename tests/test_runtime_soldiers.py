@@ -3,6 +3,7 @@
 import ctypes
 import math
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -10,7 +11,8 @@ from pathlib import Path
 
 import pytest
 
-from wozmod.runtime import soldier_shader
+from wozmod.runtime import layout, soldier_shader
+from wozmod.runtime.english_runtime import HOOKS
 
 
 @pytest.fixture(scope="module")
@@ -445,6 +447,92 @@ int main(void)
     env = {**os.environ, "WINEPREFIX": str(tmp_path / "prefix"), "WINEDEBUG": "-all",
            "WINEDLLOVERRIDES": "mscoree,mshtml="}
     subprocess.run(["wine", str(exe)], env=env, capture_output=True, check=True)
+
+
+@pytest.fixture(scope="module")
+def battle(tmp_path_factory, private_display):
+    """What a Musou, the end of a battle and a new stage do to a distant man, by the runtime's own hooks: name to
+    whether it held. The program's zeroed data covers the game's addresses."""
+    if not (shutil.which("i686-w64-mingw32-gcc") and shutil.which("wine")):
+        pytest.skip("i686-w64-mingw32-gcc or wine absent")
+    folder = tmp_path_factory.mktemp("battle")
+    source = layout.C_SOURCE.read_text(encoding="utf-8")
+    (folder / "soldier_shader.h").write_text(soldier_shader.shader_header(), encoding="ascii")
+    names = "BATTLE_FLAGS|SQUADS|SQUAD|SQUAD_FLAGS|CELL_FLAG|SQUAD_ON_FIELD|SQUAD_NOT_READY|UNIT|UNIT_USED|COM"
+    names += "|VISIBILITY_LIMITS|GRAPHICS_QUALITY|CHARACTER_LEVEL"
+    (folder / "battle.c").write_text("\n".join([
+        "#include <windows.h>", "#include <stdio.h>",
+        "typedef unsigned int u32; typedef unsigned short u16; typedef unsigned char u8;",
+        "static u8 game[0x1020000];", '#include "true_rate.h"', '#include "crowd.h"',
+        *(f"#define HOOK_{hook.name} {hook.id}" for hook in HOOKS),
+        *re.findall(rf"^#define (?:{names})\b.*$|^typedef long\(__stdcall \*com\d.*$", source, re.M),
+        re.search(r"^struct frame \{.*?^\};$", source, re.M | re.S)[0],
+        "static struct tr_clock tr = {.rate = 60, .tick60 = 1, .step = 1};",
+        "static int distant_drawn, all_characters = 1, full_plus_row_plus_1 = 1;",
+        "static void note_value(const char *s, u32 value) {}",
+        "static void ground_stage(int extended) {}",
+        "static long __stdcall grip_draw(void *d, u32 a, u32 b, u32 c, u32 e, u32 f, u32 g) { return 0; }",
+        '#include "distant_soldiers.h"',
+        re.search(r"^static void distance_limits\(int extended\)\n\{.*?^\}$", source, re.M | re.S)[0],
+        r"""
+static void tick(int walks, u32 game_count)
+{
+    static struct frame f;
+    *(u32 *)0x9D12D4 = game_count;
+    if (walks)
+        distant_hook(HOOK_ARMY_MOVED, &f);
+    distant_hook(HOOK_BATTLE_TICKED, &f);
+}
+int main(void)
+{
+    if (game > (u8 *)0x7C0000)
+        return 1;
+    GRAPHICS_QUALITY = 3;
+    distance_limits(1);
+    SQUAD_FLAGS(SQUAD(5)) = 1 | SQUAD_ON_FIELD;
+    tick(1, 900);
+    kept[5].tick = battle_tick;
+    tick(1, 901);
+    tick(1, 0);
+    printf("musou %d\n", !!kept_for(5, kept + 5));
+    float before = idle_at_length(battle_tick, 5, 0, 60);
+    tick(0, 1);
+    printf("decided %d\n", idle_at_length(battle_tick, 5, 0, 60) == before + 1);
+    distance_limits(1);
+    printf("stage %d\n", !kept_for(5, kept + 5));
+    return 0;
+}
+"""]), encoding="utf-8")
+    subprocess.run(["i686-w64-mingw32-gcc", "-std=gnu11", "-O0", "-w", "-Wl,--image-base,0x400000",
+                    "-Wl,--disable-dynamicbase", "-I.", "-I", str(layout.C_SOURCE.parent), "battle.c",
+                    "-o", "battle.exe"], cwd=folder, check=True)
+    env = {**os.environ, "WINEPREFIX": str(folder / "prefix"), "WINEDEBUG": "-all",
+           "WINEDLLOVERRIDES": "winedbg.exe=d;mscoree,mshtml="}
+    done = subprocess.run(["wine", "battle.exe"], cwd=folder, env=env, capture_output=True, encoding="utf-8",
+                          check=True, timeout=120)
+    return {name: held == "1" for name, held in (line.split() for line in done.stdout.splitlines())}
+
+
+@pytest.mark.linux_only("runs the runtime's hooks through MinGW and Wine")
+@pytest.mark.skipif(os.environ.get("WOZMOD_RUNTIME_COMPILE") != "1", reason="set WOZMOD_RUNTIME_COMPILE=1")
+def test_a_musou_keeps_the_distant_men_where_they_stand(battle):
+    """Bug: the men are timed by the game's tick count, which a Musou sets back to 0. That looks like a new battle, and
+    every distant man is stood in formation again."""
+    assert battle["musou"]
+
+
+@pytest.mark.linux_only("runs the runtime's hooks through MinGW and Wine")
+@pytest.mark.skipif(os.environ.get("WOZMOD_RUNTIME_COMPILE") != "1", reason="set WOZMOD_RUNTIME_COMPILE=1")
+def test_distant_men_still_breathe_once_the_battle_is_decided(battle):
+    """Bug: the ticks are counted in the walk, which stops at the result while the game's men move on (0x4AFB70)."""
+    assert battle["decided"]
+
+
+@pytest.mark.linux_only("runs the runtime's hooks through MinGW and Wine")
+@pytest.mark.skipif(os.environ.get("WOZMOD_RUNTIME_COMPILE") != "1", reason="set WOZMOD_RUNTIME_COMPILE=1")
+def test_a_new_stage_forgets_the_men_of_the_last_battle(battle):
+    """Bug: the stage load leaves the records, and a squad of the new battle stands where the last one's stood."""
+    assert battle["stage"]
 
 
 def test_distant_surface_tint_uses_stage_light_not_character_buff(soldiers):
