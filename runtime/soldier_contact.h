@@ -1,4 +1,5 @@
 #include "soldier_slide.h"
+#include "soldier_facing.h"
 
 /** A body in push-apart. x, z is its centre as pushed so far, x0, z0 before, ox, oz from the root; yc is its height, h
     half the body's. ef0 is the squared distance to the nearer player. keeps: it never yields. hold: its motion holds
@@ -54,24 +55,55 @@ static unsigned push_cell(int cx, int cz)
 struct walk_job {
     unsigned squad, first, moving;
     struct facing lead, guard;
-    int engaged;
-    float opponent, pace;
+    float pace;
 };
 struct walk_batch {
     struct walk_job jobs[SQUADS];
     unsigned count, contacts, np;
     const float *pl[2];
 };
+/** The men of the squad that s battles, on the field or off it. */
+static unsigned foes_of(const u8 *s, struct foe foes[13])
+{
+    const u8 *target = RP(s, 0x18);
+    unsigned offset = (unsigned)(target - SQUAD(0)), i = offset / 0x88, n = 0;
+    if (s[0x78] != 2 || offset % 0x88 || i >= SQUADS || !(SQUAD_FLAGS(target) & 1) ||
+        (target[0x77] == 1) == (s[0x77] == 1))
+        return 0;
+    if (SQUAD_FLAGS(target) & SQUAD_ON_FIELD) {
+        unsigned first = RWORD(target, 0x14);
+        for (const u8 *u = first < 222 ? UNIT(first) : NULL; u && n < 13; u = RP(u, 4))
+            if (!(RWORD(u, 0xbc) & 2) && RP(u, 0x14))
+                foes[n++] = (struct foe){*(const float *)(RP(u, 0x14) + 0x40), *(const float *)(RP(u, 0x14) + 0x48),
+                                         u[0x7f]};
+    } else if (drawn_off_field(target)) {
+        const struct kept *k = kept_for(i, kept + i);
+        for (; k && n < k->n; n++)
+            foes[n] = (struct foe){k->m[n].before[0], k->m[n].before[2], k->m[n].slot};
+    }
+    return n;
+}
+/** Which way m of squad s faces his opponent. Returns 0 when he has none. */
+static int facing_opponent(const u8 *s, const struct kept_member *m, struct facing *out)
+{
+    struct foe foes[13];
+    unsigned n = foes_of(s, foes);
+    int seeks_leader = n && ((SQUAD_FLAGS(RP(s, 0x18)) & 0x30) || (m->uflags & 0x180) || (SQUAD_FLAGS(s) & 0x180));
+    const struct foe *foe = chosen_foe(foes, n, m->slot, seeks_leader, m->x, m->z);
+    if (!foe)
+        return 0;
+    *out = facing_of(atan2_x87(foe->x - m->x, foe->z - m->z));
+    return 1;
+}
 static void advance_walker(struct walk_scratch *scratch, const struct walk_job *job, unsigned j)
 {
     unsigned i = job->squad, now = *(u32 *)0x9d12d4;
     const u8 *s = SQUAD(i);
     struct kept_member *m = kept[i].m + j;
     float dt = tr.step;
-    if (job->engaged && !m->path && !m->input && !m->state) {
-        m->yaw = job->opponent;
-    } else
-        unit_turn(s, m, &job->lead, &job->guard, dt);
+    struct facing opponent;
+    int engaged = !m->path && facing_opponent(s, m, &opponent);
+    unit_turn(s, m, engaged ? &opponent : NULL, &job->lead, &job->guard, dt);
     step_member(scratch, m, dt, m->along ? job->pace : 0, m->body);
     if (m->busy.active && m->state) {
         const u8 *cast = member_cast(s, j);

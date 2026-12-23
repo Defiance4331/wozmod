@@ -1,21 +1,3 @@
-/** The facing of a squad in battle toward its opponent. Returns 0 when it has none. */
-static int battle_facing(const u8 *s, const struct kept_member *leader, struct facing *out)
-{
-    if (s[120] != 2)
-        return 0;
-    const u8 *enemy = RP(s, 24);
-    unsigned diff = (unsigned)(enemy - SQUAD(0));
-    if (diff >= 136 * SQUADS || diff % 136 || !(SQUAD_FLAGS(enemy) & 1) || (enemy[119] == 1) == (s[119] == 1))
-        return 0;
-    float pos[4];
-    to_world(pos, (const float *)(enemy + 0x30));
-    float x = pos[0] - leader->x, z = pos[2] - leader->z;
-    if (x == 0 && z == 0)
-        return 0;
-    *out = facing_of(atan2_x87(x, z));
-    return 1;
-}
-
 static void walk_tick(void)
 {
     unsigned now = *(u32 *)0x9d12d4;
@@ -47,8 +29,7 @@ static void walk_tick(void)
         for (unsigned j = 0; j <= last; j++)
             if (k->m[j].body)
                 lead_yaw = k->m[j].yaw;
-        struct facing lead = facing_of(lead_yaw), guard = {0}, opponent;
-        int engaged = battle_facing(s, k->m, &opponent);
+        struct facing lead = facing_of(lead_yaw), guard = {0};
         /* The game swaps slots only while the leader has not reached its own target (0x44C87E). */
         const struct kept_member *leader = k->m;
         float root[3] = {leader->x, leader->y, leader->z}, goal[3] = {leader->tx, 0, leader->tz};
@@ -61,8 +42,6 @@ static void walk_tick(void)
         job->squad = i;
         job->lead = lead;
         job->guard = guard;
-        job->engaged = engaged;
-        job->opponent = engaged ? opponent.target : 0;
         job->first = batch.contacts;
         for (unsigned j = 0; j <= last; j++) {
             struct kept_member *m = k->m + j;
@@ -194,7 +173,7 @@ static void handover(struct frame *f)
     if (m->mounted || (RWORD(u, 0xbc) & 0x800)) {
         return;
     }
-    if (m->body && !m->moved)
+    if (steps_wait(m))
         return;
     int impulse = !m->input && (m->c0 & 0x30);
     if (m->input || impulse) {

@@ -115,6 +115,17 @@ static int sweep_clear(const float *from, const float *to, float radius) {
     return 1;
 }
 #include "soldier_slide.h"
+#include "soldier_facing.h"
+/* The leader stands nearest to the man at 0, the man of slot n is n steps farther, and gone has fallen. */
+int fights(unsigned slot, int seeks_leader, unsigned gone) {
+    struct foe foes[13];
+    unsigned n = 0;
+    for (unsigned i = 0; i < 7; i++)
+        if (i != gone)
+            foes[n++] = (struct foe){10 + i, 0, i};
+    const struct foe *foe = chosen_foe(foes, n, slot, seeks_leader, 0, 0);
+    return foe ? foe->slot : -1;
+}
 /* Ground 300 up from x=-200 on. The sweep's wall, whose face a man meets at x=-35, makes the rest of it a wall's top. */
 struct kept_member { float x, y, z, before[3]; };
 #define STEP_UP 50.f
@@ -497,6 +508,15 @@ def _instructions(tokens):
         length = tokens[at] >> 24 & 15
         yield tokens[at] & 0xFFFF, tokens[at + 1:at + 1 + length]
         at += 1 + length
+
+
+def test_each_man_in_battle_faces_the_opponent_the_game_gives_him(soldiers):
+    """A pair off by one, or everyone turned to the enemy's middle, swings the men round when they change homes."""
+    nobody = 99
+    assert [soldiers.fights(slot, 0, nobody) for slot in range(7)] == [0, 2, 1, 4, 3, 6, 5]
+    assert soldiers.fights(4, 1, nobody) == 0
+    assert (soldiers.fights(4, 1, 0), soldiers.fights(0, 1, 0)) == (3, 1)
+    assert (soldiers.fights(3, 0, 4), soldiers.fights(4, 0, 3)) == (0, 1)
 
 
 def test_a_wall_holds_a_leader_only_within_his_arrival_radius(soldiers):

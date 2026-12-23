@@ -687,6 +687,11 @@ static int drawn_off_field(const u8 *s)
     return (flags & 1) && !(flags & SQUAD_ON_FIELD) && !(flags & DISTANT_EXCLUDED) && formation_supported(s);
 }
 
+/** Whether a leader's steps wait: his squad carries him, but it stands, and he does not turn to a side (0x447080). */
+static int steps_wait(const struct kept_member *m)
+{
+    return m->body && !m->moved && !(m->c0 & 0x30);
+}
 static struct spot walker_spot(const struct kept *k, unsigned j)
 {
     struct spot r = {0};
@@ -694,7 +699,7 @@ static struct spot walker_spot(const struct kept *k, unsigned j)
     r.x = m->x, r.y = m->y, r.z = m->z, r.yaw = m->yaw;
     r.mounted = m->mounted;
     r.stood = 1, r.frame_off = m->frame_off;
-    r.running = m->state != 0 && (!m->body || m->moved);
+    r.running = m->state && !steps_wait(m);
     r.motion = m->state == 1 ? m->motion : m->state == 2 ? 5 : 0;
     r.mframe = m->state == 1 ? m->start_frame : m->run_frame;
     if (m->busy.active)
@@ -898,10 +903,10 @@ static struct facing facing_of(float yaw)
     f.target = atan2_x87(f.fx, f.fz);
     return f;
 }
-/** The turn of a member that stands (0x447080): after the think, before the step. A follower turns to lead, an officer
-    to guard. */
-static void unit_turn(const u8 *s, struct kept_member *m, const struct facing *lead, const struct facing *guard,
-                      float dt)
+/** The turn of a member that stands (0x447080): after the think, before the step. One with an opponent turns to him,
+    another follower to lead, another officer to guard. */
+static void unit_turn(const u8 *s, struct kept_member *m, const struct facing *opponent, const struct facing *lead,
+                      const struct facing *guard, float dt)
 {
     /* The turn's impulse lasts one tick more (0x4486D0). */
     if (m->c0 & 0x10)
@@ -910,15 +915,12 @@ static void unit_turn(const u8 *s, struct kept_member *m, const struct facing *l
         m->c0 &= ~0x20u, m->input = 0;
     if (m->mounted || m->uflags & (0x8400 | 0x2000 | 0x200000 | 0x800) || m->path)
         return;
-    const struct facing *f = lead;
-    if (m->uflags & 0x180) {
+    const struct facing *f = opponent ? opponent : lead;
+    if (!opponent && m->uflags & 0x180) {
         /* An officer turns only under the guard orders 3 and 4 (0x447080). */
-        if (s[0x79] != 3 && s[0x79] != 4)
+        if ((s[0x79] != 3 && s[0x79] != 4) || !m->body)
             return;
         f = guard;
-    }
-    if ((m->uflags & 0x180) && !m->body) {
-        return;
     }
     float fx = f->fx, fz = f->fz;
     float target = f->target, yaw = m->yaw, twopi = (float)*(const double *)0x6ce448;
