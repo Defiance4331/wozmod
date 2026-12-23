@@ -187,13 +187,54 @@ static int pe_weapon_slot(unsigned byte)
     return -1;
 }
 
-/** The format of a part of model, or PART_LEFT_OUT, also when its buffers are not there. */
-static int format_of(const u8 *model, const struct model_part *part)
+/** Finds the cloth that part t of model shows, by the model's draw lists. Returns 0 when the part cannot be hung from
+    its bones. */
+static int find_cloth(const u8 *model, u32 t, struct hung_cloth *out)
+{
+    const u8 *lists = RP(model, 48), *cloths = RP(model, 96), *maps = RP(model, 68);
+    const struct cloth *cloth = NULL;
+    for (u32 i = 0; lists && cloths && i < RWORD(lists, 4); i++) {
+        const u8 *list = RP(RP(lists, 12), 4 * i);
+        for (u32 j = 0; j < RWORD(list, 8) + RWORD(list, 12); j++) {
+            const u8 *item = RP(list, 36 + 4 * j);
+            const short kind = *(const short *)(item + 6), index = *(const short *)(item + 10);
+            for (u32 n = 0; kind == 1 && index >= 0 && (u32)index < RWORD(cloths, 0) && n < RWORD(item, 16); n++)
+                if (RWORD(item, 20 + 4 * n) == t)
+                    cloth = (const struct cloth *)(cloths + 4) + index;
+        }
+    }
+    const struct model_part *part = (const struct model_part *)RP(RP(model, 84), 4 + 4 * t);
+    if (!cloth || !cloth->rest || !cloth->holds || cloth->palette >= RWORD(maps, 0) || part->palette >= RWORD(maps, 0))
+        return 0;
+    const u32 *own = (const u32 *)RP(maps, 4 + 4 * cloth->palette),
+              *whole = (const u32 *)RP(maps, 4 + 4 * part->palette);
+    if (own[0] > CLOTH_BONES || whole[0] > CLOTH_BONES)
+        return 0;
+    *out = (struct hung_cloth){cloth, (const float(*)[4])cloth->rest, (const struct cloth_hold *)cloth->holds};
+    for (u32 j = 0; j < own[0]; j++) {
+        u32 same = 0;
+        while (same < whole[0] && memcmp(whole + 1 + 3 * same, own + 1 + 3 * j, 12))
+            same++;
+        if (same == whole[0])
+            return 0;
+        out->row[j] = same;
+    }
+    for (u32 p = 0; p < cloth->driven; p++)
+        for (u32 m = 0; m < (out->holds[p].count ? out->holds[p].count : 1); m++)
+            if (m >= 4 || out->holds[p].row[m] >= own[0])
+                return 0;
+    return 1;
+}
+/** The format of part t of model, or PART_LEFT_OUT, also when its buffers or its cloth are not there. */
+static int format_of(const u8 *model, u32 t)
 {
     const u8 *vertices = RP(model, 56);
+    const struct model_part *part = (const struct model_part *)RP(RP(model, 84), 4 + 4 * t);
     if (part->vertex_buffer >= RWORD(vertices, 0) || part->index_buffer >= RWORD(RP(model, 52), 0))
         return PART_LEFT_OUT;
-    return part_format(part->type, RWORD(vertices, 4 + 8 * part->vertex_buffer));
+    int format = part_format(part->type, RWORD(vertices, 4 + 8 * part->vertex_buffer));
+    struct hung_cloth hung;
+    return format == PART_CLOTH && !find_cloth(model, t, &hung) ? PART_LEFT_OUT : format;
 }
 
 /** The palette entries of model k, built on first use, or NULL when it cannot be drawn. */
@@ -217,7 +258,7 @@ static struct pe_model *pe_model_entries(unsigned k)
     }
     for (u32 t = 0; t < RWORD(parts, 0); t++) {
         const struct model_part *part = (const struct model_part *)RP(parts, 4 + 4 * t);
-        if (!format_of(md, part))
+        if (!format_of(md, t))
             continue;
         if (part->palette >= RWORD(maps, 0))
             return NULL;
@@ -332,8 +373,8 @@ static int pe_mesh(void *dev, int k, struct resident *b)
     u32 nv = 0, ni = 0;
     for (u32 t = 0; t < RWORD(parts, 0); t++) {
         const struct model_part *part = (const struct model_part *)RP(parts, 4 + 4 * t);
-        int format = format_of(model, part);
-        if (from.bone >= 0 && format == PART_SKINNED)
+        int format = format_of(model, t);
+        if (from.bone >= 0 && format > PART_RIGID)
             return 8;
         if (format)
             nv += part->corners, ni += 3 * part->indices;
@@ -351,7 +392,8 @@ static int pe_mesh(void *dev, int k, struct resident *b)
     for (int blended = 0; blended < 2 && !err; blended++) {
         for (u32 t = 0; t < RWORD(parts, 0) && !err; t++) {
             const struct model_part *part = (const struct model_part *)RP(parts, 4 + 4 * t);
-            if (!format_of(model, part) || part_blends(part->type) != blended)
+            const int format = format_of(model, t);
+            if (!format || part_blends(part->type) != blended)
                 continue;
             u32 stride = RWORD(vertices, 4 + 8 * part->vertex_buffer);
             const u8 *bv = RP(vertices, 8 + 8 * part->vertex_buffer), *bi = RP(strips, 4 + 4 * part->index_buffer);
@@ -373,7 +415,11 @@ static int pe_mesh(void *dev, int k, struct resident *b)
             if (!err && RC(v, 11, 5)(v, 0, 0, (u32)&src, 16) < 0)
                 err = 11;
             else if (!err) {
-                err = copy_corners(part, src, stride, entry, pal[0], out + b->vertices);
+                struct hung_cloth hung;
+                if (format == PART_CLOTH && find_cloth(model, t, &hung))
+                    err = copy_cloth(part, (const struct cloth_corner *)src, &hung, entry, pal[0], out + b->vertices);
+                else
+                    err = copy_corners(part, src, stride, entry, pal[0], out + b->vertices);
                 RC(v, 12, 1)(v);
             }
             if (!err && RC(i, 11, 5)(i, 0, 0, (u32)&strip, 16) < 0)

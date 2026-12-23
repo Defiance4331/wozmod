@@ -36,6 +36,11 @@ void row_of(const u32 *palette, u32 j, u32 bones, u32 *out) { palette_row(palett
 int corners(const struct model_part *part, const u8 *source, u32 stride, const int *entry, u32 bones, struct pe_vertex *out) {
     return copy_corners(part, source, stride, entry, bones, out);
 }
+int hang(const struct model_part *part, const void *source, const float (*rest)[4], const struct cloth_hold *holds, u32 driven,
+         const int *entry, struct pe_vertex *out) {
+    struct cloth cloth = {.points = 16, .driven = driven};
+    return copy_cloth(part, source, &(struct hung_cloth){&cloth, rest, holds, {1, 0}}, entry, 2, out);
+}
 #define RP(s, off) (*(u8 **)((u8 *)(s) + (off)))
 #include "soldier_texture.h"
 #include "soldier_view.h"
@@ -450,6 +455,20 @@ def test_a_corner_moves_with_every_bone_it_names(soldiers):
     at, weights, line = out[9:12], out[13:16], out[17:20]
     named = [round(line[i] * lines) * entries_a_line + round((at[i] * 3 * entries_a_line - .5) / 3) for i in range(3)]
     assert dict(zip(named, weights, strict=True)) == pytest.approx({90: .5, 3: .3, 85: .2})
+
+
+def test_officers_cloth_hangs_from_the_belt_as_modelled(soldiers):
+    """Bug: a cloth's two sets of weights are swapped, its height above the grid is lost, or the part the game lets swing
+    hangs from the wrong bone."""
+    grid = (ctypes.c_float * 64)(*[value for row in range(4) for place in range(4) for value in (place, row, 0, 1)])
+    belt = struct.pack("<8fI4B8x", *[0] * 4, .25, .75, 0, 0, 2, 0, 1, 0, 0)
+    corner = struct.pack("<8fI8f16B4f2f", .1, .2, .3, .4, .4, .3, .2, .1, 0, -1, 1, 0, 0, -1, 1, 0, 0, *range(16),
+                         0, 0, 2, .5, .6, .7)
+    out = (ctypes.c_float * 21)()
+    assert soldiers.hang(_part(0, 1, 0, 0), corner, grid, belt * 4, 4, (ctypes.c_int * 2)(0, 1), out) == 0
+    assert out[:5] == pytest.approx([2, 1, -.5, .6, .7])
+    assert out[6:9] == pytest.approx([0, 0, -1])
+    assert out[13:17] == pytest.approx([.6 + .4 * .75, .4 * .25, 0, 0])
 
 
 def _instructions(tokens):
