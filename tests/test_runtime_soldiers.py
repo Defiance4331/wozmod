@@ -4,6 +4,7 @@ import ctypes
 import math
 import os
 import shutil
+import struct
 import subprocess
 from pathlib import Path
 
@@ -27,7 +28,14 @@ typedef unsigned short u16;
 #include "soldier_hud.h"
 #include "soldier_lighting.h"
 typedef unsigned u32;
-#define RWORD(s, off) (*(const u32 *)((s) + (off)))
+#define RWORD(s, off) (*(const u32 *)((const u8 *)(s) + (off)))
+#include "soldier_vertex.h"
+#include "soldier_mesh.h"
+int strip(const struct model_part *part, const u16 *source, int shift, u16 *out) { return copy_strip(part, source, shift, out); }
+void row_of(const u32 *palette, u32 j, u32 bones, u32 *out) { palette_row(palette, j, bones, out, out + 1); }
+int corners(const struct model_part *part, const u8 *source, u32 stride, const int *entry, u32 bones, struct pe_vertex *out) {
+    return copy_corners(part, source, stride, entry, bones, out);
+}
 #define RP(s, off) (*(u8 **)((u8 *)(s) + (off)))
 #include "soldier_texture.h"
 #include "soldier_view.h"
@@ -62,7 +70,6 @@ void tint_surface(float *out, const float *surface, const float *tint) {
     apply_surface_tint(out, surface, tint);
 }
 
-#include "soldier_vertex.h"
 const struct soldier_element *vertex_layout(void) { return soldier_elements; }
 static unsigned queries;
 static void place_follower(const u8 *s, unsigned slot, float v[4], float yaw) {
@@ -392,6 +399,43 @@ def test_a_soldier_with_only_his_feet_outside_the_picture_is_drawn(soldiers):
         for side in 1, -1:
             shown, hidden = (side * (ahead + past * math.hypot(1, scale)) / scale for past in (reach - 5, reach + 5))
             assert (in_view(*spot(shown)), in_view(*spot(hidden))) == (1, 0), (scale, side)
+
+
+def _part(first_corner, corners, first_index, indices):
+    return (ctypes.c_uint * 14)(61, *[0] * 9, first_corner, corners, first_index, indices)
+
+
+def test_a_part_keeps_its_own_corners_in_the_shared_buffer(soldiers):
+    """Bug: hair or a mane, which starts in a buffer of its own, is joined to the corners of another part."""
+    source = (ctypes.c_uint16 * 8)(9, 9, 9, 4, 5, 6, 7, 8)
+    joined = (ctypes.c_uint16 * 9)()
+    assert soldiers.strip(_part(4, 5, 3, 5), source, 10 - 4, joined) == 9
+    assert [corner - 10 + 4 for corner in joined] == [4, 5, 6, 6, 5, 7, 6, 7, 8]
+    assert soldiers.strip(_part(4, 4, 3, 5), source, 0, joined) == -1
+
+
+def test_loose_hair_follows_the_bone_it_grows_from(soldiers):
+    """Bug: hair hangs on bones that the skeleton does not have, so an officer with loose hair is not drawn at all."""
+    row = (ctypes.c_uint * 2)()
+    palette = (ctypes.c_uint * 10)(3, 7, 21, 104, 5, 0, 4, 9, 21, 21)
+    drawn = []
+    for j in range(3):
+        soldiers.row_of(palette, j, 100, row)
+        drawn.append(tuple(row))
+    assert drawn == [(9, 21), (5, 4), (9, 21)]
+
+
+def test_a_corner_moves_with_every_bone_it_names(soldiers):
+    """Bug: the last weight, which the model leaves to be the rest, is lost, or an entry past the first line of the pose
+    texture is read from the first line."""
+    entries_a_line, lines, entries = 86, 16384, (3, 85, 90)
+    corner = struct.pack("<3f2f4B3fI2f", 1, 2, 3, .5, .3, 6, 0, 3, 0, 0, 1, 0, 0xFF, .1, .9)
+    out = (ctypes.c_float * 21)()
+    source = ctypes.create_string_buffer(bytes(len(corner)) + corner)
+    assert soldiers.corners(_part(1, 1, 0, 0), source, len(corner), (ctypes.c_int * 3)(*entries), 3, out) == 0
+    at, weights, line = out[9:12], out[13:16], out[17:20]
+    named = [round(line[i] * lines) * entries_a_line + round((at[i] * 3 * entries_a_line - .5) / 3) for i in range(3)]
+    assert dict(zip(named, weights, strict=True)) == pytest.approx({90: .5, 3: .3, 85: .2})
 
 
 def _instructions(tokens):

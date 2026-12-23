@@ -12,7 +12,7 @@ typedef long(__stdcall *res7)(void *, u32, u32, u32, u32, u32, u32);
 #include "soldier_roster.h"
 #include "soldier_texture.h"
 #include "soldier_view.h"
-enum { HORSE_MODEL = 0x92, HORSE_SET = 0x81, PE_BODIES = HORSE_MODEL + 1, WEAPON_BASE = HORSE_MODEL + 6 };
+enum { MOUNTS = 14, HORSE_MODEL = 0x92, HORSE_SET = 0x81, PE_BODIES = HORSE_MODEL + 1, WEAPON_BASE = HORSE_MODEL + 6 };
 #define DISTANT_EXCLUDED (SQUAD_NOT_READY & ~SQUAD_ON_FIELD)
 static u8 *member_cast(const u8 *s, unsigned j)
 {
@@ -26,12 +26,21 @@ static u8 *linked_horse(const u8 *rider)
 #define WEAPON_MODELS 580
 /** The bones weapon parts attach to (pe_wbone). */
 #define PE_WBONES 9
-#define KINDS (WEAPON_BASE + WEAPON_MODELS * PE_WBONES)
-#define CAP (SQUADS * 13 * 5)
+#define HORSE_PIECES 8
+#define KINDS (WEAPON_BASE + WEAPON_MODELS * PE_WBONES + HORSE_PIECES)
+/** A horse comes with up to five pieces, its mane one of them, and a man with up to four parts of a weapon. */
+#define CAP (SQUADS * 13 * 6)
 static u32 last_visible[SQUADS];
 static unsigned figures;
-static u16 pair_ids[PE_WBONES][WEAPON_MODELS], weapon_ids[KINDS], rig_ids[KINDS];
-#define DRAW_KEYS (KINDS + HORSE_MODEL * 255)
+/** A model without a skeleton of its own: its 44-byte entry in the game's table, and the pe_wbone index it hangs on, or
+    -1 for one that bends with the horse. */
+static struct static_model {
+    const u8 *record;
+    int bone;
+} static_models[KINDS];
+enum { COATS = WEAPON_BASE - HORSE_MODEL };
+static u16 pair_ids[PE_WBONES][WEAPON_MODELS], piece_mesh[HORSE_PIECES], piece_keys[HORSE_PIECES][COATS];
+#define DRAW_KEYS (KINDS + HORSE_MODEL * 255 + HORSE_PIECES * COATS)
 static u16 body_keys[HORSE_MODEL][256], key_mesh[DRAW_KEYS];
 static u8 key_variant[DRAW_KEYS];
 static unsigned next_pair, next_key;
@@ -44,6 +53,31 @@ static unsigned body_key(unsigned model, u8 variant)
         *key = next_key++;
         key_mesh[*key] = model;
         key_variant[*key] = variant;
+    }
+    return *key;
+}
+static unsigned weapon_key(unsigned id, unsigned bone)
+{
+    u16 *key = &pair_ids[bone][id];
+    if (!*key) {
+        *key = next_key++;
+        key_mesh[*key] = next_pair;
+        static_models[next_pair++] = (struct static_model){(const u8 *)0x8ac958 + 44 * id, bone};
+    }
+    return *key;
+}
+/** The key of a piece the game adds to a horse, such as its mane (0x4B3870), in the texture of its coat (0x46C35B). */
+static unsigned piece_key(unsigned id, unsigned coat)
+{
+    u16 *mesh = piece_mesh + id, *key = &piece_keys[id][coat];
+    if (!*mesh) {
+        *mesh = next_pair;
+        static_models[next_pair++] = (struct static_model){(const u8 *)0x8a4440 + 44 * id, -1};
+    }
+    if (!*key) {
+        *key = next_key++;
+        key_mesh[*key] = *mesh;
+        key_variant[*key] = coat;
     }
     return *key;
 }
@@ -65,11 +99,12 @@ static unsigned motion_index(const u8 *a)
 }
 
 static void *rv, *rp, *rd, *stream;
+/** A mesh on the graphics card. Its parts are in range, the opaque ones first. */
 struct resident {
-    void *vb, *ib, *texture;
-    u32 vertices, indices, parts;
+    void *vb, *ib;
+    u32 vertices, indices, parts, opaque;
     struct surface {
-        u32 start, index, length;
+        u32 index, length;
         const float *color;
     } range[32];
 };
@@ -294,6 +329,9 @@ static void clear_outfits(void)
     memset(bank, 0, sizeof bank);
 
     memset(pair_ids, 0, sizeof pair_ids);
+    memset(piece_mesh, 0, sizeof piece_mesh);
+    memset(piece_keys, 0, sizeof piece_keys);
+    memset(key_variant, 0, sizeof key_variant);
     memset(body_keys, 0, sizeof body_keys);
     memset(totals, 0, sizeof totals);
     next_pair = next_key = WEAPON_BASE;
@@ -312,6 +350,26 @@ static int res_init(void *dev)
         return 4;
     return 0;
 }
+enum { D3DRS_ZENABLE = 7, D3DRS_ZWRITEENABLE = 14, D3DRS_ALPHATESTENABLE = 15, D3DRS_SRCBLEND = 19,
+       D3DRS_DESTBLEND = 20, D3DRS_CULLMODE = 22, D3DRS_ZFUNC = 23, D3DRS_ALPHAREF = 24, D3DRS_ALPHAFUNC = 25,
+       D3DRS_ALPHABLENDENABLE = 27, D3DRS_FOGENABLE = 28, D3DRS_SEPARATEALPHABLENDENABLE = 206 };
+enum { D3DCMP_LESSEQUAL = 4, D3DCMP_GREATER = 5, D3DCULL_CW = 2, D3DBLEND_SRCALPHA = 5,
+       D3DBLEND_INVSRCALPHA = 6 };
+static int set_states(void *dev, const u32 (*states)[2], unsigned count)
+{
+    for (unsigned i = 0; i < count; i++)
+        if (RC(dev, 57, 3)(dev, states[i][0], states[i][1]) < 0)
+            return 0;
+    return 1;
+}
+/** How the parts of a model are drawn, as 0x5BF600 does it: the opaque ones, then of the see-through ones the solid
+    pixels, which hide what is behind them, and last their soft edges, which do not. */
+enum { OPAQUE_PARTS, SOLID_PIXELS, SOFT_EDGES, DRAW_STEPS };
+static const u32 step_states[DRAW_STEPS][3][2] = {
+    {{D3DRS_ALPHAFUNC, D3DCMP_GREATER}, {D3DRS_ALPHAREF, 0}, {D3DRS_ZWRITEENABLE, 1}},
+    {{D3DRS_ALPHAFUNC, D3DCMP_GREATER}, {D3DRS_ALPHAREF, 192}, {D3DRS_ZWRITEENABLE, 1}},
+    {{D3DRS_ALPHAFUNC, D3DCMP_LESSEQUAL}, {D3DRS_ALPHAREF, 192}, {D3DRS_ZWRITEENABLE, 0}},
+};
 static int render_units(void *dev, float *m)
 {
     int why = res_init(dev);
@@ -330,24 +388,17 @@ static int render_units(void *dev, float *m)
         buf[offsets[keys[i]]++] = items[i];
     }
     RC(stream, 12, 1)(stream);
-    enum { D3DRS_ZENABLE = 7, D3DRS_ZWRITEENABLE = 14, D3DRS_ALPHATESTENABLE = 15, D3DRS_SRCBLEND = 19,
-           D3DRS_DESTBLEND = 20, D3DRS_CULLMODE = 22, D3DRS_ZFUNC = 23, D3DRS_ALPHABLENDENABLE = 27,
-           D3DRS_FOGENABLE = 28, D3DRS_SEPARATEALPHABLENDENABLE = 206 };
-    enum { D3DCMP_LESSEQUAL = 4, D3DCULL_CW = 2, D3DBLEND_SRCALPHA = 5, D3DBLEND_INVSRCALPHA = 6 };
-#define SET(n, x)                                                                                                      \
-    if (RC(dev, 57, 3)(dev, n, x) < 0)                                                                                 \
-    return 21
-    SET(D3DRS_ZENABLE, 1);
-    SET(D3DRS_ZWRITEENABLE, 1);
-    SET(D3DRS_ZFUNC, D3DCMP_LESSEQUAL);
-    SET(D3DRS_CULLMODE, D3DCULL_CW);
-    SET(D3DRS_FOGENABLE, 0);
-    SET(D3DRS_ALPHATESTENABLE, 0);
-    SET(D3DRS_ALPHABLENDENABLE, 1);
-    SET(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
-    SET(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
-    SET(D3DRS_SEPARATEALPHABLENDENABLE, 0);
-#undef SET
+    static const u32 states[][2] = {{D3DRS_ZENABLE, 1},
+                                    {D3DRS_ZFUNC, D3DCMP_LESSEQUAL},
+                                    {D3DRS_FOGENABLE, 0},
+                                    {D3DRS_ALPHATESTENABLE, 1},
+                                    {D3DRS_CULLMODE, D3DCULL_CW},
+                                    {D3DRS_ALPHABLENDENABLE, 1},
+                                    {D3DRS_SRCBLEND, D3DBLEND_SRCALPHA},
+                                    {D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA},
+                                    {D3DRS_SEPARATEALPHABLENDENABLE, 0}};
+    if (!set_states(dev, states, sizeof states / sizeof *states))
+        return 21;
     if (RC(dev, 87, 2)(dev, (u32)rd) < 0 || RC(dev, 92, 2)(dev, (u32)rv) < 0 || RC(dev, 107, 2)(dev, (u32)rp) < 0 ||
         RC(dev, 94, 4)(dev, 0, (u32)m, 4) < 0 || RC(dev, 102, 3)(dev, 1, 0x80000001) < 0)
         return 22;
@@ -360,41 +411,43 @@ static int render_units(void *dev, float *m)
     }
     float base_tint[3];
     stage_base_tint(*(const u32 *)0x801AA8, *(const float *const *)0xC23918, *(const float *)0x78EDC4, base_tint);
-    for (int key = 0; key < next_key; key++) {
-        u32 count = totals[key];
-        if (!count)
-            continue;
-        /* The six coats share one mesh (0x46AE6C). */
-        int k = key >= WEAPON_BASE ? key_mesh[key] : key >= HORSE_MODEL ? HORSE_MODEL : key;
-        struct resident *b = bank + k;
-        if (!b->vb && pe_mesh(dev, k, b))
-            continue;
-        void *texture = b->texture;
-        if (k < PE_BODIES) {
-            const u8 *textures = RP(0x8b6b24, 188 * k);
+    for (int step = 0; step < DRAW_STEPS; step++) {
+        if (!set_states(dev, step_states[step], sizeof step_states[step] / sizeof *step_states[step]))
+            return 21;
+        for (int key = 0; key < next_key; key++) {
+            u32 count = totals[key];
+            if (!count)
+                continue;
+            /* The six coats share one mesh (0x46AE6C). */
+            int k = key >= WEAPON_BASE ? key_mesh[key] : key >= HORSE_MODEL ? HORSE_MODEL : key;
+            struct resident *b = bank + k;
+            if (!b->vb && (step || pe_mesh(dev, k, b)))
+                continue;
+            u32 part = step ? b->opaque : 0, end = step ? b->parts : b->opaque;
+            if (part == end)
+                continue;
+            struct mesh_source from = mesh_source(k);
             unsigned variant = key >= WEAPON_BASE ? key_variant[key] : key - k;
-            if (!textures || !(texture = soldier_texture(textures, variant, RWORD(0x8b6b40, 188 * k))))
+            void *texture = from.textures ? soldier_texture(from.textures, variant, from.texture_stride) : 0;
+            if (!texture)
                 continue;
-        }
-        if (RC(dev, 65, 3)(dev, 0, (u32)texture) < 0 || RC(dev, 104, 2)(dev, (u32)b->ib) < 0 ||
-            RC(dev, 100, 5)(dev, 0, (u32)b->vb, 0, sizeof(struct pe_vertex)) < 0)
-            return 23;
-        if (RC(dev, 102, 3)(dev, 0, 0x40000000 | count) < 0 ||
-            RC(dev, 100, 5)(dev, 1, (u32)stream, (offsets[key] - count) * sizeof(*buf), sizeof(*buf)) < 0)
-            return 24;
-        for (u32 part = 0; part < b->parts; part++) {
-            const struct surface *surface = b->range + part;
-            if (!surface->length)
-                continue;
-            float colors[12];
-            if (k < PE_BODIES)
+            if (RC(dev, 65, 3)(dev, 0, (u32)texture) < 0 || RC(dev, 104, 2)(dev, (u32)b->ib) < 0 ||
+                RC(dev, 100, 5)(dev, 0, (u32)b->vb, 0, sizeof(struct pe_vertex)) < 0)
+                return 23;
+            if (RC(dev, 102, 3)(dev, 0, 0x40000000 | count) < 0 ||
+                RC(dev, 100, 5)(dev, 1, (u32)stream, (offsets[key] - count) * sizeof(*buf), sizeof(*buf)) < 0)
+                return 24;
+            for (; part < end; part++) {
+                const struct surface *surface = b->range + part;
+                if (!surface->length)
+                    continue;
+                float colors[12];
                 apply_surface_tint(colors, surface->color, base_tint);
-            else
-                memcpy(colors, surface->color, sizeof colors);
-            if (material && RC(dev, 109, 4)(dev, 7, (u32)colors, 3) < 0)
-                return 27;
-            if (R7(dev, 82)(dev, 4, 0, 0, b->vertices, surface->index, surface->length / 3) < 0)
-                return 25;
+                if (material && RC(dev, 109, 4)(dev, 7, (u32)colors, 3) < 0)
+                    return 27;
+                if (R7(dev, 82)(dev, 4, 0, 0, b->vertices, surface->index, surface->length / 3) < 0)
+                    return 25;
+            }
         }
     }
     return 0;
@@ -530,7 +583,7 @@ static void formations(void *dev)
                 unsigned mount_bit = 1u << (j + NO_MEMBER);
                 if (!riding)
                     owners[i].active &= ~mount_bit;
-                unsigned coat = 0;
+                unsigned coat = 0, selector = 0;
                 if (riding) {
                     unsigned gait;
                     float phase;
@@ -548,7 +601,7 @@ static void formations(void *dev)
                         frame = pe_wrap(clock, pe_last_frame(ps, motion));
                     }
                     /* The mount (0x43FE13) maps to its coat at 0x4B3800. */
-                    unsigned selector = horse ? horse[0xf3c] : cast[8];
+                    selector = horse ? horse[0xf3c] : cast[8];
                     coat = ((const u8 *)0x7925ec)[selector];
                     if (HORSE_MODEL + coat >= WEAPON_BASE)
                         continue;
@@ -570,6 +623,16 @@ static void formations(void *dev)
                         keys[figures] = HORSE_MODEL + coat;
                         totals[HORSE_MODEL + coat]++;
                         items[figures++] = (struct res_item){x, y, z, sn, cs, alpha, 0, 0};
+                        for (unsigned piece = 0; piece < 5 && selector < MOUNTS; piece++) {
+                            unsigned id = ((const u8 *)0x792610)[5 * selector + piece];
+                            if (id >= HORSE_PIECES || !RP(0x8a4448, 44 * id))
+                                continue;
+                            unsigned part_key = piece_key(id, coat);
+                            keys[figures] = part_key;
+                            totals[part_key]++;
+                            items[figures] = items[figures - 1];
+                            figure_pose[figures++] = begin;
+                        }
                     }
                 }
                 if (!draw_body)
@@ -603,13 +666,7 @@ static void formations(void *dev)
                                 (part < 2 && (animated == 3 || animated == part + 1)) ||
                                 pe_local(skel, pe_wbone[wb]) < 0)
                                 continue;
-                            key = pair_ids[wb][id];
-                            if (!key) {
-                                unsigned pair = next_pair++;
-                                key = pair_ids[wb][id] = next_key++;
-                                key_mesh[key] = pair;
-                                weapon_ids[pair] = id, rig_ids[pair] = wb;
-                            }
+                            key = weapon_key(id, wb);
                             keys[figures] = key;
                             totals[key]++;
                             items[figures] = items[figures - 1];

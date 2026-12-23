@@ -1,4 +1,5 @@
 #include "soldier_rows.h"
+#include "soldier_mesh.h"
 #define PE_BONES 256
 typedef void(__attribute__((thiscall)) * pe_fill_fn)(void *pose);
 typedef void(__attribute__((thiscall)) * pe_sample_fn)(void *pose, int sub, u32 clip, float seconds);
@@ -23,7 +24,7 @@ struct pe_entry {
 };
 struct pe_model {
     u8 built, err;
-    u16 n;
+    u16 n, bones;
     struct pe_entry e[PE_ENTRIES];
 };
 static struct pe_model pe_models[PE_BODIES];
@@ -186,6 +187,15 @@ static int pe_weapon_slot(unsigned byte)
     return -1;
 }
 
+/** The format of a part of model, or PART_LEFT_OUT, also when its buffers are not there. */
+static int format_of(const u8 *model, const struct model_part *part)
+{
+    const u8 *vertices = RP(model, 56);
+    if (part->vertex_buffer >= RWORD(vertices, 0) || part->index_buffer >= RWORD(RP(model, 52), 0))
+        return PART_LEFT_OUT;
+    return part_format(part->type, RWORD(vertices, 4 + 8 * part->vertex_buffer));
+}
+
 /** The palette entries of model k, built on first use, or NULL when it cannot be drawn. */
 static struct pe_model *pe_model_entries(unsigned k)
 {
@@ -200,20 +210,21 @@ static struct pe_model *pe_model_entries(unsigned k)
     if (!parts || !maps || !inv)
         return NULL;
     unsigned bones = *(const u16 *)(RP(skel, 0) + 0xa);
-    pm->n = PE_WBONES;
+    pm->n = PE_WBONES, pm->bones = bones;
     for (int i = 0; i < PE_WBONES; i++) {
         int l = pe_local(skel, pe_wbone[i]);
         pm->e[i] = (struct pe_entry){-1, (short)(l >= 0 && l < (int)bones ? l : -1)};
     }
     for (u32 t = 0; t < RWORD(parts, 0); t++) {
-        u32 *part = (u32 *)RP(parts, 4 + 4 * t);
-        if (part[1] || part[7] || part[0] != 53)
+        const struct model_part *part = (const struct model_part *)RP(parts, 4 + 4 * t);
+        if (!format_of(md, part))
             continue;
-        if (part[2] >= RWORD(maps, 0))
+        if (part->palette >= RWORD(maps, 0))
             return NULL;
-        u32 *pal = (u32 *)RP(maps, 4 + 4 * part[2]);
+        u32 *pal = (u32 *)RP(maps, 4 + 4 * part->palette);
         for (u32 j = 0; j < pal[0]; j++) {
-            u32 slot = pal[1 + j * 3], joint = pal[3 + j * 3] & 65535, n;
+            u32 slot, joint, n;
+            palette_row(pal, j, bones, &slot, &joint);
             if (slot >= RWORD(inv, 0) || joint >= bones)
                 return NULL;
             for (n = PE_WBONES; n < pm->n; n++)
@@ -231,10 +242,29 @@ static struct pe_model *pe_model_entries(unsigned k)
     pm->err = 0;
     return pm;
 }
-static int pe_entry_index(const struct pe_model *pm, u32 slot, u32 joint)
+/** Where mesh k comes from. palette is the pose row it moves with. bone is the palette entry a weapon hangs on, else
+    -1. record is the static model's entry in the game's table, NULL for a body. */
+struct mesh_source {
+    const u8 *model, *textures, *record;
+    u32 texture_stride;
+    const struct pe_model *palette;
+    int bone;
+};
+static struct mesh_source mesh_source(int k)
+{
+    if (k < PE_BODIES)
+        return (struct mesh_source){RP(0x8b6b3c, 188 * k), RP(0x8b6b24, 188 * k), NULL, RWORD(0x8b6b40, 188 * k),
+                                    pe_model_entries(k), -1};
+    const u8 *record = static_models[k].record, *holder = RP(record, 0);
+    int bone = static_models[k].bone;
+    return (struct mesh_source){RP(record, 8), holder ? RP(holder, 0) : NULL, record, RWORD(record, 12),
+                                bone < 0 ? pe_model_entries(HORSE_MODEL) : NULL, bone};
+}
+/** The palette entry of joint, with inverse bind slot, or with whichever is there for a slot below 0. */
+static int pe_entry_index(const struct pe_model *pm, int slot, u32 joint)
 {
     for (int n = PE_WBONES; n < pm->n; n++)
-        if (pm->e[n].slot == (short)slot && pm->e[n].joint == (short)joint)
+        if ((slot < 0 || pm->e[n].slot == (short)slot) && pm->e[n].joint == (short)joint)
             return n;
     return -1;
 }
@@ -270,142 +300,99 @@ static void pe_skin_row(const struct pe_model *pm, const u8 *inv, float *pose, i
 
 #pragma GCC push_options
 #pragma GCC target("sse2,fpmath=sse")
+/** Finds the pose-row entry of every bone in a part's palette pal. A horse piece has the horse's inverse binds under
+    numbers of its own, so its joints alone name the entry. */
+static int find_entries(const struct mesh_source *from, const u32 *pal, int entry[PART_BONES])
+{
+    if (!pal[0] || pal[0] > PART_BONES)
+        return 14;
+    for (u32 j = 0; j < pal[0]; j++) {
+        if (from->bone >= 0) {
+            entry[j] = from->bone;
+            continue;
+        }
+        u32 slot, joint;
+        palette_row(pal, j, from->palette->bones, &slot, &joint);
+        if ((entry[j] = pe_entry_index(from->palette, from->record ? -1 : (int)slot, joint)) < 0)
+            return 15;
+    }
+    return 0;
+}
+/** Builds mesh k from every part the renderer can pose, the opaque ones first. Returns 0 or an error number. */
 static int pe_mesh(void *dev, int k, struct resident *b)
 {
-    int weapon = k >= PE_BODIES;
-    u8 *model, *textures;
-    struct pe_model *pm = NULL;
-    if (weapon) {
-        u8 *slot = (u8 *)0x8ac958 + 44 * weapon_ids[k];
-        model = RP(slot, 8);
-        textures = RP(slot, 0) ? RP(RP(slot, 0), 0) : 0;
-    } else {
-        model = RP(0x8b6b3c, 188 * k);
-        textures = RP(0x8b6b24, 188 * k);
-        if (!(pm = pe_model_entries(k)))
-            return 30;
-    }
-    if (!model || !textures || !RWORD(textures, 8) || (weapon && !RP(textures, 20)))
-        return 5;
-    b->texture = weapon ? RP(RP(textures, 20), 0) : soldier_texture(textures, 0, 1);
-    if (!b->texture)
-        return 6;
-    u8 *vb = RP(model, 56), *ib = RP(model, 52), *parts = RP(model, 84), *maps = RP(model, 68);
-    if (!vb || !ib || !maps || !parts || !RWORD(vb, 0) || !RWORD(ib, 0))
+    struct mesh_source from = mesh_source(k);
+    const u8 *model = from.model;
+    if (!from.palette && from.bone < 0)
+        return 30;
+    if (!model || !RP(model, 56) || !RP(model, 52) || !RP(model, 68) || !RP(model, 84) || !RP(model, 72))
         return 7;
-    u32 stride = RWORD(vb, 4);
-    if (weapon ? stride != 36 : (stride != 44 && stride != 48 && stride != 52))
-        return 8;
-    u8 *bv = RP(vb, 8), *bi = RP(ib, 4);
-    if (!bv || !bi)
-        return 9;
-    void *v = RP(bv, 12), *i = RP(bi, 12);
-    u32 nv = RWORD(bv, 20) / stride, ni = RWORD(bi, 24);
-    if (!nv || !ni || nv > 20000 || ni > 60000 || !v || !i)
-        return 9;
-    u8 *src = 0;
-    u16 *ix = 0, *idx = 0;
-    struct pe_vertex *out = 0;
-    int err = 10;
-    if (R7(dev, 26)(dev, nv * sizeof(*out), 8, 0, 1, (u32)&b->vb, 0) < 0 ||
-        R7(dev, 27)(dev, ni * 6, 8, 101, 1, (u32)&b->ib, 0) < 0)
-        goto end;
-    err = 11;
-    if (RC(v, 11, 5)(v, 0, 0, (u32)&src, 16) < 0 || RC(i, 11, 5)(i, 0, 0, (u32)&ix, 16) < 0 ||
-        RC(b->vb, 11, 5)(b->vb, 0, 0, (u32)&out, 0) < 0 || RC(b->ib, 11, 5)(b->ib, 0, 0, (u32)&idx, 0) < 0)
-        goto end;
-    memset(out, 0, nv * sizeof(*out));
-    b->vertices = nv, b->parts = 0, b->indices = 0;
+    const u8 *vertices = RP(model, 56), *strips = RP(model, 52), *parts = RP(model, 84), *maps = RP(model, 68),
+             *colors = RP(model, 72);
+    u32 nv = 0, ni = 0;
     for (u32 t = 0; t < RWORD(parts, 0); t++) {
-        u32 *part = (u32 *)RP(parts, 4 + 4 * t);
-        if (part[1] || part[7] || (!weapon && part[0] != 53))
-            continue;
-        err = 12;
-        if (part[2] >= RWORD(maps, 0) || part[10] + part[11] > nv || part[12] + part[13] > ni)
-            goto end;
-        u32 *pal = (u32 *)RP(maps, 4 + 4 * part[2]);
-        u8 *colors = RP(model, 72);
-        if (!colors || part[3] >= RWORD(colors, 0) || b->parts >= 32)
-            goto end;
-        struct surface *surface = b->range + b->parts++;
-        *surface = (struct surface){part[12], b->indices, 0, (float *)(colors + 16 + 64 * part[3])};
-        for (u32 j = 2; j < part[13]; j++) {
-            u16 *z = ix + part[12] + j - 2;
-            if (z[0] == z[1] || z[1] == z[2] || z[0] == z[2])
-                continue;
-            if (z[0] >= nv || z[1] >= nv || z[2] >= nv || b->indices + 3 > ni * 3) {
-                err = 13;
-                goto end;
-            }
-            idx[b->indices++] = z[j & 1];
-            idx[b->indices++] = z[1 - (j & 1)];
-            idx[b->indices++] = z[2];
-        }
-        surface->length = b->indices - surface->index;
-        const float first = (3 * (weapon ? rig_ids[k] : 0) + 0.5f) / PE_W;
-        if (weapon) {
-            for (u32 j = part[10]; j < part[10] + part[11]; j++) {
-                float *s = (float *)(src + j * stride);
-                out[j] = (struct pe_vertex){s[0],
-                                            s[1],
-                                            s[2],
-                                            s[7],
-                                            s[8],
-                                            RWORD(s, 24),
-                                            {s[3], s[4], s[5]},
-                                            {first, first, first, first},
-                                            {1, 0, 0, 0},
-                                            {0, 0, 0, 0}};
-            }
-            continue;
-        }
-        int entry[32];
-        if (pal[0] > 32) {
-            err = 14;
-            goto end;
-        }
-        for (u32 j = 0; j < pal[0]; j++)
-            if ((entry[j] = pe_entry_index(pm, pal[1 + j * 3], pal[3 + j * 3] & 65535)) < 0) {
-                err = 15;
-                goto end;
-            }
-        for (u32 j = part[10]; j < part[10] + part[11]; j++) {
-            float *s = (float *)(src + j * stride);
-            int weights = (stride - 40) / 4;
-            u8 *bones = (u8 *)(s + 3 + weights);
-            float *n = (float *)(bones + 4), rest = 1;
-            struct pe_vertex *o = out + j;
-            *o = (struct pe_vertex){s[0],
-                                    s[1],
-                                    s[2],
-                                    n[4],
-                                    n[5],
-                                    RWORD(n, 12),
-                                    {n[0], n[1], n[2]},
-                                    {first, first, first, first},
-                                    {0, 0, 0, 0},
-                                    {0, 0, 0, 0}};
-            for (int m = 0; m <= weights; m++) {
-                float wt = m == weights ? rest : s[3 + m];
-                rest -= wt;
-                if (wt <= 0)
-                    continue;
-                if (bones[m] % 3 || bones[m] / 3 >= pal[0]) {
-                    err = 17;
-                    goto end;
-                }
-                int en = entry[bones[m] / 3];
-                o->at[m] = (3 * (en % PE_LINE) + 0.5f) / PE_W, o->dv[m] = (float)(en / PE_LINE) / PE_H,
-                o->weight[m] = wt;
-            }
-        }
+        const struct model_part *part = (const struct model_part *)RP(parts, 4 + 4 * t);
+        int format = format_of(model, part);
+        if (from.bone >= 0 && format == PART_SKINNED)
+            return 8;
+        if (format)
+            nv += part->corners, ni += 3 * part->indices;
     }
-    err = b->indices ? 0 : 19;
-end:
-    if (src)
-        RC(v, 12, 1)(v);
-    if (ix)
-        RC(i, 12, 1)(i);
+    if (!nv || nv > 65535 || ni > 200000)
+        return 9;
+    struct pe_vertex *out = 0;
+    u16 *idx = 0;
+    int err = 0;
+    if (R7(dev, 26)(dev, nv * sizeof(*out), 8, 0, 1, (u32)&b->vb, 0) < 0 ||
+        R7(dev, 27)(dev, ni * 2, 8, 101, 1, (u32)&b->ib, 0) < 0 ||
+        RC(b->vb, 11, 5)(b->vb, 0, 0, (u32)&out, 0) < 0 || RC(b->ib, 11, 5)(b->ib, 0, 0, (u32)&idx, 0) < 0)
+        err = 10;
+    b->vertices = b->indices = b->parts = b->opaque = 0;
+    for (int blended = 0; blended < 2 && !err; blended++) {
+        for (u32 t = 0; t < RWORD(parts, 0) && !err; t++) {
+            const struct model_part *part = (const struct model_part *)RP(parts, 4 + 4 * t);
+            if (!format_of(model, part) || part_blends(part->type) != blended)
+                continue;
+            u32 stride = RWORD(vertices, 4 + 8 * part->vertex_buffer);
+            const u8 *bv = RP(vertices, 8 + 8 * part->vertex_buffer), *bi = RP(strips, 4 + 4 * part->index_buffer);
+            void *v = bv ? RP(bv, 12) : 0, *i = bi ? RP(bi, 12) : 0;
+            if (!v || !i || part->palette >= RWORD(maps, 0) || part->material >= RWORD(colors, 0) ||
+                (part->first_corner + part->corners) * stride > RWORD(bv, 20) ||
+                part->first_index + part->indices > RWORD(bi, 24) ||
+                b->parts >= sizeof b->range / sizeof *b->range) {
+                err = 12;
+                break;
+            }
+            const u8 *src = 0;
+            const u16 *strip = 0;
+            const u32 *pal = (const u32 *)RP(maps, 4 + 4 * part->palette);
+            int entry[PART_BONES];
+            struct surface *surface = b->range + b->parts++;
+            *surface = (struct surface){b->indices, 0, (const float *)(colors + 16 + 64 * part->material)};
+            err = find_entries(&from, pal, entry);
+            if (!err && RC(v, 11, 5)(v, 0, 0, (u32)&src, 16) < 0)
+                err = 11;
+            else if (!err) {
+                err = copy_corners(part, src, stride, entry, pal[0], out + b->vertices);
+                RC(v, 12, 1)(v);
+            }
+            if (!err && RC(i, 11, 5)(i, 0, 0, (u32)&strip, 16) < 0)
+                err = 11;
+            else if (!err) {
+                int added = copy_strip(part, strip, (int)b->vertices - (int)part->first_corner, idx + b->indices);
+                RC(i, 12, 1)(i);
+                if (added < 0)
+                    err = 13;
+                else
+                    surface->length = added, b->indices += added;
+            }
+            b->vertices += part->corners;
+        }
+        if (!blended)
+            b->opaque = b->parts;
+    }
+    if (!err && !b->indices)
+        err = 19;
     if (out)
         RC(b->vb, 12, 1)(b->vb);
     if (idx)
