@@ -21,69 +21,115 @@ struct pose_request {
 static struct pose_request requests[FIGURE_LIMIT];
 static unsigned pose_count;
 static float pose_v[FIGURE_LIMIT];
-/** A pose in the atlas. parent is the row of its horse's pose + 1, or 0 for a pose with a root of its own. */
+/** A pose in the texture, at the index of its first row. horse is the pose of a rider's horse, in the row saddle, or
+    none. used is the last frame that asked for it, and next the one after it in its chain. */
 struct pose_slot {
-    struct pose_request pose;
-    unsigned row, parent;
+    struct pose_request pose, horse;
+    unsigned used, saddle;
+    struct pose_slot *next;
 };
-static struct pose_slot atlas[2 * PE_H];
-_Static_assert(sizeof atlas / sizeof *atlas > PE_H, "place_poses must reach an empty slot");
-static unsigned atlas_rows;
+static struct pose_slot atlas[PE_H];
+static struct pose_slot *chains[2 * PE_H];
 static struct pose_slot *missing[FIGURE_LIMIT];
 static unsigned missing_count;
 /** The pose texture's height: twice what the largest frame so far needed, or more. pose_v stays in units of PE_H. */
 #define PE_ROWS_FIRST 1024
 static unsigned pe_rows = PE_ROWS_FIRST;
+/** The row where the next pose goes, the number of this frame, and how many rows it asks for. */
+static unsigned next_row, pose_frame = 1, frame_rows;
 
 static void empty_atlas(void)
 {
     memset(atlas, 0, sizeof atlas);
-    atlas_rows = 0;
+    memset(chains, 0, sizeof chains);
+    next_row = frame_rows = 0;
 }
 
+static int same_pose(const struct pose_request *a, const struct pose_request *b)
+{
+    return a->clip == b->clip && a->model == b->model && a->entry == b->entry && a->frame == b->frame &&
+           a->set == b->set && !memcmp(&a->from, &b->from, sizeof a->from);
+}
+static struct pose_slot **chain_of(const struct pose_request *pose, const struct pose_request *horse)
+{
+    unsigned words[] = {0, 0, 0, 0, pose->clip >> 4, pose->model}, key = 0;
+    memcpy(words, &pose->frame, 4), memcpy(words + 1, &pose->from.frame, 8), memcpy(words + 3, &horse->frame, 4);
+    for (unsigned i = 0; i < sizeof words / sizeof *words; i++)
+        key = (key ^ words[i] ^ words[i] >> 16) * 2654435761u;
+    return chains + (key >> (32 - __builtin_ctz(2 * PE_H)));
+}
+/** Empties the rows of a pose. */
+static void forget_pose(struct pose_slot *slot)
+{
+    struct pose_slot **at = chain_of(&slot->pose, &slot->horse);
+    while (*at != slot)
+        at = &(*at)->next;
+    *at = slot->next;
+    memset(slot, 0, slot->pose.lines * sizeof *slot);
+}
+/** Takes the next so many rows in a line that neither this frame nor the last one asked for. Returns NULL when there
+    are none up to the end of the texture. */
+static struct pose_slot *take_rows(unsigned lines)
+{
+    unsigned row = next_row;
+    for (unsigned found = 0; found < lines; row++) {
+        if (row == pe_rows)
+            return NULL;
+        found = atlas[row].used + 1 < pose_frame ? found + 1 : 0;
+    }
+    next_row = row;
+    for (unsigned i = row - lines; i < row; i++)
+        if (atlas[i].pose.clip)
+            forget_pose(atlas + i);
+    return atlas + row - lines;
+}
+/** Gives every request its row, in pose_v, and lists the new poses in the order of their rows. Returns 0, and lists
+    none, when they do not fit between next_row and the end of the texture. */
 static int place_poses(void)
 {
+    static const struct pose_request none;
+    unsigned row = 0;
     missing_count = 0;
     for (unsigned i = 0; i < pose_count; ++i) {
-        struct pose_request p = requests[i];
-        unsigned parent = p.riding ? (unsigned)(pose_v[i - 1] * PE_H) + 1 : 0;
-        unsigned bits, from[2];
-        memcpy(&bits, &p.frame, sizeof bits);
-        memcpy(from, &p.from.frame, sizeof from);
-        bits ^= (from[0] * 31 + from[1]) * 40503u;
-        unsigned key =
-            ((bits ^ (bits >> 16) ^ (p.clip >> 4) ^ p.model ^ parent) * 2654435761u) >> (32 - __builtin_ctz(2 * PE_H));
-        struct pose_slot *slot = atlas + key;
-        while (slot->pose.clip) {
-            struct pose_request *q = &slot->pose;
-            if (q->clip == p.clip && q->model == p.model && q->entry == p.entry && q->frame == p.frame &&
-                q->set == p.set && slot->parent == parent && !memcmp(&q->from, &p.from, sizeof p.from))
-                break;
-            key = (key + 1) % (2 * PE_H);
-            slot = atlas + key;
-        }
-        if (!slot->pose.clip) {
-            unsigned lines = p.lines;
-            if (atlas_rows + lines > pe_rows)
+        const struct pose_request *pose = requests + i, *horse = pose->riding ? pose - 1 : &none;
+        struct pose_slot **chain = chain_of(pose, horse), *slot = *chain;
+        while (slot && !(same_pose(&slot->pose, pose) && same_pose(&slot->horse, horse)))
+            slot = slot->next;
+        if (!slot) {
+            slot = take_rows(pose->lines);
+            if (!slot) {
+                while (missing_count) {
+                    slot = missing[--missing_count];
+                    frame_rows -= slot->pose.lines;
+                    forget_pose(slot);
+                }
                 return 0;
-            *slot = (struct pose_slot){p, atlas_rows, parent};
-            atlas_rows += lines;
-            missing[missing_count++] = slot;
+            }
+            *slot = (struct pose_slot){*pose, *horse, 0, row, *chain};
+            *chain = missing[missing_count++] = slot;
         }
-        pose_v[i] = (slot->row + .5f) / PE_H;
+        if (slot->used != pose_frame)
+            frame_rows += pose->lines;
+        for (unsigned line = 0; line < pose->lines; line++)
+            slot[line].used = pose_frame;
+        row = (unsigned)(slot - atlas);
+        pose_v[i] = (row + .5f) / PE_H;
     }
     return 1;
 }
 
-/** Gives every request its row, in pose_v, and returns the first row to upload. A full atlas starts over from row 0,
-    in a texture twice as high when this frame alone fills more than half of it. */
-static unsigned plan_rows(void)
+/** Gives every request its row. New poses go round the texture over the oldest, and a frame's never lie at both its
+    ends, as DXVK uploads all the rows between two that change
+    (https://github.com/doitsujin/dxvk/blob/master/src/d3d9/d3d9_common_texture.h). When this frame alone fills more
+    than half of the texture, it starts over in one twice as high. */
+static void plan_rows(void)
 {
-    unsigned first = atlas_rows;
-    if (place_poses())
-        return first;
-    empty_atlas();
-    while ((!place_poses() || atlas_rows > pe_rows / 2) && pe_rows < PE_H)
-        empty_atlas(), pe_rows *= 2;
-    return 0;
+    pose_frame++, frame_rows = 0;
+    int placed = place_poses() || (next_row = 0, place_poses());
+    while (!placed || (frame_rows > pe_rows / 2 && pe_rows < PE_H)) {
+        empty_atlas();
+        if (pe_rows < PE_H)
+            pe_rows *= 2;
+        placed = place_poses();
+    }
 }

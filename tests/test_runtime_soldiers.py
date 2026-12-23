@@ -294,6 +294,32 @@ void ride(int gait) {
 }
 unsigned upload(void) { plan_rows(); pose_count = 0; return missing_count; }
 unsigned row(unsigned i) { return pose_v[i] * PE_H; }
+/* The rows from the first new pose of a frame to its last one, which Direct3D uploads. */
+unsigned upload_height(void) {
+    return missing_count ? missing[missing_count - 1] - missing[0] + missing[missing_count - 1]->pose.lines : 0;
+}
+/* Works out a frame's new poses in a texture, and returns how many requests then find another pose in their rows, or a
+   rider's on another horse. */
+unsigned wrong_poses(void) {
+    static struct { struct pose_request pose, horse; } texture[PE_H];
+    static unsigned height;
+    unsigned wrong = 0;
+    plan_rows();
+    if (height != pe_rows)
+        memset(texture, 0, sizeof texture), height = pe_rows;
+    for (unsigned i = 0; i < missing_count; i++)
+        for (unsigned k = 0, r = missing[i] - atlas; k < missing[i]->pose.lines; k++, r++)
+            texture[r].pose = missing[i]->pose, texture[r].horse = texture[missing[i]->saddle].pose;
+    for (unsigned i = 0; i < pose_count; i++) {
+        int right = 1;
+        for (unsigned k = 0, r = row(i); k < requests[i].lines; k++, r++)
+            right &= same_pose(&texture[r].pose, requests + i) &&
+                     (!requests[i].riding || same_pose(&texture[r].horse, requests + i - 1));
+        wrong += !right;
+    }
+    pose_count = 0;
+    return wrong;
+}
 unsigned battle(int phase) {
     for (unsigned i = 0; i < FIGURE_LIMIT; i++)
         pose(1, 2, 3, (i + phase) * 60.f / 165, 3);
@@ -409,12 +435,30 @@ def test_rider_row_follows_the_current_horse_pose(soldiers):
     assert soldiers.upload() == 2
 
 
+def test_a_rider_sits_on_the_horse_he_is_drawn_with(soldiers):
+    """Bug: riders in one seat share a pose while their horses do not. Or the texture forgets a horse's pose and keeps
+    its rider's, who then sits on whatever horse comes to that row."""
+    soldiers.begin()
+    wrong = []
+    for frame in range(600):
+        for gait in (frame // 7 % 5, frame % 40, frame % 40 + 40):
+            soldiers.ride(gait)
+        soldiers.pose(1, 2, 3, frame, 1)
+        wrong.append(soldiers.wrong_poses())
+    assert wrong == [0] * 600
+
+
 def test_the_pose_texture_is_as_high_as_the_battle_needs(soldiers):
-    """Bug: a skirmish takes the 64 MB a full battle needs, or a full battle does not fit and its soldiers vanish."""
+    """Bug: a skirmish takes the 64 MB a full battle needs, or a full battle does not fit and its soldiers vanish. Or
+    the men in sight take up most of it, and poses go before the men a few steps behind come to them."""
     soldiers.begin()
     soldiers.ride(0)
     soldiers.upload()
     assert soldiers.texture_rows() == 1024
+    for man in range(600):
+        soldiers.pose(1, 2, 3, man, 1)
+    soldiers.upload()
+    assert soldiers.texture_rows() == 2048
     soldiers.battle(0)
     assert soldiers.texture_rows() == 16384
 
@@ -428,6 +472,52 @@ def test_cache_rollover_reuploads_the_entire_visible_battle(soldiers):
     assert soldiers.battle(population // 2) == population
     assert [soldiers.row(i) for i in range(population)] == list(range(0, 3 * population, 3))
     assert soldiers.battle(population // 2) == 0
+
+
+def test_no_man_shows_another_one_s_pose_as_the_texture_fills_again(soldiers):
+    """Bug: a new pose goes over one that the same frame shows, because its row is old, or because it is the second row
+    of a pose of two."""
+    soldiers.begin()
+    wrong = []
+    for frame in range(400):
+        for man in range(150):
+            soldiers.pose(1, 2, 3, frame // (man % 5 * 9 + 1) * 1000 + man, 1 + man % 3)
+        wrong.append(soldiers.wrong_poses())
+    assert wrong == [0] * 400 and soldiers.texture_rows() == 1024
+
+
+def _new_poses(soldiers, measure):
+    """What measure gives for each frame of 60 men whose pose is new and 440 who stand, once the 440 are in."""
+    soldiers.begin()
+    seen = []
+    for frame in range(60):
+        for man in range(500):
+            soldiers.pose(1, 2, 3, frame * 1000 + man if man < 60 else man, 1)
+        new = soldiers.upload()
+        seen.append(measure(new))
+    return seen[1:]
+
+
+def test_a_frame_works_out_only_the_poses_that_are_new_in_it(soldiers):
+    """Bug: a full texture is emptied, and one frame in twelve works out every man in sight again."""
+    assert _new_poses(soldiers, lambda new: new) == [60] * 59
+
+
+def test_a_man_a_few_steps_behind_another_one_shows_the_same_poses(soldiers):
+    """Bug: a new pose goes over the last one that went out of use, not the oldest, and all are worked out twice."""
+    soldiers.begin()
+    new = []
+    for frame in range(60):
+        for man in range(60):
+            for behind in (0, 6):
+                soldiers.pose(1, 2, 3, (frame - behind + 6) * 1000 + man, 1)
+        new.append(soldiers.upload())
+    assert new[6:] == [60] * 54
+
+
+def test_the_new_poses_of_a_frame_lie_together(soldiers):
+    """Bug: some lie at the end of the texture and the rest at its start, and Direct3D uploads all that is between."""
+    assert _new_poses(soldiers, lambda new: soldiers.upload_height()) == [60] * 59
 
 
 def test_only_unnamed_troops_use_the_space_reserved_for_names(soldiers):

@@ -44,7 +44,7 @@ static int upload_poses(void *dev)
 {
     typedef long(__stdcall * com9)(void *, u32, u32, u32, u32, u32, u32, u32, u32);
     static unsigned made, refused;
-    unsigned first = plan_rows();
+    plan_rows();
     if (pe_tex && made != pe_rows)
         drop_gpu(&pe_tex);
     if (!pe_tex) {
@@ -64,13 +64,16 @@ static int upload_poses(void *dev)
         int pitch;
         u8 *bits;
     } lock;
-    RECT rect = {0, first, PE_W, atlas_rows};
+    const struct pose_slot *last = missing[missing_count - 1];
+    unsigned first = (unsigned)(missing[0] - atlas);
+    RECT rect = {0, first, PE_W, (unsigned)(last - atlas) + last->pose.lines};
     int ok = RC(pe_tex, 19, 5)(pe_tex, 0, (u32)&lock, (u32)&rect, 0) >= 0;
     if (ok) {
         for (unsigned i = 0; i < missing_count; i++) {
             struct pose_slot *slot = missing[i];
             struct pose_request p = slot->pose;
-            const float *root = slot->parent ? saddle[slot->parent - 1] : (const float *)0x140a2f0;
+            unsigned row = (unsigned)(slot - atlas);
+            const float *root = p.riding ? saddle[slot->saddle] : (const float *)0x140a2f0;
             unsigned bones = pe_eval_at(&draw_pose, p.model, p.set, p.entry, p.clip, p.frame, &p.from, root);
             if (!bones) {
                 ok = 0;
@@ -82,11 +85,10 @@ static int upload_poses(void *dev)
                     ok = 0;
                     break;
                 }
-                memcpy(saddle[slot->row], draw_pose.mats[joint], 64);
+                memcpy(saddle[row], draw_pose.mats[joint], 64);
             }
             const u8 *inv = RP(RP(0x8b6b3c, 188 * p.model), 64);
-            pe_skin_row(pe_models + p.model, inv, (float *)(lock.bits + (slot->row - first) * lock.pitch),
-                        lock.pitch / 4);
+            pe_skin_row(pe_models + p.model, inv, (float *)(lock.bits + (row - first) * lock.pitch), lock.pitch / 4);
         }
         if (RC(pe_tex, 20, 2)(pe_tex, 0) < 0)
             ok = 0;
