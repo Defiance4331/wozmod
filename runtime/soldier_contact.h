@@ -307,13 +307,15 @@ static void walk_push(struct walk_batch *batch)
         if (!P->npush && m->before[0] == m->x && m->before[2] == m->z)
             continue;
         if (!(m->busy.active && m->busy.airborne)) {
-            float y = m->before[1] - (float)*(const double *)0x6ce508;
+            float y = m->before[1] - STEP_UP;
             float from[4] = {m->before[0], y, m->before[2], 1};
             float to[4] = {P->x - P->ox, y, P->z - P->oz, 1};
             if (!m->along)
                 walk_slide(from, to, P->r, (const float *)0xc257e8);
             m->x = to[0], m->z = to[2];
-            m->y = ground_at(m->x, m->z);
+            m->y = level_at(SQUAD(P->k - kept), m, m->x, m->z);
+            if (P->npush && !P->body)
+                keep_off_edge(SQUAD(P->k - kept), m, P->x0 - P->ox, P->z0 - P->oz);
         } else
             m->x = P->x - P->ox, m->z = P->z - P->oz;
         if (P->npush)
@@ -325,7 +327,7 @@ static void walk_push(struct walk_batch *batch)
             if (hold_within(&k->pox, &k->poz, m->radius2)) {
                 m->x = x + k->pox, m->z = z + k->poz;
                 if (!(m->busy.active && m->busy.airborne))
-                    m->y = ground_at(m->x, m->z);
+                    m->y = level_at(SQUAD(P->k - kept), m, m->x, m->z);
             }
         }
     }

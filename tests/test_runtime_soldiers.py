@@ -115,6 +115,23 @@ static int sweep_clear(const float *from, const float *to, float radius) {
     return 1;
 }
 #include "soldier_slide.h"
+/* Ground 300 up from x=-200 on. The sweep's wall, whose face a man meets at x=-35, makes the rest of it a wall's top. */
+struct kept_member { float x, y, z, before[3]; };
+#define STEP_UP 50.f
+static void to_map(float *map, const float *world) { map[0] = world[0] + 1000, map[1] = world[2] + 1000; }
+static void to_world(float *world, const float *map) {
+    world[0] = map[0] - 1000, world[1] = map[0] < 800 ? 0 : -300, world[2] = map[1] - 1000, world[3] = 1;
+}
+#include "soldier_ground.h"
+float height_at(float x, float y) {
+    return -level_at(squad, &(struct kept_member){.before = {0, -y, -500}}, x, -500);
+}
+float pushed_to(float x, float own) {
+    struct kept_member m = {x, -300, -500, {own, -300, -500}};
+    m.y = level_at(squad, &m, x, -500);
+    keep_off_edge(squad, &m, own, -500);
+    return m.x;
+}
 int cell(float position) { return push_coord(position); }
 void move_to(float *to) { walk_slide((float[]){0, 0, 0, 1}, to, 2, contact); }
 /* A leader whose squad marches step a tick along x, through the wall at x=10. */
@@ -170,6 +187,9 @@ unsigned battle(int phase) {
 }
 ''')
     lib.cell.argtypes = [ctypes.c_float]
+    for heights in lib.height_at, lib.pushed_to:
+        heights.argtypes = [ctypes.c_float] * 2
+        heights.restype = ctypes.c_float
     lib.behind_after.argtypes = [ctypes.c_int, ctypes.c_float, ctypes.c_float]
     lib.behind_after.restype = ctypes.c_float
     lib.vertex_layout.restype = ctypes.POINTER(ctypes.c_uint16 * 4)
@@ -484,6 +504,20 @@ def test_a_wall_holds_a_leader_only_within_his_arrival_radius(soldiers):
     assert soldiers.behind_after(4, 1, 5) == 0
     assert soldiers.behind_after(12, 1, 5) == pytest.approx(4, abs=.1)
     assert soldiers.behind_after(300, 1, 5) == pytest.approx(5)
+
+
+def test_a_soldier_climbs_a_hill_but_not_the_wall_his_squad_marches_through(soldiers):
+    """Bug: he takes the height of whatever is under him, and hops onto the battlements and down again."""
+    hill, wall = -100, 0
+    assert soldiers.height_at(hill, 0) == 300
+    assert soldiers.height_at(wall, 0) == 0
+    assert soldiers.height_at(wall, 260) == 300
+
+
+def test_the_men_around_a_soldier_cannot_push_him_over_a_drop(soldiers):
+    """Bug: a push moves him off the edge of high ground, and he drops to the foot of it in one tick."""
+    assert soldiers.pushed_to(-150, -160) == -150
+    assert soldiers.pushed_to(-250, -160) == -160
 
 
 def test_windows_can_create_the_soldier_shader():

@@ -702,14 +702,9 @@ static struct spot walker_spot(const struct kept *k, unsigned j)
     return r;
 }
 
-/** The height of the ground at a world x, z. It writes the query workspace. */
-static float ground_at(float x, float z)
-{
-    float w[4] = {x, 0, z, 1}, map[2], out[4];
-    to_map(map, w);
-    to_world(out, map);
-    return out[1];
-}
+/** How far up a man steps in one tick of the game's own walk (0x6CE508). Up is towards smaller y. */
+#define STEP_UP ((float)*(const double *)0x6ce508)
+#include "soldier_ground.h"
 
 /** unit+0xBC as the spawn (0x440850, 0x440340) would set it for member j. flags come from member_record. */
 static u32 seed_unit_flags(const u8 *s, unsigned j, u32 flags)
@@ -1054,7 +1049,8 @@ static void step_body(unsigned i, struct kept *k, struct kept_member *m, float d
             restart_route_at(m, mp);
             m->body_move = now;
         }
-        m->x = p[0], m->y = p[1], m->z = p[2];
+        m->x = p[0], m->z = p[2];
+        m->y = wall_top(s, p[0], m->before[1], p[2], p[1]) ? m->before[1] : p[1];
     }
     m->moved = m->body_move && (now - m->body_move) * dt <= 1.f;
 }
