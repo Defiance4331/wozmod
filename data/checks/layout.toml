@@ -935,6 +935,38 @@ route = "customize-upgrade-weapons"
   quad = "4060.*"
 
 
+# The two-button confirm dialog (0x593E30) under the card: its text takes at most its lane's two lines
+# (wozmod.runtime.text_lanes), and its frame stays inside the safe area.
+[[screen]]
+name = "customize-upgrade-confirm"
+route = "customize-upgrade-confirm"
+crop = [620, 380, 1280, 620]
+
+  [[screen.assert]]
+  kind = "line_count"
+  text = { caller = "0x593eae" }
+  max = 2
+
+  [[screen.assert]]
+  kind = "text_within_edge"         # the frame, which the harness does not log, ends 6 past the text: at 1216
+  text = { caller = "0x593eae" }
+  edge = 1210
+
+[[screen]]
+name = "customize-fusion-confirm"
+route = "customize-fusion-confirm"
+crop = [620, 380, 1280, 620]
+
+  [[screen.assert]]
+  kind = "line_count"
+  text = { caller = "0x593eae" }
+  max = 2
+
+  [[screen.assert]]
+  kind = "text_within_edge"         # the frame, which the harness does not log, ends 6 past the text: at 1216
+  text = { caller = "0x593eae" }
+  edge = 1210
+
 # The weapon discard list after a battle's drop, when the officer holds 8 weapons. English grows its frame with the
 # wider weapon row and moves it left, so its right edge (598) and the detail card beside it (612) stay put; the pips
 # sit 416 px from the row's left edge, so they are the ones that hang out of an unmoved frame.

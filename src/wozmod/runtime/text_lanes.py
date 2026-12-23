@@ -17,8 +17,8 @@ A lane is the narrowest of three bounds:
 
 Text wraps at its full lane: ``width`` equals it. The page boxes' lane lives in
 wozmod.runtime.text_boxes (their row here reads it). Not here, because the game sets its width: the notice box (from each
-caller). The two-button confirm dialog's frame follows the text from an x each of its four callers
-fixes.
+caller). The two-button confirm dialog's frame follows the text from an x each of its four callers fixes; its one lane
+is the room the rightmost of them leaves.
 """
 
 from __future__ import annotations
@@ -26,13 +26,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from . import text_boxes
-from .design import SAFE_LEFT, SAFE_RIGHT
+from .design import LINE_PITCH, SAFE_LEFT, SAFE_RIGHT
+from .runtime_edits import ATTRIBUTES_TEXT_X, FUSION_DIALOG_X, UPGRADE_MESSAGE_X
 
 MEASURE_CHARACTERS = 75
 MEAN_ADVANCE = 13.1
 MEASURE = round(MEASURE_CHARACTERS * MEAN_ADVANCE)
-
-LINE_PITCH = 28
 
 
 @dataclass(frozen=True)
@@ -76,6 +75,10 @@ class Lane:
 
 _page = text_boxes.box("camp")
 CUTIN_TEXT_X = 300  # 0x54F551 pushes it
+DISCARD_DIALOG_X = 0x264  # 0x554714 loads it
+CONFIRM_X = max(UPGRADE_MESSAGE_X, ATTRIBUTES_TEXT_X, FUSION_DIALOG_X, DISCARD_DIALOG_X)
+# 0x593E30 draws the text at x + 38 and ends the frame 6 past it.
+CONFIRM_ROOM = SAFE_RIGHT - 6 - (CONFIRM_X + 38)
 
 LANES = (
     # 0x54E780 rests the bubble at x 164, or at 0x475 (1141) - width for a speaker on the right.
@@ -93,9 +96,7 @@ LANES = (
     Lane("treasure guide detail", "boxed", (0x5530FC,), 416, room=416, lines=4),
     Lane("weapon upgrade skill effect", "boxed", (0x526BE8,), 641, room=641),
     Lane("element and Upgrade Skill info", "boxed", (0x595679, 0x5956FA), 586, room=586, lines=3),
-    # 0x593E30 draws the text at x + 38 and ends the frame 6 past it. Its stock callers rest it at x 696 at most
-    # (0x527E80).
-    Lane("confirm dialog", "boxed", (0x593E56, 0x593EAE), 476, room=SAFE_RIGHT - 6 - (696 + 38)),
+    Lane("confirm dialog", "boxed", (0x593E56, 0x593EAE), CONFIRM_ROOM, room=CONFIRM_ROOM),
     Lane("Strategy Info panel", "boxed", (0x598125, 0x59818B), 604, room=604, lines=3),
     Lane("pre-battle panel rows", "boxed", (0x53C225, 0x53C2A5), 578, room=578),
     Lane("info box (0x595F00)", "described", (0x595F93,), 530, room=530, lines=3),

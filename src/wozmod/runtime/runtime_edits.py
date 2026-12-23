@@ -8,12 +8,12 @@ from typing import NamedTuple
 from .latin_font import (
     LATIN_COUNT, LATIN_FIRST, LATIN_GLYPH, SURROGATE_CODE, SURROGATE_GLYPH, SURROGATE_LETTERS,
 )
-from . import camp_plate, text_lanes
+from . import camp_plate
 from .text_boxes import box
 
 from .design import (  # noqa: F401
-    ATTRIBUTE_CELL, ATTRIBUTE_LABEL_X, ATTRIBUTE_STEP, LEVEL_DIGIT, LEVEL_ONES_X, LEVEL_TENS_X, SAFE_LEFT, SAFE_RIGHT,
-    SPACING_UNIT, TEXT_INSET, TRAILING_GAP, WIDEST_ATTRIBUTE_LABEL,
+    ATTRIBUTE_CELL, ATTRIBUTE_LABEL_X, ATTRIBUTE_STEP, LEVEL_DIGIT, LEVEL_ONES_X, LEVEL_TENS_X, LINE_PITCH, SAFE_LEFT,
+    SAFE_RIGHT, SPACING_UNIT, TEXT_INSET, TRAILING_GAP, WIDEST_ATTRIBUTE_LABEL,
 )
 
 CAVE = 0x5F5100
@@ -565,7 +565,7 @@ X360_LAYOUT = [
     immediate(0x53A7AC, "68", 314, 265), immediate(0x53A7A7, "68", 522, 553), immediate(0x53A7A0, "68", 673, 764),
     (0x53A79E, bytes.fromhex("6a23"), bytes.fromhex("6a46")),
     (0x49EAA1, bytes.fromhex("b020"), bytes.fromhex("b018")),
-    (0x49EABF, bytes.fromhex("c6050eaec20024"), bytes.fromhex("c6050eaec200") + bytes([text_lanes.LINE_PITCH])),
+    (0x49EABF, bytes.fromhex("c6050eaec20024"), bytes.fromhex("c6050eaec200") + bytes([LINE_PITCH])),
     immediate(0x49EAFE, "b8", 628, 652), immediate(0x49EB39, "b8", 664, 680),
     immediate(0x54F363, "69d2", 0x2AA, 0x4CE), immediate(0x54F398, "69c0", 0x2AA, 0x4CE),
     immediate(0x54F3AB, "be", 0x2AA, 0x4CE),
