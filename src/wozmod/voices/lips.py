@@ -83,37 +83,45 @@ def _held(key: Key, frames: int) -> list[Key]:
 
 def _block(block: bytes, length: int, tracks: list[list[Key]]) -> bytes:
     """block's header with length and tracks. A stretch past a key's byte (255 frames) holds the key before it until
-    the last 255 frames; key 0's frames past 255, which lie after the last key, hold the last key."""
+    the last 255 frames."""
     fitted = []
     for keys in tracks:
-        out: list[Key] = []
-        for value, weight, n in keys:
-            if out and n > 255:
-                out += _held(out[-1], n - 255)
-                n = 255
-            out.append(Key(value, weight, n if out or n <= 255 else 1))
-        if keys and keys[0].frames > 255:
-            out += _held(out[-1], keys[0].frames - 1)
+        out = keys[:1]
+        for key in keys[1:]:
+            if key.frames > 255:
+                out += _held(out[-1], key.frames - 255)
+            out.append(key._replace(frames=min(255, key.frames)))
         fitted.append(out)
     head = bytearray(block[:0x20])
     struct.pack_into("<I3H", head, 12, length, *map(len, fitted))
     return bytes(head) + b"".join(bytes(key) for keys in fitted for key in keys)
 
 
+def _times(keys: list[Key]) -> list[int]:
+    """The lip frame each key is at."""
+    return list(itertools.accumulate((key.frames for key in keys[1:]), initial=0))
+
+
+def _keys_at(keys: list[Key], times: list[int]) -> list[Key]:
+    """keys moved to times. Key 0 counts one frame, as Koei gives it: more would hide the keys after key 1 (Key)."""
+    return [key._replace(frames=n) for key, n in
+            zip(keys, [1, *(b - a for a, b in itertools.pairwise(times))], strict=True)]
+
+
 def retimed(block: bytes, length: int) -> bytes:
-    """The block with each track's key durations scaled to length frames, every key kept at one frame or more."""
+    """The block stretched to length frames: its first and last frames stay first and last, every key keeps its place
+    between them, and keys that would share a frame take one each."""
+    scale = (length - 1) / max(frames(block) - 1, 1)
     tracks = []
     for keys in _tracks(block):
-        old = [key.frames for key in keys]
-        scale = length / max(sum(old), 1)
-        new = [max(1, int(n * scale)) for n in old]
-        by_remainder = sorted(range(len(keys)), key=lambda i: old[i] * scale - new[i], reverse=True)
-        while keys and sum(new) < length:
-            for i in by_remainder[:length - sum(new)]:
-                new[i] += 1
-        while keys and sum(new) > length and max(new) > 1:
-            new[new.index(max(new))] -= 1
-        tracks.append([key._replace(frames=n) for key, n in zip(keys, new, strict=True)])
+        if not keys:
+            tracks.append(keys)
+            continue
+        wanted = [round(t * scale) for t in _times(keys)]
+        times = [0]
+        for after, at in zip(range(len(keys) - 2, -1, -1), wanted[1:], strict=True):
+            times.append(max(times[-1] + 1, min(at, wanted[-1] - after)))
+        tracks.append(_keys_at(keys, times))
     return _block(block, length, tracks)
 
 
@@ -136,7 +144,7 @@ def shapes(block: bytes) -> bytes:
     keys = _tracks(block)[MOUTH]
     if not keys:
         return bytes([native.module.LIP_UNLABELLED]) * frames(block)
-    times = list(itertools.accumulate((key.frames for key in keys[1:]), initial=0))
+    times = _times(keys)
     out = bytearray()
     for t in range(frames(block)):
         near = bisect.bisect_left(times, t)

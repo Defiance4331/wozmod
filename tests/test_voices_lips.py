@@ -1,3 +1,4 @@
+import itertools
 import math
 import random
 import struct
@@ -75,7 +76,7 @@ def test_each_english_clip_gets_the_block_its_donor_plays_with_it_or_one_made_fr
     the other, a made block that misses the clip length or keeps the Japanese mouth, and the clips of the lines with
     their own block left out of what the mouths are learned from."""
     tracks = [[(0, 127, 10)], [(55, 127, 4), (60, 127, 6)], [(100, 127, 10)]]
-    face = [[(0, 127, 20)], [(100, 127, 20)]]
+    face = [[(0, 127, 1)], [(100, 127, 1)]]
     x360 = _event(">", [(3, b"donor", _block(">", 20, tracks)), (4, b"", _block(">", 10, tracks))])
     wo1 = _event(">", [(3, b"donor", _block(">", 20, tracks))])
     stock = _event("<", [(5, b"stock", _block("<", 10, tracks))])
@@ -211,12 +212,46 @@ def test_the_phones_choose_between_shapes_that_sound_alike():
     assert {3, 5} <= set(lines[98]) and {3, 5} <= set(lines[99])
 
 
+def _pose(keys, t):
+    """Where a track is at lip time t, as 0x4BCA80 finds it: (value before, value after, how far between them)."""
+    if len(keys) == 1:
+        return keys[0][0], keys[0][0], 0
+    start = 0
+    for before, after in itertools.pairwise(keys):
+        if t <= max(start + after[2], keys[0][2] if not start else 0):
+            break
+        start += after[2]
+    else:
+        start -= after[2]
+    return before[0], after[0], min(1, (t - start) / after[2])
+
+
+def test_a_stretched_face_moves_at_the_same_points_of_the_line():
+    """Bugs: key 0's frames scaled with the rest, so the last pose comes early (stretched ten times, 9 frames early);
+    a track that rests before the block ends stretched until it fills the block, so its brows move late; a long key 0
+    kept, which hides every key after key 1."""
+    face = _block("<", 41, [[(0, 127, 1), (10, 127, 20), (20, 127, 20)], [(55, 127, 1)],
+                            [(100, 127, 31), (110, 127, 5), (120, 127, 5)]])
+    brows, _, eyes = _tracks(retimed(face, 401))
+    assert [_pose(brows, t) for t in (0, 100, 200, 300, 400)] == [
+        (0, 10, 0), (0, 10, 0.5), (0, 10, 1), (10, 20, 0.5), (10, 20, 1)]
+    assert [_pose(eyes, t) for t in (0, 25, 50, 75, 100, 400)] == [
+        (100, 110, 0), (100, 110, 0.5), (100, 110, 1), (110, 120, 0.5), (110, 120, 1), (110, 120, 1)]
+
+
+def test_a_face_squeezed_into_a_short_line_keeps_every_key_and_ends_with_it():
+    """Bug: keys rounded onto one frame, which the game divides by zero between, or pushed past the last frame, so the
+    face never reaches its last pose."""
+    face = _block("<", 100, [[(0, 127, 1), (1, 127, 1), (2, 127, 1), (3, 127, 95), (4, 127, 1), (5, 127, 1)], [], []])
+    assert _tracks(retimed(face, 10))[0] == [(0, 127, 1), (1, 127, 1), (2, 127, 1), (3, 127, 5), (4, 127, 1), (5, 127, 1)]
+
+
 def test_every_track_runs_the_whole_of_a_long_line():
     """Bug: a key's frames are a byte, so a stretch longer than 255 frames was cut short: the track then ended early
-    (its frames no longer add up to the block's length) and the mouth or face jumped to its last pose too soon."""
+    and the mouth or face jumped to its last pose too soon."""
     line = bytes([0] * 10 + [3] * 30 + [0] * 560)
     face = _block("<", 10, [[(0, 127, 1), (20, 127, 9)], [(60, 127, 10)], [(100, 127, 1), (100, 127, 9)]])
     for block in (mouthed(face, line), retimed(face, 600)):
-        assert [sum(n for _, _, n in keys) for keys in _tracks(block)] == [600] * 3
+        assert {sum(n for _, _, n in keys) for keys in _tracks(block) if len(keys) > 1} == {600}
         assert all(n <= 255 for keys in _tracks(block) for _, _, n in keys)
     assert shapes(mouthed(face, line)) == line
