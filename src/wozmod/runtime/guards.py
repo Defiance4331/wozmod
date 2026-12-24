@@ -154,6 +154,8 @@ FEATURES = (
             spans=((0x621580, 0x62183A - 0x621580), (0x6202D0, 0x62036E - 0x6202D0), (0x61F920, 0x61FA90 - 0x61F920),
                    (0x41E8F0, 0x41EA3A - 0x41E8F0), (0x6236C0, 0x62376A - 0x6236C0), (0x623770, 0x6237E3 - 0x623770),
                    (0x623850, 0x623CC0 - 0x623850), (0x5E06E0, 0x5E074B - 0x5E06E0))),
+    Feature("old_skeleton", "older skeleton", shown="character animation", calls=(0x5EB38E,),
+            spans=((0x468F57, 0x4690FF - 0x468F57), (0x4BC1F0, 0x4BC699 - 0x4BC1F0), (0x4BC6A0, 0x4BC7D3 - 0x4BC6A0))),
     Feature("rings", "ground rings", shown="battle ground drawing",
             hooks=tuple(range(53, 65))),
     Feature("batches", "effect batches", shown="effect drawing", hooks=(23,), edits=("DEPTH_KEY",)),

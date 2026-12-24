@@ -4907,6 +4907,7 @@ static void boot_beat(void)
 #include "distant_soldiers.h"
 #include "motion_sampler.h"
 #include "visible_cells.h"
+#include "old_skeleton.h"
 #include "squad_budget.h"
 
 static long __stdcall reset(void *device, void *params)
@@ -7139,7 +7140,7 @@ static int patch(void)
         count++;
     }
     display_install(hook_stubs + 48 * HOOK_COUNT);
-    if (!weapon_slots_install() || !motion_install() || !visible_cells_install())
+    if (!weapon_slots_install() || !motion_install() || !visible_cells_install() || !old_skeleton_install())
         return 0;
     crash_set_real = *(LPTOP_LEVEL_EXCEPTION_FILTER (WINAPI **)(LPTOP_LEVEL_EXCEPTION_FILTER))0x6CC1B8;
     {
