@@ -138,6 +138,9 @@ static void drop_gpu(void **p);
 #include "soldier_atlas.h"
 #include "soldier_movement.h"
 #include "soldier_contact.h"
+#include "soldier_shown.h"
+#include "soldier_rest.h"
+#include "soldier_walk.h"
 #include "soldier_transfer.h"
 #include "soldier_device.h"
 static void remember_squad(int i, const u8 *s)

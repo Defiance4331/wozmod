@@ -441,7 +441,7 @@ def compile_dll(output: Path, header: str, defines: tuple[str, ...] = (), *, cac
     flags = ["-std=c11", "-O2", "-Wall", "-Werror", "-shared", "-static-libgcc",
              "-fno-asynchronous-unwind-tables", *(f"-D{d}" for d in defines),
              f"-Wl,--no-insert-timestamp,--kill-at,--disable-dynamicbase,--image-base,{DLL_BASE:#x}",
-             "-o", "d3d9.dll", "english_runtime.c", "-lgdi32", "-lole32"]
+             "-o", "d3d9.dll", "english_runtime.c", "-lgdi32", "-lole32", "-lkernel32", "-lsynchronization"]
     compiler_path = shutil.which(COMPILER)
     if compiler_path is None:
         raise FileNotFoundError(f"{COMPILER} is missing: install the 32-bit MinGW-w64 compiler")

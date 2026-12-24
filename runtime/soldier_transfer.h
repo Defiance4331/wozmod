@@ -1,137 +1,16 @@
-/** The place in the round of decisions, which are 0x140A388 of the game's 255 units a tick (0x4482C0). */
-static unsigned decision_round;
-/** Whether member j of squad i decides in this tick where it goes. */
-static int decides(unsigned i, unsigned j)
-{
-    return (i * 13 + j + 255 - decision_round) % 255 < RWORD(0x140a388, 0);
-}
-/** Whether squad s was placed elsewhere since the last tick, by any of the game's ways to (0x43ADF0, 0x4F2A30,
-    0x434E90): no march goes that far. */
-static int placed_elsewhere(const u8 *s, const struct kept *k)
-{
-    float x = *(const float *)(s + 0x30) - (k->body_seen ? k->pax : k->ax);
-    float z = *(const float *)(s + 0x34) - (k->body_seen ? k->paz : k->az);
-    return (k->body_seen || !k->seeded) && x * x + z * z > 500.f * 500.f;
-}
-static void walk_tick(void)
-{
-    unsigned now = battle_tick;
-    int think = !!tr.tick60;
-    float dt = tr.step;
-    update_stage_generation();
-    begin_batch();
-    struct walk_batch batch = {0};
-    search_left = SEARCH_MOST;
-    for (unsigned i = 2; i < SQUADS; i++) {
-        const u8 *s = SQUAD(i);
-        struct kept *k = kept + i;
-        if (k->tick && (!(SQUAD_FLAGS(s) & 1) || placed_elsewhere(s, k)))
-            retire_squad(s, WALK_REPLACED);
-        if (!drawn_off_field(s))
-            continue;
-        int changed;
-        if (!kept_for(i, k))
-            reseed(i, k, now);
-        unsigned last = s[0x74] < 12 ? s[0x74] : 12;
-        float lead_yaw = *(const float *)(s + 0x20);
-        if (k->n > last + 1)
-            k->n = last + 1;
-        if (k->n <= last) {
-            const struct spot *tg = squad_targets(i, &changed);
-            for (; k->n <= last; k->n++)
-                seed_member(i, k->n, k->m + k->n, tg + k->n);
-        }
-        for (unsigned j = 0; j <= last; j++)
-            if (k->m[j].body)
-                lead_yaw = k->m[j].yaw;
-        struct facing lead = facing_of(lead_yaw), guard = {0};
-        /* The game swaps slots only while the leader has not reached its own target (0x44C87E). */
-        const struct kept_member *leader = k->m;
-        float root[3] = {leader->x, leader->y, leader->z}, goal[3] = {leader->tx, 0, leader->tz};
-        int lead_away = leader->body && !reached(root, goal, leader->radius2);
-        if (think)
-            plan_followers(&tgt_cache[i].follow, s, k->m, lead_yaw, stage_generation());
-        if (s[0x79] == 3 || s[0x79] == 4)
-            guard = facing_of(*(const float *)(s + 0x20));
-        struct walk_job *job = &batch.jobs[batch.count++];
-        job->squad = i;
-        job->lead = lead;
-        job->guard = guard;
-        job->first = batch.contacts;
-        for (unsigned j = 0; j <= last; j++) {
-            struct kept_member *m = k->m + j;
-            m->before[0] = m->x, m->before[1] = m->y, m->before[2] = m->z;
-            if (!m->mounted)
-                batch.contacts++;
-            if (m->busy.active) {
-                unsigned bm;
-                float bf, by;
-                int on = pe_busy_at(&m->busy, &m->blend, now, &bm, &bf, &by);
-                m->y = by;
-                if (on && !pe_idle_motion(bm)) {
-                    continue;
-                }
-                if (!on)
-                    stand_after(i, j, m, m->busy.set, bm, bf, now);
-            } else if (!m->mounted)
-                step_blend(&m->blend, dt);
-            if (m->body) {
-                step_body(i, k, m, dt, now);
-                job->pace = __builtin_sqrtf(k->march[0] * k->march[0] + k->march[1] * k->march[1]) * dt;
-                if (m->astray)
-                    job->pace *= CATCH_UP;
-            }
-            if (think && decides(i, j)) {
-                struct spot t = {.y = m->y};
-                float at[4];
-                m->along = m->in_step = 0;
-                int astray = m->body && m->astray && rejoin_squad(k, m, now);
-                if (!m->body && m->slot) {
-                    if (lead_away)
-                        swap_member(s, m, j, lead_yaw);
-                    const float *aim = follow_target(&tgt_cache[i].follow, s, m->slot);
-                    t.x = aim[0], t.z = aim[1];
-                    follow_squad(k, m, &t, now);
-                } else if (!astray && m->body && leader_goal(s, m, at) && !area_stop(s, m)) {
-                    float body[4];
-                    to_world(at, (float[]){at[0], at[1]});
-                    t.x = at[0], t.z = at[2];
-                    posed_position(m, body);
-                    decide_route(m, &t, body);
-                } else if (!astray)
-                    /* Every stand clears unit+0x7D: 0x447DA0 with nothing to engage, and 0x447E30's exit at 0x447F24. */
-                    m->input = 0, m->path = 0;
-            }
-            if (m->mounted) {
-                advance_walker(&walkers[0], job, j);
-                if (m->x != m->before[0] || m->z != m->before[2]) {
-                    float x = m->x, z = m->z;
-                    int hit = go_round(s, m, x, z, *(const float *)(type_record(HORSE_MODEL, push_ai_eee) + 0x88));
-                    if (m->body)
-                        leash_leader(k, m, x, z, hit);
-                }
-            } else
-                job->moving |= 1u << j;
-        }
-    }
-    walk_push(&batch);
-    end_batch();
-    if (think)
-        decision_round = (decision_round + RWORD(0x140a388, 0)) % 255;
-}
-/** Where the members of squad i stand, by member number. The array is valid until the next call. */
+/** Where the members of squad i stand, by member number: one the game has added since the squad's last step, in his place
+    of the formation. The array is valid until the next call. */
 static const struct spot *squad_spots(unsigned i)
 {
     static struct spot at[13];
     const u8 *s = SQUAD(i);
     const struct kept *k = kept_for(i, kept + i);
 
-    if (!k || k->n <= (s[0x74] < 12 ? s[0x74] : 12)) {
-        formation_upto(i, s[0x74] < 12 ? s[0x74] : 12, at);
-        return at;
-    }
-    for (unsigned j = 0; j <= s[0x74] && j < 13; j++)
-        at[j] = walker_spot(k, j);
+    const unsigned men = s[0x74] < 12 ? s[0x74] + 1 : 13, kept_men = k ? k->n : 0;
+    if (kept_men < men)
+        formation_upto(i, men - 1, at);
+    for (unsigned j = 0; j < men && j < kept_men; j++)
+        at[j] = seen_spot(i, j);
     return at;
 }
 /** Takes member j of squad s at world out of a wall, within reach of his leader, whom the middle of the squad's last
@@ -155,12 +34,15 @@ static void note_spawn(struct frame *f)
     float *pos = (float *)(f->esp + 0x2c);
     const struct kept *kk = kept_for(i, kept + i);
     const struct kept_member *member = kk && j < kk->n ? kk->m + j : NULL;
+    struct spot seen = member ? seen_spot(i, j) : (struct spot){0};
     bindings[k] = (struct binding){i, j, member ? member->identity : new_identity()};
     push_ai_eee = a[0xeee];
     if (member) {
-        pos[0] = member->x, pos[1] = member->y, pos[2] = member->z;
+        pos[0] = seen.x, pos[1] = seen.y, pos[2] = seen.z;
+        if (!comes(i, j))
+            met_before(a, pos[0], pos[2]);
         place_in_reach(s, kk, j, pos);
-        *(float *)(a + 0x54) = *(float *)(a + 0x18f4) = member->yaw;
+        *(float *)(a + 0x54) = *(float *)(a + 0x18f4) = seen.yaw;
         if (member->path)
             u[0x7d] = 1;
         u[0x7f] = member->slot;
@@ -277,9 +159,9 @@ static void handover(struct frame *f)
         *(u32 *)(a + 0xedc) = 0;
         ((void (*)(u8 *, float *))0x408110)(a, v);
     }
-    if (m->state && RP(a, 0xe98) && RP(RP(a, 0xe98), 8)) {
-        int starting = m->state == 1;
-        play_from(a, starting ? m->motion : 5, starting ? m->start_frame : m->run_frame);
+    struct spot seen = seen_spot(initializing, j);
+    if (seen.running && RP(a, 0xe98) && RP(RP(a, 0xe98), 8)) {
+        play_from(a, seen.motion, seen.mframe);
         lay_body(a, m);
     }
 }
@@ -297,35 +179,45 @@ static void hand_over_horses(const u8 *s, unsigned first)
         if (j >= k->n || !horse || !k->m[j].mounted)
             continue;
         const struct kept_member *m = k->m + j;
-        *(float *)(a + 0x54) = *(float *)(horse + 0x54) = m->yaw;
-        sin_cos(m->yaw, (float *)(horse + 0x70), (float *)(horse + 0x78));
+        struct spot seen = seen_spot(i, j);
+        *(float *)(a + 0x54) = *(float *)(horse + 0x54) = seen.yaw;
+        sin_cos(seen.yaw, (float *)(horse + 0x70), (float *)(horse + 0x78));
         *(float *)(horse + 0x74) = 0;
-        play_from(horse, m->ride.gait, m->ride.gait_frame);
+        play_from(horse, seen.gait, seen.gait_frame);
         lay_body(horse, m);
-        play_from(a, m->ride.seat, m->ride.seat_frame);
+        if (!comes(i, j))
+            met_before(horse, seen.x, seen.z);
+        play_from(a, seen.motion, seen.mframe);
         keep_change(horse, unit, m, m->ride.change, battle_tick);
-        keep_change(a, unit, m, m->blend, battle_tick);
+        keep_change(a, unit, m, seen.blend, battle_tick);
     }
 }
-static int seed_busy(u8 *a, unsigned unit, const struct kept_member *m)
+/** Has actor a, with a unit, go on as man j of squad i, one tick after he was last seen in a motion he is busy in. Returns
+    0 when that is over then, or not of the actor's set. */
+static int seed_busy(u8 *a, unsigned unit, unsigned i, unsigned j)
 {
-    struct pe_busy sample = m->busy, *b = &sample;
-    struct pose_blend blend = m->blend;
-    unsigned motion;
-    float frame, y;
-    if (!pe_busy_at(b, &blend, battle_tick, &motion, &frame, &y) || RP(a, 0xe98)[0x1c] != b->set)
+    const struct kept_member *m = kept[i].m + j;
+    struct pe_busy sample = *seen_busy(i, j), *b = &sample;
+    float left = step.left - tr.step;
+    struct spot seen = spot_before(i, j, left > 0 ? left : 0);
+    if (left < 0) {
+        b->dt *= -left;
+        pe_busy_step(b, &seen.blend);
+        seen.motion = b->motion, seen.mframe = b->frame, seen.y = b->y;
+    }
+    if (!b->active || RP(a, 0xe98)[0x1c] != b->set)
         return 0;
-    ((void(__cdecl *)(u8 *, u32, u32))0x4089e0)(a, motion, 0);
-    *(float *)(a + 0x18d8) = frame, *(u32 *)(a + 0x18dc) = b->loops;
+    ((void(__cdecl *)(u8 *, u32, u32))0x4089e0)(a, seen.motion, 0);
+    *(float *)(a + 0x18d8) = seen.mframe, *(u32 *)(a + 0x18dc) = b->loops;
     if (b->queued)
         *(const u8 **)(a + 0x18d4) = pe_entry_of(b->set, b->queued - 1u);
     if (b->airborne)
-        *(float *)(a + 0x44) = y, *(float *)(a + 0x18e0) = b->v, *(float *)(a + 0x18e8) = b->thrown,
+        *(float *)(a + 0x44) = seen.y, *(float *)(a + 0x18e0) = b->v, *(float *)(a + 0x18e8) = b->thrown,
                        *(u32 *)(a + 0x1938) |= 2;
     u8 *slot = RP(a, 0xea4);
     if (slot && *(const float *)(slot + 0x180) > 0)
         *(float *)(slot + 0x17c) = 0, *(float *)(slot + 0x180) = 0;
-    keep_change(a, unit, m, blend, battle_tick + 1);
+    keep_change(a, unit, m, seen.blend, battle_tick + 1);
     return 1;
 }
 static void seed_idle(struct frame *f)
@@ -341,18 +233,18 @@ static void seed_idle(struct frame *f)
                      : "=a"(last), "+c"(self)
                      : "r"(0x4031a0), "a"(RP(a, 0x18cc))
                      : "st", GAME_CALL_CLOBBERS);
-    struct spot p = {0};
     const struct kept *k = kept_for(i, kept + i);
     const struct kept_member *m = k && j < k->n ? k->m + j : NULL;
     unsigned unit = (unsigned)(u - UNIT(0)) / 0xd0;
-    if (m && m->busy.active && seed_busy(a, unit, m))
+    if (m && seen_busy(i, j)->active && seed_busy(a, unit, i, j))
         return;
-    if (m)
-        p.frame_off = m->frame_off, p.blend = m->blend;
+    struct spot p = m ? seen_spot(i, j) : (struct spot){0};
+    if (p.busy)
+        p = walker_spot(k, j);
     float frame = spot_frame(&p, battle_tick, i, j, pe_idle_length(i, j));
     while (frame >= last + 1.f)
         frame -= last + 1.f;
     *(float *)(a + 0x18d8) = frame;
     if (m)
-        keep_change(a, unit, m, m->blend, battle_tick);
+        keep_change(a, unit, m, p.blend, battle_tick);
 }

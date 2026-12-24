@@ -259,7 +259,7 @@ void mount_as(unsigned gait, unsigned seat, int frame) {
 }
 unsigned sit(unsigned gait) {
     ridden.gait = gait;
-    step_seat(&ridden, &seat_change, 0, 1);
+    step_seat(&ridden, &seat_change, 0);
     return ridden.seat << 8 | (unsigned)ridden.seat_frame;
 }
 
@@ -637,7 +637,8 @@ def test_stock_bar_nearby_and_clear_of_the_head_at_distance(soldiers, height, bo
 
 
 def test_followers_query_only_final_slots_and_share_the_original_anchor(soldiers):
-    """Looking for the places from the leader's feet, every slope hid them, and his men crowded onto him."""
+    """Looking for the places from the leader's feet, every slope hid them, and his men crowded onto him. Looking anew at
+    each breath of his, a squad that stands costs as much as one that marches."""
 
     def target(slot):
         out = (ctypes.c_float * 2)()
@@ -660,8 +661,8 @@ def test_followers_query_only_final_slots_and_share_the_original_anchor(soldiers
     assert target(3) == (40, 100)
     assert soldiers.query_count() == 5
     soldiers.prepare(40, 9, 2, 4, 2)
-    assert target(2) == (42, 111)
-    assert soldiers.query_count() == 6
+    assert target(13) == (53, 109)
+    assert soldiers.query_count() == 5
 
 
 def test_men_who_stand_make_way_for_one_who_runs_to_his_place(soldiers):
@@ -696,34 +697,52 @@ def test_grounded_walk_slides_along_a_wall_and_stops_at_a_second_contact(soldier
     assert move(12, 24) == pytest.approx((5.85, 18))
 
 
-@pytest.mark.linux_only("runs the Windows thread pool through MinGW and Wine")
+@pytest.mark.linux_only("runs the walk's threads through MinGW and Wine")
 @pytest.mark.skipif(os.environ.get("WOZMOD_RUNTIME_COMPILE") != "1", reason="set WOZMOD_RUNTIME_COMPILE=1")
 def test_walkers_finish_each_batch_once_with_the_game_rounding_mode(tmp_path, wine_prefix):
+    """Bugs: a job is left out or done twice, a thread rounds as the system set it up to, the game goes on before the last
+    job is done or waits for good, or each step leaves a thread behind until the game's address space is full."""
     if not (shutil.which("i686-w64-mingw32-gcc") and shutil.which("wine")):
         pytest.skip("i686-w64-mingw32-gcc or wine absent")
     source = tmp_path / "walk.c"
     source.write_text(r'''
 #include <windows.h>
+#include <tlhelp32.h>
 enum { WALK_LANES = 3 };
-struct walk_batch { unsigned count; };
-static LONG hits[388], failed, helpers;
+struct walk_job { LONG done; };
+struct walk_batch { struct walk_job jobs[388]; unsigned count, todo; };
+static struct walk_scratch { int lane; } walkers[WALK_LANES];
+static LONG failed, helpers;
 static DWORD main_thread;
-static int unavailable;
+static int pooled;
 
-static void walk_range(const struct walk_batch *batch, unsigned lane, unsigned lanes)
+static void walk_men(const struct walk_batch *batch, const struct walk_job *job, struct walk_scratch *scratch)
 {
     unsigned short cw;
     unsigned mxcsr;
     __asm__ volatile("fnstcw %0; stmxcsr %1" : "=m"(cw), "=m"(mxcsr));
     if ((cw & 0xc00) != 0x400 || (mxcsr & 0x6000) != 0x2000)
         InterlockedIncrement(&failed);
-    if (GetCurrentThreadId() != main_thread)
+    if (GetCurrentThreadId() != main_thread) {
         InterlockedIncrement(&helpers);
-    for (unsigned i = lane; i < batch->count; i += lanes)
-        InterlockedIncrement(&hits[i]);
+        if (pooled)
+            Sleep(1);
+    } else
+        for (int n = 0; pooled && !helpers && n < 1000; n++)
+            Sleep(1);
+    InterlockedIncrement(&((struct walk_job *)job)->done);
 }
-#define CreateThreadpoolWork(cb, ctx, env) (unavailable ? NULL : CreateThreadpoolWork(cb, ctx, env))
 #include "soldier_workers.h"
+
+static int threads(void)
+{
+    HANDLE all = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+    THREADENTRY32 entry = {sizeof entry};
+    int n = 0;
+    for (BOOL more = Thread32First(all, &entry); more; more = Thread32Next(all, &entry))
+        n += entry.th32OwnerProcessID == GetCurrentProcessId();
+    return n;
+}
 
 int main(void)
 {
@@ -732,26 +751,34 @@ int main(void)
     unsigned mxcsr = 0x3f80;
     __asm__ volatile("fldcw %0; ldmxcsr %1" : : "m"(cw), "m"(mxcsr));
     for (unsigned pass = 0; pass < 50; pass++) {
-        struct walk_batch batch = {pass < 4 ? pass : 388 - pass};
-        unavailable = pass % 5 == 0;
-        memset(hits, 0, sizeof hits);
+        static struct walk_batch batch;
+        batch = (struct walk_batch){.count = pass < 4 ? pass : 388 - pass, .todo = pass % 3};
+        pooled = batch.count >= SHARED_LEAST + batch.todo;
         helpers = 0;
         walk_parallel(&batch);
         for (unsigned i = 0; i < 388; i++)
-            if (hits[i] != (i < batch.count))
+            if (batch.jobs[i].done != (i >= batch.todo && i < batch.count))
                 return 1;
-        if (!!helpers != (batch.count >= WALK_LANES && !unavailable))
+        if (!!helpers != pooled)
             return 2;
     }
+    pooled = 0;
+    for (unsigned pass = 0; pass < 500; pass++) {
+        static struct walk_batch batch;
+        batch = (struct walk_batch){.count = SHARED_LEAST};
+        walk_parallel(&batch);
+    }
+    if (threads() > WALK_LANES + 1)
+        return 4;
     return failed ? 3 : 0;
 }
 ''', encoding="utf-8")
     exe = tmp_path / "walk.exe"
     runtime = Path(__file__).resolve().parents[1] / "runtime"
     subprocess.run(["i686-w64-mingw32-gcc", "-O2", "-Wall", "-Werror", "-I", str(runtime),
-                    str(source), "-o", str(exe)], check=True)
+                    str(source), "-o", str(exe), "-lsynchronization"], check=True)
     env = wine_prefix()
-    subprocess.run(["wine", str(exe)], env=env, capture_output=True, check=True)
+    subprocess.run(["wine", str(exe)], env=env, capture_output=True, check=True, timeout=120)
 
 
 @pytest.fixture(scope="module")
@@ -891,7 +918,7 @@ static void strays(void)
     *k = (struct kept){.tick = 1, .n = 1, .m = {{.body = 1, .radius2 = 50 * 50}}};
     for (unsigned now = 1; now < 40; now++) {
         squad[0] = 10.f * now;
-        step_body(7, k, m, 1, now);
+        step_body(7, k, m, now);
         float x = m->x;
         if (now < 20)
             m->x = 0;
@@ -901,7 +928,7 @@ static void strays(void)
     m->x = 380;
     int back = !rejoin_squad(k, m, 41) && !m->astray;
     squad[0] = 400;
-    step_body(7, k, m, 1, 42);
+    step_body(7, k, m, 42);
     printf("strays %d\n", stays && back && m->x == 390);
 }
 static int kept_after_a_move_of(float distance)
@@ -919,7 +946,7 @@ static void straight_on(float angle, float *sine, float *cosine) { *sine = 0, *c
    change to motion 0 has frames, 8 of them, and motion 0x20 leads there. */
 static struct kept_member *leaves(unsigned motion, float frame, struct pose_blend change)
 {
-    static u8 motions[0x21][36], set[32], slot[0x200], cast[32] = {[7] = 9};
+    static u8 motions[0x21][36], set[32], slot[0x200], cast[0x24] = {[7] = 9};
     static u32 clips[0x21][4];
     u8 *s = SQUAD(8), *u = UNIT(20), *a = (u8 *)0x9DE420 + 11 * 0x2200;
     stand_in(0x4ac400, flat_map), stand_in(0x4ac3c0, flat_world);
@@ -1352,6 +1379,548 @@ static void tells_of_faults(void)
     printf("told_once %d\n", failed[1] == 1 && failed[2] == 1 && mixes == 1 && rows == 1 && told_count == 4);
     figures = 0, rv = rp = NULL, pe_tex = NULL;
 }
+static float reach_of_a_horse(float turn) { return 90; }
+static unsigned one_of(unsigned below)
+{
+    static unsigned state = 7;
+    return (state = state * 1103515245u + 12345u) / 65536u % below;
+}
+/* A crowd of men, horses and the game's own characters across the edges of cells, pushed apart by push_apart, and by
+   every body meeting all others in the order of the cells. */
+static void crowds(void)
+{
+    static struct pusher at_first[PUSH_CAP], after[PUSH_CAP];
+    int same = 1, pushes = 0;
+    stand_in(0x421070, reach_of_a_horse);
+    for (int crowd = 0; crowd < 8; crowd++) {
+        body_count = 0;
+        for (unsigned n = 0; n < 420; n++) {
+            unsigned id = n < 360 ? 26 + 3 * n : MEN + n;
+            struct pusher *p = pushers + id;
+            *p = (struct pusher){.x = one_of(1200) - 600.f, .z = one_of(1200) - 600.f, .yc = 400.f * !one_of(9), .r = 30 + one_of(20),
+                                 .h = 80, .ef0 = one_of(1000), .cls = one_of(8), .lvl = one_of(4), .runs = !one_of(3),
+                                 .hold = !one_of(9), .keeps = !one_of(20), .horse = n >= 360 && n < 390, .live = n >= 390};
+            p->cx = push_coord(p->x), p->cz = push_coord(p->z);
+            bodies[body_count++] = id;
+        }
+        memcpy(at_first, pushers, sizeof pushers);
+        push_apart();
+        memcpy(after, pushers, sizeof pushers), memcpy(pushers, at_first, sizeof pushers);
+        for (unsigned n = 0; n < body_count; n++) {
+            struct pusher *a = pushers + bodies[n];
+            float ax = a->x, az = a->z;
+            int cx = push_coord(ax), cz = push_coord(az), reach = a->horse ? 2 : 1;
+            for (int x = cx - reach; x <= cx + reach; x++)
+                for (int z = cz - reach; z <= cz + reach; z++)
+                    for (unsigned m = 0; m < body_count; m++) {
+                        struct pusher *b = pushers + bodies[m];
+                        float dx = b->x - ax, dz = b->z - az, rr = (a->horse ? 90 : a->r) + b->r;
+                        if (b != a && !b->horse && b->cx == x && b->cz == z && !(b->live && (a->live || a->horse)) &&
+                            __builtin_fabsf(b->yc - a->yc) <= a->h + b->h && dx * dx + dz * dz <= rr * rr)
+                            push_pair(a, b, dx, dz, rr);
+                    }
+        }
+        for (unsigned n = 0; n < body_count; n++) {
+            const struct pusher *p = pushers + bodies[n], *q = after + bodies[n];
+            same &= p->x == q->x && p->z == q->z && p->npush == q->npush, pushes += p->npush;
+        }
+    }
+    printf("crowds %d\n", same && pushes > 1000);
+}
+/* A tick of the clock at its rate. The squad of a leader who marches goes on when a 60 Hz period ends. */
+static void clock_ticks(float march)
+{
+    tr_tick(&tr);
+    if (tr.tick60)
+        *(float *)(SQUAD(8) + 0x30) += march;
+    tick(1, 900);
+}
+/* A leader who marches 6 a period at 200 Hz and more, and between the steps comes back to the field. */
+static void glides(void)
+{
+    static const u32 rates[] = {60, 75, 90, 100, 120, 144, 165, 240, 300};
+    int even = 1, meets = 1;
+    for (unsigned n = 0; n < sizeof rates / sizeof *rates; n++) {
+        tr_set_rate(&tr, rates[n]);
+        leaves(0, 0, (struct pose_blend){0});
+        float x = squad_spots(8)->x;
+        for (unsigned now = 0; now < 2 * rates[n]; now++) {
+            clock_ticks(6);
+            float went = squad_spots(8)->x - x, whole = 6 * 60.f / rates[n];
+            x += went;
+            even &= went > -.01f && went < 2 * whole + .01f;
+            if (now > rates[n])
+                even &= __builtin_fabsf(went - whole) < .01f;
+        }
+        if (!even)
+            printf("glides_at_%u 0\n", rates[n]);
+        u8 *s = SQUAD(8), *u = UNIT(20), *a = (u8 *)0x9DE420 + 11 * 0x2200;
+        for (unsigned now = 0; now < rates[n] / 60 + 1; now++) {
+            float stack[16] = {0};
+            clock_ticks(6);
+            initializing = 8, u[0x7f] = 0, a[0xeee] = 0xff;
+            note_spawn(&(struct frame){.esp = (u32)stack, .ebp = (u32)s, .esi = (u32)u, .edi = (u32)a});
+            meets &= __builtin_fabsf(stack[0x2c / 4] - squad_spots(8)->x) < .01f;
+        }
+    }
+    tr_set_rate(&tr, 60);
+    printf("glides %d\ncomes_in %d\n", even, meets);
+}
+/* The breath of 13 men in the steps of two seconds, at every rate. */
+static void breathes(void)
+{
+    static const u32 rates[] = {60, 72, 75, 90, 100, 144, 165, 240};
+    int even = 1;
+    for (unsigned n = 0; n < sizeof rates / sizeof *rates; n++) {
+        float frame[13];
+        tr_set_rate(&tr, rates[n]);
+        for (unsigned now = 0; now < 2 * rates[n]; now++) {
+            clock_ticks(0);
+            for (unsigned j = 0; tr.tick60 && j < 13; j++) {
+                float was = frame[j];
+                frame[j] = step_frame(&(struct spot){0}, step.now, 8, j, 30);
+                even &= now <= rates[n] || frame[j] == (was == 29 ? 0 : was + 1);
+            }
+        }
+    }
+    tr_set_rate(&tr, 60);
+    printf("breathes %d\n", even);
+}
+static void goes(u8 *a, const float *way) {}
+/* A leader sets off at 90 Hz, in each place of the clock's round. In each tick he comes back to the field in the motion
+   he was last seen in, also when the step that has yet to be shown has him in the next one. */
+static void comes_in_as_seen(void)
+{
+    u8 *u = UNIT(20), *a = (u8 *)0x9DE420 + 11 * 0x2200;
+    int as_seen = 1, ahead = 0;
+    stand_in(0x408110, goes);
+    tr_set_rate(&tr, 90);
+    for (int place = 0; place < 3; place++) {
+        leaves(0, 0, (struct pose_blend){0})->input = 1;
+        for (int now = 0; now < 61; now++) {
+            clock_ticks(6);
+            const struct kept_member *m = kept[8].m;
+            struct spot p = squad_spots(8)[0];
+            unsigned motion = p.running ? p.motion : 0;
+            initializing = 8, bindings[20] = (struct binding){8, 0, m->identity};
+            sets_motion(a, 0, 0), *(float *)(a + 0x18d8) = 3;
+            handover(&(struct frame){.esi = (u32)u, .edi = (u32)a});
+            as_seen &= steps_wait(m) || motion_index(a) == motion && *(float *)(a + 0x18d8) == (motion ? p.mframe : 3);
+            ahead += steps_of(m) != motion;
+        }
+    }
+    int changes = 0;
+    for (int place = 0; place < 3; place++) {
+        leaves(0x20, 28, (struct pose_blend){0});
+        for (int now = 0; now < 7; now++) {
+            clock_ticks(0);
+            if (kept[8].m[0].busy.active || !squad_spots(8)[0].busy)
+                continue;
+            RP(u, 0x14) = a, RP(a, 0xea4) = NULL, sets_motion(a, 0, 0);
+            distant_hook(HOOK_IDLE_INITIALIZED, &(struct frame){.edi = (u32)a, .ebp = (u32)SQUAD(8), .esi = (u32)u});
+            changes += change_of(a).motion == 0x20 && change_of(a).left > 0 ? 1 : 100;
+        }
+    }
+    initializing = ~0u, tr_set_rate(&tr, 60);
+    printf("as_seen %d\nlast_change %d\n", as_seen && ahead, changes > 0 && changes < 100);
+}
+/* A man falls, and comes back to the field in each place of the clock's round.
+   An actor takes him over where the next frame would have shown him. */
+static void comes_in_falling(void)
+{
+    static const u32 rates[] = {75, 90, 144, 240};
+    u8 *u = UNIT(20), *a = (u8 *)0x9DE420 + 11 * 0x2200;
+    int goes_on = 1, checks = 0;
+    for (unsigned n = 0; n < sizeof rates / sizeof *rates; n++) {
+        tr_set_rate(&tr, rates[n]);
+        leaves(0x20, 2, (struct pose_blend){0});
+        for (int now = 0; now < 20; now++) {
+            clock_ticks(0);
+            RP(u, 0x14) = a, RP(a, 0xea4) = NULL, sets_motion(a, 0, 0), initializing = 8;
+            distant_hook(HOOK_IDLE_INITIALIZED, &(struct frame){.edi = (u32)a, .ebp = (u32)SQUAD(8), .esi = (u32)u});
+            RP(u, 0x14) = NULL, initializing = ~0u;
+            clock_ticks(0);
+            struct spot seen = squad_spots(8)[0];
+            if (now > 3 && seen.busy)
+                checks++, goes_on &= motion_index(a) == 0x20 && __builtin_fabsf(*(float *)(a + 0x18d8) - seen.mframe) < .01f;
+        }
+    }
+    tr_set_rate(&tr, 60);
+    printf("falls_on %d\n", goes_on && checks > 40);
+}
+static u8 body_type[0x100];
+static void type_of(void) { __asm__ volatile("movl %0, %%eax" : : "i"(body_type)); }
+static int rested(const char *after)
+{
+    for (int now = 0; now < 80; now++)
+        tick(1, 900);
+    int rests = walked[8] != step.clock && stepped[8] == step.clock;
+    if (!rests)
+        printf("rests_after_%s 0\n", after);
+    return rests;
+}
+static int woke(const char *why)
+{
+    tick(1, 900), tick(1, 900);
+    if (walked[8] != step.clock)
+        printf("wakes_at_%s 0\n", why);
+    return walked[8] == step.clock;
+}
+/* Squad 8, one man, rests, and each thing that a man at rest heeds changes in turn. */
+static void rests_and_wakes(void)
+{
+    static u8 object[0x74];
+    u8 *s = SQUAD(8), *other = SQUAD(9);
+    int wakes = 1;
+    stand_in(0x460a50, type_of), push_ai_eee = 0;
+    *(float *)(body_type + 0x88) = 40, *(float *)(body_type + 0x84) = 160;
+    leaves(0, 0, (struct pose_blend){0})->radius2 = 50 * 50;
+    int rests = rested("he_left");
+
+    *(float *)(s + 0x20) = 1, wakes &= woke("a_turn") & rested("a_turn");
+    s[0x79] = 3, wakes &= woke("an_order") & rested("an_order");
+    tr_set_rate(&tr, 75), clock_ticks(0), clock_ticks(0), clock_ticks(0), tr_set_rate(&tr, 60);
+    wakes &= woke("another_rate") & rested("another_rate");
+    tr_set_rate(&tr, 240);
+    for (int now = 0; now < 4 * 80 + 3; now++)
+        clock_ticks(0);
+    int asleep = walked[8] != step.clock && stepped[8] == step.clock;
+    tr_tick(&tr);
+    for (int now = 0; now < 8; now++)
+        clock_ticks(0);
+    if (!asleep || walked[8] + 1 < step.clock)
+        printf("wakes_at_a_tick_without_the_battle 0\n");
+    tr_set_rate(&tr, 60), wakes &= rested("a_scene");
+    *(float *)(s + 0x30) += 5, wakes &= woke("a_march");
+    s[0x78] = 3, RP(s, 0x18) = other, *(float *)(s + 0x38) = 0;
+    *(float *)(other + 0x28) = *(float *)(s + 0x30), *(float *)(other + 0x2c) = *(float *)(s + 0x34);
+    wakes &= rested("an_aim");
+    *(float *)(other + 0x28) += 1, *(float *)(other + 0x2c) += 1, wakes &= woke("its_target") & rested("its_target");
+    static u8 area[0x10], *areas[0x400], map[8];
+    areas[0] = area, RP(map, 4) = (u8 *)areas, *(u8 **)0x89ac70 = map;
+    SQUAD_FLAGS(s) |= 0x4000000, s[0x40] = 1, s[0x78] = 0, wakes &= rested("an_area");
+    area[0xc] = 0x3c, wakes &= woke("its_area") & rested("its_area");
+    area[0xc] = 0, *(u8 **)0x89ac70 = NULL, SQUAD_FLAGS(s) &= ~0x4000000, s[0x78] = 3, wakes &= rested("its_area_opens");
+    RWORD(other, 0x80) |= 0x20000;
+    *(float *)(other + 0x30) = *(float *)(other + 0x34) = 9, wakes &= woke("the_target_s_way");
+    RWORD(other, 0x80) = 0, s[0x78] = 0, RP(s, 0x18) = NULL, wakes &= rested("the_way");
+    *(u32 *)0x9b4270 = (u32)object, *(u32 *)0x9b3780 = 1, object[0x65] = object[0x66] = 1;
+    wakes &= woke("a_gate") & rested("a_gate");
+    *(u32 *)0x9b3780 = 0, rested("all");
+
+    u8 *near_by = (u8 *)0x9DE420 + 30 * 0x2200;
+    static u8 entry[36];
+    RWORD(near_by, 0x17e8) = 2, RP(near_by, 0x18cc) = entry, RP(near_by, 0xe9c) = body_type;
+    *(float *)(near_by + 0x40) = *(float *)(near_by + 0xc0) = kept[8].m[0].x + 110;
+    *(float *)(near_by + 0x48) = *(float *)(near_by + 0xc8) = kept[8].m[0].z;
+    float stood = kept[8].m[0].x;
+    pushers[13 * 8].x += 40;
+    wakes &= woke("a_soldier");
+    int keeps_place = kept[8].m[0].x == stood;
+    RWORD(near_by, 0x17e8) = 0;
+
+    static u8 motions[0x21][36], cast[0x24] = {[7] = 10};
+    u8 *beside = SQUAD(10);
+    stand_in(0x44c210, map_of);
+    memcpy(motions, RP(0x8f3048 + 9 * 0x14d8, 8), sizeof motions);
+    memcpy((void *)(0x8f30d8 + 4 * 10 * 0x536), (void *)(0x8f30d8 + 4 * 9 * 0x536), 4 * 0x21);
+    RP(0x8f3048 + 10 * 0x14d8, 8) = motions[0], RWORD(0x8f3058, 10 * 0x14d8) = 1, motions[0][0x10] = 20;
+    memcpy(beside, s, 0x88), RP(beside, 8) = cast, *(float *)(beside + 0x30) += 83, *(float *)(beside + 0x28) += 83;
+    tick(1, 900), kept[10].m[0] = kept[8].m[0], kept[10].m[0].x += 83;
+    forget_squad(8), forget_squad(10);
+    int drifts = 1;
+    for (int now = 0; now < 200; now++)
+        tick(1, 900), drifts &= walked[8] == step.clock || now < 100;
+    motions[0][0x10] = 0xff, drifts &= rested("a_like_breath");
+    forget_squad(8), forget_squad(10);
+    for (int now = 0; now < 20; now++)
+        tick(1, 900);
+    *(float *)(beside + 0x30) += 1;
+    int anew = 0;
+    do
+        tick(1, 900), anew++;
+    while (walked[8] == step.clock && anew < 200);
+    push_ai_eee = 0xff, SQUAD_FLAGS(beside) = 0;
+    printf("rests %d\nwakes %d\nbody %d\ndrifts %d\nanew %d\n", rests, wakes, keeps_place, drifts, anew > 31 && anew < 200);
+}
+static float reach_by_bearing(float t)
+{
+    float side = 45 * __builtin_sinf(t), ahead = 140 * __builtin_cosf(t);
+    return __builtin_sqrtf(side * side + ahead * ahead);
+}
+/* Squads 8 and 10, a man each, stand 90 apart and rest. A horse that a rider left the crowd on is 5 inside the man of 8,
+   whose last breath left his body 7 to the side. Then one of the game's soldiers comes near him, and shoves him 20 towards the other. */
+static void pushes_men_at_rest(void)
+{
+    u8 *s = SQUAD(8), *beside = SQUAD(10), *near_by = (u8 *)0x9DE420 + 230 * 0x2200;
+    static u8 entry[36];
+    push_ai_eee = 0, clear = 1, SQUAD_FLAGS(beside) = SQUAD_FLAGS(s);
+    stand_in(0x421070, reach_by_bearing);
+    leaves(0, 0, (struct pose_blend){0})->radius2 = 300 * 300;
+    *(float *)(beside + 0x30) = *(float *)(s + 0x30) - 90, *(float *)(beside + 0x28) = *(float *)(s + 0x28) - 90;
+    tick(1, 900), kept[10].m[0] = kept[8].m[0], kept[10].m[0].x -= 90;
+    forget_squad(8), forget_squad(10);
+    float *at = &kept[8].m[0].x, *other = &kept[10].m[0].x, stood = *at, stood_z = kept[8].m[0].z;
+    int rest = rested("a_push");
+
+    float gone = (reach_by_bearing(.785398f) + 40 - 5) * .707107f;
+    RWORD(near_by, 0x17e8) = 2, RP(near_by, 0x18cc) = entry, RP(near_by, 0xe9c) = body_type;
+    RWORD(near_by, 0xea0) = HORSE_MODEL;
+    *(float *)(near_by + 0x40) = stood + gone, *(float *)(near_by + 0x48) = stood_z - gone;
+    *(float *)(near_by + 0x54) = 0, met_before(near_by, stood + gone, stood_z - gone), pushers[13 * 8].x += 7;
+    tick(1, 900);
+    float x = *at - stood, z = kept[8].m[0].z - stood_z, moved = __builtin_sqrtf(x * x + z * z);
+    RWORD(near_by, 0x17e8) = 0;
+    tick(1, 900);
+    int still_pushed = pushers[13 * 8].moves;
+
+    rest &= rested("a_horse"), near_by -= 200 * 0x2200, stood = *at;
+    RWORD(near_by, 0x17e8) = 2, *(float *)(near_by + 0x48) = *(float *)(near_by + 0xc8) = kept[8].m[0].z;
+    *(float *)(near_by + 0x40) = *(float *)(near_by + 0xc0) = stood + 100;
+    tick(1, 900);
+    float waits_at = *other;
+    int woke_one = walked[10] != step.clock;
+    *(float *)(near_by + 0x40) = *(float *)(near_by + 0xc0) = stood + 60;
+    tick(1, 900);
+    RWORD(near_by, 0x17e8) = 0;
+    push_ai_eee = 0xff, SQUAD_FLAGS(beside) = 0;
+    printf("horse %d\nstill_pushed %d\npushed_on %d\n", rest && __builtin_fabsf(moved - 5) < .01f, still_pushed,
+           woke_one && *at - stood < -19 && *other < waits_at - 5);
+}
+/* Squad i, of one man like k's, stands off the field at x. */
+static void stands_at(unsigned i, const struct kept *k, float x, int officer)
+{
+    u8 *s = SQUAD(i);
+    memmove(s, SQUAD(8), 0x88), forget_squad(i), kept[i] = *k;
+    SQUAD_FLAGS(s) = 1, s[0x7a] = 1, *(float *)(s + 0x30) = *(float *)(s + 0x28) = x;
+    kept[i].m[0].x = kept[i].ax = kept[i].wx = kept[i].bx = x, kept[i].m[0].uflags = officer ? 0x200 : 0;
+}
+/* The men of squads 8 and 9 rest beside_x apart, and breathe. Then somebody appears who was nowhere near: the man of
+   squad 7 or 10 at x, or a soldier of the game's, or squad 8's man, whom the field had for less than a step, beside those
+   of 9 and 10. Those of the officer's squad give way to nobody. Whether both rested, somebody was pushed, and each man is
+   then where he is when nobody rested before. */
+static int lands_alike(unsigned comer, float x, float beside_x, unsigned officer)
+{
+    static u8 entry[36];
+    u8 *soldier = (u8 *)0x9DE420 + 30 * 0x2200;
+    float at[2][4][2];
+    int rests = 1;
+    unsigned first = comer == 8 ? 9 : 8, second = first + 1;
+    for (int awake = 0; awake < 2; awake++) {
+        for (unsigned i = 7; i < 11; i++)
+            SQUAD_FLAGS(SQUAD(i)) = 0;
+        leaves(0, 0, (struct pose_blend){0})->radius2 = 50 * 50;
+        const struct kept one = kept[8];
+        stands_at(first, &one, 0, officer == first), stands_at(second, &one, beside_x, 0);
+        SQUAD_FLAGS(SQUAD(8)) = comer != 8;
+        for (int now = 0; now < 80; now++)
+            tick(1, 900);
+        rests &= walked[first] != step.clock && walked[second] != step.clock && stepped[second] == step.clock;
+        pushers[13 * first].x += 3, pushers[13 * second].x += 3;
+        if (awake)
+            wake(pushers + 13 * first), wake(pushers + 13 * second);
+        if (comer == 8) {
+            leaves(0, 0, (struct pose_blend){0})->x = x;
+            *(float *)(SQUAD(8) + 0x30) = kept[8].ax = kept[8].wx = kept[8].bx = x;
+        } else if (comer) {
+            stands_at(comer, &one, x, officer == comer);
+        } else {
+            RWORD(soldier, 0x17e8) = 2, RP(soldier, 0x18cc) = entry, RP(soldier, 0xe9c) = body_type;
+            *(float *)(soldier + 0x40) = *(float *)(soldier + 0xc0) = x;
+            *(float *)(soldier + 0x48) = *(float *)(soldier + 0xc8) = 0;
+        }
+        tick(1, 900);
+        RWORD(soldier, 0x17e8) = 0;
+        for (unsigned i = 7; i < 11; i++)
+            at[awake][i - 7][0] = kept[i].m[0].x, at[awake][i - 7][1] = kept[i].m[0].z;
+    }
+    for (unsigned i = 7; i < 11; i++)
+        SQUAD_FLAGS(SQUAD(i)) = 0;
+    const float *a = at[1][first - 7], *b = at[1][second - 7];
+    return rests && (a[0] || a[1] || b[0] != beside_x) && !memcmp(at[0], at[1], sizeof at[0]);
+}
+static void lands(void)
+{
+    push_ai_eee = 0;
+    printf("lands_on_a_man %d\n", lands_alike(10, -30, 83, 0));
+    printf("lands_and_pushes_a_man_onto_another %d\n", lands_alike(7, 143, 83, 7));
+    printf("lands_and_is_pushed_onto_another %d\n", lands_alike(10, 60, 150, 8));
+    printf("lands_near_the_player %d\n", lands_alike(0, -30, 83, 0));
+    printf("lands_from_the_field %d\n", lands_alike(8, 130, 140, 0));
+    push_ai_eee = 0xff;
+}
+/* Two squads of one man each, at rest on the same spot: squad 10 came there while a script held squad 8 (0x43B070). */
+static void comes_back_from_a_hold(void)
+{
+    static u8 cast[0x24] = {[7] = 9};
+    u8 *s = SQUAD(8), *beside = SQUAD(10);
+    push_ai_eee = 0;
+    leaves(0, 0, (struct pose_blend){0})->radius2 = 50 * 50;
+    SQUAD_FLAGS(beside) = 0;
+    int held = rested("he_left_again");
+    SQUAD_FLAGS(s) |= 0x40000;
+    memcpy(beside, s, 0x88), RP(beside, 8) = cast, SQUAD_FLAGS(beside) = 1;
+    tick(1, 900), kept[10].m[0] = kept[8].m[0], kept[10].m[0].x += 20;
+    for (int now = 0; now < 80; now++)
+        tick(1, 900);
+    held &= walked[10] != step.clock && stepped[10] == step.clock && stepped[8] != step.clock;
+    SQUAD_FLAGS(s) &= ~0x40000, *(u32 *)(s + 0x6c) = 77;
+    for (int now = 0; now < 300; now++)
+        tick(1, 900);
+    float apart = __builtin_fabsf(kept[8].m[0].x - kept[10].m[0].x);
+    push_ai_eee = 0xff, SQUAD_FLAGS(beside) = 0;
+    printf("hold %d\n", held && apart > 60);
+}
+static const float *in_the_middle(int kind, int slot)
+{
+    static const float offset[2];
+    return offset;
+}
+/* The one man left of squad 8, whose squad the game fills up as it leaves the field (0x43EA70), at 240 Hz. */
+static void fills_up_as_it_leaves(void)
+{
+    int stays = 1;
+    push_ai_eee = 0xff;
+    stand_in(0x44c210, map_of), stand_in(0x442a40, in_the_middle);
+    tr_set_rate(&tr, 240);
+    while (tr.phase != 180)
+        clock_ticks(0);
+    leaves(0, 0, (struct pose_blend){0});
+    kept[8].m[0].x = kept[8].m[0].pivot_x + 400, kept[8].bx = 400;
+    show_squad(8);
+    SQUAD(8)[0x74] = 3, RP(SQUAD(8), 12) = RP(SQUAD(8), 8), kept[8].troop = kept[8].leader;
+    for (int now = 0; now < 8; now++) {
+        clock_ticks(0);
+        stays &= squad_spots(8)[0].x == kept[8].m[0].x;
+    }
+    tr_set_rate(&tr, 60);
+    printf("filled %d\n", stays);
+}
+/* Squad 8's man between two steps, half of the way from what he does in the one to what he does in the next. */
+static struct spot half_way(struct kept_member *m, const struct kept_member *next)
+{
+    show_squad(8), show_squad(8);
+    *m = *next;
+    show_squad(8);
+    return spot_before(8, 0, .5f);
+}
+/* What a frame between two steps shows of a man who turns, whose clip starts over, who sets off, and who changes his
+   motion. */
+static void in_between(void)
+{
+    float pi = 3.14159265f;
+    *(double *)0x6ce440 = pi;
+    struct kept_member *m = leaves(0, 0, (struct pose_blend){0}), next = *m;
+    m->yaw = pi - .1f, next.yaw = .1f - pi;
+    float yaw = half_way(m, &next).yaw;
+    printf("between_turns %d\n", __builtin_fabsf(__builtin_fabsf(yaw) - pi) < .01f);
+
+    m = leaves(0x20, 30, (struct pose_blend){0}), next = *m;
+    next.busy.frame = 0;
+    printf("between_blows %d\n", half_way(m, &next).mframe == 30.5f);
+
+    m = leaves(0, 0, (struct pose_blend){0}), m->body = 0, m->state = 2, m->input = 1, m->L[5] = 20;
+    m->run_frame = 20, next = *m;
+    next.run_frame = 0;
+    printf("between_strides %d\n", half_way(m, &next).mframe == 20.5f);
+
+    RP(0x8f3048 + HORSE_SET * 0x14d8, 8) = RP(0x8f3048 + 9 * 0x14d8, 8), RWORD(0x8f3058, HORSE_SET * 0x14d8) = 1;
+    memcpy((void *)(0x8f30d8 + 4 * HORSE_SET * 0x536), (void *)(0x8f30d8 + 4 * 9 * 0x536), 4 * 0x21);
+    m = leaves(0, 0, (struct pose_blend){0}), m->mounted = 1, m->ride = (struct ride){.gait = 5, .gait_frame = 30};
+    next = *m;
+    next.ride.gait_frame = 0;
+    printf("between_hoofbeats %d\n", half_way(m, &next).gait_frame == 30.5f);
+
+    m = leaves(0, 0, (struct pose_blend){0}), m->body = 0, m->pivot_x = 5, next = *m;
+    next.state = 2, next.input = 1, next.L[5] = 20, next.x += 5, next.pivot_x = 0;
+    printf("between_standing_and_going %d\n", half_way(m, &next).x == next.x);
+
+    m = leaves(0, 0, (struct pose_blend){0}), m->blend = (struct pose_blend){5, 17, 1, 8}, next = *m;
+    next.blend = (struct pose_blend){0};
+    struct pose_blend blend = half_way(m, &next).blend;
+    printf("between_two_motions %d\n", blend.motion == 5 && blend.frame == 17 && blend.left == .5f
+                                        && blend.total == 8);
+}
+/* Squad 8's man at rest, and what keeps him from it for as long as it lasts, by note_rest alone. */
+static void keeps_awake(void)
+{
+    static const char *const by[] = {"nothing", "turning", "a_change_of_motion", "a_push", "a_drift", "a_blow"};
+    push_ai_eee = 0;
+    for (int why = 0; why < 6; why++) {
+        struct kept_member *m = leaves(0, 0, (struct pose_blend){0});
+        struct pusher *q = pushers + 13 * 8;
+        m->radius2 = 50 * 50, m->before[0] = m->x, m->before[2] = m->z, q->npush = q->drifts = 0;
+        for (int now = 0; now < 80; now++) {
+            m->yaw += why == 1 ? .01f : 0, m->blend.left = why == 2, q->npush = why == 3, q->drifts = why == 4;
+            m->busy.active = why == 5;
+            note_rest(8);
+        }
+        printf("awake_by_%s %d\n", by[why], rests[8].resting == !why);
+    }
+    push_ai_eee = 0xff, forget_squad(8);
+}
+/* A plan of where followers go, as their leader leans over and then walks on without a turn. */
+static void follows(void)
+{
+    struct follow_plan plan = {0};
+    struct kept_member leader = {0};
+    u8 *s = SQUAD(8);
+    plan_followers(&plan, s, &leader, 0, 1), plan.ready = 3;
+    leader.pivot_x = 4, plan_followers(&plan, s, &leader, 0, 1);
+    int kept_plan = plan.ready == 3;
+    leader.x = 100, plan_followers(&plan, s, &leader, 0, 1);
+    printf("plan %d\n", kept_plan && plan.ready == 1 && plan.anchor[0] == 104);
+}
+/* Squad 8 leaves the field at 240 Hz in each tick of a step, also after the walk has passed its number. */
+static void leaves_in_mid_step(void)
+{
+    int walks = 1;
+    tr_set_rate(&tr, 240);
+    for (int place = 0; place < 12; place++) {
+        for (int now = 0; now < 8 + place; now++)
+            clock_ticks(0);
+        leaves(0x20, 2, (struct pose_blend){0});
+        int open = step.open;
+        do
+            clock_ticks(0);
+        while (step.open);
+        walks &= !open || walked[8] == step.clock;
+    }
+    tr_set_rate(&tr, 60);
+    printf("mid_step %d\n", walks);
+}
+/* A leader marches on as the player goes from 240 FPS to 60 and back. The first frame of a rate may make up for three
+   steps: what was left of the last one, the one under way and its own. */
+static void changes_the_rate(void)
+{
+    static const u32 rates[] = {240, 60, 240};
+    int even = 1;
+    leaves(0, 0, (struct pose_blend){0});
+    float x = squad_spots(8)->x;
+    for (int n = 0; n < 3; n++) {
+        tr_set_rate(&tr, rates[n]);
+        for (int now = 0; now < 60; now++) {
+            clock_ticks(6);
+            float went = squad_spots(8)->x - x;
+            x += went, even &= went > -.01f && went < 18.01f;
+        }
+    }
+    tr_set_rate(&tr, 60);
+    printf("rate %d\n", even);
+}
+/* Squad 8 stands before another one in battle with it. */
+static void fights(void)
+{
+    u8 *s = SQUAD(8);
+    push_ai_eee = 0;
+    leaves(0, 0, (struct pose_blend){0})->radius2 = 50 * 50;
+    s[0x78] = 2, RP(s, 0x18) = SQUAD(9);
+    int awake = 1;
+    for (int now = 0; now < 120; now++)
+        tick(1, 900), awake &= walked[8] == step.clock;
+    s[0x78] = 0, RP(s, 0x18) = NULL, push_ai_eee = 0xff;
+    printf("fights %d\n", awake);
+}
 int main(void)
 {
     if (game > (u8 *)0x402850)
@@ -1386,7 +1955,23 @@ int main(void)
     changes();
     comes_back_in_a_change();
     printf("refused %d\n", draws_with(rvs_blend, NULL, 1) && draws_with(rvs, rvs_blend, 0));
+    crowds();
+    glides();
+    breathes();
+    comes_in_as_seen();
+    comes_in_falling();
+    rests_and_wakes();
+    pushes_men_at_rest();
+    lands();
     printf("placed %d\n", kept_after_a_move_of(40) && !kept_after_a_move_of(3000));
+    comes_back_from_a_hold();
+    fills_up_as_it_leaves();
+    fights();
+    keeps_awake();
+    follows();
+    leaves_in_mid_step();
+    changes_the_rate();
+    in_between();
     tells_of_faults();
     asks_for_poses();
     keeps_states();
@@ -1395,7 +1980,7 @@ int main(void)
 """]), encoding="utf-8")
     subprocess.run(["i686-w64-mingw32-gcc", "-std=gnu11", "-O0", "-w", "-Wl,--image-base,0x3d0000",
                     "-Wl,--disable-dynamicbase", "-I.", "-I", str(layout.C_SOURCE.parent), "battle.c",
-                    "-o", "battle.exe"], cwd=folder, check=True)
+                    "-o", "battle.exe", "-lsynchronization"], cwd=folder, check=True)
     env = wine_prefix("winedbg.exe=d;mscoree,mshtml=")
     done = subprocess.run(["wine", "battle.exe"], cwd=folder, env=env, capture_output=True, encoding="utf-8",
                           check=True, timeout=120)
@@ -1614,6 +2199,182 @@ def test_a_distant_man_asks_for_the_poses_he_is_to_show(battle):
     poses and shows the first."""
     names = {name for name in battle if name.startswith("asks_")}
     assert len(names) == 9 and not [name for name in names if not battle[name]]
+
+
+@pytest.mark.linux_only("runs the runtime's hooks through MinGW and Wine")
+@pytest.mark.skipif(os.environ.get("WOZMOD_RUNTIME_COMPILE") != "1", reason="set WOZMOD_RUNTIME_COMPILE=1")
+def test_a_crowd_is_pushed_apart_as_by_every_man_meeting_every_other(battle):
+    """Bugs: four men are met at a time, and the last of a cell brings in the first of the next, or a man is met where
+    he stood before the last push."""
+    assert battle["crowds"]
+
+
+@pytest.mark.linux_only("runs the runtime's hooks through MinGW and Wine")
+@pytest.mark.skipif(os.environ.get("WOZMOD_RUNTIME_COMPILE") != "1", reason="set WOZMOD_RUNTIME_COMPILE=1")
+def test_a_distant_man_glides_at_every_frame_rate(battle):
+    """Bug: he takes a step 60 times a second, and at 75 or 144 frames a second a frame shows him too far on his way, or
+    the whole step at once."""
+    assert not [name for name, held in battle.items() if name.startswith("glides") and not held]
+
+
+@pytest.mark.linux_only("runs the runtime's hooks through MinGW and Wine")
+@pytest.mark.skipif(os.environ.get("WOZMOD_RUNTIME_COMPILE") != "1", reason="set WOZMOD_RUNTIME_COMPILE=1")
+def test_a_man_who_comes_near_starts_where_he_was_seen(battle):
+    """Bug: a soldier of the game takes his place at the end of a step that the frame before had not shown yet."""
+    assert battle["comes_in"]
+
+
+@pytest.mark.linux_only("runs the runtime's hooks through MinGW and Wine")
+@pytest.mark.skipif(os.environ.get("WOZMOD_RUNTIME_COMPILE") != "1", reason="set WOZMOD_RUNTIME_COMPILE=1")
+def test_a_man_who_sets_off_as_he_comes_near_begins_the_motion_he_was_seen_in(battle):
+    """Bug: he comes near in the middle of a step that has him set off, and starts to run at a frame of another
+    motion."""
+    assert battle["as_seen"]
+
+
+@pytest.mark.linux_only("runs the runtime's hooks through MinGW and Wine")
+@pytest.mark.skipif(os.environ.get("WOZMOD_RUNTIME_COMPILE") != "1", reason="set WOZMOD_RUNTIME_COMPILE=1")
+def test_a_man_whose_motion_ends_as_he_comes_near_changes_to_standing(battle):
+    """Bug: he comes near in the middle of a step that ends his motion, and stands at once without the change from it."""
+    assert battle["last_change"]
+
+
+@pytest.mark.linux_only("runs the runtime's hooks through MinGW and Wine")
+@pytest.mark.skipif(os.environ.get("WOZMOD_RUNTIME_COMPILE") != "1", reason="set WOZMOD_RUNTIME_COMPILE=1")
+def test_a_man_who_comes_near_as_he_falls_falls_on_from_where_he_was_seen(battle):
+    """Bug: he comes near in the middle of a step that has moved him on already, and leaps a frame ahead in his fall."""
+    assert battle["falls_on"]
+
+
+@pytest.mark.linux_only("runs the runtime's hooks through MinGW and Wine")
+@pytest.mark.skipif(os.environ.get("WOZMOD_RUNTIME_COMPILE") != "1", reason="set WOZMOD_RUNTIME_COMPILE=1")
+def test_men_breathe_one_frame_in_each_step(battle):
+    """Bug: at 75 or 90 ticks a second a man skips a frame in one step and holds one in the next, so that two at rest
+    side by side touch in a breath that nobody saw before they rested."""
+    assert battle["breathes"]
+
+
+@pytest.mark.linux_only("runs the runtime's hooks through MinGW and Wine")
+@pytest.mark.skipif(os.environ.get("WOZMOD_RUNTIME_COMPILE") != "1", reason="set WOZMOD_RUNTIME_COMPILE=1")
+def test_men_whose_breaths_drift_apart_do_not_rest_side_by_side(battle):
+    """Bug: two men breathe at different lengths, so they touch only after a while, when both rest and neither is
+    pushed."""
+    assert battle["drifts"]
+
+
+@pytest.mark.linux_only("runs the runtime's hooks through MinGW and Wine")
+@pytest.mark.skipif(os.environ.get("WOZMOD_RUNTIME_COMPILE") != "1", reason="set WOZMOD_RUNTIME_COMPILE=1")
+def test_a_squad_stands_anew_when_a_man_comes_beside_it(battle):
+    """Bug: a man arrives beside a squad about to rest. It rests before both have breathed once side by side, and the
+    push of their breaths is missed."""
+    assert battle["anew"]
+
+
+@pytest.mark.linux_only("runs the runtime's hooks through MinGW and Wine")
+@pytest.mark.skipif(os.environ.get("WOZMOD_RUNTIME_COMPILE") != "1", reason="set WOZMOD_RUNTIME_COMPILE=1")
+def test_a_man_who_wakes_is_pushed_only_off_where_his_body_is_now(battle):
+    """Bug: a man at rest is met where his body was in the breath in which he came to rest, and gives way to nobody."""
+    assert battle["body"]
+
+
+@pytest.mark.linux_only("runs the runtime's hooks through MinGW and Wine")
+@pytest.mark.skipif(os.environ.get("WOZMOD_RUNTIME_COMPILE") != "1", reason="set WOZMOD_RUNTIME_COMPILE=1")
+def test_a_horse_pushes_a_man_at_rest_as_far_as_one_who_is_awake(battle):
+    """Bug: the horse's reach is worked out towards where the man's last breath had his body, and he is pushed as if he
+    still stood there."""
+    assert battle["horse"]
+
+
+@pytest.mark.linux_only("runs the runtime's hooks through MinGW and Wine")
+@pytest.mark.skipif(os.environ.get("WOZMOD_RUNTIME_COMPILE") != "1", reason="set WOZMOD_RUNTIME_COMPILE=1")
+def test_a_man_at_rest_makes_way_for_one_who_is_shoved_towards_him(battle):
+    """Bug: he slept as the other met him, before a soldier shoved the other, and they stand in each other."""
+    assert battle["pushed_on"]
+
+
+@pytest.mark.linux_only("runs the runtime's hooks through MinGW and Wine")
+@pytest.mark.skipif(os.environ.get("WOZMOD_RUNTIME_COMPILE") != "1", reason="set WOZMOD_RUNTIME_COMPILE=1")
+def test_a_man_pushed_out_of_his_rest_wakes_those_near_him(battle):
+    """Bug: the next step lays him out as one who still rests, and forgets that he was pushed."""
+    assert battle["still_pushed"]
+
+
+@pytest.mark.linux_only("runs the runtime's hooks through MinGW and Wine")
+@pytest.mark.skipif(os.environ.get("WOZMOD_RUNTIME_COMPILE") != "1", reason="set WOZMOD_RUNTIME_COMPILE=1")
+def test_men_at_rest_are_pushed_as_others_when_somebody_appears_among_them(battle):
+    """Bug: a squad or a soldier appears on top of men at rest, and those whose turn is over by then push nobody in that
+    step."""
+    assert not [name for name, held in battle.items() if name.startswith("lands") and not held]
+
+
+@pytest.mark.linux_only("runs the runtime's hooks through MinGW and Wine")
+@pytest.mark.skipif(os.environ.get("WOZMOD_RUNTIME_COMPILE") != "1", reason="set WOZMOD_RUNTIME_COMPILE=1")
+def test_a_squad_that_rests_wakes_for_all_that_could_move_it(battle):
+    """Bug: a squad at rest misses what sends it on, and stands while the battle goes on without it. Each cause that it
+    slept through is named, and each after which it never came to rest."""
+    assert not [name for name, held in battle.items() if name.startswith(("rests", "wakes")) and not held]
+
+
+@pytest.mark.linux_only("runs the runtime's hooks through MinGW and Wine")
+@pytest.mark.skipif(os.environ.get("WOZMOD_RUNTIME_COMPILE") != "1", reason="set WOZMOD_RUNTIME_COMPILE=1")
+def test_a_squad_that_a_script_held_does_not_stand_in_another_one(battle):
+    """The bug: a squad at rest kept its rest while a script held it, and neither it nor one at rest there gave way."""
+    assert battle["hold"]
+
+
+@pytest.mark.linux_only("runs the runtime's hooks through MinGW and Wine")
+@pytest.mark.skipif(os.environ.get("WOZMOD_RUNTIME_COMPILE") != "1", reason="set WOZMOD_RUNTIME_COMPILE=1")
+def test_the_men_of_a_squad_stay_where_they_are_while_the_game_fills_it_up(battle):
+    """The bug: until the squad's next step, all its men were drawn on their first places of the formation."""
+    assert battle["filled"]
+
+
+@pytest.mark.linux_only("runs the runtime's hooks through MinGW and Wine")
+@pytest.mark.skipif(os.environ.get("WOZMOD_RUNTIME_COMPILE") != "1", reason="set WOZMOD_RUNTIME_COMPILE=1")
+def test_a_squad_in_battle_does_not_rest(battle):
+    """Bug: it rests after half a second, and stands facing where its opponents were."""
+    assert battle["fights"]
+
+
+@pytest.mark.linux_only("runs the runtime's hooks through MinGW and Wine")
+@pytest.mark.skipif(os.environ.get("WOZMOD_RUNTIME_COMPILE") != "1", reason="set WOZMOD_RUNTIME_COMPILE=1")
+def test_a_man_who_does_more_than_breathe_does_not_rest(battle):
+    """Bugs, by name: his squad comes to rest while he turns, changes his motion, is pushed, is about to be, or strikes,
+    and he freezes in it."""
+    names = {name for name in battle if name.startswith("awake_")}
+    assert len(names) == 6 and not [name for name in names if not battle[name]]
+
+
+@pytest.mark.linux_only("runs the runtime's hooks through MinGW and Wine")
+@pytest.mark.skipif(os.environ.get("WOZMOD_RUNTIME_COMPILE") != "1", reason="set WOZMOD_RUNTIME_COMPILE=1")
+def test_followers_go_with_a_leader_who_walks_straight_on(battle):
+    """Bug: their places are worked out anew only when he turns, and they stay behind. Or in each of his breaths, and
+    every squad that stands costs time."""
+    assert battle["plan"]
+
+
+@pytest.mark.linux_only("runs the runtime's hooks through MinGW and Wine")
+@pytest.mark.skipif(os.environ.get("WOZMOD_RUNTIME_COMPILE") != "1", reason="set WOZMOD_RUNTIME_COMPILE=1")
+def test_a_squad_that_leaves_the_field_in_mid_step_takes_the_step(battle):
+    """Bug: the walk has passed the squad's number when it leaves, and its men stand still for that step."""
+    assert battle["mid_step"]
+
+
+@pytest.mark.linux_only("runs the runtime's hooks through MinGW and Wine")
+@pytest.mark.skipif(os.environ.get("WOZMOD_RUNTIME_COMPILE") != "1", reason="set WOZMOD_RUNTIME_COMPILE=1")
+def test_men_go_on_from_where_they_are_when_the_frame_rate_changes(battle):
+    """Bug: places kept from before the player went to 60 FPS come back with the higher rate, and every man leaps."""
+    assert battle["rate"]
+
+
+@pytest.mark.linux_only("runs the runtime's hooks through MinGW and Wine")
+@pytest.mark.skipif(os.environ.get("WOZMOD_RUNTIME_COMPILE") != "1", reason="set WOZMOD_RUNTIME_COMPILE=1")
+def test_a_frame_between_two_steps_shows_a_man_between_them(battle):
+    """Bugs, by name: a man who turns past half a circle spins the long way round; a clip or a gait that starts over
+    plays
+    backwards or stops; a man leaps by his body's offset as he sets off; the last step of a change is skipped."""
+    names = {name for name in battle if name.startswith("between_")}
+    assert len(names) == 6 and not [name for name in names if not battle[name]]
 
 
 def test_distant_surface_tint_uses_stage_light_not_character_buff(soldiers):

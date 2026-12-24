@@ -71,7 +71,7 @@ static struct {
     u16 cost[WAY_SIDE * WAY_SIDE], place[WAY_OPEN], next[WAY_OPEN], first[WAY_LATE + 1];
     u8 turn[WAY_SIDE * WAY_SIDE], done[WAY_SIDE * WAY_SIDE];
 } search;
-/** How many places the searches of this tick may still look at, SEARCH_MOST at its start. */
+/** How many places the searches of this step may still look at, SEARCH_MOST at its start. */
 #define SEARCH_MOST 6000
 static int search_left;
 

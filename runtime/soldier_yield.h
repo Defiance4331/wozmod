@@ -1,14 +1,16 @@
-/** A body in push-apart. x, z is its centre as pushed so far, x0, z0 before, ox, oz from the root; yc is its height, h
-    half the body's. ef0 is the squared distance to the nearer player. keeps: it never yields. hold: its motion holds
-    its ground. runs: it is on its way to its place in the squad. live: a character of the game's, which never moves
-    here. */
+/** A body in push-apart. x, z is its centre as pushed so far, x0, z0 before, ox, oz from the root, whose cell is cx, cz;
+    yc is its height, h half the body's. ef0 is the squared distance to the nearer player. npush counts its pushes.
+    keeps: it never yields. hold: its motion holds its ground. runs: it is on its way to its place in the squad. live: a
+    character of the game's, which never moves here. moves: it does more in this step than stand and breathe, or may.
+    calm: its squad has stood so far, and rests: it rests (soldier_rest.h). breath: how many frames its idle clip has, or
+    0. drifts: one whose breath is longer or shorter stands so near that the two will touch in time. */
 struct pusher {
     struct kept_member *m;
     struct kept *k;
     float x, z, yc, r, h, ef0, x0, z0, ox, oz;
     int cx, cz;
-    u16 npush, bucket;
-    u8 cls, lvl, body, runs, live, keeps, hold, horse;
+    u16 npush, breath;
+    u8 cls, lvl, body, runs, live, keeps, hold, horse, moves, calm, rests, drifts;
     float yaw;
 };
 

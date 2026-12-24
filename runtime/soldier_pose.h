@@ -461,15 +461,18 @@ static int pe_mesh(void *dev, int k, struct resident *b)
     return err;
 }
 #pragma GCC pop_options
+/** The root of a model at a frame of a clip, and where its hip is from there. */
 struct body_sample {
-    unsigned model, set, clip;
+    float root[16] __attribute__((aligned(16)));
+    float hip[3];
+    unsigned model;
     const u8 *entry, *skeleton;
+    u32 clip;
     float frame;
-    float local[2][16] __attribute__((aligned(16)));
 };
 /** What one lane of the walk owns. Lane 0 is the game thread's. rotations holds upright bodies' rotations by yaw, for
     units anywhere: no position may go into one. */
-enum { WALK_LANES = 3, BODY_BUCKETS = 8192 };
+enum { WALK_LANES = 3, BODY_BUCKETS = 2048, BODY_WAYS = 4 };
 struct walk_scratch {
     struct pose_scratch pose;
     u8 actor[0x1948] __attribute__((aligned(16)));
@@ -479,7 +482,10 @@ struct walk_scratch {
         int valid;
         float rotation[16] __attribute__((aligned(16)));
     } rotations[256];
-    struct body_sample samples[BODY_BUCKETS][2];
+    struct {
+        unsigned key[BODY_WAYS];
+        struct body_sample body[BODY_WAYS];
+    } samples[BODY_BUCKETS];
     u8 next[BODY_BUCKETS];
 };
 static struct walk_scratch walkers[WALK_LANES];
@@ -532,24 +538,29 @@ static int sample_body(struct walk_scratch *scratch, unsigned model, unsigned se
     memcpy(&bits, &frame, sizeof bits);
     unsigned key = bits ^ (bits >> 16) ^ (bits >> 7) ^ (model * 65537u) ^ (clip >> 4);
     unsigned index = (key * 2654435761u) >> (32 - __builtin_ctz(BODY_BUCKETS));
-    struct body_sample *b = scratch->samples[index];
-    for (unsigned w = 0; w < 2; w++, b++)
-        if (b->entry == e && b->clip == clip && b->model == model && b->set == set && b->frame == frame &&
+    unsigned *keys = scratch->samples[index].key;
+    struct body_sample *b = scratch->samples[index].body;
+    for (unsigned w = 0; w < BODY_WAYS; w++, b++)
+        if (keys[w] == key && b->entry == e && b->clip == clip && b->model == model && b->frame == frame &&
             b->skeleton == skel) {
             goto place;
         }
     {
-
-        b = scratch->samples[index] + (scratch->next[index] ^= 1);
+        unsigned way = scratch->next[index]++ % BODY_WAYS;
+        b = scratch->samples[index].body + way;
         if (!pe_eval_at(&scratch->pose, model, set, e, clip, frame, NULL, NULL))
             return 3;
-        *b = (struct body_sample){model, set, clip, e, skel, frame};
-        memcpy(b->local, scratch->pose.mats, (hip + 1) * 64);
+        keys[way] = key;
+        *b = (struct body_sample){.model = model, .entry = e, .skeleton = skel, .clip = clip, .frame = frame};
+        memcpy(b->root, scratch->pose.mats[0], sizeof b->root);
+        memcpy(b->hip, scratch->pose.mats[hip] + 12, sizeof b->hip);
     }
 place:
-    mul(root, b->local[0], root);
-    if (hip)
-        mul(root, b->local[1], root);
+    mul(root, b->root, root);
+    if (hip) {
+        const float place[16] __attribute__((aligned(16))) = {[12] = b->hip[0], b->hip[1], b->hip[2], 1};
+        mul(root, place, root);
+    }
     memcpy(out, root + 12, 16);
     return 0;
 }
@@ -588,11 +599,12 @@ static int pe_body_point(struct walk_scratch *scratch, unsigned model, unsigned 
     return sample_body(scratch, model, set, e, clip, frame, euler, pos, out);
 }
 /** The motion a soldier was busy in at the despawn, played on without its actor: the pose and the height move, x and z
-    hold. It ends where the game would decide or roll the next motion, and never rolls. queued is a motion + 1, or 0. */
+    hold. It ends where the game would decide or roll the next motion, and never rolls. queued is a motion + 1, or 0, and
+    dt how many 60 Hz periods a step takes him on. */
 struct pe_busy {
     u8 active, end, airborne, pad;
     u16 model, set, motion, queued;
-    u32 tick, loops;
+    u32 loops;
     float frame, rate, dt;
     float y, v, ground, thrown;
 };
@@ -628,9 +640,8 @@ static struct pose_blend blend_of(const u8 *a)
     return (struct pose_blend){RWORD(slot, 0x190), *(const float *)(slot + 0x18c), *(const float *)(slot + 0x17c),
                                *(const float *)(slot + 0x180)};
 }
-/** Records the motion of actor a, whose last step was in tick stepped. Returns 0 when the walkers play it themselves (0
-    to 5). */
-static int pe_busy_capture(const u8 *a, struct pe_busy *b, unsigned stepped)
+/** Records the motion of actor a. Returns 0 when the walkers play it themselves (0 to 5). */
+static int pe_busy_capture(const u8 *a, struct pe_busy *b)
 {
     memset(b, 0, sizeof *b);
     if (!RP(a, 0xe98) || !RP(a, 0x18cc) || RWORD(a, 0xea0) >= 146)
@@ -644,11 +655,11 @@ static int pe_busy_capture(const u8 *a, struct pe_busy *b, unsigned stepped)
     b->frame = *(const float *)(a + 0x18d8), b->rate = *(const float *)(a + 0x18f0), b->loops = RWORD(a, 0x18dc);
     /* An actor with neither a model nor root motion steps one tick in six, by six times the dt (0x506E28). */
     int distant = !RP(a, 0xea4) && !(RWORD(e, 0x1c) & 0x40020);
-    b->dt = *(const float *)(a + 0x1914) / (distant ? 6.f : 1.f);
+    b->dt = *(const float *)(a + 0x1914) / (distant ? 6.f : 1.f) / tr.step;
     b->airborne = !!(RWORD(a, 0x1938) & 2);
     b->y = *(const float *)(a + 0x44), b->v = *(const float *)(a + 0x18e0), b->ground = *(const float *)(a + 0x130);
     b->thrown = *(const float *)(a + 0x18e8);
-    b->tick = stepped, b->active = 1;
+    b->active = 1;
     return 1;
 }
 static void pe_busy_finish(struct pe_busy *b, int why)
@@ -656,7 +667,7 @@ static void pe_busy_finish(struct pe_busy *b, int why)
     b->active = 0, b->end = (u8)why;
 }
 /* The chooser with no commands (0x40D300), the frame step (0x40D3A0) and the fall (0x40F930). */
-static void pe_busy_tick(struct pe_busy *b, struct pose_blend *blend)
+static void pe_busy_step(struct pe_busy *b, struct pose_blend *blend)
 {
     const u8 *e = pe_entry_of(b->set, b->motion), *r;
     if (!e) {
@@ -749,13 +760,4 @@ static void pe_busy_tick(struct pe_busy *b, struct pose_blend *blend)
     }
     if (b->active && b->motion == 0)
         pe_busy_finish(b, PE_BUSY_IDLE);
-}
-/** Plays on to tick now and gives the motion, frame and height. Returns 0 once it has ended. */
-static int pe_busy_at(struct pe_busy *b, struct pose_blend *blend, unsigned now, unsigned *motion, float *frame,
-                      float *y)
-{
-    while (b->active && b->tick < now)
-        b->tick++, pe_busy_tick(b, blend);
-    *motion = b->motion, *frame = b->frame, *y = b->y;
-    return b->active;
 }

@@ -7,9 +7,8 @@ static u32 roll(void)
     return idle_roll >> 16;
 }
 
-static void turn_member(struct walk_scratch *scratch, struct kept_member *m, float goal, float rate, float dt,
-                        int fixed);
-static void displace_member(struct kept_member *m, float dt, float pace, float mvx, float mvz);
+static void turn_member(struct walk_scratch *scratch, struct kept_member *m, float goal, float rate, int fixed);
+static void displace_member(struct kept_member *m, float pace, float mvx, float mvz);
 
 /** Finds the posed body again after the horse turned or its frame changed. A leader is carried by his body, so his root
     gives way instead. */
@@ -50,15 +49,14 @@ static void start_gait(struct kept_member *m, unsigned gait, int going, int carr
     m->yaw = yaw, m->ride.gait = gait, m->ride.gait_frame = 0;
 }
 
-/** Steps a horse and its rider by dt as the game does (0x412280): the horse picks its motion, plays it, turns and
+/** Steps a horse and its rider as the game does (0x412280): the horse picks its motion, plays it, turns and
     moves, at its own speed or by pace, whichever is farther. The squad carries a leader, who only turns and
     animates. */
-static void step_ride(struct walk_scratch *scratch, struct kept_member *m, unsigned set, float dt, float pace,
-                      int carried)
+static void step_ride(struct walk_scratch *scratch, struct kept_member *m, unsigned set, float pace, int carried)
 {
     struct ride *r = &m->ride;
     u32 sector = 0;
-    step_seat(r, &m->blend, set, dt);
+    step_seat(r, &m->blend, set);
     if (m->input && (!carried || m->marches)) {
         *(float *)(scratch->actor + 0x54) = m->yaw;
         RWORD(scratch->actor, 0xedc) = 0;
@@ -75,12 +73,12 @@ static void step_ride(struct walk_scratch *scratch, struct kept_member *m, unsig
     if (!entry)
         return;
     float last = pe_last_frame(HORSE_SET, r->gait);
-    if (!step_blend(&r->change, dt))
-        r->gait_frame += dt;
+    if (!step_blend(&r->change, 1))
+        r->gait_frame++;
     if (ended(r->gait_frame, last)) {
         unsigned after = *(const u16 *)(entry + 4), dice;
         if (after && after == r->gait)
-            r->gait_frame = dt > last ? 0 : r->gait_frame - (last + 1);
+            r->gait_frame = last < 1 ? 0 : r->gait_frame - (last + 1);
         else {
             if (!after)
                 dice = roll() % 100, after = dice < 50 ? 0 : dice < 75 ? 1 : 2;
@@ -89,11 +87,10 @@ static void step_ride(struct walk_scratch *scratch, struct kept_member *m, unsig
         }
     } else if (sector) {
         m->motion_flags = RWORD(entry, 0x1c);
-        turn_member(scratch, m, atan2_x87(m->mvx, m->mvz), r->gait <= 4 ? *(const float *)0x6ce72c : r->turn, dt,
-                    carried);
+        turn_member(scratch, m, atan2_x87(m->mvx, m->mvz), r->gait <= 4 ? *(const float *)0x6ce72c : r->turn, carried);
     }
     if (sector && !carried && (RWORD(entry, 0x1c) & 0x80))
-        displace_member(m, dt, pace, m->mvx, m->mvz);
+        displace_member(m, pace, m->mvx, m->mvz);
     pose_horse(scratch, m, carried);
 }
 

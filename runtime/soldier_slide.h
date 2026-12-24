@@ -1,8 +1,11 @@
-static int push_coord(float position)
+#include <emmintrin.h>
+
+/** The cell of 128 units that a position is in, along one axis. */
+__attribute__((target("sse2"))) static int push_coord(float position)
 {
-    float cell = position / 128.f;
-    int whole = (int)cell;
-    return whole - (cell < whole);
+    __m128 cell = _mm_set_ss(position * (1 / 128.f));
+    int whole = _mm_cvttss_si32(cell);
+    return whole - _mm_comilt_ss(cell, _mm_cvtsi32_ss(cell, whole));
 }
 
 /** Slides to along the plane the last sweep hit, as 0x422F90 does for a grounded character, or stops it at the hit. hit

@@ -284,8 +284,8 @@ static void formation_upto(unsigned i, unsigned last, struct spot *out)
     world units, but requested, wpx and wpz are map x, z. state is 0 standing, 1 in a run start, 2 running. L holds the
     last frame of motions 1 to 5, or -1. pivot is the posed body from the root. frame_off is added to the idle clock.
     blend is the change of motion he is in, and steps the motion of 1 to 5 he was last seen in, or 0, at steps_frame.
-    along: follow_squad has it going to its place in the squad. found: how (enum way), as of tick looked. It waits while
-    WAY_SHUT and its place is at way. blocked: something was in its way. held: for how many ticks that has stopped it,
+    along: follow_squad has it going to its place in the squad. found: how (enum way), as of step looked. It waits while
+    WAY_SHUT and its place is at way. blocked: something was in its way. held: for how many steps that has stopped it,
     less a quarter of those since. marches: the squad's march carries the leader. astray: he left its line for something
     in the way, and walks back to it. in_step: a follower goes the way and at the pace of the squad's march. */
 struct kept_member {
@@ -321,7 +321,7 @@ struct kept_member {
 /** A squad off the field; tick is 0 when it has no record. ax, az is squad+0x30 at the despawn in map x, z, wx, wz the
     same in world units, and pax, paz where the body last saw it. bx, by, bz is where the leader stood, place where the
     squad position has him now, and pox, poz how far pushes and walls hold him from there, at most his arrival radius
-    unless he is astray. march is how far it goes in a tick in world x and z, over the last ticks. */
+    unless he is astray. march is how far it goes in a step in world x and z, over the last steps. */
 struct kept {
     u32 tick, leader, troop, n;
     float ax, az, yaw;
@@ -348,11 +348,33 @@ static u32 initializing = ~0u;
 /** The battle's ticks, from 1. The game's own count, 0x9D12D4, goes back to 0 in mid battle: when a Musou starts
     (0x4045E0) or ends (0x404920), and in every tick of a slow camera (0x429790). */
 static u32 battle_tick = 1;
+/** The beginning of a 60 Hz period: its first battle tick, and the share of a period that this comes after it. */
+struct moment {
+    u32 tick;
+    float late;
+};
+/** The walkers' step of one 60 Hz period, which its ticks share out (walk_tick). clock counts the steps, from 1. open:
+    it is not done yet. at is the next squad, and awake_before how many jobs the step before had. It began at now, and
+    the one before at was. shown is the battle tick after which a frame first shows it whole. left is how much of the
+    way from the step before to the last one done the frame has yet to show, and part the least that the clock's phase
+    moves by. breath is the same for as long as each step moves every man on by one frame of his breath: a scene's ticks
+    move the clock's phase, but not the battle's ticks. */
+static struct {
+    struct moment now, was;
+    u32 clock, shown, breath;
+    unsigned open, at, awake_before, part;
+    float left;
+} step;
+/** The step that last had squad i in it, awake or at rest, and the last it was awake in. */
+static u32 stepped[SQUADS], walked[SQUADS];
 enum { WALK_SPAWNED, WALK_REPLACED };
 
 /** Drops all private motion and ownership. Call it for a new stage and for a restored battle. */
 static void clear_owners(void);
 static void forget_targets(void);
+static void forget_squad(unsigned i);
+static void show_squad(unsigned i);
+static void note_field(unsigned i, unsigned j, const u8 *a);
 static void forget_kept(void)
 {
     memset(kept, 0, sizeof kept);
@@ -360,6 +382,9 @@ static void forget_kept(void)
     memset(bindings, 0, sizeof bindings);
     clear_owners();
     initializing = ~0u, battle_tick = 1;
+    memset(&step, 0, sizeof step);
+    for (unsigned i = 0; i < SQUADS; i++)
+        forget_squad(i);
     forget_targets();
 }
 
@@ -429,6 +454,7 @@ static void note_leave(struct frame *f)
     unsigned leader = RWORD(s, 0x14), steps = 0;
     if (leader >= 222 || !RP(UNIT(leader), 0x14))
         return;
+    forget_squad(i);
     *k = (struct kept){now, RWORD(s, 8), RWORD(s, 12), 0};
     float anchor[2], pos[4];
     to_map(anchor, (const float *)(RP(UNIT(leader), 0x14) + 0xc0));
@@ -467,9 +493,8 @@ static void note_leave(struct frame *f)
         m->frame_off = idle ? idle_offset(frame, &m->blend, now, i, nj) : 0;
         const u8 *horse = linked_horse(a);
         m->mounted = horse != NULL;
-        /* The army layer despawns him before the character loop of the same tick steps him (0x4AF960). */
         if (!horse)
-            pe_busy_capture(a, &m->busy, now - 1);
+            pe_busy_capture(a, &m->busy);
         unsigned id = unit_index(u, i);
         m->identity = id < NO_MEMBER ? bindings[(u - UNIT(0)) / 0xd0].identity : new_identity();
         if (RP(a, 0xe98) && RP(a, 0x18cc)) {
@@ -503,12 +528,15 @@ static void note_leave(struct frame *f)
         else
             for (unsigned mo = 1; mo < 6; mo++)
                 m->L[mo] = -1;
+        note_field(i, nj, a);
         if (m->body) {
             k->bx = m->x, k->by = m->y, k->bz = m->z;
             if (horse)
                 k->bx += m->pivot_x, k->bz += m->pivot_z;
         }
     }
+    if (tr.rate != 60)
+        show_squad(i);
 }
 
 /** Whether the private movement and the extra pass can stand in for the squad. The rest keep the game's activation. */
@@ -532,6 +560,7 @@ static void retire_squad(const u8 *s, unsigned reason)
         return;
     struct kept *k = kept + i;
     k->tick = k->n = 0;
+    forget_squad(i);
     if (i == initializing)
         initializing = ~0u;
     if (reason != WALK_SPAWNED)
@@ -543,14 +572,18 @@ static const struct kept *kept_for(unsigned i, const struct kept *k)
     return k->tick && k->leader == RWORD(s, 8) && k->troop == RWORD(s, 12) ? k : NULL;
 }
 
-static float member_idle(float offset, unsigned now, unsigned i, unsigned j, unsigned length)
+/** The frame of a clip of length frames that repeats, at any count of frames. */
+static float frame_in(float frame, unsigned length)
 {
-    float frame = idle_at_length(now, i, j, length) + offset;
     while (frame >= length)
         frame -= length;
     while (frame < 0)
         frame += length;
     return frame;
+}
+static float member_idle(float offset, unsigned now, unsigned i, unsigned j, unsigned length)
+{
+    return frame_in(idle_at_length(now, i, j, length) + offset, length);
 }
 
 /** The idle frame of member j of squad i at p. length is his clip's. */
@@ -904,7 +937,7 @@ static void decide_route(struct kept_member *m, const struct spot *t, const floa
 }
 
 /** Turns m toward goal with the game's 0x407230, on a private actor. fixed: turns in place, not about the body. */
-static void turn_member(struct walk_scratch *scratch, struct kept_member *m, float goal, float rate, float dt, int fixed)
+static void turn_member(struct walk_scratch *scratch, struct kept_member *m, float goal, float rate, int fixed)
 {
     u8 *actor = scratch->actor, *entry = scratch->entry;
     RWORD(entry, 0x1c) = m->motion_flags;
@@ -916,11 +949,10 @@ static void turn_member(struct walk_scratch *scratch, struct kept_member *m, flo
     *(float *)(actor + 0x88) = fixed ? 0 : m->pivot_z;
     *(float *)(actor + 0x18f4) = goal;
     *(float *)(actor + 0x18ec) = rate;
-    u32 bits;
-    memcpy(&bits, &dt, 4);
-    __asm__ volatile("push %0; call *%1; add $4, %%esp"
+    const float periods = 1;
+    __asm__ volatile("pushl %0; call *%1; add $4, %%esp"
                      :
-                     : "r"(bits), "r"(0x407230), "S"(actor)
+                     : "m"(periods), "r"(0x407230), "S"(actor)
                      : "eax", "ecx", "st", GAME_CALL_CLOBBERS);
     m->yaw = *(float *)(actor + 0x54);
     m->x = *(float *)(actor + 0x40);
@@ -936,9 +968,9 @@ static void change_origin(struct kept_member *m, int fixed)
     m->z += m->pivot_z;
 }
 
-static void displace_member(struct kept_member *m, float dt, float pace, float mvx, float mvz)
+static void displace_member(struct kept_member *m, float pace, float mvx, float mvz)
 {
-    float fs, fc, dx, dz, own = m->in_step ? 0 : m->speed * dt, step = own > pace ? own : pace;
+    float fs, fc, dx, dz, own = m->in_step ? 0 : m->speed, step = own > pace ? own : pace;
     sin_cos(m->yaw, &fs, &fc);
     /* 0x408660 moves along the facing until that matches the move vector. */
     float dot = mvx * fs + mvz * fc;
@@ -962,9 +994,9 @@ static struct facing facing_of(float yaw)
 /** The turn of a member that stands (0x447080): after the think, before the step. One with an opponent turns to him,
     another follower to lead, another officer to guard. */
 static void unit_turn(const u8 *s, struct kept_member *m, const struct facing *opponent, const struct facing *lead,
-                      const struct facing *guard, float dt)
+                      const struct facing *guard)
 {
-    /* The turn's impulse lasts one tick more (0x4486D0). */
+    /* The turn's impulse lasts one step more (0x4486D0). */
     if (m->c0 & 0x10)
         m->c0 = (m->c0 & ~0x10u) | 0x20;
     else if (m->c0 & 0x20)
@@ -985,7 +1017,7 @@ static void unit_turn(const u8 *s, struct kept_member *m, const struct facing *o
         d -= twopi;
     else if (d < (float)*(const double *)0x6ce450)
         d += twopi;
-    float a = __builtin_fabsf(d), st = dt * (float)*(const double *)0x6d1af0, turned = target;
+    float a = __builtin_fabsf(d), st = (float)*(const double *)0x6d1af0, turned = target;
     if (st < a) {
         turned = yaw + (d > 0 ? st : -st);
         if (turned > (float)*(const double *)0x6ce440)
@@ -999,8 +1031,8 @@ static void unit_turn(const u8 *s, struct kept_member *m, const struct facing *o
     }
     m->ivx = fx, m->ivz = fz, m->c0 |= 0x10;
 }
-/** Steps m by dt, at its own speed or by pace, whichever is farther. fixed: it only turns and animates. */
-static void step_member(struct walk_scratch *scratch, struct kept_member *m, float dt, float pace, int fixed)
+/** Steps m, at its own speed or by pace, whichever is farther. fixed: it only turns and animates. */
+static void step_member(struct walk_scratch *scratch, struct kept_member *m, float pace, int fixed)
 {
     int impulse = !m->input && (m->c0 & 0x30);
     float mvx = impulse ? m->ivx : m->mvx, mvz = impulse ? m->ivz : m->mvz;
@@ -1030,25 +1062,25 @@ static void step_member(struct walk_scratch *scratch, struct kept_member *m, flo
     if (m->state == 1) {
 
         /* Past the last frame the run starts at frame 0 (0x40D3A0) and moves in the same step, without the turn. */
-        m->start_frame += dt;
+        m->start_frame++;
         float L = m->L[m->motion];
         if (L < 0 || (float)(int)(m->start_frame + 1 / 1024.f) > L) {
             change_origin(m, fixed);
             m->state = 2, m->run_frame = 0;
             if (!fixed)
-                displace_member(m, dt, pace, mvx, mvz);
+                displace_member(m, pace, mvx, mvz);
         } else
-            turn_member(scratch, m, goal, *(const float *)0x6ce72c, dt, fixed);
+            turn_member(scratch, m, goal, *(const float *)0x6ce72c, fixed);
         return;
     }
-    turn_member(scratch, m, goal, *(const float *)0x6ce558, dt, fixed);
+    turn_member(scratch, m, goal, *(const float *)0x6ce558, fixed);
     if (!fixed)
-        displace_member(m, dt, pace, mvx, mvz);
+        displace_member(m, pace, mvx, mvz);
     /* The run loops to frame - (last + 1), or to 0 when a step is longer than the clip (0x40D3A0). */
     if (m->L[5] >= 0) {
-        m->run_frame += dt;
+        m->run_frame++;
         if ((float)(int)(m->run_frame + 1 / 1024.f) > m->L[5])
-            m->run_frame = dt > m->L[5] ? 0 : m->run_frame - (m->L[5] + 1);
+            m->run_frame = m->L[5] < 1 ? 0 : m->run_frame - (m->L[5] + 1);
     }
 }
 
@@ -1076,7 +1108,7 @@ static inline void restart_route_at(struct kept_member *m, const float *p)
 {
     m->wpx = p[0], m->wpz = p[1], m->bit2 = 0, m->bit8 = 0;
 }
-/** For how many ticks something that his way does not allow for holds a man up before he goes through it. */
+/** For how many steps something that his way does not allow for holds a man up before he goes through it. */
 #define HELD_UP 60.f
 /** Keeps member m of k with his squad: he stands within his arrival radius of his spot t, and past it goes there, round
     what is in the way. */
@@ -1129,10 +1161,14 @@ static int rejoin_squad(struct kept *k, struct kept_member *m, unsigned now)
     m->astray = 0, k->pox = m->x - place.x, k->poz = m->z - place.z;
     return 0;
 }
-#define MARCH_TICKS 8.f
+/** Brings a squad's march up to date after a step in which it went x, z. */
+static void march_on(struct kept *k, float x, float z)
+{
+    k->march[0] += (x - k->march[0]) / 8, k->march[1] += (z - k->march[1]) / 8;
+}
 /** Puts the leader on the squad position, plus its push-apart offset, and sets marches while the march carries it. Its
     own steering only turns it, unless it is astray. */
-static void step_body(unsigned i, struct kept *k, struct kept_member *m, float dt, unsigned now)
+static void step_body(unsigned i, struct kept *k, struct kept_member *m, unsigned now)
 {
     const u8 *s = SQUAD(i);
     float ax = *(const float *)(s + 0x30), az = *(const float *)(s + 0x34), moved[2] = {0, 0};
@@ -1157,15 +1193,14 @@ static void step_body(unsigned i, struct kept *k, struct kept_member *m, float d
             m->y = wall_top(s, p[0], m->before[1], p[2], p[1]) ? m->before[1] : p[1];
         }
     }
-    m->marches = m->astray || (m->body_move && (now - m->body_move) * dt <= 1.f);
-    float share = dt < MARCH_TICKS ? dt / MARCH_TICKS : 1;
-    for (int axis = 0; axis < 2; axis++)
-        k->march[axis] += (moved[axis] / dt - k->march[axis]) * share;
+    m->marches = m->astray || (m->body_move && now - m->body_move <= 1);
+    march_on(k, moved[0], moved[1]);
 }
 
 static void reseed(unsigned i, struct kept *k, unsigned now)
 {
     const u8 *s = SQUAD(i);
     memset(k, 0, sizeof *k);
+    forget_squad(i);
     k->tick = now, k->leader = RWORD(s, 8), k->troop = RWORD(s, 12), k->seeded = 1;
 }

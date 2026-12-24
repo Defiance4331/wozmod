@@ -69,7 +69,7 @@ static int ended(float frame, float last)
 
 /** One step of the rider's motion, before the horse's (0x506BC0 steps riders first). set is his motion set, and blend
     the change he is in. */
-static void step_seat(struct ride *r, struct pose_blend *blend, unsigned set, float dt)
+static void step_seat(struct ride *r, struct pose_blend *blend, unsigned set)
 {
     const u8 *entry = pe_entry_of(set, r->seat);
     unsigned wanted = seat_for(r->gait);
@@ -80,17 +80,17 @@ static void step_seat(struct ride *r, struct pose_blend *blend, unsigned set, fl
         r->seat = wanted, r->seat_frame = 0;
         return;
     }
-    if (step_blend(blend, dt))
+    if (step_blend(blend, 1))
         return;
     float last = pe_last_frame(set, r->seat);
     int after = *(const short *)(entry + 4);
-    r->seat_frame += dt;
+    r->seat_frame++;
     if (!ended(r->seat_frame, last))
         return;
     if (after < 0)
         r->seat_frame = last < 0 ? 0 : last;
     else if (after == r->seat)
-        r->seat_frame = dt <= last ? r->seat_frame - (last + 1) : 0;
+        r->seat_frame = last >= 1 ? r->seat_frame - (last + 1) : 0;
     else {
         start_blend(blend, set, r->seat, last, after, 0);
         r->seat_frame = 0, r->seat = after;
