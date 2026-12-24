@@ -1,29 +1,16 @@
 """The runtime's motion sampler, square root, lip sample and depth key beside the stock code they stand in for."""
 
 import os
-import re
-import shutil
-import subprocess
-from pathlib import Path
 
 import pytest
 
-from wozmod.formats import pe
-from wozmod.runtime import layout
+from stock_image import LOAD_IMAGE, c_edits, c_functions, run_in_stock_image
 from wozmod.runtime.runtime_edits import DEPTH_KEY, LIP_SAMPLE, SQUARE_ROOT
 
-PROGRAM = r'''
-#include <windows.h>
-#include <stdio.h>
-#include <stdlib.h>
-typedef unsigned char u8; typedef unsigned short u16; typedef unsigned int u32;
-static u8 game[0x1120000];
+PROGRAM = LOAD_IMAGE + r'''
 #define RP(x, n) (*(u8 **)((u8 *)(x) + (n)))
 #define RWORD(x, n) (*(u32 *)((u8 *)(x) + (n)))
 #include "motion_sampler.h"
-static void put32(u8 *p, u32 v) { memcpy(p, &v, 4); }
-static int write_at(u32 va, const u8 *bytes, u32 n) { return memcpy((void *)va, bytes, n), 1; }
-static void note_value(const char *text, u32 value) {}
 INSTALL
 static void install(void)
 {
@@ -34,14 +21,6 @@ static void install(void)
 static u32 seed = 1;
 static u32 below(u32 n) { return seed ^= seed << 13, seed ^= seed >> 17, seed ^= seed << 5, seed % n; }
 static float within(float low, float high) { return low + (high - low) * (below(1 << 24) / (float)(1 << 24)); }
-
-/* The x87 as the caller finds it: control word, and which registers hold a number. */
-static u32 x87(void)
-{
-    u32 state[7];
-    __asm__ volatile("fnstenv %0; fldenv %0" : "+m"(state));
-    return (state[0] & 0xffff) << 16 | (state[2] & 0xffff);
-}
 
 enum { BONES = 84, IDS = 90, TRACKS = 90 };
 struct model {
@@ -193,13 +172,10 @@ enum { POSES = 4000, ROOTS = 200000, KEYS = 200000 };
 static struct face faces[2][3];
 int main(void)
 {
-    DWORD was;
     struct seen(*poses)[POSES] = calloc(2, sizeof *poses);
     struct root(*roots)[ROOTS] = calloc(2, sizeof *roots);
     struct key(*keys)[KEYS] = calloc(2, sizeof *keys);
-    FILE *image = fopen("game.bin", "rb");
-    if (!image || !poses || !roots || !keys || (u32)game > 0x400000 || !VirtualProtect((void *)0x400000, 0x1000000, PAGE_EXECUTE_READWRITE, &was)
-        || !fread((void *)0x400000, 1, 0x1000000, image))
+    if (!poses || !roots || !keys || !load_image())
         return 1;
     *(u8 *)0x6a1b53 = 0xe9, *(u32 *)0x6a1b54 = (u32)error_at - 0x6a1b58;
     __asm__ volatile("fldcw %0" : : "m"(word));
@@ -249,29 +225,9 @@ int main(void)
 @pytest.fixture(scope="module")
 def beside_stock(tmp_path_factory, wine_prefix) -> dict[str, int]:
     """What differs between the stock code and the runtime's, each run in the game's own image on the same input."""
-    if not (shutil.which("i686-w64-mingw32-gcc") and shutil.which("wine")):
-        pytest.skip("i686-w64-mingw32-gcc or wine absent")
-    exe = Path(os.environ.get("WOZMOD_GAME") or "", "OROCHI_Z.exe")
-    if not exe.is_file():
-        pytest.skip("set WOZMOD_GAME to the stock game folder")
-    folder = tmp_path_factory.mktemp("motion")
-    stock = exe.read_bytes()
-    image = bytearray()
-    for section in pe.layout(stock)["sections"]:
-        image[section["rva"]:] = bytes(section["rva"] - len(image)) if section["rva"] > len(image) else b""
-        image += stock[section["raw"]:section["raw"] + section["raw_size"]]
-    (folder / "game.bin").write_bytes(image)
-    edits = "\n".join(f'memcpy((void *){va:#x}, (const u8[]){{{",".join(map(str, after))}}}, {len(after)});'
-                      for va, _, after in SQUARE_ROOT + LIP_SAMPLE + DEPTH_KEY)
-    source = layout.C_SOURCE.read_text(encoding="utf-8")
-    motion_install = re.search(r"^static int motion_install\(void\)\n\{.*?^\}$", source, re.M | re.S)[0]
-    (folder / "motion.c").write_text(PROGRAM.replace("INSTALL", motion_install).replace("EDITS", edits), encoding="utf-8")
-    subprocess.run(["i686-w64-mingw32-gcc", "-std=c11", "-O2", "-w", "-Wl,--image-base,0x300000",
-                    "-Wl,--disable-dynamicbase", "-I", str(layout.C_SOURCE.parent), "motion.c", "-o", "motion.exe"],
-                   cwd=folder, check=True)
-    env = wine_prefix("winedbg.exe=d;mscoree,mshtml=")
-    done = subprocess.run(["wine", "motion.exe"], cwd=folder, env=env, capture_output=True, encoding="utf-8", timeout=120)
-    return {name: int(value) for name, value in (line.split() for line in done.stdout.splitlines())}
+    program = PROGRAM.replace("INSTALL", c_functions("replace_function", "motion_install"))
+    return run_in_stock_image(tmp_path_factory.mktemp("motion"), program.replace("EDITS", c_edits(SQUARE_ROOT + LIP_SAMPLE + DEPTH_KEY)),
+                              wine_prefix)
 
 
 pytestmark = [pytest.mark.linux_only("runs the stock code and the runtime's through MinGW and Wine"),

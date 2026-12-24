@@ -4903,6 +4903,7 @@ static void boot_beat(void)
 #include "ground.h"
 #include "distant_soldiers.h"
 #include "motion_sampler.h"
+#include "visible_cells.h"
 #include "squad_budget.h"
 
 static long __stdcall reset(void *device, void *params)
@@ -7014,16 +7015,25 @@ static int weapon_slots_install(void)
     return 1;
 }
 
-static int motion_install(void)
+/** Sends every call of the game's function at stock to ours. */
+static int replace_function(u32 stock, const void *ours)
 {
     u8 jump[5] = {0xe9};
-    put32(jump + 1, (u32)pose_in_motion - 0x621585);
-    if (!write_at(0x621580, jump, 5))
-        return note_value("failed: could not write", 0x621580), 0;
-    put32(jump + 1, (u32)pose_at_rest - 0x6202D5);
-    if (!write_at(0x6202D0, jump, 5))
-        return note_value("failed: could not write", 0x6202D0), 0;
+    put32(jump + 1, (u32)ours - (stock + sizeof jump));
+    if (!write_at(stock, jump, sizeof jump))
+        return note_value("failed: could not write", stock), 0;
     return 1;
+}
+
+static int motion_install(void)
+{
+    return replace_function(0x621580, pose_in_motion) && replace_function(0x6202D0, pose_at_rest);
+}
+
+static int visible_cells_install(void)
+{
+    return replace_function(0x524080, ground_cells_entry) && replace_function(0x524220, flat_cells_entry)
+           && replace_function(0x4CA0E0, draw_visible_objects);
 }
 
 static int display_install(u8 *thunks)
@@ -7196,7 +7206,7 @@ static int patch(void)
         count++;
     }
     display_install(hook_stubs + 48 * HOOK_COUNT);
-    if (!weapon_slots_install() || !motion_install())
+    if (!weapon_slots_install() || !motion_install() || !visible_cells_install())
         return 0;
     crash_set_real = *(LPTOP_LEVEL_EXCEPTION_FILTER (WINAPI **)(LPTOP_LEVEL_EXCEPTION_FILTER))0x6CC1B8;
     {

@@ -64,9 +64,8 @@ def _corners(site: int, stock: bytes) -> tuple:
     return site, stock, code + b"\x90" * (len(stock) - len(code))
 
 
-_EFFECT_TESTS = (0x4CA18F, 0x4CA21E, 0x4CA2AC, 0x4CA348, 0x4CA458, 0x4CA4EC, 0x4CA57F, 0x4CA61F)
-_EFFECT_ROWS = (0x4CA170, 0x4CA1FF, 0x4CA28D, 0x4CA324, 0x4CA434, 0x4CA4CD, 0x4CA560, 0x4CA600)
-_MARK = bytes.fromhex("ba03000000 d3e2 0914 86 095486 04 8d448604")
+_EFFECT_TESTS = (0x4CA458, 0x4CA4EC, 0x4CA57F, 0x4CA61F)
+_EFFECT_ROWS = (0x4CA434, 0x4CA4CD, 0x4CA560, 0x4CA600)
 
 _RING_TILES = (0x5B7230, 0x5B724F, 0x5B726A)
 
@@ -88,8 +87,6 @@ DRAW_DISTANCE = [
     # 0x5DABD0 clears its count in steps of 16 bytes: 0x60 steps are one grid.
     *detour(0x5248CC, bytes.fromhex("c1e307 81c3c0a44001 6a08"),
             HELPERS + 0x150, 0x5248D7, bytes.fromhex("69db00060000 81c3") + p32(VISIBILITY_GRID) + b"\x6a\x60"),
-    _call(0x5241BB, _MARK, "mark"),
-    _call(0x5242F0, _MARK, "mark"),
     _call(0x523716, bytes.fromhex("ba03000000 d3e2 83c701 095485 00 09548504 8d448504"), "mark_ebp", b"\x83\xc7\x01"),
     _corners(0x52369C, bytes.fromhex("8bcb b803000000 d3e0 8d5cbe04 896c2418 8b4c2418 0904be 0903 090496 09449604"
                                      " 8d6c9604 b803000000 d3e0 0904be 0903 090496 094500")),
