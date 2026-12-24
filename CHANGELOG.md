@@ -1,10 +1,59 @@
 # Changelog
 
-All notable changes to wozmod are listed here, newest first. The format follows
-[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and wozmod follows
-[Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+All notable changes to wozmod are listed here, newest first.
 
 ## [Unreleased]
+
+## [0.4.0] - 2026-12-20
+
+### Added
+
+- Two **Full+** options under **Graphics → Advanced** (set **Quality** to **Customize**) for single-player
+  battles:
+  - **Fog Distance → Full+** triples how far you can see terrain, troops and objects while keeping each stage's
+    fog look.
+  - **Characters → Full+** keeps nearby foot soldiers moving and fighting beyond the original display limit, so
+    troops do not disappear in crowded fights. More enemies can hit you at once.
+  - With both set to **Full+**, distant formations march into view before entering the battle around you.
+    Soldiers outside the active battle area cannot hit you or be hit by your attacks, and loading a saved battle
+    keeps the original placement.
+  - Split screen keeps the original limits. Choices are saved in `wozmod/settings.ini`, while your save file keeps
+    the normal `Full` value.
+- Nintendo Switch button prompts (`A`/`B`/`X`/`Y`, `L`/`R`/`ZL`/`ZR`, `+`/`-`, and `L`/`R` stick icons) for
+  Switch Pro, Joy-Con and similar controllers.
+- Much sharper English lettering on menus, the HUD, stage names, chapters, battle popups, item pickups and
+  completion badges, so everything stays crisp on large screens.
+- Updated officer banners and Dream cards with untouched Warriors Orochi 2 portraits (or PSP renders for
+  officers missing from Warriors Orochi 2) and sharp names on top. Mode, VS and kingdom emblem plates keep their
+  original art.
+
+### Changed
+
+- Most controllers now work out of the box with the camera on the right stick, and other joysticks can still be
+  mapped manually. Each controller is tracked separately when switching button prompts or reconnecting.
+- Menus use sharper artwork without bloating load times or memory.
+- Installing is faster, and Linux releases now run on older Linux systems.
+- Updates are faster too: matching text, art, voices and movies are kept in place, and missing or damaged files
+  are repaired automatically.
+
+### Fixed
+
+- Removed an extra frame of input delay for controllers and keyboards in both English and Japanese modes.
+- During True Musou close-ups, officers grip their weapon handles cleanly instead of missing the handle or
+  clipping their fingers through it, including two of Gyūki's club handles. Every other move keeps its original
+  animation.
+- Allies attack the enemy commander normally instead of taking tiny steps without swinging, while still leaving
+  the finishing blow to you.
+- On stages with tall minimaps, battle dialogue now sits below sliding minimap notifications so the speaker on
+  the right is no longer covered. Both speakers stay level, and longer lines grow downward.
+- In Dream Mode cutscenes, English lines start right before their first sound so characters keep their mouths
+  shut until they speak, as Xing Cai does at Clash at Shizugatake
+  ([#32](https://github.com/Defiance4331/wozmod/issues/32)).
+- Nine treasure hints now match Musou Orochi Z, including the ambush at Yang Ping Gate, the enemy defeats at
+  Kanegasaki, the gate objectives at Cheng Du and Nagashino, and timing, personal credit and multiple targets in
+  five other hints ([#30](https://github.com/Defiance4331/wozmod/issues/30)).
+- Soldiers' overhead HP bars stay above their heads at every distance instead of sliding down onto their necks
+  when far away, while named officers keep their bar below their name.
 
 ## [0.3.1] - 2026-12-10
 
@@ -170,7 +219,8 @@ All notable changes to wozmod are listed here, newest first. The format follows
 
 First release of wozmod.
 
-[Unreleased]: https://github.com/Defiance4331/wozmod/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/Defiance4331/wozmod/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/Defiance4331/wozmod/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/Defiance4331/wozmod/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/Defiance4331/wozmod/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/Defiance4331/wozmod/compare/v0.2.0...v0.2.1

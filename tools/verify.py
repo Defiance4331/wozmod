@@ -806,7 +806,7 @@ def main(argv):
     parser.add_argument("--plan", action="store_true", help="print the checks and missing inputs, and run nothing")
     parser.add_argument("--rerun", action="store_true", help="with --commit: run again despite a current receipt")
     parser.add_argument("mode", nargs="?", choices=["ref", "release"], help="ref: build the named steps and run the tests "
-                        "that read them; release: the full suite, only at the README's release step")
+                        "that read them; release: the full suite, only at docs/building.md's release step")
     parser.add_argument("steps", nargs="*", help="with ref: text, voices or art (default: all three)")
     args = parser.parse_args(argv)
     if (args.mode and args.commit) or (args.rerun and not args.commit):

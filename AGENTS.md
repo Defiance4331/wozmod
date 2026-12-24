@@ -14,7 +14,7 @@ Before you start, read the doc that matches the task:
   `packaging/ffmpeg/README.md`.
 - Setting up a machine, recording the game or auditing speech:
   `docs/linux-development.md`.
-- Installing, previewing an edit or releasing: the README's "Build from source".
+- Installing, previewing an edit or releasing: `docs/building.md`.
   A release follows its numbered steps in order.
 
 ## Our own work only

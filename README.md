@@ -2,7 +2,7 @@
 
 wozmod is an unofficial fan mod for **Musou Orochi Z**, the Japanese PC
 release of Warriors Orochi Z. It translates the game into English and adds new
-options.
+display, frame rate and controller options.
 
 > [!IMPORTANT]
 > **Legal notice:** wozmod is an unofficial fan project. It is not affiliated
@@ -17,71 +17,76 @@ options.
 
 ## What you get
 
-- **English text** in menus, battles and story scenes. Most lines are the
-  official English from Warriors Orochi and Warriors Orochi 2. The rest was
-  translated for wozmod.
-- **English voices** from the same games. Lines with no English recording keep
-  their Japanese voice.
-- **English menu art** in the style of the original menus, drawn sharper on
-  large screens.
-- **English story movies** from the Xbox 360 games, where they have English
-  voices or text.
-- **A language switch.** Choose English or Japanese for text and for voices.
-- **High frame rates** in battles and cutscenes: 120, 144, 165 or 240
-  FPS, or your monitor's refresh rate.
-- **A wider field of view**, up to 150%.
-- **More screen sizes**, up to the size of your monitor, and a borderless
-  window mode.
-- **Controller support through SDL3** with Xbox, PlayStation and Nintendo Switch prompts
-  and the Warriors Orochi 2 controls. A new
-  controller is set up at once, with the camera on the right stick, even when
-  you connect it after the game starts, and a controller that disconnects and
-  comes back keeps your button settings.
-- **Closing the game window quits the game** at once.
+- **English text** across menus, battles, story scenes and Dream briefings.
+- **English voices with synced lip movement** from Warriors Orochi and
+  Warriors Orochi 2, including Benkei, Sanzang, Dream Mode cutscenes and Dream
+  Mode movies. Lines with no English recording keep their Japanese voice with
+  English subtitles.
+- **Sharp English menus and logos:** crisp high-resolution English lettering on
+  menus, HUD, stage names, popups and badges, updated officer banners and
+  Dream cards, and the official English Warriors Orochi and Warriors Orochi 2
+  logos.
+- **English story movies** from the Xbox 360 games, plus English subtitles on
+  the ending movies that match the English dub.
+- **Separate language switches.** Pick English or Japanese for text and for
+  voices independently.
+- **High frame rates** in battles and cutscenes (120, 144, 165 or 240 FPS, or
+  your monitor's refresh rate) with normal game speed, effects and timing,
+  plus a VSync toggle.
+- **Extended single-player draw distance and crowds (`Full+`):** triple how far
+  you see terrain and troops, and keep more nearby foot soldiers active in big
+  fights.
+- **Display options:** wider field of view (up to 150%), more resolutions (up
+  to your monitor's size) and borderless fullscreen.
+- **Plug-and-play controller support** with sharp Xbox, PlayStation and
+  Nintendo Switch button prompts (up to 4K), stick icons in the Move List and
+  the Warriors Orochi 2 controls. Controllers work right away when plugged in
+  (even after the game starts), keep your button settings across reconnects,
+  and have lower input delay.
+- **Cleaner battle audio:** no crackling in loud fights, clearer dialogue over
+  music and sound effects, and even volume sliders.
+- **Safe, reversible setup:** includes the official 1.01 update's sound and
+  menu fixes without changing your original game files, works offline, and
+  uninstalls cleanly.
 
 ## What you need
 
-1. **Musou Orochi Z for Windows** (the Japanese release), a copy you own,
-   installed, version 1.00 without the 1.01 update: wozmod adds that update's
-   sound and menu fixes itself. Other mods can stay. If one changed a part of
-   the game that wozmod reads, wozmod names it and changes nothing.
-2. **Your own copies of these three games:**
-   - **Warriors Orochi for Xbox 360** (the US release), as a disc image
-     (`.iso`).
-   - **Warriors Orochi 2 for Xbox 360** (the US release), as a disc image
-     (`.iso`).
-   - **Warriors Orochi 2 for PSP** (the US release), as a disc image (`.iso`).
+- **Musou Orochi Z for Windows** (the Japanese release), a copy you own,
+  installed at **version 1.00** (without the 1.01 update; wozmod adds that
+  update's sound and menu fixes itself). Other mods can stay. If another mod
+  changed a file part that wozmod reads, setup names it and leaves your game
+  untouched.
+- **Three game disc images (`.iso`) from copies you own** (wozmod reads the
+  official English text, art and voices from them during setup):
+  - **Warriors Orochi for Xbox 360** (the US release)
+  - **Warriors Orochi 2 for Xbox 360** (the US release)
+  - **Warriors Orochi 2 for PSP** (the US release)
+- **A decryption program for the Xbox 360 files, and one for the PSP file.**
+  Each disc's main program file is encrypted, and wozmod does not decrypt
+  files itself. Give wozmod the programs you already have, and it runs them
+  on the files below:
 
-   wozmod reads the official English text, art and voices from these games
-   when you install it. They cannot be included, because they belong to Koei
-   Tecmo. You need all three.
-3. **A decryption program for the Xbox 360 files, and one for the PSP
-   file.** The program files of the three games are encrypted on the disc,
-   and wozmod does not decrypt files. One program serves both Xbox 360
-   discs. Bring the programs, and wozmod runs each one on the file from your
-   disc image:
+  | Game | File on the disc image |
+  |---|---|
+  | Warriors Orochi for Xbox 360 | `default.xex` |
+  | Warriors Orochi 2 for Xbox 360 | `default.xex` |
+  | Warriors Orochi 2 for PSP | `PSP_GAME/SYSDIR/EBOOT.BIN` |
 
-   | Game | File on the disc image |
-   |---|---|
-   | Warriors Orochi for Xbox 360 | `default.xex` |
-   | Warriors Orochi 2 for Xbox 360 | `default.xex` |
-   | Warriors Orochi 2 for PSP | `PSP_GAME/SYSDIR/EBOOT.BIN` |
-
-   wozmod was tested with the programs listed under
-   [Tested decryption programs](#tested-decryption-programs). Other programs
-   may not work.
-
-   If a disc image already holds the decrypted file, wozmod uses it and needs
-   no program for that game. If you already have a decrypted file, you can
-   give it instead of the program.
-
-   wozmod checks what the program makes against a fixed hash. If it is not
-   the file wozmod needs, wozmod says so before it changes anything.
-4. **Windows 10 or later**, or **Linux** with Steam (Proton) or Wine.
+  One Xbox 360 program handles both Xbox 360 discs. If a disc image already
+  contains the decrypted file, wozmod uses it automatically and needs no
+  program for that game. If you already have a decrypted file on disk, you can
+  pick that instead. Before changing anything, wozmod checks that each file is
+  the exact one it expects.
+- **PC requirements:** Windows 10 or later, or Linux with Steam (Proton) or
+  Wine. Leave about **4 GB of free disk space** for the mod (plus a little
+  extra while installing). **8 GB of RAM** is recommended; on machines with
+  less free memory, setup slows itself down automatically so your PC stays
+  usable.
 
 ### Tested decryption programs
 
-These programs have been tested to produce files that wozmod accepts:
+These programs have been tested to produce files that wozmod accepts. Other
+programs may not work.
 
 | Game file | Program |
 |---|---|
@@ -99,139 +104,142 @@ disc images.
 ## Install
 
 1. Download the release for your system (Windows or Linux) from the
-   **Releases** page, and unzip it to any folder. It holds two programs that
-   do the same job: `wozmod-setup`, a window, and `wozmod`, for a terminal.
-   Most players want `wozmod-setup`. To use the terminal instead, see
-   [Use the terminal instead](#use-the-terminal-instead).
-2. Open `wozmod-setup`.
-3. Pick your files. Click **Browse...** next to each one:
-   - **1. Your game:** the Musou Orochi Z folder.
-   - **2. Your disc images:** the disc image of each of the three games.
-   - **3. Your decryption programs:** the program for the Xbox 360 files,
-     and the one for the PSP file, from "What you need".
+   **Releases** page, and unzip it anywhere.
+2. Open **`wozmod-setup`**. (The zip also contains `wozmod` for terminal
+   users; see [Use the terminal instead](#use-the-terminal-instead).)
+3. Click **Browse...** next to each item:
+   - **1. Your game:** your Musou Orochi Z folder.
+   - **2. Your disc images:** the `.iso` for each of the three games.
+   - **3. Your decryption programs:** the Xbox 360 program and the PSP
+     program. (To pick already decrypted files instead, open **Advanced: use
+     decrypted files instead**.)
 
-   wozmod checks each file when you pick it. For a decryption program, it
-   runs the program on the file from your disc image. A tick means the file
-   is right. If it is wrong, the window says why. To give an already
-   decrypted file instead of a program, open
-   **Advanced: use decrypted files instead**.
-4. Click **Install**. wozmod builds the English files on your computer. This
-   takes about five minutes, longer on a slow disk. The window shows the progress and the time left.
-   Until wozmod starts placing files, **Cancel** stops the install and leaves
-   the game folder as it was. When it is done, the window says so.
-5. On Linux, also follow [Extra steps on Linux](#extra-steps-on-linux).
+   Each row checks your file right away and shows a tick when it is valid. If
+   something is wrong, setup tells you why.
+4. Click **Install**. Setup builds the English files on your PC. Expect about
+   **5 minutes** (longer on a slow drive); the bar shows progress and time
+   left. Clicking **Cancel** before files are placed stops cleanly and leaves
+   your game folder untouched.
+5. On Linux, complete [Extra steps on Linux](#extra-steps-on-linux).
 
-Then start the game as usual, and choose your languages in
-[Settings](#settings). wozmod remembers your files for next time.
+Launch the game as usual. English text and voices are already on; check the
+in-game [Settings](#settings) to see the other options you can change. wozmod
+remembers your file choices for next time.
 
 ### Extra steps on Linux
 
-Wine ignores wozmod unless you tell it to load it. Add this line to the
-**Launch Options** of the game in Steam:
+Wine and Proton ignore wozmod unless you tell them to load it.
 
-```
-WINEDLLOVERRIDES="d3d9=n,b" DXVK_CONFIG="d3d9.cachedWriteOnlyBuffers = True" %command%
-```
+- **On Steam (Proton):** open the game's properties and paste this into
+  **Launch Options**:
 
-The `DXVK_CONFIG` part is for the game itself, with or without wozmod. Without
-it, some battles slow down to one frame per second.
+  ```
+  WINEDLLOVERRIDES="d3d9=n,b" DXVK_CONFIG="d3d9.cachedWriteOnlyBuffers = True" %command%
+  ```
+
+- **On Lutris, Heroic or another launcher:** add those same two environment
+  variables in the game's settings: `WINEDLLOVERRIDES=d3d9=n,b` and
+  `DXVK_CONFIG=d3d9.cachedWriteOnlyBuffers = True`.
+- **With plain Wine:** set those same two variables before running
+  `OROCHI_Z.exe`.
+
+The `DXVK_CONFIG` part fixes a game bug where some battles slow down to one
+frame per second (even without wozmod).
 
 ### Update
 
-Unzip the new release and open its `wozmod-setup`. Your files are already
-filled in, and the button says **Update from** your version **to** the new
-one. Your settings stay. Setup checks the installed files and keeps matching
-text, art, voices and movies. Different computers can produce slightly different
-voice files. Setup can also keep those when the voice program and its inputs
-are unchanged. Missing or damaged files trigger a repair.
+Download and unzip the new release, then open its **`wozmod-setup`**. Your
+previous file choices are already filled in, and the button says
+**Update from** your version **to** the new one. Your settings stay intact,
+unchanged files are reused to save time, and any missing or broken files are
+repaired automatically.
 
 ### Uninstall
 
-Open `wozmod-setup` and click **Uninstall**. It asks whether to keep your
-wozmod settings. Or delete `d3d9.dll` and the `wozmod` folder from the game
-folder yourself. Your game and your saves stay as they were.
+Open **`wozmod-setup`** and click **Uninstall**. It asks whether to keep your
+wozmod settings. You can also delete `d3d9.dll` and the `wozmod` folder from
+your game folder directly. Your game and saves are untouched.
 
 ## Settings
 
-Open **Options**, then **Game Settings**. wozmod adds these rows:
+Open **Options**, then **Game Settings**. wozmod adds:
 
-| Row | What it does |
+| Setting | What it does |
 |---|---|
-| TEXT LANGUAGE | English or Japanese. The change applies the next time you start the game. |
-| VOICE LANGUAGE | English or Japanese. The change applies from the next line. |
+| TEXT LANGUAGE | English or Japanese. Takes effect the next time you start the game. |
+| VOICE LANGUAGE | English or Japanese. Takes effect from the next spoken line. |
 | FIELD OF VIEW | 100% (original) to 150%. |
-| FRAME RATE | 60, 120, 144, 165 or 240 FPS, or MONITOR (your monitor's refresh rate), in battles and cutscenes. Movies keep their own frame rate. |
-| VSYNC | ON waits for each refresh of the monitor, so the frame rate stays at most its refresh rate. OFF does not wait. |
+| FRAME RATE | 60, 120, 144, 165 or 240 FPS, or MONITOR (your monitor's refresh rate), in battles and cutscenes. Movies keep their original frame rate. |
+| VSYNC | ON caps the frame rate to your monitor's refresh rate to avoid screen tearing. OFF runs uncapped. |
 
-The stock FRAME SKIP row is gone: frame skip is always on, so a slow frame never slows the game down.
+The original **FRAME SKIP** row is removed: frame skip is always on, so a slow
+frame never slows down the game itself.
 
-In **Options**, then **Graphics**, wozmod changes these rows:
+In **Options**, then **Graphics**, wozmod changes:
 
-| Row | What it does |
+| Setting | What it does |
 |---|---|
-| RESOLUTION | Sizes from 1280x720 up to the size of the monitor the game is on. |
-| DISPLAY MODE | WINDOWED, BORDERLESS (a window without a frame that covers the monitor) or FULLSCREEN. |
+| RESOLUTION | Sizes from 1280x720 up to your monitor's size. |
+| DISPLAY MODE | WINDOWED, BORDERLESS (fullscreen without a window frame) or FULLSCREEN. |
 
-In **Graphics → Advanced**, set **Quality** to **Customize**. Two rows
-offer **Full+** in single player. You can enable either one or both.
+In **Graphics → Advanced**, set **Quality** to **Customize** to unlock two
+extra **Full+** options in single player (enable either one or both):
 
-- **Fog Distance** triples the viewing distance for terrain, troops and
-  objects. Distant scenery stays clearer while the game keeps its
-  stage-specific fog rules.
-- **Characters** lets nearby foot soldiers keep moving and fighting beyond
-  the original display limit. More enemies can hit you at once.
+- **Fog Distance** triples how far you can see terrain, troops and objects
+  while keeping each stage's normal fog look.
+- **Characters** keeps nearby foot soldiers moving and fighting beyond the
+  original display limit, so troops do not pop out in big fights. More enemies
+  can hit you at once.
 
-With both rows set to **Full+**, you can see distant formations march before
-they enter the battle around you. Soldiers beyond the active battle area
-cannot fight you or be hit by your attacks.
+With both on **Full+**, you can see distant formations march before they reach
+the battle around you. Soldiers outside the active battle area cannot hit you
+or be hit by your attacks.
 
-Longer views and larger crowds can take more processing power. Split screen
-keeps the original limits. wozmod remembers each choice in
-`wozmod/settings.ini`. The game saves the ordinary Full value so the save
-still works without the mod.
+Both options need more processing power, and split screen keeps the original
+limits. Choices are stored in `wozmod/settings.ini`; your save file keeps the
+normal `Full` setting so it still loads without the mod.
 
 ## Troubleshooting
 
-- **Windows says "Windows protected your PC" when you open wozmod.** wozmod
-  is not signed, so Windows does not know the publisher. Click **More info**,
-  then **Run anyway**.
-- **The game is still in Japanese, and the new settings are missing.** The game
-  did not load wozmod, or wozmod turned itself off. Make sure that `d3d9.dll`
-  is in the same folder as `OROCHI_Z.exe`. On Linux, add the launch options from
-  [Extra steps on Linux](#extra-steps-on-linux). If `wozmod/runtime.log` ends
-  with "wozmod is off", the entries below explain the "refused" lines before it.
-- **`wozmod/runtime.log` says "refused: OROCHI_Z.exe is not version 1.00".**
-  Your `OROCHI_Z.exe` is another version, such as the 1.01 update. wozmod needs
-  version 1.00, and adds the update's sound and menu fixes itself. Reinstall the
-  game from its disc without the update. Then install wozmod again.
-- **`wozmod/runtime.log` says "refused: frame rate, the code differs from
-  stock at …"** (or another feature in place of frame rate). Another mod changed
-  `OROCHI_Z.exe` where wozmod patches it. wozmod works only with all of its
-  changes, so it turned itself off and the game runs as it was. Put back the
-  original `OROCHI_Z.exe`, or remove that mod.
-- **`wozmod/runtime.log` has another line that starts with "refused".** Something
-  wozmod needs did not match, so it turned itself off and the game runs as it
-  was. If the line names a file in the `wozmod` folder, install wozmod again.
-- **The screen stays black at start (Linux).** The game must start in its own
-  folder. If you added it to Steam as a non-Steam game, set **Start In** to the
-  game folder.
-- **Your PlayStation or Nintendo controller shows Xbox buttons.** Steam Input is on for the
-  game, and it shows the game an Xbox controller. Turn Steam Input off for the
-  game to see the original button labels, or leave it on if you prefer its settings.
-- **You want to report a bug.** Open an issue on GitHub and attach
-  `wozmod/runtime.log`. For a controller problem, it records each controller
-  that connects or disconnects, and each switch between keyboard and
-  controller. If the game crashed or froze, also attach
-  `wozmod/runtime.crash.log`. wozmod keeps the log of the last run that crashed
-  in that file, so you can start the game again before you report.
+- **"Windows protected your PC" popup when opening wozmod.** wozmod is not
+  code-signed, so Windows does not recognize the publisher. Click
+  **More info**, then **Run anyway**.
+- **The game is still in Japanese and the new settings are missing.** Make
+  sure `d3d9.dll` is in the same folder as `OROCHI_Z.exe`. On Linux, add the
+  variables from [Extra steps on Linux](#extra-steps-on-linux). If those are
+  in place, open `wozmod/runtime.log`: if it ends with `wozmod is off`, check
+  the matching `"refused"` line right above it:
+  - **`refused: OROCHI_Z.exe is not version 1.00`** means the 1.01 update (or
+    another version) is installed. Reinstall the game from its disc without
+    the update, then run wozmod again.
+  - **`refused: frame rate, the code differs from stock at …`** (or another
+    feature name) means another mod changed `OROCHI_Z.exe` where wozmod
+    patches it. wozmod turns itself off completely rather than running half
+    broken. Restore the original `OROCHI_Z.exe` or remove that mod.
+  - **Any other `refused:` line** means a file wozmod needs did not match, so
+    the game is running unmodified. If it names a file inside `wozmod`, run
+    `wozmod-setup` again to repair it.
+- **Black screen on startup (Linux).** The game needs to start in its own
+  folder. If you added it to Steam as a non-Steam game, set **Start In** to
+  the game folder.
+- **PlayStation or Nintendo controller shows Xbox buttons.** Steam Input is
+  turning your controller into an Xbox controller. Turn Steam Input off for
+  this game to see the matching icons, or leave it on if you prefer Steam's
+  settings.
+- **Reporting a bug or crash.** Open an issue on GitHub and attach
+  `wozmod/runtime.log`. For controller issues, it logs every connect,
+  disconnect and switch between controller and keyboard. If the game crashed
+  or froze, also attach `wozmod/runtime.crash.log` (saved from the last
+  crash, so it is safe to relaunch the game first).
 
 ## Use the terminal instead
 
-`wozmod` does the same as the setup window, in a terminal. Open a terminal in
-the release folder and run `wozmod`. It asks whether to install or uninstall,
-then asks for each file. It remembers your files, as the window does.
+<details>
+<summary>Show command-line instructions</summary>
 
-To give everything in one command:
+`wozmod` does the same job as the setup window from a terminal. Run `wozmod`
+inside the release folder to follow interactive prompts (it remembers your
+files just like the window does), or pass everything in one command:
 
 ```
 wozmod install --game "<Musou Orochi Z folder>" \
@@ -242,117 +250,26 @@ wozmod install --game "<Musou Orochi Z folder>" \
 ```
 
 - **Already decrypted files:** use `--wo1-x360-file`, `--wo2-x360-file` or
-  `--wo2-psp-file` in place of `--x360-tool` or `--psp-tool`. Give one or the
-  other: if you give a file and the program it stands in for, or a file your
-  disc image already holds, wozmod says so and stops.
-- **Update:** run the same command with the new release. To reinstall the
-  same version, or go back to an older one, add `--force`.
+  `--wo2-psp-file` instead of `--x360-tool` or `--psp-tool`. Pass one or the
+  other, not both; if a disc image already holds the decrypted file, wozmod
+  stops and says so.
+- **Update:** run the same command with the new release. Add `--force` to
+  reinstall the same version or go back to an older one.
 - **Uninstall:** run `wozmod uninstall --game "<Musou Orochi Z folder>"`. Add
-  `--remove-settings` to also delete your wozmod settings and log, or
-  `--keep-settings` to keep them without being asked.
-- **Fewer processor cores:** set `WOZMOD_JOBS`, for example `WOZMOD_JOBS=2`.
+  `--remove-settings` to also delete your settings and log, or
+  `--keep-settings` to keep them without asking.
+- **Fewer CPU cores:** set `WOZMOD_JOBS`, for example `WOZMOD_JOBS=2`.
 - **Version:** `wozmod --version`.
 
-The Linux launch options in
-[Extra steps on Linux](#extra-steps-on-linux) apply here too.
+The Linux variables in [Extra steps on Linux](#extra-steps-on-linux) apply
+here too.
+
+</details>
 
 ## Build from source
 
-Install [uv](https://docs.astral.sh/uv/) and [ffmpeg](https://ffmpeg.org/),
-and [Rust](https://rustup.rs) for the faster native build. wozmod needs
-Python 3.14 or later, which uv installs if it is missing. In the repository folder:
-
-- `git config core.hooksPath tools/githooks` sets up a new clone, so commits are
-  checked and main accepts only verified ones.
-- `uv run --extra native wozmod install ...` installs, with the options
-  above, plus `--lettering` and `--dll` (the two release files, which the
-  repository does not hold), and `--speech` and `--separator` (the speech
-  model folder and the Dream voice model folder that a release carries).
-- `uv run wozmod-setup` opens the window.
-- `uv run pytest -q tests/test_checkout.py` runs one file in one process.
-- `tools/verify.py watch tests/test_menu_sheets.py` checks that file on each
-  save. Use `--once` for one current answer, or leave off the file to try
-  the previous failure, an edited test or a unique reference. If there
-  are several matches, pick one. Ctrl+C stops the watcher.
-- `uv run python tools/game_harness.py recheck --root RUN --watch SPEC`
-  checks edits to a static rule against a saved run. To preview a new
-  label, start `uv run python tools/run_check.py --install work/install
-  --to free-select`, then use `uv run python tools/game_harness.py preview
-  --root RUN --screen free-select --expect LABEL TABLE` with a rebuilt
-  table. End the session with `uv run python tools/game_harness.py stop
-  --root RUN`. Restart after eight reloads or a change to the DLL.
-- `tools/verify.py --plan` previews checks for the working tree. Before landing,
-  `tools/verify.py --commit HEAD` verifies the committed files against main.
-  Only this complete check can authorize a merge. The plan combines the
-  checks required by main with any added by the candidate and follows
-  installer inputs to the builds and tests that use them.
-  Set `WOZMOD_WINDOWS=1` to include the Windows Python suite, also optional at release.
-  Give the Windows paths to the disc tools in `[tests-windows]` in the
-  main checkout's `work/harness.toml`.
-
-Without `--extra native`, or with `WOZMOD_NATIVE=0`, wozmod uses its slower
-Python code, and builds the same files.
-
-Releases are built on the developer machine: the DLL build reads the stock game, the lettering render needs
-Docker and Bubblewrap (it draws with a pinned FontForge, which `tools/sdk/prepare-renderer` sets up on first
-use), and the proven ffmpeg and voice library live in `work/release-assets/` (`packaging/ffmpeg/README.md`).
-Run `uv sync --extra native --group build`, then:
-
-1. `uv run python packaging/release_assets.py --build --game <stock folder> --donors <donors folder>` makes
-   `d3d9.dll` and `lettering.zip` in `work/release-assets/` and writes their pins in `packaging/pins.json`, which
-   the release commit carries. This step also caches the pinned x86 SDL3 archive and extracts
-   `SDL3.dll` and its licence. Keep them beside the proxy for packaging.
-2. Set `WOZMOD_GAME` and `WOZMOD_DONORS` in the main checkout's `work/harness.toml` under `[tests]`
-   to the stock folder and the extracted donors with their checked programs. Each packaging command
-   runs its staged installer workers once on these private inputs with default settings. Leave worker
-   overrides such as `WOZMOD_DREAM_ENGINE` unset. Temporary outputs stay under `work/` and are removed
-   after hashing. Only the fingerprints go into the installer metadata. Run each build through
-   `python3 tools/machine_lock.py`.
-
-   For Linux use the generic x86-64 python-build-standalone build named in
-   `packaging/python/linux/licences.json`. Set `UV_PROJECT_ENVIRONMENT=work/freeze` and run
-   `uv sync --frozen --group build --python <path to that Python>` in a clean shell without
-   `LD_LIBRARY_PATH`. Install GCC 16, binutils, bsdtar, curl and Rust with rust-src and rust-docs.
-   The [Linux release SDK](packaging/ffmpeg/README.md#linux-release-sdk) is prepared automatically.
-   `work/freeze/bin/python packaging/build.py --assets work/release-assets --speech <speech model folder> --separator
-   work/release-assets/dream-voice` builds the Linux zip, and `packaging/build_windows.sh --assets
-   work/release-assets --speech <speech model folder> --separator work/release-assets/dream-voice` the Windows one
-   (below). Both go to `build/packaging/`, each with the licence notices of the third-party code in it
-   in `licenses/` (`packaging/notices.py`, which says what to do when it stops the build on a new Python). The Dream
-   voice separator's folder is made once, and again only when its pins change:
-   `python packaging/separator_runtime.py` fetches ONNX Runtime as `packaging/pins.json` pins it,
-   `uv run --group model python packaging/separator_model.py <MelBandRoformer.ckpt> work/release-assets/dream-voice`
-   makes the model from the pinned checkpoint, and
-   `uv run python packaging/separator_kernels.py` compiles the Vulkan shaders with the pinned compiler.
-3. `WOZMOD_RELEASE=$(ls build/packaging/wozmod-<version>-*.zip | paste -sd:) tools/verify.py release` runs the full
-   Linux suite, including the timed install and battle, and scans both zips for game files and game text. `<version>` is `version` in `pyproject.toml`
-   (the folder also keeps earlier releases' zips, which the glob must skip). Run it only now: before step 1 it
-   fails on the `d3d9.dll` pin, and before step 2 on the zip scan, which has no zips to read. It takes about 20
-   minutes.
-4. Push the release commit to main, then make the draft release for that commit, with both zips:
-   `gh release create v<version> --draft --target $(git rev-parse HEAD) build/packaging/wozmod-<version>-*.zip`.
-5. Test the draft's Windows zip on real Windows, in both places. They can run at the same time.
-   - `gh workflow run windows.yml -f tag=v<version>` checks it on GitHub's Windows machines, which hold no game files:
-     the test suite, both programs in the zip, and `d3d9.dll` drawing through Direct3D 9 in a stand-in for the game
-     (`packaging/windows_check.py`).
-   - `uv run python tools/windows_vm.py build/packaging/wozmod-<version>-windows.zip` installs it from the discs in the
-     local Windows 11 virtual machine, plays into a battle, reads the logs and shuts the machine down. It takes about
-     11 minutes. A failed run names the step and keeps its screenshots in `work/winvm/runs/`.
-6. `uv run python packaging/publish_release.py <version>` publishes the draft. It refuses until this exact zip has
-   passed both checks: a zip built again needs both again. Do not use GitHub's Publish button, which checks nothing.
-
-Publishing the draft then closes each issue that a commit since the previous release names on a
-`Reported in #N` line, with a comment that links the release (`.github/workflows/close-issues.yml`).
-Step 3 first checks that this version's `CHANGELOG.md` section links exactly those issues, so a fix the changelog
-announces is never left open and none is closed unannounced.
-
-### Build the Windows zip on Linux
-
-`packaging/build_windows.sh --assets <release assets folder> --speech <speech model folder>
---separator <Dream voice separator folder>` (the same inputs as `packaging/build.py`) builds
-the Windows zip on Linux, under Wine, with no GitHub workflow. It built the
-published v0.1.0 Windows zip. The header of the script lists what it needs
-(Wine, uv, rustup, curl and MinGW).
+See [docs/building.md](docs/building.md) for instructions on building wozmod
+from source, running tests and making releases.
 
 ## Legal
 
