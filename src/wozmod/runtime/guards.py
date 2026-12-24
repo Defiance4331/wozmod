@@ -178,6 +178,8 @@ FEATURES = (
             spans=((0x44065F, 0x440673 - 0x44065F), (0x440850, 0x16), (0x506E3E, 0x506EED - 0x506E3E))),
     Feature("squad_budget", "squads on the field", shown="soldiers entering the field", hooks=(206,),
             calls=(0x436E60, 0x436D60)),
+    Feature("squad_target", "whom a squad fights", shown="the armies away from you",
+            calls=(0x43CCB0, 0x43C680, 0x4A7950, 0x4A73B0)),
     Feature("distance", "battle visibility", hooks=(175, 176, 177, 178, 180), edits=("DRAW_DISTANCE",),
             calls=(0x5B8040, 0x6057E0, 0x606000, 0x607380, 0x524080, 0x524220, 0x5235C0, 0x4CA0E0, 0x4C9BD0),
             spans=((0x5B2F22, 0x5B2F98 - 0x5B2F22), (0x5225D0, 0x522A20 - 0x5225D0), (0x522190, 0x52224C - 0x522190),
