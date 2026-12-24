@@ -1,6 +1,7 @@
 """Exercise the formation roster and the GPU row planner without a game or a graphics device."""
 
 import ctypes
+import itertools
 import math
 import os
 import re
@@ -24,7 +25,6 @@ typedef unsigned char u8;
 static u8 units[222 * 0xd0];
 #define UNIT(i) (units + (i) * 0xd0)
 #include "soldier_roster.h"
-#include "soldier_rows.h"
 
 typedef unsigned short u16;
 #include "soldier_hud.h"
@@ -32,6 +32,7 @@ typedef unsigned short u16;
 typedef unsigned u32;
 #define RWORD(s, off) (*(const u32 *)((const u8 *)(s) + (off)))
 #include "soldier_vertex.h"
+#include "soldier_rows.h"
 #include "soldier_mesh.h"
 int strip(const struct model_part *part, const u16 *source, int shift, u16 *out) { return copy_strip(part, source, shift, out); }
 void row_of(const u32 *palette, u32 j, u32 bones, u32 *out) { palette_row(palette, j, bones, out, out + 1); }
@@ -51,6 +52,11 @@ int in_view(const float *view_projection, float x, float y, float z) {
     view_sides(view_projection, sides);
     return figure_in_view(sides, x, y, z);
 }
+float step_at(const float *view_projection, float depth, float error) {
+    return pose_step(depth * pixel_size(view_projection), error);
+}
+float error_in(unsigned motion) { return blend_error(0, motion); }
+float error_between(unsigned from, unsigned to) { return change_error(error_in(from), error_in(to), 8); }
 
 unsigned tex_variant(unsigned cast_addr, unsigned cast_base, unsigned squad_variant) {
     return soldier_texture_variant(cast_addr, cast_base, squad_variant);
@@ -278,52 +284,80 @@ int mounted(int leader_count, unsigned j, unsigned flags, unsigned record, unsig
     *(short *)(s + 0x4e) = leader_count;
     return requests_mount(s, j, record, mode);
 }
-void begin(void) { empty_atlas(); pose_count = 0; pe_rows = PE_ROWS_FIRST; }
+void begin(void) { empty_atlas(); pose_count = 0; pe_rows = PE_ROWS_FIRST; most_rows = PE_H; }
+int refuse(void) { return plan_lower(); }
 unsigned texture_rows(void) { return pe_rows; }
 void pose(int model, int set, int entry, float frame, int lines) {
-    requests[pose_count++] = (struct pose_request){model, set, lines, 0, 1, units + entry, frame};
+    requests[pose_count++] = (struct pose_request){{{model, set, lines, 0, 1, units + entry, frame}}};
 }
 void change(int clip, float frame, float left) {
     pose(1, 2, 3, 0, 2);
-    requests[pose_count - 1].from = (struct pose_source){clip, frame, left, 8};
+    requests[pose_count - 1].pose[0].from = (struct pose_source){clip, frame, left, 8};
 }
+/* A horse and its rider. */
 void ride(int gait) {
     pose(146, 129, gait, 0, 2);
     pose(67, 67, 87, 0, 3);
-    requests[pose_count - 1].riding = 1;
+    requests[pose_count - 1].pose[0].seated = 1;
+}
+/* Has the last man show the poses around his own, and gives the frame, or what is left of a change, of both, and the
+   part of the way between them. */
+void between(float step, float last, float *out) {
+    struct pose_request *r = requests + pose_count - 1;
+    int changing = r->pose[0].from.clip != 0;
+    show_between(r, step, last);
+    for (int k = 0; k < 2; k++)
+        out[k] = changing ? r->pose[k].from.left : r->pose[k].frame;
+    out[2] = r->part;
 }
 unsigned upload(void) { plan_rows(); pose_count = 0; return missing_count; }
-unsigned row(unsigned i) { return pose_v[i] * PE_H; }
+unsigned row(unsigned i) { return pose_row[i][0]; }
+/* The row whose saddle request i, a rider, sits in. */
+int saddle_row(unsigned i) {
+    for (unsigned r = 0; r < PE_H; r++)
+        saddle[r][12] = r;
+    return figure_item(&(struct figure){.c = 1}, i).world[0][3];
+}
 /* The rows from the first new pose of a frame to its last one, which Direct3D uploads. */
 unsigned upload_height(void) {
     return missing_count ? missing[missing_count - 1] - missing[0] + missing[missing_count - 1]->pose.lines : 0;
 }
-/* Works out a frame's new poses in a texture, and returns how many requests then find another pose in their rows, or a
-   rider's on another horse. */
+/* Works out a frame's new poses in a texture, and returns how many requests then find another pose in their rows. */
 unsigned wrong_poses(void) {
-    static struct { struct pose_request pose, horse; } texture[PE_H];
-    static unsigned height;
+    static struct pose texture[PE_H];
     unsigned wrong = 0;
     plan_rows();
-    if (height != pe_rows)
-        memset(texture, 0, sizeof texture), height = pe_rows;
     for (unsigned i = 0; i < missing_count; i++)
         for (unsigned k = 0, r = missing[i] - atlas; k < missing[i]->pose.lines; k++, r++)
-            texture[r].pose = missing[i]->pose, texture[r].horse = texture[missing[i]->saddle].pose;
-    for (unsigned i = 0; i < pose_count; i++) {
-        int right = 1;
-        for (unsigned k = 0, r = row(i); k < requests[i].lines; k++, r++)
-            right &= same_pose(&texture[r].pose, requests + i) &&
-                     (!requests[i].riding || same_pose(&texture[r].horse, requests + i - 1));
-        wrong += !right;
-    }
+            texture[r] = missing[i]->pose;
+    for (unsigned i = 0; i < pose_count; i++)
+        for (unsigned shown = 0; shown < (requests[i].part ? 2 : 1); shown++) {
+            const struct pose *pose = requests[i].pose + shown;
+            int right = 1;
+            for (unsigned k = 0, r = pose_row[i][shown]; k < pose->lines; k++, r++)
+                right &= r < pe_rows && same_pose(texture + r, pose);
+            wrong += !right;
+        }
     pose_count = 0;
     return wrong;
 }
-unsigned battle(int phase) {
-    for (unsigned i = 0; i < FIGURE_LIMIT; i++)
-        pose(1, 2, 3, (i + phase) * 60.f / 165, 3);
-    return upload();
+/* The most men of one draw, none of whom shares a pose. */
+unsigned full_draw(int phase) {
+    float unused[3];
+    for (unsigned i = 0; i < draw_limit(); i++)
+        pose(1, 2, 3, (i + phase) * 2 + .5f, PE_LINES), between(1, 1e6, unused);
+    return draw_limit();
+}
+/* What the vertex shader gets for a man in the rows 3 and 9 of a new texture, part of the way between them. With from, he
+   rides a horse in the rows 12 and 14, whose saddle is half of the way from there to another place. */
+void figure(const float *place, const float *from, const float *to, float part, struct res_item *item, float *c5) {
+    begin();
+    requests[0].part = .5f, pose_row[0][0] = 12, pose_row[0][1] = 14;
+    requests[1] = (struct pose_request){{{.seated = from != NULL}}, part}, pose_row[1][0] = 3, pose_row[1][1] = 9;
+    if (from)
+        memcpy(saddle[12], from, sizeof *saddle), memcpy(saddle[14], to, sizeof *saddle);
+    *item = figure_item((const struct figure *)place, 1);
+    shader_constants(c5);
 }
 ''')
     lib.cell.argtypes = [ctypes.c_float]
@@ -335,6 +369,10 @@ unsigned battle(int phase) {
     lib.vertex_layout.restype = ctypes.POINTER(ctypes.c_uint16 * 4)
     lib.pose.argtypes = [ctypes.c_int] * 3 + [ctypes.c_float, ctypes.c_int]
     lib.change.argtypes = [ctypes.c_int] + [ctypes.c_float] * 2
+    lib.between.argtypes = [ctypes.c_float] * 2 + [ctypes.POINTER(ctypes.c_float)]
+    lib.step_at.argtypes = [ctypes.POINTER(ctypes.c_float), ctypes.c_float, ctypes.c_float]
+    lib.step_at.restype = lib.error_in.restype = lib.error_between.restype = ctypes.c_float
+    lib.figure.argtypes = [ctypes.POINTER(ctypes.c_float)] * 3 + [ctypes.c_float] + [ctypes.POINTER(ctypes.c_float)] * 2
     lib.base_tint.argtypes = [ctypes.c_uint, ctypes.POINTER(ctypes.c_float), ctypes.c_float,
                               ctypes.POINTER(ctypes.c_float)]
     lib.tint_surface.argtypes = [ctypes.POINTER(ctypes.c_float)] * 3
@@ -421,31 +459,65 @@ def test_a_horse_stays_visible_until_its_own_fade_is_through(soldiers):
 
 
 def test_rider_row_follows_the_current_horse_pose(soldiers):
+    """Bug: riders in one seat, who share a pose, also share the saddle of one horse, and float over the others. Or the
+    pose is worked out again for every step of a horse, or a man on foot shows it, though it is seen from the saddle."""
     soldiers.begin()
     for gait in (0, 7, 0):
         soldiers.ride(gait)
+    soldiers.pose(67, 67, 87, 0, 3)
     assert soldiers.upload() == 4
-    assert [soldiers.row(i) for i in range(6)] == [0, 2, 5, 7, 0, 2]
-    soldiers.ride(7)
-    assert soldiers.upload() == 0
-    assert soldiers.row(1) == 7
-    soldiers.battle(0)
-    soldiers.battle(5000)
-    soldiers.ride(0)
-    assert soldiers.upload() == 2
+    assert [soldiers.row(i) for i in range(7)] == [0, 2, 5, 2, 0, 2, 7]
+    assert [soldiers.saddle_row(rider) for rider in (1, 3, 5)] == [0, 5, 0]
 
 
-def test_a_rider_sits_on_the_horse_he_is_drawn_with(soldiers):
-    """Bug: riders in one seat share a pose while their horses do not. Or the texture forgets a horse's pose and keeps
-    its rider's, who then sits on whatever horse comes to that row."""
+def _around(soldiers, frame, step=1, last=30):
+    """The frames of the two poses that a man at a frame shows, and how far he is from the one to the other."""
     soldiers.begin()
-    wrong = []
-    for frame in range(600):
-        for gait in (frame // 7 % 5, frame % 40, frame % 40 + 40):
-            soldiers.ride(gait)
-        soldiers.pose(1, 2, 3, frame, 1)
-        wrong.append(soldiers.wrong_poses())
-    assert wrong == [0] * 600
+    soldiers.pose(1, 2, 3, frame, 1)
+    return _around_him(soldiers, step, last)
+
+
+def _around_him(soldiers, step, last=30):
+    out = (ctypes.c_float * 3)()
+    soldiers.between(step, last, out)
+    return pytest.approx(tuple(out))
+
+
+def test_a_man_between_two_frames_shows_the_poses_on_either_side(soldiers):
+    """Bug: at 240 FPS three frames of four have poses of their own, and none comes again."""
+    assert (4, 5, .25) == _around(soldiers, 4.25)
+    assert (4, 4.5, .5) == _around(soldiers, 4.25, step=.5)
+    first, _, part = tuple(_around(soldiers, 4).expected)
+    assert (first, part) == (4, 0)
+
+
+def test_a_blend_is_never_a_pixel_from_the_pose_it_stands_for(soldiers):
+    """Bug: a man in the middle of a fast blow, or on his way out of one, is several pixels from where he should be. Or
+    every man is exact, and none shares a pose at a high frame rate."""
+    zoom = 3.73
+    view = (ctypes.c_float * 16)(2, 0, 0, 0, 0, zoom, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0)
+    blends = soldiers.error_in(0), soldiers.error_between(0, 5)
+    exact = soldiers.error_in(0x36), soldiers.error_between(0x36, 0), soldiers.error_between(0, 0x36)
+    off = {0: 0, .5: .4, 1: 1}
+    for error in blends + exact:
+        assert [] == [depth for depth in range(400, 45000, 100)
+                      if off[soldiers.step_at(view, depth, error)] * error > 1.0001 * depth / (540 * zoom)]
+    assert [soldiers.step_at(view, 44000, error) for error in blends + exact] == [1, 1, 0, 0, 0]
+
+
+def test_the_last_pose_of_a_clip_comes_before_its_end(soldiers):
+    """Bug: the pose after the last frame is the one at the clip's end, where the game's sampler reads past the track and
+    limbs fly off."""
+    assert (29, 29.999, .5 / .999) == _around(soldiers, 29.5, last=29.999)
+
+
+def test_a_change_of_motion_goes_down_to_the_new_motion(soldiers):
+    """Bug: the two poses of a change are swapped, so it runs backwards in every frame of the clip. Or it asks for more
+    of a change than there is."""
+    for left, shown in [(7.75, (8, 7, .25)), (.25, (1, 0, .75))]:
+        soldiers.begin()
+        soldiers.change(5, 12.3, left)
+        assert shown == _around_him(soldiers, 1)
 
 
 def test_the_pose_texture_is_as_high_as_the_battle_needs(soldiers):
@@ -454,24 +526,43 @@ def test_the_pose_texture_is_as_high_as_the_battle_needs(soldiers):
     soldiers.begin()
     soldiers.ride(0)
     soldiers.upload()
-    assert soldiers.texture_rows() == 1024
-    for man in range(600):
+    assert soldiers.texture_rows() == 4096
+    for man in range(2100):
         soldiers.pose(1, 2, 3, man, 1)
     soldiers.upload()
-    assert soldiers.texture_rows() == 2048
-    soldiers.battle(0)
+    assert soldiers.texture_rows() == 8192
+    soldiers.full_draw(0)
+    soldiers.upload()
     assert soldiers.texture_rows() == 16384
 
 
 def test_cache_rollover_reuploads_the_entire_visible_battle(soldiers):
-    """Half the batch hits old rows before the other half exhausts the texture."""
+    """Bug: each man takes two poses, more than the texture holds, and the search for their rows never ends. Or a man
+    shows the pose of another who came to his rows as the texture grew or filled."""
     soldiers.begin()
-    population = 388 * 13
-    assert soldiers.battle(0) == population
-    assert soldiers.battle(0) == 0
-    assert soldiers.battle(population // 2) == population
-    assert [soldiers.row(i) for i in range(population)] == list(range(0, 3 * population, 3))
-    assert soldiers.battle(population // 2) == 0
+    for man in range(1500):
+        soldiers.pose(1, 2, 3, 2 * man, 3)
+    wrong = [soldiers.wrong_poses()]
+    men = soldiers.full_draw(0)
+    for draw in range(1, 5):
+        wrong.append(soldiers.wrong_poses())
+        soldiers.full_draw(draw * men // 2)
+    assert wrong == [0] * 5
+    soldiers.upload()
+
+
+def test_a_card_that_refuses_the_texture_still_shows_the_men(soldiers):
+    """Bug: the texture grows past what the card allows, and every distant man is gone until the game starts again."""
+    soldiers.begin()
+    for man in range(1100):
+        soldiers.pose(1, 2, 3, 2 * man, 3)
+    soldiers.upload()
+    assert soldiers.texture_rows() == 8192 and soldiers.refuse()
+    men = [soldiers.full_draw(0)]
+    wrong = [soldiers.wrong_poses()]
+    men.append(soldiers.full_draw(1000))
+    wrong.append(soldiers.wrong_poses())
+    assert (men, wrong, soldiers.texture_rows()) == ([682] * 2, [0] * 2, 4096)
 
 
 def test_no_man_shows_another_one_s_pose_as_the_texture_fills_again(soldiers):
@@ -480,17 +571,18 @@ def test_no_man_shows_another_one_s_pose_as_the_texture_fills_again(soldiers):
     soldiers.begin()
     wrong = []
     for frame in range(400):
-        for man in range(150):
+        for man in range(450):
             soldiers.pose(1, 2, 3, frame // (man % 5 * 9 + 1) * 1000 + man, 1 + man % 3)
         wrong.append(soldiers.wrong_poses())
-    assert wrong == [0] * 400 and soldiers.texture_rows() == 1024
+    assert wrong == [0] * 400 and soldiers.texture_rows() == 4096
 
 
 def _new_poses(soldiers, measure):
-    """What measure gives for each frame of 60 men whose pose is new and 440 who stand, once the 440 are in."""
+    """What measure gives for each frame of 60 men whose pose is new and 440 who stand, once the 440 are in. The new
+    poses fill the texture's 4096 rows twice."""
     soldiers.begin()
     seen = []
-    for frame in range(60):
+    for frame in range(150):
         for man in range(500):
             soldiers.pose(1, 2, 3, frame * 1000 + man if man < 60 else man, 1)
         new = soldiers.upload()
@@ -500,24 +592,24 @@ def _new_poses(soldiers, measure):
 
 def test_a_frame_works_out_only_the_poses_that_are_new_in_it(soldiers):
     """Bug: a full texture is emptied, and one frame in twelve works out every man in sight again."""
-    assert _new_poses(soldiers, lambda new: new) == [60] * 59
+    assert _new_poses(soldiers, lambda new: new) == [60] * 149
 
 
 def test_a_man_a_few_steps_behind_another_one_shows_the_same_poses(soldiers):
     """Bug: a new pose goes over the last one that went out of use, not the oldest, and all are worked out twice."""
     soldiers.begin()
     new = []
-    for frame in range(60):
+    for frame in range(150):
         for man in range(60):
             for behind in (0, 6):
                 soldiers.pose(1, 2, 3, (frame - behind + 6) * 1000 + man, 1)
         new.append(soldiers.upload())
-    assert new[6:] == [60] * 54
+    assert new[6:] == [60] * 144
 
 
 def test_the_new_poses_of_a_frame_lie_together(soldiers):
     """Bug: some lie at the end of the texture and the rest at its start, and Direct3D uploads all that is between."""
-    assert _new_poses(soldiers, lambda new: soldiers.upload_height()) == [60] * 59
+    assert _new_poses(soldiers, lambda new: soldiers.upload_height()) == [60] * 149
 
 
 def test_only_unnamed_troops_use_the_space_reserved_for_names(soldiers):
@@ -968,6 +1060,127 @@ static void comes_back_in_a_change(void)
     steps(a, model[0]), steps(horse, model[1]), ends_tick();
     printf("rider %d\n", changes_on(a, 7, 4) && changes_on(horse, 2, 4));
 }
+static const void *refused_shader;
+static long __stdcall makes(void *dev, const void *what, const void **out)
+{
+    if (what == refused_shader)
+        return 0x8876086c;
+    *out = what;
+    return 0;
+}
+static long __stdcall makes_buffer(void *dev, u32 a, u32 b, u32 c, u32 d, const void **out, u32 e) { return 0; }
+/* Whether the men are drawn, and with that shader, where Direct3D refuses the other. */
+static int draws_with(const void *shader, const void *refused, int blending)
+{
+    static const void *calls[120];
+    static const void **dev = calls;
+    calls[91] = calls[106] = calls[86] = makes, calls[26] = makes_buffer;
+    rv = NULL, refused_shader = refused;
+    return res_init(&dev) == 0 && rv == shader && blends == blending;
+}
+static float view[16] = {[0] = 1, [5] = 1, [10] = 1, [15] = 20000};
+static long __stdcall constants(void *dev, u32 first, float *out, u32 rows)
+{
+    memset(out, 0, 16 * rows);
+    if (!first)
+        memcpy(out, view, sizeof view);
+    return 0;
+}
+static u8 pixels[64 * PE_W * 16];
+static unsigned no_texture;
+static long __stdcall makes_texture(void *dev, u32 w, u32 h, u32 levels, u32 use, u32 format, u32 pool, void **out,
+                                   u32 shared)
+{
+    static const void *calls[24];
+    static const void **texture = calls;
+    extern long __stdcall locks(void *, u32, void *, const RECT *, u32);
+    extern long __stdcall unlocks(void *, u32);
+    calls[19] = locks, calls[20] = unlocks, *out = &texture;
+    return no_texture ? 0x8876086c : 0;
+}
+long __stdcall locks(void *texture, u32 level, void *lock, const RECT *rect, u32 flags)
+{
+    ((u32 *)lock)[0] = PE_W * 16, ((u8 **)lock)[1] = pixels;
+    return 0;
+}
+long __stdcall unlocks(void *texture, u32 level) { return 0; }
+/* The game's pose routines: the rest pose and the scale of the hip do nothing, the sampler leaves the time, and the walk
+   up the bones puts joint 5 there and notes where the root was. */
+static float sampled;
+static const float *roots[8];
+static unsigned root_count;
+static void __attribute__((thiscall)) at_rest(void *p) {}
+static void __attribute__((thiscall)) samples(void *p, int layer, u32 clip, float time) { sampled = time; }
+static float seconds(float frame) { return frame; }
+static void __attribute__((thiscall)) up_the_bones(void *p, const float *root, const float *scales)
+{
+    roots[root_count++ % 8] = root, draw_pose.mats[5][0] = sampled;
+}
+static const struct pose_request *asks(unsigned model, unsigned motion, float frame, struct pose_blend change,
+                                       float pixel)
+{
+    static struct pose_request none;
+    pose_count = 0;
+    return queue_pose(model, model == HORSE_MODEL ? HORSE_SET : 9, motion, frame, &change, 0, pixel) ? requests : &none;
+}
+/* Where the poses of a man, of a horse and of a rider come from, down to the rows of the texture. */
+static void asks_for_poses(void)
+{
+    static const void *calls[120];
+    static const void **dev = calls;
+    static u32 joints[6] = {0, 6 << 16, 6 << 16, 0x10000, 0x30002, 0x50004};
+    static const void *skeleton[2] = {joints, joints}, *list[1] = {skeleton}, *group[4] = {[3] = list},
+                      *mesh[17] = {[12] = group, [16] = joints};
+    static u8 cells[800];
+    leaves(0, 0, (struct pose_blend){0});
+    RP(0x8f3048 + HORSE_SET * 0x14d8, 8) = RP(0x8f3048 + 9 * 0x14d8, 8), RWORD(0x8f3058, HORSE_SET * 0x14d8) = 1;
+    memcpy((void *)(0x8f30d8 + 4 * HORSE_SET * 0x536), (void *)(0x8f30d8 + 4 * 9 * 0x536), 4 * 0x21);
+    for (unsigned k = 0; k < PE_BODIES; k += HORSE_MODEL) {
+        RP(0x8b6b3c, 188 * k) = (u8 *)mesh, RWORD(0x8b6b8c, 188 * k) = 1;
+        pe_models[k] = (struct pe_model){.built = 1, .n = 1, .e = {{-1, -1}}};
+    }
+    struct pose_blend none = {0};
+    const struct pose_request *r = asks(0, 0, 4.25f, none, 1000);
+    printf("asks_between %d\n", r->part == .25f && r->pose[0].frame == 4 && r->pose[1].frame == 5);
+    printf("asks_blow %d\n", asks(0, 0x20, 4.25f, none, 1000)->part == 0
+                             && requests[0].pose[0].frame == 4.25f);
+    printf("asks_out_of_a_blow %d\n", asks(0, 0, 0, (struct pose_blend){0x20, 9, 3.25f, 8}, 1000)->part == 0
+                                    && requests[0].pose[0].from.left == 3.25f);
+    printf("asks_horse %d\n", asks(0, 3, 4.25f, none, 10)->part == .25f
+                             && asks(HORSE_MODEL, 3, 4.25f, none, 10)->part == .5f);
+    r = asks(0, 0, 30.5f, none, 1000);
+    printf("asks_end %d\n", r->part > 0 && r->pose[0].frame == 30 && r->pose[1].frame > 30.5f
+                            && r->pose[1].frame < 31);
+
+    stand_in(0x6202d0, at_rest), stand_in(0x621580, samples), stand_in(0x4be0e0, seconds), stand_in(0x41c1d0, map_of);
+    stand_in(0x622960, up_the_bones), stand_in(0x403a30, map_of);
+    calls[23] = makes_texture, calls[95] = constants;
+    empty_atlas(), pe_tex = NULL, pose_count = 0;
+    queue_pose(0, 9, 0, 1, NULL, 0, 0), queue_pose(HORSE_MODEL, HORSE_SET, 3, 2, NULL, 0, 0);
+    int made = upload_poses(&dev);
+    pose_count = root_count = 0;
+    queue_pose(HORSE_MODEL, HORSE_SET, 3, 7, NULL, 0, 0), queue_pose(0, 9, 0, 1, NULL, 1, 0);
+    made &= upload_poses(&dev);
+    printf("asks_saddle %d\n", made && saddle[pose_row[0][0]][0] == 7);
+    printf("asks_root %d\n", root_count == 2 && roots[0] == (const float *)0x140a2f0
+                            && roots[1] == pe_identity);
+
+    *(u8 *)0xc25960 = *(u8 *)0xc25961 = 2, RP(0xc25910, 0) = cells;
+    struct kept_member *m = kept[8].m;
+    distant_enabled = 1, no_texture = 1;
+    float part[2];
+    for (blends = 0; blends < 2; blends++) {
+        empty_atlas(), pe_tex = NULL, distant_drawn = 0;
+        m->busy = (struct pe_busy){.active = 1, .set = 9, .motion = 5, .frame = 4.25f};
+        formations(&dev), part[blends] = pose_count == 1 ? requests[0].part : -1;
+    }
+    printf("asks_plain_shader %d\n", part[0] == 0 && part[1] == .25f);
+    distant_drawn = 0, m->busy.active = 0, m->mounted = 1, m->ride = (struct ride){.gait = 3, .seat = 5};
+    formations(&dev);
+    printf("asks_rider %d\n", pose_count == 2 && requests[0].pose[0].model == HORSE_MODEL
+                             && !requests[0].pose[0].seated && requests[1].pose[0].seated);
+    pe_tex = NULL, distant_enabled = 0;
+}
 int main(void)
 {
     if (game > (u8 *)0x402850)
@@ -1001,11 +1214,13 @@ int main(void)
     strays();
     changes();
     comes_back_in_a_change();
+    printf("refused %d\n", draws_with(rvs_blend, NULL, 1) && draws_with(rvs, rvs_blend, 0));
     printf("placed %d\n", kept_after_a_move_of(40) && !kept_after_a_move_of(3000));
+    asks_for_poses();
     return 0;
 }
 """]), encoding="utf-8")
-    subprocess.run(["i686-w64-mingw32-gcc", "-std=gnu11", "-O0", "-w", "-Wl,--image-base,0x3e0000",
+    subprocess.run(["i686-w64-mingw32-gcc", "-std=gnu11", "-O0", "-w", "-Wl,--image-base,0x3d0000",
                     "-Wl,--disable-dynamicbase", "-I.", "-I", str(layout.C_SOURCE.parent), "battle.c",
                     "-o", "battle.exe"], cwd=folder, check=True)
     env = {**os.environ, "WINEPREFIX": str(folder / "prefix"), "WINEDEBUG": "-all",
@@ -1042,6 +1257,14 @@ def test_a_man_in_sight_neither_stops_nor_leaps_when_the_game_takes_him_over(bat
 def test_the_men_nobody_sees_keep_the_game_s_cheap_step(battle):
     """Bug: every man without a model steps in every tick, which costs time for men out of sight."""
     assert battle["unseen"]
+
+
+@pytest.mark.linux_only("runs the runtime's hooks through MinGW and Wine")
+@pytest.mark.skipif(os.environ.get("WOZMOD_RUNTIME_COMPILE") != "1", reason="set WOZMOD_RUNTIME_COMPILE=1")
+def test_a_card_that_refuses_the_blend_still_shows_the_men(battle):
+    """Bug: Direct3D refuses the shader that blends two poses, and every distant man is gone. Or the simple shader gets
+    poses to blend, and shows only the first."""
+    assert battle["refused"]
 
 
 @pytest.mark.linux_only("runs the runtime's hooks through MinGW and Wine")
@@ -1179,6 +1402,17 @@ def test_the_men_of_a_squad_that_a_script_places_elsewhere_go_with_it(battle):
     assert battle["placed"]
 
 
+@pytest.mark.linux_only("runs the runtime's hooks through MinGW and Wine")
+@pytest.mark.skipif(os.environ.get("WOZMOD_RUNTIME_COMPILE") != "1", reason="set WOZMOD_RUNTIME_COMPILE=1")
+def test_a_distant_man_asks_for_the_poses_he_is_to_show(battle):
+    """Bugs, by name: a blow, or the way out of one, is blended and off by pixels; a horse is judged as a man; the pose at
+    a clip's end is asked for, where limbs fly off; a saddle is kept for another row than its horse's; a rider is posed
+    from the ground and then sat in the saddle too, or stands on the ground; a card without the blending shader gets two
+    poses and shows the first."""
+    names = {name for name in battle if name.startswith("asks_")}
+    assert len(names) == 9 and not [name for name in names if not battle[name]]
+
+
 def test_distant_surface_tint_uses_stage_light_not_character_buff(soldiers):
     """Bug caught: wrong 0x46D422..0x46D5EE stage-tint formula/flag check, or
     overwriting material alpha/specular when applying the tint per surface."""
@@ -1284,10 +1518,11 @@ def test_officers_cloth_hangs_from_the_belt_as_modelled(soldiers):
 
 
 def _instructions(tokens):
+    """The code, the comparison and the operands of each instruction of a shader."""
     at = 1
     while tokens[at] != 0xFFFF:
         length = tokens[at] >> 24 & 15
-        yield tokens[at] & 0xFFFF, tokens[at + 1:at + 1 + length]
+        yield tokens[at] & 0xFFFF, tokens[at] >> 16 & 7, tokens[at + 1:at + 1 + length]
         at += 1 + length
 
 
@@ -1419,23 +1654,121 @@ def test_a_man_outside_every_wall_comes_to_life_where_he_stood(soldiers):
     assert soldiers.moved_at_a_raise(closed, height) == 0
 
 
+def _shade(tokens, inputs, constants, texel):
+    """Run a vertex shader on one corner. Returns its outputs by register, and the number of texture reads. Refuses to
+    read a component that nothing wrote."""
+    shader = soldier_shader
+    registers = {(shader.V, i): value for i, value in enumerate(inputs)}
+    registers |= {(shader.C, i): value for i, value in enumerate(constants)}
+    name, reads, skipping = lambda token: (token >> 28 & 7 | token >> 8 & 0x18, token & 0x7FF), 0, False
+
+    def read(token, row=0):
+        kind, number = name(token)
+        found = [registers[kind, number + row][token >> 16 + 2 * i & 3] for i in range(4)]
+        return [-x if token & shader.NEG and x is not None else x for x in found]
+
+    for code, comparison, operands in _instructions(tokens):
+        if code == shader.ENDIF:
+            skipping = False
+        if skipping or code in (31, shader.ENDIF):
+            continue
+        if code == shader.IFC:
+            a, b = read(operands[0])[0], read(operands[1])[0]
+            skipping = not {1: a > b, 2: a == b, 3: a >= b, 4: a < b, 5: a != b, 6: a <= b}[comparison]
+            continue
+        target, first, *rest = operands
+        a, b = read(first), read(rest[0]) if rest and code not in (shader.TEXLDL, shader.M4X4) else None
+        width = {shader.DP3: 3, shader.NRM: 3}.get(code, 4)
+        if code in (shader.DP3, shader.DP4):
+            value = [sum(a[i] * b[i] for i in range(width))] * 4
+        elif code == shader.M4X4:
+            value = [sum(x * y for x, y in zip(a, read(rest[0], row), strict=True)) for row in range(4)]
+        elif code == shader.NRM:
+            value = [x / math.hypot(*a[:3]) for x in a[:3]] + [None]
+        elif code == shader.TEXLDL:
+            reads, value = reads + 1, texel(*a)
+        else:
+            mask, c = target >> 16 & 15, read(rest[1]) if code == shader.MAD else None
+            value = [None if not mask >> i & 1 else a[i] if code == shader.MOV else a[i] + b[i] if code == shader.ADD
+                     else a[i] * b[i] + (c[i] if c else 0) for i in range(4)]
+        kept = registers.setdefault(name(target), [None] * 4)
+        registers[name(target)] = [value[i] if target >> 16 + i & 1 else kept[i] for i in range(4)]
+    return {number: value for (kind, number), value in registers.items() if kind == shader.O}, reads
+
+
+def _drawn(soldiers, blend, part, saddle=None):
+    """Where the shader draws the corner (10, 20, 30) of a figure at (1000, 50, 2000) turned a quarter, with its normal
+    along x, and the texture reads. Its one bone is moved by (0, 0, 8) in the first pose and by (4, 0, 0) in the second,
+    which are in the rows 3 and 9 of a texture of 4096."""
+    place, item, c5 = (ctypes.c_float * 6)(1000, 50, 2000, 1, 0, .5), (ctypes.c_float * 16)(), (ctypes.c_float * 4)()
+    between = [(ctypes.c_float * 16)(*matrix) for matrix in saddle] if saddle else (None, None)
+    soldiers.figure(place, *between, part, item, c5)
+
+    def texel(u, v, w, level):
+        axis, row, moved = int(u * 258), int(v * 4096), {3: (0, 0, 8), 9: (4, 0, 0)}
+        return [float(i == axis) for i in range(3)] + [moved[row][axis]]
+
+    corner = [[10, 20, 30, 1], [0, 0, 0, 1], [1] * 4, [1, 0, 0, 1], [.5 / 258] * 4, [1, 0, 0, 0], [0] * 4]
+    layout, places = soldiers.vertex_layout(), {}
+    for stream, offset, _, usage in itertools.takewhile(lambda element: element[0] != 0xFF, layout):
+        places[usage & 0xFF, usage >> 8] = stream, offset // 4
+    figure = [item[at:at + 4] for stream, at in map(places.get, soldier_shader.INPUTS) if stream == 1]
+    view = [[float(i == j) for j in range(4)] for i in range(4)]
+    out, reads = _shade(soldier_shader.soldier(blend), corner + figure, [*view, [0] * 4, [*c5]], texel)
+    return [*out[0][:3]], [*out[4][:3]], out[2][3], reads
+
+
+def test_a_man_is_drawn_between_his_two_poses(soldiers):
+    """Bug: the shader takes them the wrong way round, or adds them up. Or it shows one of them, and men at 240 FPS move
+    in 60 steps a second. Turned a quarter, z of the model is x of the world and x is -z."""
+    at, normal, alpha, _ = _drawn(soldiers, True, .25)
+    assert at == pytest.approx([1000 + 30 + 6, 50 + 20, 2000 - 10 - 1], abs=1e-3)
+    assert normal == pytest.approx([0, 0, -1])
+    assert alpha == .5
+
+
+def test_a_man_at_a_whole_frame_costs_the_graphics_card_one_pose(soldiers):
+    """Bug: every corner reads both poses, and players at 60 FPS pay for a blend they never see."""
+    at, _, _, reads = _drawn(soldiers, True, 0)
+    assert reads == 12 and at == pytest.approx([1000 + 30 + 8, 50 + 20, 2000 - 10], abs=1e-3)
+    assert _drawn(soldiers, True, .25)[3] == 24
+
+
+def test_a_card_that_refuses_the_blend_draws_the_same_men(soldiers):
+    """Bug: the simpler shader puts them elsewhere, or lights them from another side."""
+    assert _drawn(soldiers, False, 0) == _drawn(soldiers, True, 0)
+
+
+def test_a_rider_sits_on_the_horse_he_is_drawn_with(soldiers):
+    """Bug: he stands on the ground at his horse's feet, or does not lean and rise with it. The saddle is 80 up and
+    turned on its side, and half of the way to a place 20 higher."""
+    side = [0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, 0]
+    at, normal, _, _ = _drawn(soldiers, True, 0, [(*side, 80, 0, 1), (*side, 100, 0, 1)])
+    assert at == pytest.approx([1000 + 38, 50 + 90 + 10, 2000 + 20], abs=1e-3)
+    assert normal == pytest.approx([0, 1, 0])
+
+
 def test_windows_can_create_the_soldier_shader():
     """Bug: Windows refuses the vertex shader and no distant soldier is drawn, while Wine and DXVK, which do not check,
-    draw them all: an instruction that reads two input registers (one read port:
+    draw them all: an instruction that reads two input registers or two constants (one read port each:
     https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/dx9-graphics-reference-asm-vs-registers-vs-3-0), or one
     that writes an output's component its declaration leaves out."""
     declare, register = 31, lambda token: (token >> 28 & 7 | token >> 8 & 0x18, token & 0x7FF)
     kind, mask = lambda token: register(token)[0], lambda token: token >> 16 & 15
-    declared, refused = {}, []
-    for number, (code, operands) in enumerate(_instructions(soldier_shader.evaluated())):
-        if code == declare:
-            declared[register(operands[1])] = mask(operands[1])
-            continue
-        target, *sources = operands
-        if len({register(source) for source in sources if kind(source) == soldier_shader.V}) > 1:
-            refused.append((number, "reads two inputs"))
-        if kind(target) == soldier_shader.O and mask(target) & ~declared[register(target)]:
-            refused.append((number, "writes an undeclared component"))
+    refused = []
+    for blend in False, True:
+        declared = {}
+        for number, (code, _, operands) in enumerate(_instructions(soldier_shader.soldier(blend))):
+            if code == declare:
+                declared[register(operands[1])] = mask(operands[1])
+                continue
+            sources = operands if code == soldier_shader.IFC else operands[1:]
+            for ported in soldier_shader.V, soldier_shader.C:
+                if len({register(source) for source in sources if kind(source) == ported}) > 1:
+                    refused.append((blend, number, "reads two registers of a kind"))
+            for target in operands[:1]:
+                if kind(target) == soldier_shader.O and mask(target) & ~declared[register(target)]:
+                    refused.append((blend, number, "writes an undeclared component"))
     assert refused == []
 
 

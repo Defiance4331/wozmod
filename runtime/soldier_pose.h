@@ -1,4 +1,3 @@
-#include "soldier_rows.h"
 #include "soldier_mesh.h"
 #include "soldier_motion.h"
 #define PE_BONES 256

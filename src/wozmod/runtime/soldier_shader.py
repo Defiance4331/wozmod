@@ -20,9 +20,11 @@ def decl(usage, idx, k, i):
 R, V, C, O, S = 0, 1, 2, 6, 10
 X, Y, Z, W = 0x00, 0x55, 0xAA, 0xFF
 NEG = 0x1000000
-MOV, ADD, MAD, MUL, DP3, DP4, M4X4, NRM, TEXLDL = 1, 2, 4, 5, 8, 9, 20, 36, 95
+MOV, ADD, MAD, MUL, DP3, DP4, M4X4, NRM, IFC, ENDIF, TEXLDL = 1, 2, 4, 5, 8, 9, 20, 36, 41, 43, 95
+NOT_EQUAL = 5
 
-INPUTS = [(0, 0), (5, 0), (10, 0), (5, 1), (5, 2), (5, 3), (3, 0), (5, 4), (5, 5)]
+INPUTS = [(0, 0), (5, 0), (10, 0), (3, 0), (5, 3), (5, 4), (5, 5), (5, 1), (5, 2), (5, 6), (5, 7)]
+POSITION, UV, COLOR, NORMAL, ENTRY_X, WEIGHTS, ENTRY_Y, WORLD, FIGURE = 0, 1, 2, 3, 4, 5, 6, 7, 10
 OUTPUTS = [(0, 0, 15), (5, 0, 3), (10, 0, 15), (5, 1, 7), (5, 2, 7)]
 
 
@@ -35,50 +37,58 @@ def head():
     return vs
 
 
-def tail(vs, pos, nrm):
-    """World position from the model-space position `pos` (rotate by the figure's facing, add its position),
-    the outputs, and the normal from `nrm` (rotated the same way). r0, r1, r2 are free."""
-    vs += op(MUL, dst(R, 0, 5), src(R, pos), src(V, 4, X))
-    vs += op(MAD, dst(R, 0, 1), src(R, pos, Z), src(V, 3, W), src(R, 0, X))
-    vs += op(MAD, dst(R, 0, 4), src(R, pos, X) | NEG, src(V, 3, W), src(R, 0, Z))
-    vs += op(MOV, dst(R, 0, 2), src(R, pos))
-    vs += op(ADD, dst(R, 0, 7), src(R, 0), src(V, 3))
-    vs += op(MOV, dst(R, 0, 8), src(V, 0, W))
-    vs += op(M4X4, dst(O, 0), src(R, 0), src(C, 0))
-    vs += op(MOV, dst(O, 1, 3), src(V, 1))
-    vs += op(MOV, dst(O, 2, 7), src(V, 2))
-    vs += op(MOV, dst(O, 2, 8), src(V, 4, Y))
-    vs += op(ADD, dst(O, 3, 7), src(C, 4), src(R, 0) | NEG)
-    vs += op(MUL, dst(R, 0, 5), src(R, nrm), src(V, 4, X))
-    vs += op(MAD, dst(R, 0, 1), src(R, nrm, Z), src(V, 3, W), src(R, 0, X))
-    vs += op(MAD, dst(R, 0, 4), src(R, nrm, X) | NEG, src(V, 3, W), src(R, 0, Z))
-    vs += op(MOV, dst(R, 0, 2), src(R, nrm))
-    vs += op(NRM, dst(R, 2, 7), src(R, 0))
-    vs += op(MOV, dst(O, 4, 7), src(R, 2))
-    return vs + [65535]
-
-
-def evaluated():
-    vs = head() + op(31, 0x90000000, dst(S, 0))
-    vs += op(MOV, dst(R, 8), src(C, 5, Y))
-    vs += op(MOV, dst(R, 9), src(C, 5, Y))
+def add_pose(weights, row):
+    """Add one pose to the vertex's matrix, r5 to r7: the matrices of its four bones, by `weights`, from the texture row
+    in the component `row` of the figure."""
+    vs = op(MOV, dst(R, 1, 1), src(V, FIGURE, row))
     for sw in (X, Y, Z, W):
-        vs += op(
-            ADD, dst(R, 10, 1), src(V, 5, sw), src(C, 5, Y)
-        )
-        vs += op(MOV, dst(R, 10, 2), src(V, 8, sw))
-        vs += op(ADD, dst(R, 10, 2), src(R, 10), src(V, 4, W))
+        vs += op(MOV, dst(R, 10), src(C, 5, Y))
+        vs += op(MOV, dst(R, 10, 1), src(V, ENTRY_X, sw))
+        vs += op(ADD, dst(R, 10, 2), src(V, ENTRY_Y, sw), src(R, 1, X))
         vs += op(MUL, dst(R, 10, 2), src(R, 10), src(C, 5, Z))
-        vs += op(MOV, dst(R, 10, 12), src(C, 5, Y))
         for k in range(3):
             vs += op(TEXLDL, dst(R, 4), src(R, 10), src(S, 0))
-            vs += op(DP4, dst(R, 5, 1 << k), src(V, 0), src(R, 4))
-            vs += op(DP3, dst(R, 6, 1 << k), src(V, 6), src(R, 4))
+            vs += op(MAD, dst(R, 5 + k), src(R, 4), src(R, weights, sw), src(R, 5 + k))
             if k < 2:
                 vs += op(ADD, dst(R, 10, 1), src(R, 10), src(C, 5, X))
-        vs += op(MAD, dst(R, 8, 7), src(R, 5), src(V, 7, sw), src(R, 8))
-        vs += op(MAD, dst(R, 9, 7), src(R, 6), src(V, 7, sw), src(R, 9))
-    return tail(vs, 8, 9)
+    return vs
+
+
+def soldier(blend: bool):
+    """The vertex shader. c0 to c3 are the view, c4 the eye, and c5 the size of a texel, 0, the texture's share of its
+    greatest height, and 1. `blend` mixes a figure's two poses. A figure at a whole step has one pose, and skips the
+    other's twelve texture reads."""
+    vs = head() + op(31, 0x90000000, dst(S, 0))
+    for k in range(3):
+        vs += op(MOV, dst(R, 5 + k), src(C, 5, Y))
+    if blend:
+        vs += op(MOV, dst(R, 0), src(V, FIGURE, W))
+        vs += op(ADD, dst(R, 2), src(C, 5, W), src(R, 0) | NEG)
+        vs += op(MUL, dst(R, 3), src(V, WEIGHTS), src(R, 2))
+        vs += add_pose(3, Y)
+        vs += [IFC | NOT_EQUAL << 16 | 2 << 24, src(R, 0, W), src(C, 5, Y)]
+        vs += op(MUL, dst(R, 3), src(V, WEIGHTS), src(R, 0))
+        vs += add_pose(3, Z)
+        vs += op(ENDIF)
+    else:
+        vs += op(MOV, dst(R, 3), src(V, WEIGHTS))
+        vs += add_pose(3, Y)
+    for k in range(3):
+        vs += op(DP4, dst(R, 8, 1 << k), src(V, POSITION), src(R, 5 + k))
+        vs += op(DP3, dst(R, 9, 1 << k), src(V, NORMAL), src(R, 5 + k))
+    vs += op(MOV, dst(R, 8, 8), src(V, POSITION, W))
+    for k in range(3):
+        vs += op(DP4, dst(R, 0, 1 << k), src(R, 8), src(V, WORLD + k))
+        vs += op(DP3, dst(R, 1, 1 << k), src(R, 9), src(V, WORLD + k))
+    vs += op(MOV, dst(R, 0, 8), src(V, POSITION, W))
+    vs += op(M4X4, dst(O, 0), src(R, 0), src(C, 0))
+    vs += op(MOV, dst(O, 1, 3), src(V, UV))
+    vs += op(MOV, dst(O, 2, 7), src(V, COLOR))
+    vs += op(MOV, dst(O, 2, 8), src(V, FIGURE, X))
+    vs += op(ADD, dst(O, 3, 7), src(C, 4), src(R, 0) | NEG)
+    vs += op(NRM, dst(R, 2, 7), src(R, 1))
+    vs += op(MOV, dst(O, 4, 7), src(R, 2))
+    return vs + [65535]
 
 
 ps = (
@@ -94,5 +104,5 @@ ps += (
 def shader_header() -> str:
     return "".join(
         "static const u32 " + name + "[]={" + ",".join(map(hex, code)) + "};\n"
-        for name, code in [("rps", ps), ("rvs", evaluated())]
+        for name, code in [("rps", ps), ("rvs", soldier(blend=False)), ("rvs_blend", soldier(blend=True))]
     )

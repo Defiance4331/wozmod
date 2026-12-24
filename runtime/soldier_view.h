@@ -12,6 +12,11 @@ static void view_sides(const float *m, float side[4][4])
             side[i][j] /= length;
     }
 }
+/** How many units a pixel of a picture 1080 high shows at a depth of one unit, by the view-projection rows m. */
+static float pixel_size(const float *m)
+{
+    return 1 / (540 * __builtin_sqrtf(m[4] * m[4] + m[5] * m[5] + m[6] * m[6]));
+}
 /** No part of a figure is farther than this from the ground under it: the size boxes of the game's models (model+0x10 to
     +0x2C) end at most 448 from the feet and 340 from a weapon's grip. */
 #define FIGURE_REACH 800.f

@@ -15,6 +15,7 @@ typedef long(__stdcall *res7)(void *, u32, u32, u32, u32, u32, u32);
 #include "soldier_roster.h"
 #include "soldier_texture.h"
 #include "soldier_view.h"
+#include "soldier_rows.h"
 enum { MOUNTS = 14, HORSE_MODEL = 0x92, HORSE_SET = 0x81, PE_BODIES = HORSE_MODEL + 1, WEAPON_BASE = HORSE_MODEL + 6 };
 #define DISTANT_EXCLUDED (SQUAD_NOT_READY & ~SQUAD_ON_FIELD)
 static u8 *member_cast(const u8 *s, unsigned j)
@@ -32,7 +33,7 @@ static u8 *linked_horse(const u8 *rider)
 #define HORSE_PIECES 8
 #define KINDS (WEAPON_BASE + WEAPON_MODELS * PE_WBONES + HORSE_PIECES)
 /** A horse comes with up to five pieces, its mane one of them, and a man with up to four parts of a weapon. */
-#define CAP (SQUADS * 13 * 6)
+#define CAP (FIGURE_LIMIT * 6)
 static u32 last_visible[SQUADS];
 static unsigned figures;
 /** A model without a skeleton of its own: its 44-byte entry in the game's table, and the pe_wbone index it hangs on, or
@@ -102,6 +103,8 @@ static unsigned motion_index(const u8 *a)
 }
 
 static void *rv, *rp, *rd, *stream;
+/** Whether rv blends two poses. Direct3D may refuse that shader, and the simpler one shows the exact pose. */
+static int blends;
 /** A mesh on the graphics card. Its parts are in range, the opaque ones first. */
 struct resident {
     void *vb, *ib;
@@ -112,7 +115,7 @@ struct resident {
     } range[32];
 };
 static struct resident bank[KINDS];
-static struct res_item items[CAP];
+static struct figure items[CAP];
 static u32 keys[CAP], totals[DRAW_KEYS], offsets[DRAW_KEYS];
 /** The members of a squad the extra pass draws: bit j of active for member j, bit j + NO_MEMBER for its horse. A bit
     clears when the game submits that actor. */
@@ -352,13 +355,16 @@ static void clear_outfits(void)
 }
 static int res_init(void *dev)
 {
-    if (!rv && RC(dev, 91, 3)(dev, (u32)rvs, (u32)&rv) < 0)
-        return 1;
+    if (!rv) {
+        blends = RC(dev, 91, 3)(dev, (u32)rvs_blend, (u32)&rv) >= 0;
+        if (!blends && RC(dev, 91, 3)(dev, (u32)rvs, (u32)&rv) < 0)
+            return 1;
+    }
     if (!rp && RC(dev, 106, 3)(dev, (u32)rps, (u32)&rp) < 0)
         return 2;
     if (!rd && RC(dev, 86, 3)(dev, (u32)soldier_elements, (u32)&rd) < 0)
         return 3;
-    if (!stream && R7(dev, 26)(dev, sizeof items, 0x208, 0, 0, (u32)&stream, 0) < 0)
+    if (!stream && R7(dev, 26)(dev, CAP * sizeof(struct res_item), 0x208, 0, 0, (u32)&stream, 0) < 0)
         return 4;
     return 0;
 }
@@ -395,10 +401,8 @@ static int render_units(void *dev, float *m)
         offsets[i] = at;
         at += totals[i];
     }
-    for (u32 i = 0; i < figures; i++) {
-        items[i].row = pose_v[figure_pose[i]];
-        buf[offsets[keys[i]]++] = items[i];
-    }
+    for (u32 i = 0; i < figures; i++)
+        buf[offsets[keys[i]]++] = figure_item(items + i, figure_pose[i]);
     RC(stream, 12, 1)(stream);
     static const u32 states[][2] = {{D3DRS_ZENABLE, 1},
                                     {D3DRS_ZFUNC, D3DCMP_LESSEQUAL},
@@ -494,6 +498,7 @@ static void formations(void *dev)
     }
     float sides[4][4];
     view_sides(m, sides);
+    const float pixel = pixel_size(m);
     int width = *(u8 *)0xc25960, height = *(u8 *)0xc25961;
     const u8 *base = RP(0xc25910, 0);
     if (!base)
@@ -584,9 +589,10 @@ static void formations(void *dev)
                         frame = actor ? idle_frame(now, i, j) : spot_frame(spots + j, now, i, j, pe_idle_length(i, j));
                 }
                 unsigned k = pm;
+                float size = blends ? w * pixel : 0;
                 u8 *horse = actor ? linked_horse(actor) : NULL;
                 int riding = actor ? horse != NULL : spots[j].mounted;
-                if (pose_count + 1 + riding > FIGURE_LIMIT) {
+                if (pose_count + 1 + riding > draw_limit()) {
                     if (!draw_batch(dev, m))
                         return;
                     figures = pose_count = 0;
@@ -614,24 +620,22 @@ static void formations(void *dev)
                     coat = ((const u8 *)0x7925ec)[selector];
                     if (HORSE_MODEL + coat >= WEAPON_BASE)
                         continue;
-                    if (!queue_pose(HORSE_MODEL, HORSE_SET, gait, phase, NULL))
+                    if (!queue_pose(HORSE_MODEL, HORSE_SET, gait, phase, NULL, 0, size))
                         continue;
                 }
                 int draw_body = !live || (owners[i].active & (1u << j));
-                if (draw_body && !queue_pose(pm, ps, motion, frame, &change)) {
+                if (draw_body && !queue_pose(pm, ps, motion, frame, &change, riding, size)) {
                     pose_count = begin;
                     continue;
                 }
                 if (riding) {
-                    if (draw_body)
-                        requests[begin + 1].riding = 1;
                     if (!live)
                         owners[i].active |= mount_bit;
                     if (owners[i].active & mount_bit) {
                         figure_pose[figures] = begin;
                         keys[figures] = HORSE_MODEL + coat;
                         totals[HORSE_MODEL + coat]++;
-                        items[figures++] = (struct res_item){x, y, z, sn, cs, alpha, 0, 0};
+                        items[figures++] = (struct figure){x, y, z, sn, cs, alpha};
                         for (unsigned piece = 0; piece < 5 && selector < MOUNTS; piece++) {
                             unsigned id = ((const u8 *)0x792610)[5 * selector + piece];
                             if (id >= HORSE_PIECES || !RP(0x8a4448, 44 * id))
@@ -653,7 +657,7 @@ static void formations(void *dev)
                 u32 key = body_key(k, variant);
                 keys[figures] = key;
                 totals[key]++;
-                items[figures++] = (struct res_item){x, y, z, sn, cs, alpha, 0, 0};
+                items[figures++] = (struct figure){x, y, z, sn, cs, alpha};
                 if (!live)
                     owners[i].kind[j] = k;
                 /* The weapon as 0x461760 attaches it: each rigid part of the grip row on its own bone, row 1 while the
