@@ -3003,6 +3003,12 @@ static void hires_choose(u32 *bank, u32 *level)
             }
 }
 
+static int hires_read(HANDLE file, void *to, u32 n)
+{
+    u32 got;
+    return ReadFile(file, to, n, (DWORD *)&got, 0) && got == n;
+}
+
 /** Level k of sheet s as a new DEFAULT-pool texture, the caller's to release, or 0. */
 static void *hires_texture(HANDLE file, u32 s, u32 k)
 {
@@ -3010,9 +3016,8 @@ static void *hires_texture(HANDLE file, u32 s, u32 k)
     struct { int pitch; u8 *bits; } locked;
     u32 shape = hires_sheet[s].shape, at = hires_sheet[s].level_off[k], stored = hires_sheet[s].level_sz[k];
     u32 w = (1u << (shape & 0xFF)) >> k, h = (1u << (shape >> 8 & 0xFF)) >> k, raw_size = w * h;
-    u32 i, rows = h / 4, got, ok;
+    u32 row, ok;
     void *staging = 0, *texture = 0;
-    u8 *src = 0, *raw = 0;
     if (!stored || stored > raw_size)
         return 0;
     if (((create_fn)(*(void ***)hires_device)[DEVICE_CREATE_TEXTURE])(hires_device, w, h, 1, 0, D3DFMT_DXT5, 2,
@@ -3022,20 +3027,16 @@ static void *hires_texture(HANDLE file, u32 s, u32 k)
     if (ok) {
         ok = SetFilePointer(file, (LONG)at, 0, FILE_BEGIN) == at;
         if (ok && stored == raw_size) {
-            for (i = 0; ok && i < rows; i++)
-                ok = ReadFile(file, locked.bits + i * locked.pitch, w * 4, (DWORD *)&got, 0) && got == w * 4;
+            ok = hires_read(file, locked.bits, raw_size);
         } else if (ok) {
-            src = HeapAlloc(GetProcessHeap(), 0, stored);
-            raw = HeapAlloc(GetProcessHeap(), 0, raw_size);
-            ok = src && raw && ReadFile(file, src, stored, (DWORD *)&got, 0) && got == stored
-                 && inflate_raw(src, stored, raw, raw_size);
-            for (i = 0; ok && i < rows; i++)
-                CopyMemory(locked.bits + i * locked.pitch, raw + i * w * 4, w * 4);
+            u8 *src = HeapAlloc(GetProcessHeap(), 0, stored);
+            ok = src && hires_read(file, src, stored) && inflate_raw(src, stored, locked.bits, raw_size);
             if (src)
                 HeapFree(GetProcessHeap(), 0, src);
-            if (raw)
-                HeapFree(GetProcessHeap(), 0, raw);
         }
+        if (ok && (u32)locked.pitch != w * 4)
+            for (row = h / 4; row--;)
+                MoveMemory(locked.bits + row * locked.pitch, locked.bits + row * w * 4, w * 4);
         COM(staging, TEXTURE_UNLOCK_RECT, 2)(staging, 0);
     }
     if (ok && ((create_fn)(*(void ***)hires_device)[DEVICE_CREATE_TEXTURE])(hires_device, w, h, 1, 0, D3DFMT_DXT5, 0,
@@ -3172,12 +3173,6 @@ static void **hires_find_cell(u32 s)
 }
 
 #define HIRES_MAGIC 0x34535248u
-
-static int hires_read(HANDLE file, void *to, u32 n)
-{
-    u32 got;
-    return ReadFile(file, to, n, (DWORD *)&got, 0) && got == n;
-}
 
 /** Reads the rows, packings and sheets of hires.bin. Call before anything is patched: 0, once it has noted why,
     refuses the start. */
