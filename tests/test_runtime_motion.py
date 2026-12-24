@@ -1,4 +1,4 @@
-"""The runtime's motion sampler, square root and lip sample beside the stock code they stand in for."""
+"""The runtime's motion sampler, square root, lip sample and depth key beside the stock code they stand in for."""
 
 import os
 import re
@@ -10,7 +10,7 @@ import pytest
 
 from wozmod.formats import pe
 from wozmod.runtime import layout
-from wozmod.runtime.runtime_edits import LIP_SAMPLE, SQUARE_ROOT
+from wozmod.runtime.runtime_edits import DEPTH_KEY, LIP_SAMPLE, SQUARE_ROOT
 
 PROGRAM = r'''
 #include <windows.h>
@@ -126,6 +126,7 @@ static void pose_case(int i, struct seen *seen)
 static int error;
 static int *error_at(void) { return &error; }
 static u16 word = 0x7f;
+static const u16 words[] = {0x7f, 0x27f, 0x37f, 0x47f, 0x7f, 0x7f, 0x7f, 0x7f};
 struct root {
     long double root;
     u32 x87;
@@ -133,7 +134,6 @@ struct root {
 };
 static void root_case(int i, struct root *seen)
 {
-    static const u16 words[] = {0x7f, 0x27f, 0x37f, 0x47f, 0x7f, 0x7f, 0x7f, 0x7f};
     static const u32 edges[] = {0, 0x80000000, 1, 0x7fffff, 0x800000, 0x7f7fffff, 0x7f800000, 0xff800000, 0x7fc00000, 0xbf800000};
     seed = i + 1;
     below(1), below(1);
@@ -170,15 +170,35 @@ static void face_case(int bones, struct face *seen)
     memcpy(seen->scales, character + 0xf94, sizeof seen->scales), seen->x87 = state;
 }
 
-enum { POSES = 4000, ROOTS = 200000 };
+/* The place in the drawing order of the sprite at a depth: every exponent and both signs, the ends of each, and
+   the rest at random, each as the x87 holds it. */
+struct key {
+    long double place;
+    u32 x87;
+};
+static void key_case(int i, struct key *seen)
+{
+    seed = i + 1;
+    u32 bits = i < 512 * 4 ? (u32)i >> 2 << 23 | (const u32[]){0, 1, 0x400000, 0x7fffff}[i & 3] : (below(1), seed * 2654435761u);
+    float depth;
+    memcpy(&depth, &bits, 4);
+    __asm__ volatile("fldcw %0" : : "m"(words[below(8)]));
+    long double place = ((long double (*)(float))0x638c20)(depth);
+    seen->x87 = x87();
+    __asm__ volatile("fldcw %0" : : "m"(word));
+    memcpy(&seen->place, &place, 10);
+}
+
+enum { POSES = 4000, ROOTS = 200000, KEYS = 200000 };
 static struct face faces[2][3];
 int main(void)
 {
     DWORD was;
     struct seen(*poses)[POSES] = calloc(2, sizeof *poses);
     struct root(*roots)[ROOTS] = calloc(2, sizeof *roots);
+    struct key(*keys)[KEYS] = calloc(2, sizeof *keys);
     FILE *image = fopen("game.bin", "rb");
-    if (!image || !poses || !roots || (u32)game > 0x400000 || !VirtualProtect((void *)0x400000, 0x1000000, PAGE_EXECUTE_READWRITE, &was)
+    if (!image || !poses || !roots || !keys || (u32)game > 0x400000 || !VirtualProtect((void *)0x400000, 0x1000000, PAGE_EXECUTE_READWRITE, &was)
         || !fread((void *)0x400000, 1, 0x1000000, image))
         return 1;
     *(u8 *)0x6a1b53 = 0xe9, *(u32 *)0x6a1b54 = (u32)error_at - 0x6a1b58;
@@ -191,19 +211,23 @@ int main(void)
             pose_case(i, &poses[ours][i]);
         for (int i = 0; i < ROOTS; i++)
             root_case(i, &roots[ours][i]);
+        for (int i = 0; i < KEYS; i++)
+            key_case(i, &keys[ours][i]);
         for (int i = 0; i < 3; i++)
             face_case(79 + i, &faces[ours][i]);
         if (!ours)
             install();
     }
-    int differ[3] = {0};
+    int differ[4] = {0};
     for (int i = 0; i < POSES; i++)
         differ[0] += !!memcmp(&poses[0][i], &poses[1][i], sizeof **poses);
     for (int i = 0; i < ROOTS; i++)
         differ[1] += !!memcmp(&roots[0][i], &roots[1][i], sizeof **roots);
+    for (int i = 0; i < KEYS; i++)
+        differ[3] += !!memcmp(&keys[0][i], &keys[1][i], sizeof **keys);
     for (int i = 0; i < 3; i++)
         differ[2] += !!memcmp(&faces[0][i], &faces[1][i], sizeof **faces);
-    printf("poses %d\nroots %d\nfaces %d\n", differ[0], differ[1], differ[2]);
+    printf("poses %d\nroots %d\nfaces %d\nkeys %d\n", differ[0], differ[1], differ[2], differ[3]);
     printf("lips %d\n", !memcmp(faces[0][0].rest[70], faces[0][1].rest[70], sizeof faces[0][0].rest[70]));
     fflush(stdout);
     /* From here on the stock work that a man no longer needs would crash. */
@@ -214,6 +238,8 @@ int main(void)
     strike_pose(0, .5f, &poses[1][0]);
     *(u8 *)0x69c9f6 = 0xcc;
     root_case(44, &roots[1][0]);
+    *(u8 *)0x638c27 = 0xcc;
+    key_case(128 << 2, &keys[1][0]);
     printf("saved 1\n");
     return 0;
 }
@@ -236,7 +262,7 @@ def beside_stock(tmp_path_factory, wine_prefix) -> dict[str, int]:
         image += stock[section["raw"]:section["raw"] + section["raw_size"]]
     (folder / "game.bin").write_bytes(image)
     edits = "\n".join(f'memcpy((void *){va:#x}, (const u8[]){{{",".join(map(str, after))}}}, {len(after)});'
-                      for va, _, after in SQUARE_ROOT + LIP_SAMPLE)
+                      for va, _, after in SQUARE_ROOT + LIP_SAMPLE + DEPTH_KEY)
     source = layout.C_SOURCE.read_text(encoding="utf-8")
     motion_install = re.search(r"^static int motion_install\(void\)\n\{.*?^\}$", source, re.M | re.S)[0]
     (folder / "motion.c").write_text(PROGRAM.replace("INSTALL", motion_install).replace("EDITS", edits), encoding="utf-8")
@@ -264,6 +290,13 @@ def test_a_square_root_has_the_bits_the_game_gives_it(beside_stock):
     """Bugs: a negative number, an infinity, or another precision or rounding than the game's takes the short way; the
     control word changes."""
     assert beside_stock["roots"] == 0
+
+
+def test_a_sprite_has_the_place_the_game_gives_it(beside_stock):
+    """Bugs: a depth of zero, a negative one, one below the smallest normal number, an infinity or a NaN takes the short
+    way; the exponent is off by one; the sum keeps more digits than the game's at another precision; a number left on the
+    x87 stack."""
+    assert beside_stock["keys"] == 0
 
 
 def test_only_a_model_with_a_face_moves_its_lips(beside_stock):

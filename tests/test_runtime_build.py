@@ -22,8 +22,8 @@ from wozmod.runtime.musou import grip_index
 from wozmod.runtime.prompts import PROMPT_SLOTS, STICK_ITEMS
 from wozmod.runtime.draw_distance import DRAW_DISTANCE
 from wozmod.runtime.runtime_edits import (
-    ALLY_ATTACKS, CODE_EDITS, FOG_COLOUR, FONT_ROUTE, LINE_LIST, LIP_SAMPLE, PAD_CAMERA, PATH_CELLS, SAVED_PAD,
-    SE_PRECISION, SHADER_HANDLES, SHOTS_END, SOUND_3D, SQUARE_ROOT, STAGE_DUCK, STANDARD_CAMERA,
+    ALLY_ATTACKS, CODE_EDITS, DEPTH_KEY, FOG_COLOUR, FONT_ROUTE, LINE_LIST, LIP_SAMPLE, PAD_CAMERA, PATH_CELLS,
+    SAVED_PAD, SE_PRECISION, SHADER_HANDLES, SHOTS_END, SOUND_3D, SQUARE_ROOT, STAGE_DUCK, STANDARD_CAMERA,
     SYNC_INPUT_AFTER_PRESENT, UNUSED_MEMORY, V101_FIXES, camp_plate_edits, settings_rows,
 )
 from wozmod.runtime import camp_plate
@@ -207,6 +207,7 @@ def test_build_puts_each_edit_list_in_its_text_mode_group(stock_builds, variant:
              "SHADER_HANDLES": (SHADER_HANDLES, {1, 2}), "LINE_LIST": (LINE_LIST, {1, 2}), "SHOTS_END": (SHOTS_END, {1, 2}),
              "FOG_COLOUR": (FOG_COLOUR, {1, 2}),
              "SQUARE_ROOT": (SQUARE_ROOT, {1, 2}), "LIP_SAMPLE": (LIP_SAMPLE, {1, 2}),
+             "DEPTH_KEY": (DEPTH_KEY, {1, 2}),
              "DRAW_DISTANCE": (DRAW_DISTANCE, {1, 2}), "UNUSED_MEMORY": (UNUSED_MEMORY, {1, 2}),
              "camp plate": (camp_plate_edits(camp_plate.width(camp_plate.stock_plate(Path(os.environ["WOZMOD_GAME"])))),
                             {0})}

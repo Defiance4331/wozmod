@@ -1182,6 +1182,13 @@ FOG_COLOUR = [
 SQUARE_ROOT = detour(0x69C9F0, bytes.fromhex("83ec0c dd1424"), CAVE + 0xD40, 0x69C9F6,
                      bytes.fromhex("83ec0c dd1424 d97c2408 0fb7442408 83f87f 7510 817c24040000f07f 7306 d9fa 83c40c c3"))
 
+# 0x638C20 turns the depth of an effect sprite into its place in the drawing order. Its frexp (0x6A144F) loads the x87
+# control word twice around moving a few bits (0x6A148A, 0x6A1519). The bits of a normal positive number are now moved
+# here, and the sum is the stock one, in the stock order.
+DEPTH_KEY = detour(0x638C20, bytes.fromhex("83ec08 d944240c"), CAVE + 0xD70, 0x638C27,
+                   bytes.fromhex("8b442404 8d88000080ff 81f90000007f 732d 89c1 c1f917 83e97e 25ffff7f00 0d0000803f"
+                                 "51 50 db442404 d80424 dc2570e46c00 d95c240c d944240c 83c408 c3 83ec08 d944240c"))
+
 # 0x41CD90 samples the lips of every character and then uses them only for a skeleton of 0x50 bones or more. The same
 # instructions now count the bones first.
 LIP_SAMPLE = [
