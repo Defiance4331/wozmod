@@ -4909,6 +4909,7 @@ static void boot_beat(void)
 #include "visible_cells.h"
 #include "old_skeleton.h"
 #include "motion_cache.h"
+#include "motion_change.h"
 #include "squad_budget.h"
 
 static long __stdcall reset(void *device, void *params)
@@ -6967,7 +6968,7 @@ static int motion_install(void)
         return 0;
     if (!write_at(0x41CBD6, no_rest, 5))
         return note_value("failed: could not write", 0x41CBD6), 0;
-    const u32 calls[][2] = {{0x41CBF0, (u32)pose_character}, {0x4BF811, (u32)load_motion}};
+    const u32 calls[][2] = {{0x41CBF0, (u32)pose_character}, {0x4BF811, (u32)load_motion}, {0x41CB91, (u32)change_character}};
     for (u32 i = 0; i < sizeof calls / sizeof *calls; i++) {
         u8 distance[4];
         put32(distance, calls[i][1] - (calls[i][0] + 5));

@@ -16,7 +16,7 @@ LOAD_IMAGE = r'''
 #include <stdio.h>
 #include <stdlib.h>
 typedef unsigned char u8; typedef unsigned short u16; typedef unsigned int u32;
-static u8 game[0x1120000];
+static u8 game[0x1320000];
 static void put32(u8 *p, u32 v) { memcpy(p, &v, 4); }
 static int write_at(u32 va, const u8 *bytes, u32 n) { return memcpy((void *)va, bytes, n), 1; }
 static void note_value(const char *text, u32 value) {}
@@ -65,7 +65,7 @@ def run_in_stock_image(folder: Path, program: str, wine_prefix) -> dict[str, int
         image += stock[section["raw"]:section["raw"] + section["raw_size"]]
     (folder / "game.bin").write_bytes(image)
     (folder / "program.c").write_text(program, encoding="utf-8")
-    subprocess.run(["i686-w64-mingw32-gcc", "-std=c11", "-O2", "-w", "-Wl,--image-base,0x300000",
+    subprocess.run(["i686-w64-mingw32-gcc", "-std=c11", "-O2", "-w", "-Wl,--image-base,0x100000",
                     "-Wl,--disable-dynamicbase", "-I", str(layout.C_SOURCE.parent), "program.c", "-o", "program.exe"],
                    cwd=folder, check=True)
     env = wine_prefix("winedbg.exe=d;mscoree,mshtml=")

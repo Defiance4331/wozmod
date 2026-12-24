@@ -12,6 +12,7 @@ PROGRAM = LOAD_IMAGE + r'''
 #define RWORD(x, n) (*(u32 *)((u8 *)(x) + (n)))
 #include "motion_sampler.h"
 #include "motion_cache.h"
+#include "motion_change.h"
 INSTALL
 static void install(void)
 {
@@ -173,11 +174,11 @@ static void make_man(void)
     RP(set, 8) = entries[0], RP(man, 0xe98) = set, RP(man, 0xea4) = change;
     RP(man, 0x16c) = (u8 *)model.view, RP(man, 0x170) = (u8 *)matrices, RP(man, 0x18cc) = entries[1];
 }
-static void call_with_man(u32 function)
+static void call_with(u32 character, u32 function)
 {
-    u32 character = (u32)man;
     __asm__ volatile("call *%1" : "+a"(character) : "r"(function) : "ecx", "edx", "memory", "cc");
 }
+static void call_with_man(u32 function) { call_with((u32)man, function); }
 struct walk {
     float matrices[6][BONES][16];
     u32 x87;
@@ -202,6 +203,54 @@ static void walk_case(int i, struct walk *seen)
         memset(matrices, 0, sizeof matrices);
         call_with_man(0x41cba0);
         memcpy(seen->matrices[k], matrices, sizeof matrices);
+    }
+    seen->x87 = x87();
+}
+
+struct turn {
+    float matrices[12][BONES][16], root[12][5];
+    u32 x87;
+};
+static void strike_change(int step, struct turn *seen)
+{
+    *(float *)(change + 0x17c) = *(float *)(change + 0x180) * (12 - step) / 12;
+    memset(matrices, 0, sizeof matrices), memset(man + 0xe80, 0x55, 20);
+    call_with_man(0x41cb40);
+    memcpy(seen->matrices[step], matrices, sizeof matrices), memcpy(seen->root[step], man + 0xe80, 20);
+}
+/* A character changes between the two motions of case i. On the way his lips move (step 2), he changes to the motion he
+   came from (3), from another frame (4) and from the other motion (5), each motion makes room for another (6 and 7), his
+   model for another one with its bones the other way round (8), and he changes to another frame (10). */
+static void change_case(int i, struct turn *seen)
+{
+    seed = i + 1;
+    int bones = 1 + i % 84;
+    make_model(&model, bones, i & 1);
+    if (i % 7 == 3 && bones > 3)
+        model.header[6 + 2] = 1;
+    make_man();
+    RP(man, 0xe98) = set, put32(change + 0x190, 1), put32(change + 0x198, 2);
+    *(float *)(change + 0x180) = 1 + below(8), *(float *)(change + 0x18c) = within(0, 59);
+    for (int step = 0; step < 12; step++) {
+        for (int end = 0; end < 2; end++)
+            if (!step || step == 6 + end) {
+                make_motion(&motion, 0, below(2), bones + 1 - below(bones), -1, i >> 1 & 1, 1);
+                shelf = shelves[end];
+                *(const void **)(0x9abfe8 + 4 + 4 * end) = load(&motion);
+            }
+        if (step == 2)
+            model.rest[bones - 1][4 + below(8)] = within(-2, 2);
+        if (step == 3)
+            put32(change + 0x198, 1);
+        if (step == 4)
+            *(float *)(change + 0x18c) = within(0, 62);
+        if (step == 5)
+            put32(change + 0x190, 2);
+        for (int id = 0; step == 8 && id < bones; id++)
+            model.header[6 + id] = bones - 1 - id;
+        if (step == 10)
+            *(float *)(change + 0x194) = within(0, 62);
+        strike_change(step, seen);
     }
     seen->x87 = x87();
 }
@@ -245,7 +294,7 @@ static void key_case(int i, struct key *seen)
     memcpy(&seen->place, &place, 10);
 }
 
-enum { POSES = 4000, ROOTS = 200000, KEYS = 200000, WALKS = 2000 };
+enum { POSES = 4000, ROOTS = 200000, KEYS = 200000, WALKS = 2000, TURNS = 1000 };
 static struct face faces[2][3];
 int main(void)
 {
@@ -253,9 +302,10 @@ int main(void)
     struct root(*roots)[ROOTS] = calloc(2, sizeof *roots);
     struct key(*keys)[KEYS] = calloc(2, sizeof *keys);
     struct walk(*walks)[WALKS] = calloc(2, sizeof *walks);
+    struct turn(*turns)[TURNS] = calloc(2, sizeof *turns);
     for (int i = 0; i < 2; i++)
         shelves[i] = calloc(1, sizeof motion + 64), shelves[i] += -(u32)shelves[i] & 15;
-    if (!poses || !roots || !keys || !walks || !load_image())
+    if (!poses || !roots || !keys || !walks || !turns || !load_image())
         return 1;
     *(u8 *)0x6a1b53 = 0xe9, *(u32 *)0x6a1b54 = (u32)error_at - 0x6a1b58;
     __asm__ volatile("fldcw %0" : : "m"(word));
@@ -273,6 +323,8 @@ int main(void)
             face_case(79 + i, &faces[ours][i]);
         for (int i = 0; i < WALKS; i++)
             walk_case(i, &walks[ours][i]);
+        for (int i = 0; i < TURNS; i++)
+            change_case(i, &turns[ours][i]);
         if (!ours)
             install();
     }
@@ -288,6 +340,10 @@ int main(void)
     int walks_differ = 0;
     for (int i = 0; i < WALKS; i++)
         walks_differ += !!memcmp(&walks[0][i], &walks[1][i], sizeof **walks);
+    int turns_differ = 0;
+    for (int i = 0; i < TURNS; i++)
+        turns_differ += !!memcmp(&turns[0][i], &turns[1][i], sizeof **turns);
+    printf("changes %d\n", turns_differ);
     printf("walks %d\n", walks_differ);
     printf("poses %d\nroots %d\nfaces %d\nkeys %d\n", differ[0], differ[1], differ[2], differ[3]);
     printf("lips %d\n", !memcmp(faces[0][0].rest[70], faces[0][1].rest[70], sizeof faces[0][0].rest[70]));
@@ -335,10 +391,40 @@ int main(void)
     }
     printf("wrong %u\nmost %u\n", wrong, most);
     fflush(stdout);
+    change_case(4, &turns[1][0]);
+    static u8 many[64][sizeof change];
+    for (int k = 0; k < 128; k++) {
+        u8 *other = man + 0x2200 * (k % 64);
+        if (k < 64) {
+            memcpy(other, man, 0x2200), memcpy(many[k], change, sizeof change);
+            RP(other, 0xea4) = many[k], *(float *)(many[k] + 0x18c) = k / 2.f;
+        }
+        if (k == 64)
+            *(u8 *)0x620fe0 = *(u8 *)0x621110 = 0xcc;
+        call_with((u32)other, 0x41cb40);
+    }
+    printf("mixed 1\n");
+    fflush(stdout);
+    *(const void **)(0x9abfe8 + 4) = load(&motion), RP(man, 0x18cc) = entries[1];
+    make_model(&model, BONES, 0);
+    call_with_man(0x41cba0);
     /* A motion that is kept needs neither the sampler of before nor its own list of tracks. */
     memset(shelf + 48, 0xff, 4), *(u8 *)0x621580 = *(u8 *)0x6202d0 = 0xcc;
     call_with_man(0x41cba0);
     printf("kept 1\n");
+    fflush(stdout);
+    /* A motion that turns bones by angles: the whole change is the game's, here one that only counts. */
+    static int left;
+    static const u8 count[] = {0xff, 0x05};
+    memcpy((void *)0x41c9f0, count, 2), put32((void *)0x41c9f2, (u32)&left), *(u8 *)0x41c9f6 = 0xc3;
+    *(u8 *)0x620fe0 = *(u8 *)0x621110 = 0xd9;
+    make_motion(&motion, 0, 0, 9, 1, 0, 1);
+    *(const void **)(0x9abfe8 + 4) = load(&motion);
+    make_man();
+    put32(change + 0x190, 1), put32(change + 0x198, 1), *(float *)(change + 0x17c) = 1, *(float *)(change + 0x180) = 2;
+    call_with_man(0x41cb40);
+    call_with_man(0x41cb40);
+    printf("angles %d\n", left);
     return 0;
 }
 '''
@@ -369,6 +455,23 @@ def test_a_character_has_the_pose_the_game_gives_him(beside_stock):
     without a track, or with two, keeps another pose; a time at or past the end of a track reads behind it; a still bone
     loses its own scale or place."""
     assert beside_stock["walks"] == 0
+
+
+def test_a_character_between_two_motions_has_the_pose_the_game_gives_him(beside_stock):
+    """Bugs: he keeps the ends of an earlier change, of a motion or a model that is gone, or lips that no longer move; the
+    weight counts the wrong way; a bone that only one motion moves, or that two tracks move, goes wrong; his root stays."""
+    assert beside_stock["changes"] == 0
+
+
+def test_a_change_of_motion_samples_its_ends_once(beside_stock):
+    """Bugs: a key that never matches, or 64 characters who push each other's ends out, samples both ends at every step,
+    with the right bits at the old cost."""
+    assert beside_stock.get("mixed") == 1
+
+
+def test_a_change_that_turns_bones_by_angles_is_left_to_the_game(beside_stock):
+    """Bug: the change is mixed from the number that 0x621110 reads and nothing set, so a bone turns at random."""
+    assert beside_stock.get("angles") == 2
 
 
 def test_kept_motions_stay_within_four_megabytes(beside_stock):
