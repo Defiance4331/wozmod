@@ -2010,6 +2010,7 @@ static void note_value(const char *s, u32 value);
 #define note_text(s) note_value(s, 0)
 static void note_line(const char *s, const u32 *value);
 static int write_at(u32 va, const u8 *bytes, u32 n);
+static void put32(u8 *p, u32 v);
 
 static WCHAR *path(WCHAR *out, const WCHAR *name)
 {
@@ -2304,6 +2305,20 @@ static int grow_sound_pool(void)
     note_value("sound pool:", size);
     return write_at(SOUND_POOL_ALLOCATE + 1, (const u8 *)&size, 4)
            && write_at(SOUND_POOL_CREATE + 1, (const u8 *)&size, 4);
+}
+
+#include "game_heap.h"
+/** Where the game's allocator (0x5D3500) gives up: xor eax, eax, pop esi and ret 8, with the alignment and the size on
+    the stack. */
+#define GAME_HEAP_REFUSES 0x5D352B
+#define GAME_HEAP_FREE 0x5D3550
+/** Lets the game's heap take blocks of the process heap once its own block is full. Call before the game boots. */
+static int extend_game_heap(void)
+{
+    u8 refused[6] = {0x5E, 0xE9}, freed[5] = {0xE9};
+    put32(refused + 2, (u32)heap_overflow - (GAME_HEAP_REFUSES + 6));
+    put32(freed + 1, (u32)game_heap_free - (GAME_HEAP_FREE + 5));
+    return write_at(GAME_HEAP_REFUSES, refused, 6) && write_at(GAME_HEAP_FREE, freed, 5);
 }
 
 /** Opens the voice files. Runs at start, before anything is patched; 0 after logging a refusal for each bad one. */
@@ -7095,6 +7110,8 @@ static int patch(void)
             return note_value("failed: could not write", EDIT_VA(e)), 0;
     if (!grow_sound_pool())
         return note_value("failed: could not write", SOUND_POOL_ALLOCATE), 0;
+    if (!extend_game_heap())
+        return note_value("failed: could not write", GAME_HEAP_FREE), 0;
     for (i = 0, p = hook_stubs; i < HOOK_COUNT; i++) {
         const struct site *s = &enrt_hooks[i];
         if (!hooked(s))

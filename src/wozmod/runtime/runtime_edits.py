@@ -1140,6 +1140,17 @@ LINE_LIST = [
     (0x5B9E07, bytes.fromhex("896e08"), bytes.fromhex("894608")),
 ]
 
+# 0x4B9960 starts one model worker and one cloth worker for every processor, and 0x4B9A76 divides the troops among them.
+# No stock code hands either kind a job, so one of each, what the game starts on one processor, does the same.
+# 0x5C9E40 allocates the game's heap and an arena that only its set-up (0x5D3919) and its end (0x5D3936) name. The game
+# clears the whole heap as it starts (0x5D38C1). What a full heap refuses comes from the process heap (0x5D352B).
+MB = 1 << 20
+UNUSED_MEMORY = [
+    (0x4B9A5A, bytes.fromhex("8b9c24a4000000"), bytes.fromhex("bb01000000 6690")),
+    immediate(0x5C9E5E, "68", MB, MB // 16), immediate(0x5D3913, "68", MB, MB // 16),
+    immediate(0x5C9E8A, "68", 228 * MB, 64 * MB), immediate(0x5C9E8F, "c74610", 228 * MB, 64 * MB),
+]
+
 # Ending a shot (0x42BA00) can start its shooter's next one, in the first of 64 slots without flag 4 (0x5044D8).
 # 0x4675A5 walks the slots once to end a leaving character's shots, so it misses a shot started behind it; it now starts
 # over after each. 0x5044E5 ends the shot in a slot before it moves on, so a shot that takes its own slot ends without

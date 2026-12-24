@@ -145,6 +145,8 @@ FEATURES = (
     Feature("ally_attacks", "allied attacks on enemy commanders", edits=("ALLY_ATTACKS",)),
     Feature("paths", "path cell lists", shown="unit path finding", edits=("PATH_CELLS",)),
     Feature("high_memory", "memory above 2 GB", shown="shaders and battle drawing", edits=("SHADER_HANDLES", "LINE_LIST")),
+    Feature("memory", "the game's heap", shown="memory for loading", edits=("UNUSED_MEMORY",),
+            spans=((layout.DEFINES["GAME_HEAP_REFUSES"], 6), (layout.DEFINES["GAME_HEAP_FREE"], 0x5D35E7 - 0x5D3550))),
     Feature("shots", "ends of shots", shown="arrows and other shots", edits=("SHOTS_END",)),
     Feature("fog_colour", "fog colour", shown="sky and screen effects", edits=("FOG_COLOUR",), calls=(0x4843D0,)),
     Feature("motion", "motion sampling", shown="character animation", edits=("SQUARE_ROOT", "LIP_SAMPLE"),
