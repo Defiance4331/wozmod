@@ -4908,6 +4908,7 @@ static void boot_beat(void)
 #include "motion_sampler.h"
 #include "visible_cells.h"
 #include "old_skeleton.h"
+#include "motion_cache.h"
 #include "squad_budget.h"
 
 static long __stdcall reset(void *device, void *params)
@@ -6961,7 +6962,19 @@ static int replace_function(u32 stock, const void *ours)
 
 static int motion_install(void)
 {
-    return replace_function(0x621580, pose_in_motion) && replace_function(0x6202D0, pose_at_rest);
+    static const u8 no_rest[5] = {0x0f, 0x1f, 0x44, 0x00, 0x00};
+    if (!replace_function(0x621580, pose_in_motion) || !replace_function(0x6202D0, pose_at_rest))
+        return 0;
+    if (!write_at(0x41CBD6, no_rest, 5))
+        return note_value("failed: could not write", 0x41CBD6), 0;
+    const u32 calls[][2] = {{0x41CBF0, (u32)pose_character}, {0x4BF811, (u32)load_motion}};
+    for (u32 i = 0; i < sizeof calls / sizeof *calls; i++) {
+        u8 distance[4];
+        put32(distance, calls[i][1] - (calls[i][0] + 5));
+        if (!write_at(calls[i][0] + 1, distance, 4))
+            return note_value("failed: could not write", calls[i][0]), 0;
+    }
+    return 1;
 }
 
 static int visible_cells_install(void)

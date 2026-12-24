@@ -11,6 +11,7 @@ PROGRAM = LOAD_IMAGE + r'''
 #define RP(x, n) (*(u8 **)((u8 *)(x) + (n)))
 #define RWORD(x, n) (*(u32 *)((u8 *)(x) + (n)))
 #include "motion_sampler.h"
+#include "motion_cache.h"
 INSTALL
 static void install(void)
 {
@@ -72,6 +73,24 @@ static void make_motion(struct motion *m, int layer, int first, int n, int type,
 
 static struct model model;
 static struct motion motion;
+/* Holds still most numbers of the motion, as the game's do: their cubics are all one constant, 0 of either sign at times. */
+static void settle_tracks(void)
+{
+    static const int numbers[7] = {0, 3, 4, 6, 7, 9, 10};
+    u8 *list = motion.bytes + 48;
+    for (int i = 0; i < *(u16 *)list; i++) {
+        u8 *track = list + 16 * *(int *)(list + 8 + 8 * i);
+        int whole = below(2);
+        for (int c = 0; c < numbers[*(int *)track]; c++) {
+            float *k = (float *)(track + 16 * *(int *)(track + 8 + 8 * c));
+            float value = c % 4 == 1 || below(4) ? within(-1, 1) : 0, zero = below(2) ? -0.f : 0;
+            int same = below(8);
+            if (whole || below(2))
+                for (int n = 0; n < *(int *)(track + 4 + 8 * c); n++)
+                    k[4 * n] = k[4 * n + 1] = k[4 * n + 2] = same ? zero : n % 2 ? -0.f : 0, k[4 * n + 3] = same ? value : -0.f;
+        }
+    }
+}
 static float matrices[BONES][16];
 static const u8 *clip[4] = {[3] = motion.bytes};
 static u8 pose[0x40];
@@ -129,6 +148,64 @@ static void root_case(int i, struct root *seen)
     memcpy(&seen->root, &root, 10);
 }
 
+/* The game's loader (0x4BF811 calls it) copies a motion from a stream into what a heap gives it: always the same memory,
+   as when a freed motion's address comes back. */
+static u8 *shelf;
+static const u8 *arriving;
+static int __attribute__((thiscall)) read_stream(void *stream, u8 *to, u32 at, u32 n) { return memcpy(to + at, arriving + at, n), n; }
+static void *__attribute__((thiscall)) take_heap(void *heap, u32 n, const char *name) { return shelf; }
+static const u8 *load(struct motion *m)
+{
+    static const void *stream_table[16] = {[4] = read_stream}, *heap_table[16] = {[4] = take_heap};
+    static const void *stream[1] = {stream_table}, *heap[1] = {heap_table};
+    memcpy(m->bytes, "_A1G2400", 8), put32(m->bytes + 8, sizeof *m / 16);
+    arriving = m->bytes;
+    return ((const u8 *(*)(const void *, const void *))(0x4bf816 + *(int *)0x4bf812))(stream, heap);
+}
+
+/* A character of the game with a motion set of three, at the numbers that 0x41C0B0 looks them up by. */
+static u8 *const man = (u8 *)0x9de420, change[0x200], entries[3][0x24], set[0x20];
+static void make_man(void)
+{
+    memset(man, 0, 0x2200), memset(change, 0, sizeof change);
+    for (int i = 0; i < 3; i++)
+        *(u16 *)entries[i] = *(u16 *)(entries[i] + 2) = i, put32(entries[i] + 0x20, 0x40000000);
+    RP(set, 8) = entries[0], RP(man, 0xe98) = set, RP(man, 0xea4) = change;
+    RP(man, 0x16c) = (u8 *)model.view, RP(man, 0x170) = (u8 *)matrices, RP(man, 0x18cc) = entries[1];
+}
+static void call_with_man(u32 function)
+{
+    u32 character = (u32)man;
+    __asm__ volatile("call *%1" : "+a"(character) : "r"(function) : "ecx", "edx", "memory", "cc");
+}
+struct walk {
+    float matrices[6][BONES][16];
+    u32 x87;
+};
+static u8 *shelves[2];
+/* A character plays the motion of case i at six times, among them -0, one before the start and one past the end. */
+static void walk_case(int i, struct walk *seen)
+{
+    static const float times[] = {0, 1, 30, 59, 200, -5, 100};
+    seed = i + 1;
+    int bones = 1 + i % 84;
+    make_model(&model, bones, i & 1);
+    if (i % 7 == 3 && bones > 3)
+        model.header[6 + 2] = 1;
+    make_motion(&motion, 0, below(2), bones + 1, i % 16 == 15 ? 1 + 2 * below(3) : -1, i >> 1 & 1, (i % 3 + 1) / 2.f);
+    settle_tracks();
+    shelf = shelves[0];
+    *(const void **)(0x9abfe8 + 4) = load(&motion);
+    make_man();
+    for (int k = 0; k < 6; k++) {
+        *(float *)(man + 0x18d8) = k == 5 && i % 5 == 0 ? -0.f : k < 3 ? times[below(7)] : within(0, 62);
+        memset(matrices, 0, sizeof matrices);
+        call_with_man(0x41cba0);
+        memcpy(seen->matrices[k], matrices, sizeof matrices);
+    }
+    seen->x87 = x87();
+}
+
 static struct motion lips;
 /* The rest pose and the scales a character with this many bones is left with. */
 struct face {
@@ -168,14 +245,17 @@ static void key_case(int i, struct key *seen)
     memcpy(&seen->place, &place, 10);
 }
 
-enum { POSES = 4000, ROOTS = 200000, KEYS = 200000 };
+enum { POSES = 4000, ROOTS = 200000, KEYS = 200000, WALKS = 2000 };
 static struct face faces[2][3];
 int main(void)
 {
     struct seen(*poses)[POSES] = calloc(2, sizeof *poses);
     struct root(*roots)[ROOTS] = calloc(2, sizeof *roots);
     struct key(*keys)[KEYS] = calloc(2, sizeof *keys);
-    if (!poses || !roots || !keys || !load_image())
+    struct walk(*walks)[WALKS] = calloc(2, sizeof *walks);
+    for (int i = 0; i < 2; i++)
+        shelves[i] = calloc(1, sizeof motion + 64), shelves[i] += -(u32)shelves[i] & 15;
+    if (!poses || !roots || !keys || !walks || !load_image())
         return 1;
     *(u8 *)0x6a1b53 = 0xe9, *(u32 *)0x6a1b54 = (u32)error_at - 0x6a1b58;
     __asm__ volatile("fldcw %0" : : "m"(word));
@@ -191,6 +271,8 @@ int main(void)
             key_case(i, &keys[ours][i]);
         for (int i = 0; i < 3; i++)
             face_case(79 + i, &faces[ours][i]);
+        for (int i = 0; i < WALKS; i++)
+            walk_case(i, &walks[ours][i]);
         if (!ours)
             install();
     }
@@ -203,6 +285,10 @@ int main(void)
         differ[3] += !!memcmp(&keys[0][i], &keys[1][i], sizeof **keys);
     for (int i = 0; i < 3; i++)
         differ[2] += !!memcmp(&faces[0][i], &faces[1][i], sizeof **faces);
+    int walks_differ = 0;
+    for (int i = 0; i < WALKS; i++)
+        walks_differ += !!memcmp(&walks[0][i], &walks[1][i], sizeof **walks);
+    printf("walks %d\n", walks_differ);
     printf("poses %d\nroots %d\nfaces %d\nkeys %d\n", differ[0], differ[1], differ[2], differ[3]);
     printf("lips %d\n", !memcmp(faces[0][0].rest[70], faces[0][1].rest[70], sizeof faces[0][0].rest[70]));
     fflush(stdout);
@@ -217,6 +303,42 @@ int main(void)
     *(u8 *)0x638c27 = 0xcc;
     key_case(128 << 2, &keys[1][0]);
     printf("saved 1\n");
+    fflush(stdout);
+    make_model(&model, BONES, 0);
+    make_motion(&motion, 0, 0, TRACKS, 6, 0, 1);
+    u32 most = 0, wrong = 0;
+    struct seen first;
+    shelf = shelves[1];
+    *(const void **)(0x9abfe8 + 8) = load(&motion);
+    for (int i = 0; i < 700; i++) {
+        static u8 *far_shelf;
+        if (!far_shelf && !(far_shelf = malloc(sizeof motion + 700 * 16 + 64)))
+            return 1;
+        shelf = far_shelf + (-(u32)far_shelf & 15) + 16 * i;
+        *(const void **)(0x9abfe8 + 4) = load(&motion);
+        make_man();
+        memset(matrices, 0, sizeof matrices);
+        *(float *)(man + 0x18d8) = 30;
+        call_with_man(0x41cba0);
+        if (!i)
+            memcpy(first.matrices, matrices, sizeof matrices);
+        wrong += !!memcmp(first.matrices, matrices, sizeof matrices);
+        /* One motion is in use all along. Decoded again, without its list, it would need the stock sampler. */
+        RP(man, 0x18cc) = entries[2];
+        call_with_man(0x41cba0);
+        memset(shelves[1] + 48, 0xff, 4);
+        u32 held = 0;
+        for (int b = 0; b < MOTION_BUCKETS; b++)
+            for (struct decoded_motion *m = decoded_motions[b]; m; m = m->next)
+                held += HeapSize(GetProcessHeap(), 0, m);
+        most = held > most ? held : most;
+    }
+    printf("wrong %u\nmost %u\n", wrong, most);
+    fflush(stdout);
+    /* A motion that is kept needs neither the sampler of before nor its own list of tracks. */
+    memset(shelf + 48, 0xff, 4), *(u8 *)0x621580 = *(u8 *)0x6202d0 = 0xcc;
+    call_with_man(0x41cba0);
+    printf("kept 1\n");
     return 0;
 }
 '''
@@ -240,6 +362,25 @@ def test_a_pose_has_the_bits_the_game_gives_it(beside_stock):
     id the skeleton does not know moves a bone; another layer or part than asked for; a sum in another order; a number
     left on the x87 stack."""
     assert beside_stock["poses"] == 0
+
+
+def test_a_character_has_the_pose_the_game_gives_him(beside_stock):
+    """Bugs: a motion loaded at a freed one's address plays the freed one; a still number loses the sign of its zero; a bone
+    without a track, or with two, keeps another pose; a time at or past the end of a track reads behind it; a still bone
+    loses its own scale or place."""
+    assert beside_stock["walks"] == 0
+
+
+def test_kept_motions_stay_within_four_megabytes(beside_stock):
+    """Bugs: as a long battle goes through more motions than there is room for, they pile up, the newest makes room, or one
+    in use at every step does."""
+    assert beside_stock["wrong"] == 0
+    assert 3 << 20 < beside_stock["most"] <= 4 << 20
+
+
+def test_a_motion_is_decoded_once(beside_stock):
+    """Bug: every pose decodes its motion again or goes the old way, with the right bits at the old cost."""
+    assert beside_stock.get("kept") == 1
 
 
 def test_a_square_root_has_the_bits_the_game_gives_it(beside_stock):
