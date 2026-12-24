@@ -147,6 +147,11 @@ FEATURES = (
     Feature("high_memory", "memory above 2 GB", shown="shaders and battle drawing", edits=("SHADER_HANDLES", "LINE_LIST")),
     Feature("shots", "ends of shots", shown="arrows and other shots", edits=("SHOTS_END",)),
     Feature("fog_colour", "fog colour", shown="sky and screen effects", edits=("FOG_COLOUR",), calls=(0x4843D0,)),
+    Feature("motion", "motion sampling", shown="character animation", edits=("SQUARE_ROOT", "LIP_SAMPLE"),
+            calls=(0x4BE470,),
+            spans=((0x621580, 0x62183A - 0x621580), (0x6202D0, 0x62036E - 0x6202D0), (0x61F920, 0x61FA90 - 0x61F920),
+                   (0x41E8F0, 0x41EA3A - 0x41E8F0), (0x6236C0, 0x62376A - 0x6236C0), (0x623770, 0x6237E3 - 0x623770),
+                   (0x623850, 0x623CC0 - 0x623850), (0x5E06E0, 0x5E074B - 0x5E06E0))),
     Feature("rings", "ground rings", shown="battle ground drawing",
             hooks=tuple(range(53, 65))),
     Feature("batches", "effect batches", shown="effect drawing", hooks=(23,)),
@@ -264,8 +269,8 @@ def guard_list(exe: bytes, edits: list[tuple[int, str, list]], hooks: list, defi
 def blob(chosen: list[Feature], guards: list[Guard], build: tuple[int, int] = V100) -> bytes:
     """The bytes the DLL exports as wozmod_guards: magic, version, feature count, the build stamp and image size, the
     guard count; per feature its name; per guard its feature, VA, length and stock bytes."""
-    if len(chosen) > 32:
-        raise GuardError("more than 32 features")
+    if len(chosen) > 255:
+        raise GuardError("more than 255 features")
     out = bytearray(MAGIC + struct.pack("<HHIII", VERSION, len(chosen), *build, len(guards)))
     for f in chosen:
         name = f.name.encode("ascii")

@@ -3,7 +3,7 @@
 #ifndef FEATURE_GUARDS_H
 #define FEATURE_GUARDS_H
 
-#define GUARD_FEATURES_MAX 32
+#define GUARD_FEATURES_MAX 255
 
 static unsigned guard_u16(const unsigned char *p)
 {

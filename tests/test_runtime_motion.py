@@ -1,0 +1,277 @@
+"""The runtime's motion sampler, square root and lip sample beside the stock code they stand in for."""
+
+import os
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from wozmod.formats import pe
+from wozmod.runtime import layout
+from wozmod.runtime.runtime_edits import LIP_SAMPLE, SQUARE_ROOT
+
+PROGRAM = r'''
+#include <windows.h>
+#include <stdio.h>
+#include <stdlib.h>
+typedef unsigned char u8; typedef unsigned short u16; typedef unsigned int u32;
+static u8 game[0x1120000];
+#define RP(x, n) (*(u8 **)((u8 *)(x) + (n)))
+#define RWORD(x, n) (*(u32 *)((u8 *)(x) + (n)))
+#include "motion_sampler.h"
+static void put32(u8 *p, u32 v) { memcpy(p, &v, 4); }
+static int write_at(u32 va, const u8 *bytes, u32 n) { return memcpy((void *)va, bytes, n), 1; }
+static void note_value(const char *text, u32 value) {}
+INSTALL
+static void install(void)
+{
+    motion_install();
+    EDITS
+}
+
+static u32 seed = 1;
+static u32 below(u32 n) { return seed ^= seed << 13, seed ^= seed >> 17, seed ^= seed << 5, seed % n; }
+static float within(float low, float high) { return low + (high - low) * (below(1 << 24) / (float)(1 << 24)); }
+
+/* The x87 as the caller finds it: control word, and which registers hold a number. */
+static u32 x87(void)
+{
+    u32 state[7];
+    __asm__ volatile("fnstenv %0; fldenv %0" : "+m"(state));
+    return (state[0] & 0xffff) << 16 | (state[2] & 0xffff);
+}
+
+enum { BONES = 84, IDS = 90, TRACKS = 90 };
+struct model {
+    short header[6 + IDS];
+    float rest[BONES][12];
+    const void *skeleton[2], *list[2], *group[4], *view[13];
+};
+static void make_model(struct model *m, int bones, int scaled)
+{
+    memset(m, 0, sizeof *m);
+    m->header[0] = scaled, m->header[3] = IDS, m->header[5] = bones;
+    for (int id = 0; id < IDS; id++)
+        m->header[6 + id] = id < bones ? id : -1;
+    for (int b = 0; b < bones; b++)
+        for (int i = 0; i < 12; i++)
+            m->rest[b][i] = within(-2, 2);
+    m->skeleton[0] = m->header, m->skeleton[1] = m->rest;
+    m->list[0] = m->list[1] = m->skeleton, m->group[3] = m->list, m->view[12] = m->group;
+}
+struct motion {
+    __attribute__((aligned(16))) u8 bytes[1 << 18];
+};
+/* A motion whose layer has n tracks, for bones from id first on, of a type each or of a random one below 7. Its tracks
+   end at 1. */
+static void make_motion(struct motion *m, int layer, int first, int n, int type, int scaled, float length)
+{
+    static const int numbers[7] = {0, 3, 4, 6, 7, 9, 10};
+    u8 *list = m->bytes + 48, *track = list + 16 * (1 + TRACKS / 2);
+    memset(m, 0, sizeof *m);
+    m->bytes[13] = scaled ? 0x10 : 0, *(float *)(m->bytes + 16) = length;
+    *(int *)(m->bytes + 32 + 4 * layer) = 1, *(u16 *)list = n;
+    for (int i = 0; i < n; i++) {
+        int kind = type < 0 ? below(4) * 2 : type, at = 6;
+        *(int *)(list + 4 + 8 * i) = first + i, *(int *)(list + 8 + 8 * i) = (track - list) / 16;
+        *(int *)track = kind;
+        for (int c = 0; c < numbers[kind]; c++) {
+            int count = 1 + below(7);
+            *(int *)(track + 4 + 8 * c) = count, *(int *)(track + 8 + 8 * c) = at;
+            for (int k = 0; k < 4 * count; k++)
+                *(float *)(track + 16 * at + 4 * k) = within(-1, 1);
+            at += count;
+            for (int k = 0; k < count; k++)
+                *(float *)(track + 16 * at + 4 * k) = (k + 1) / (float)count;
+            at += (count + 3) / 4;
+        }
+        track += 16 * at;
+    }
+}
+
+static struct model model;
+static struct motion motion;
+static float matrices[BONES][16];
+static const u8 *clip[4] = {[3] = motion.bytes};
+static u8 pose[0x40];
+struct seen {
+    float rest[BONES][16], matrices[BONES][16];
+    u32 x87;
+};
+static void strike_pose(int layer, float time, struct seen *seen)
+{
+    RP(pose, 0xc) = (u8 *)model.view, RP(pose, 0x10) = (u8 *)matrices;
+    memset(matrices, 0, sizeof matrices);
+    ((void(__attribute__((thiscall)) *)(void *))0x6202d0)(pose);
+    memcpy(seen->rest, matrices, sizeof matrices);
+    ((void(__attribute__((thiscall)) *)(void *, int, const void *, float))0x621580)(pose, layer, clip, time);
+    memcpy(seen->matrices, matrices, sizeof matrices), seen->x87 = x87();
+}
+/* Poses number i: every size of skeleton, each kind of track, and times before, on, between and past the knots. The
+   motion's last track is for an id that the skeleton does not know, and the number behind its table is a bone's. */
+static void pose_case(int i, struct seen *seen)
+{
+    static const float times[] = {-1, 0, .25f, .5f, .999f, 1, 1.5f, 3};
+    seed = i + 1;
+    int bones = 1 + i % 9, angles = i % 16 == 15, layer = i >> 2 & 1, first = below(2);
+    make_model(&model, bones, i & 1);
+    model.header[3] = bones + 1, model.header[6 + bones + 1] = 0, model.list[0] = 0, RWORD(pose, 4) = 1;
+    make_motion(&motion, layer, first, bones + 2 - first, angles ? 1 + 2 * below(3) : -1, i >> 1 & 1, i % 3 ? 1 : .5f);
+    strike_pose(layer, i % 5 ? times[below(8)] : within(0, 1), seen);
+}
+
+/* The game's errno, for its 0x6A1B53 to find: a negative number sets it. */
+static int error;
+static int *error_at(void) { return &error; }
+static u16 word = 0x7f;
+struct root {
+    long double root;
+    u32 x87;
+    int error;
+};
+static void root_case(int i, struct root *seen)
+{
+    static const u16 words[] = {0x7f, 0x27f, 0x37f, 0x47f, 0x7f, 0x7f, 0x7f, 0x7f};
+    static const u32 edges[] = {0, 0x80000000, 1, 0x7fffff, 0x800000, 0x7f7fffff, 0x7f800000, 0xff800000, 0x7fc00000, 0xbf800000};
+    seed = i + 1;
+    below(1), below(1);
+    union { u32 half[2]; double number; float single; } from = {{below(-1), below(-1) & 0x7fffffff}};
+    if (i < 80)
+        from.half[0] = edges[i / 8];
+    long double number = i < 80 || i & 1 ? (long double)from.single : from.number, root;
+    memset(seen, 0, sizeof *seen);
+    error = 0;
+    __asm__ volatile("fldcw %0" : : "m"(words[i % 8]));
+    __asm__ volatile("call *%1" : "=t"(root) : "r"(0x69c9f0), "0"(number) : "eax", "ecx", "edx", "memory");
+    seen->x87 = x87(), seen->error = error;
+    __asm__ volatile("fldcw %0" : : "m"(word));
+    memcpy(&seen->root, &root, 10);
+}
+
+static struct motion lips;
+/* The rest pose and the scales a character with this many bones is left with. */
+struct face {
+    float rest[BONES][12], scales[BONES][4];
+    u32 x87;
+};
+static void face_case(int bones, struct face *seen)
+{
+    static u8 slot[0x200];
+    u8 *character = (u8 *)0x9de420;
+    seed = 7;
+    make_model(&model, bones, 0);
+    memset(character, 0, 0x2200);
+    RP(character, 0x16c) = (u8 *)model.view, RP(character, 0xea4) = slot, character[0x17e8] = 2;
+    ((void (*)(void))0x41cd90)();
+    u32 state = x87();
+    memcpy(seen->rest, model.rest, sizeof model.rest);
+    memcpy(seen->scales, character + 0xf94, sizeof seen->scales), seen->x87 = state;
+}
+
+enum { POSES = 4000, ROOTS = 200000 };
+static struct face faces[2][3];
+int main(void)
+{
+    DWORD was;
+    struct seen(*poses)[POSES] = calloc(2, sizeof *poses);
+    struct root(*roots)[ROOTS] = calloc(2, sizeof *roots);
+    FILE *image = fopen("game.bin", "rb");
+    if (!image || !poses || !roots || (u32)game > 0x400000 || !VirtualProtect((void *)0x400000, 0x1000000, PAGE_EXECUTE_READWRITE, &was)
+        || !fread((void *)0x400000, 1, 0x1000000, image))
+        return 1;
+    *(u8 *)0x6a1b53 = 0xe9, *(u32 *)0x6a1b54 = (u32)error_at - 0x6a1b58;
+    __asm__ volatile("fldcw %0" : : "m"(word));
+    make_motion(&lips, 0, 0x32, 0x1f, 2, 0, 1);
+    static const u8 *lip_clip[4] = {[0] = lips.bytes, [3] = lips.bytes};
+    memcpy((void *)0x9ac3e8, lip_clip, sizeof lip_clip);
+    for (int ours = 0; ours < 2; ours++) {
+        for (int i = 0; i < POSES; i++)
+            pose_case(i, &poses[ours][i]);
+        for (int i = 0; i < ROOTS; i++)
+            root_case(i, &roots[ours][i]);
+        for (int i = 0; i < 3; i++)
+            face_case(79 + i, &faces[ours][i]);
+        if (!ours)
+            install();
+    }
+    int differ[3] = {0};
+    for (int i = 0; i < POSES; i++)
+        differ[0] += !!memcmp(&poses[0][i], &poses[1][i], sizeof **poses);
+    for (int i = 0; i < ROOTS; i++)
+        differ[1] += !!memcmp(&roots[0][i], &roots[1][i], sizeof **roots);
+    for (int i = 0; i < 3; i++)
+        differ[2] += !!memcmp(&faces[0][i], &faces[1][i], sizeof **faces);
+    printf("poses %d\nroots %d\nfaces %d\n", differ[0], differ[1], differ[2]);
+    printf("lips %d\n", !memcmp(faces[0][0].rest[70], faces[0][1].rest[70], sizeof faces[0][0].rest[70]));
+    fflush(stdout);
+    /* From here on the stock work that a man no longer needs would crash. */
+    RP(0x9ac3e8, 0) = RP(0x9ac3e8, 12) = 0;
+    face_case(79, &faces[1][0]);
+    *(u8 *)0x621585 = 0xcc, *(u8 *)0x6202d6 = 0xcc;
+    make_motion(&motion, 0, 0, 9, -1, 0, 1);
+    strike_pose(0, .5f, &poses[1][0]);
+    *(u8 *)0x69c9f6 = 0xcc;
+    root_case(44, &roots[1][0]);
+    printf("saved 1\n");
+    return 0;
+}
+'''
+
+
+@pytest.fixture(scope="module")
+def beside_stock(tmp_path_factory, private_display) -> dict[str, int]:
+    """What differs between the stock code and the runtime's, each run in the game's own image on the same input."""
+    if not (shutil.which("i686-w64-mingw32-gcc") and shutil.which("wine")):
+        pytest.skip("i686-w64-mingw32-gcc or wine absent")
+    exe = Path(os.environ.get("WOZMOD_GAME") or "", "OROCHI_Z.exe")
+    if not exe.is_file():
+        pytest.skip("set WOZMOD_GAME to the stock game folder")
+    folder = tmp_path_factory.mktemp("motion")
+    stock = exe.read_bytes()
+    image = bytearray()
+    for section in pe.layout(stock)["sections"]:
+        image[section["rva"]:] = bytes(section["rva"] - len(image)) if section["rva"] > len(image) else b""
+        image += stock[section["raw"]:section["raw"] + section["raw_size"]]
+    (folder / "game.bin").write_bytes(image)
+    edits = "\n".join(f'memcpy((void *){va:#x}, (const u8[]){{{",".join(map(str, after))}}}, {len(after)});'
+                      for va, _, after in SQUARE_ROOT + LIP_SAMPLE)
+    source = layout.C_SOURCE.read_text(encoding="utf-8")
+    motion_install = re.search(r"^static int motion_install\(void\)\n\{.*?^\}$", source, re.M | re.S)[0]
+    (folder / "motion.c").write_text(PROGRAM.replace("INSTALL", motion_install).replace("EDITS", edits), encoding="utf-8")
+    subprocess.run(["i686-w64-mingw32-gcc", "-std=c11", "-O2", "-w", "-Wl,--image-base,0x300000",
+                    "-Wl,--disable-dynamicbase", "-I", str(layout.C_SOURCE.parent), "motion.c", "-o", "motion.exe"],
+                   cwd=folder, check=True)
+    env = {**os.environ, "WINEPREFIX": str(folder / "prefix"), "WINEDEBUG": "-all",
+           "WINEDLLOVERRIDES": "winedbg.exe=d;mscoree,mshtml="}
+    done = subprocess.run(["wine", "motion.exe"], cwd=folder, env=env, capture_output=True, encoding="utf-8", timeout=120)
+    return {name: int(value) for name, value in (line.split() for line in done.stdout.splitlines())}
+
+
+pytestmark = [pytest.mark.linux_only("runs the stock code and the runtime's through MinGW and Wine"),
+              pytest.mark.skipif(os.environ.get("WOZMOD_RUNTIME_COMPILE") != "1", reason="set WOZMOD_RUNTIME_COMPILE=1")]
+
+
+def test_a_pose_has_the_bits_the_game_gives_it(beside_stock):
+    """Bugs: a time on a knot takes the stretch before it; the end of a clip, a time past its length, a motion that turns
+    bones by angles, or a last group of fewer than four bones goes wrong; the rest pose loses its scales; a track for an
+    id the skeleton does not know moves a bone; another layer or part than asked for; a sum in another order; a number
+    left on the x87 stack."""
+    assert beside_stock["poses"] == 0
+
+
+def test_a_square_root_has_the_bits_the_game_gives_it(beside_stock):
+    """Bugs: a negative number, an infinity, or another precision or rounding than the game's takes the short way; the
+    control word changes."""
+    assert beside_stock["roots"] == 0
+
+
+def test_only_a_model_with_a_face_moves_its_lips(beside_stock):
+    """Bugs: a model of just 80 bones loses its lips; the count of bones is lost, so scales are left as they were."""
+    assert (beside_stock["faces"], beside_stock["lips"]) == (0, 0)
+
+
+def test_a_pose_a_root_and_a_man_without_a_face_leave_the_slow_stock_code_alone(beside_stock):
+    """Bug: a test turned round sends every call to the stock code, which gives the right bits at the old cost."""
+    assert beside_stock.get("saved") == 1

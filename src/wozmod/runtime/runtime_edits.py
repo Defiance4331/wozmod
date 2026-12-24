@@ -1165,6 +1165,24 @@ FOG_COLOUR = [
     (BIND_WITH_NO_FOG, b"\xcc" * len(BIND_WITH_NO_FOG_CODE), BIND_WITH_NO_FOG_CODE),
 ]
 
+# Direct3D 9 leaves the x87 at the control word 0x7F, single precision, where the C runtime's exit check (0x6A642B) sends
+# every root that is not exact through its error report (0x6A6337), which finds nothing to report and loads the word
+# again. A root at that word, of a finite number that is not negative, is now fsqrt alone.
+SQUARE_ROOT = detour(0x69C9F0, bytes.fromhex("83ec0c dd1424"), CAVE + 0xD40, 0x69C9F6,
+                     bytes.fromhex("83ec0c dd1424 d97c2408 0fb7442408 83f87f 7510 817c24040000f07f 7306 d9fa 83c40c c3"))
+
+# 0x41CD90 samples the lips of every character and then uses them only for a skeleton of 0x50 bones or more. The same
+# instructions now count the bones first.
+LIP_SAMPLE = [
+    (0x41CE56,
+     bytes.fromhex("8b56fc 6a00 6a00 6a50 6a32 8d4c2424 51 51 d91c24 68e8c39a00 52 e8fb150a00"
+                   "8b86c8f2ffff 8b4830 8b510c 8b12 8b02 0fb7680a 83c420 83fd50 0f8c4a010000"),
+     assembled(0x41CE56, bytes.fromhex("ddd8 8b86c8f2ffff 8b4830 8b510c 8b12 8b02 0fb7680a 83fd50 0f8c")
+               + struct.pack("<i", 0x41CFDF - 0x41CE75)
+               + bytes.fromhex("52 33c0 50 50 6a50 6a32 8d4c2428 51 50 68e8c39a00 ff76fc"), 0x4BE470,
+               bytes.fromhex("83c420 5a"))),
+]
+
 STANDARD_CAMERA = [
     *detour(0x47544C, bytes.fromhex("24f8 6a01 6a00"), CAVE + 0xA40, 0x475452,
             bytes.fromhex("24f8 0c01 6a01 6a00")),
