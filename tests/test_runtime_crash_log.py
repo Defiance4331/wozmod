@@ -1,8 +1,10 @@
-"""The runtime keeps a crashed run's log (runtime/crash_log.h) before the next launch overwrites runtime.log."""
+"""The runtime keeps a crashed run's log (runtime/crash_log.h) before the next launch overwrites runtime.log, and logs
+the session's least free address space (runtime/free_space.h)."""
 
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -105,6 +107,11 @@ def _crash(tmp_path: Path, wine: dict[str, str], *args: str) -> tuple[int, list[
             crash.read_bytes() if crash.exists() else None, spans)
 
 
+def _space(lines: list[str]) -> list[str]:
+    line = r"memory: free address space fell to \d+ MB, its largest block to \d+ MB"
+    return [l for l in lines if re.fullmatch(line, l)]
+
+
 def _values(lines: list[str]) -> dict[str, int]:
     return {l.rsplit(" 0x", 1)[0]: int(l.rsplit(" 0x", 1)[1], 16) for l in lines if " 0x" in l}
 
@@ -115,7 +122,7 @@ def test_a_crash_is_logged_and_kept_as_it_happens(tmp_path: Path, wine: dict[str
     drops it (exit code not 3); runtime.crash.log waits for the next start, or its copy fails on the open log's share
     mode; the offset is the absolute address, the stack is walked the wrong way (no caller), a code address no call left
     (a function pointer) is listed as a caller, a system module is named without its folder (so Windows' d3d9.dll reads
-    as the game's), or the access is misread."""
+    as the game's), the free address space is missing or logged after the copy, or the access is misread."""
     code, lines, crash, spans = _crash(tmp_path, wine)
     value = _values(lines)
     stack = [int(l.rsplit(" 0x", 1)[1], 16) for l in lines if l.startswith("crash: stack holds boom.exe, offset")]
@@ -123,18 +130,20 @@ def test_a_crash_is_logged_and_kept_as_it_happens(tmp_path: Path, wine: dict[str
     assert (code, value.get("crash: exception"), value.get("crash: access (0 read, 1 write, 8 run)"),
             value.get("crash: of address"), value.get("crash: in boom.exe, offset") in spans["_boom"],
             any(o in spans["_main"] for o in stack), spans["_boom"].start in stack,
-            bool(others) and all("\\" in l for l in others), crash == (tmp_path / "runtime.log").read_bytes()
-            ) == (3, 0xC0000005, 1, 0x10, True, True, False, True, True), lines
+            bool(others) and all("\\" in l for l in others), bool(_space(lines)),
+            crash == (tmp_path / "runtime.log").read_bytes()
+            ) == (3, 0xC0000005, 1, 0x10, True, True, False, True, True, True), lines
 
 
 @pytest.mark.skipif(os.environ.get("WOZMOD_RUNTIME_COMPILE") != "1", reason="set WOZMOD_RUNTIME_COMPILE=1")
 def test_the_c_runtime_ending_the_run_is_logged_and_kept(tmp_path: Path, wine: dict[str, str]) -> None:
     """Bugs: abort or a failed buffer check, which clear the filter and end the run with no exception, leave no line
-    and no runtime.crash.log, or the line names crash_set_filter's own caller wrongly (not the runtime's exit)."""
+    and no runtime.crash.log, the line names crash_set_filter's own caller wrongly (not the runtime's exit), or the free
+    address space is missing: a C++ allocation that fails ends the run this way."""
     code, lines, crash, spans = _crash(tmp_path, wine, "exit")
     assert (code, "crash: the C runtime is ending the run" in lines,
             _values(lines).get("crash: called from boom.exe, offset") in spans["_runtime_exit"],
-            crash == (tmp_path / "runtime.log").read_bytes()) == (4, True, True, True), lines
+            bool(_space(lines)), crash == (tmp_path / "runtime.log").read_bytes()) == (4, True, True, True, True), lines
 
 
 REGISTERS = ("eax", "ebx", "ecx", "edx", "esi", "edi", "ebp", "esp", "eip")
@@ -153,3 +162,79 @@ def test_a_read_crash_logs_its_zero_access_code_and_the_registers(tmp_path: Path
             value.get("crash: eip") == value.get("crash: address"), value.get("crash: in boom.exe, offset") in spans["_peek"],
             0x10 in general, 0x10000 <= value.get("crash: esp", 0) < 0x80000000
             ) == (3, ["crash: access (0 read, 1 write, 8 run) 0x00000000"], 0x10, [], True, True, True, True), lines
+
+
+SPACE = r"""#include "free_space.h"
+#include <stdio.h>
+#define MB (1u << 20)
+static DWORD told, asked;
+static BOOL WINAPI status(MEMORYSTATUSEX *s) { asked++; s->ullAvailVirtual = told; return TRUE; }
+static DWORD reservable(void)  /* the largest block Windows itself will hand out */
+{
+    DWORD low = 0, high = 0x8000;
+    while (high - low > 1) {
+        DWORD middle = (low + high) / 2;
+        void *p = VirtualAlloc(0, middle << 16, MEM_RESERVE, PAGE_NOACCESS);
+        if (p)
+            VirtualFree(p, 0, MEM_RELEASE), low = middle;
+        else
+            high = middle;
+    }
+    return low << 16;
+}
+static int near_to(DWORD a, DWORD b) { return a - b + MB / 2 < MB; }
+int main(void)
+{
+    char line[96];
+    DWORD first, total, taken, block;
+    void *held;
+    setvbuf(stdout, 0, _IONBF, 0);
+    free_space_watch();
+    printf("wine's total %d\n", !!free_space_status);
+    printf("unread %d\n", !free_space_line(line));
+    first = reservable();
+    free_space_frame(5000, 7);
+    total = free_space_least;
+    printf("loading %d\n", near_to(free_space_block, first));
+    taken = first / 4 * 3 & ~0xFFFFu;
+    held = VirtualAlloc(0, taken, MEM_RESERVE, PAGE_NOACCESS);
+    block = reservable();
+    free_space_frame(5999, 8);
+    printf("within a second %d\n", near_to(free_space_block, first));
+    free_space_frame(8000, 8);
+    printf("battle %d\n", near_to(free_space_block, first));
+    free_space_frame(8001, 0);
+    printf("counter reset %d\n", near_to(free_space_block, first));
+    free_space_frame(8002, 1);
+    printf("lower %d %d\n", near_to(free_space_block, block), near_to(free_space_least, total - taken));
+    VirtualFree(held, 0, MEM_RELEASE);
+    free_space_frame(20000, 2);
+    printf("kept %d %d\n", near_to(free_space_block, block), near_to(free_space_least, total - taken));
+    free_space_status = status, told = 100 * MB;
+    free_space_frame(30000, 2), told = 50 * MB, free_space_frame(30999, 2);
+    printf("total %lu %lu\n", free_space_least / MB, asked);
+    told = 0xF0000000, free_space_frame(31000, 2);
+    printf("total kept %lu %lu\n", free_space_least / MB, asked);
+    free_space_block = 70 * MB + 1;
+    puts(free_space_line(line));
+    return 0;
+}
+"""
+
+
+@pytest.mark.skipif(os.environ.get("WOZMOD_RUNTIME_COMPILE") != "1", reason="set WOZMOD_RUNTIME_COMPILE=1")
+def test_the_least_free_space_is_kept_and_walked_only_on_a_loading_screen(tmp_path: Path, wine: dict[str, str]) -> None:
+    """Bugs: the slow walk runs in a battle, on the counter's reset, or on every loading frame; the lows follow the
+    latest reading up; the walk stops early, counts reserved regions as free, or misses the largest block; the total
+    is asked on every frame, or of Wine, which answers with resident memory; the line shows bytes, or a low nobody
+    read."""
+    if not (shutil.which("i686-w64-mingw32-gcc") and shutil.which("wine")):
+        pytest.skip("i686-w64-mingw32-gcc or wine absent")
+    (tmp_path / "space.c").write_text(SPACE, encoding="utf-8")
+    subprocess.run(["i686-w64-mingw32-gcc", "-std=c11", "-O2", "-Wall", "-Werror", "-I", str(RUNTIME),
+                    str(tmp_path / "space.c"), "-o", str(tmp_path / "space.exe")], check=True)
+    run = subprocess.run(["wine", str(tmp_path / "space.exe")], env=wine, check=True, capture_output=True, text=True,
+                         encoding="utf-8", timeout=60)
+    assert run.stdout.splitlines() == [
+        "wine's total 0", "unread 1", "loading 1", "within a second 1", "battle 1", "counter reset 1", "lower 1 1",
+        "kept 1 1", "total 100 1", "total kept 100 2", "memory: free address space fell to 100 MB, its largest block to 70 MB"]

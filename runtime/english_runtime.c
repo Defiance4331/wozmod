@@ -18,6 +18,7 @@
 #include "prompt_hires.h"
 #include "device_hooks.h"
 #include "crash_log.h"
+#include "free_space.h"
 #include "event_line.h"
 #include "voice_slots.h"
 #include "weapon_slots.h"
@@ -4799,6 +4800,9 @@ static HWND present_window(HWND game)
     return picture_window;
 }
 
+/** The frame counter of the battle loading screen, which only 0x562090 raises. */
+#define LOADING_FRAME (*(const volatile u32 *)0xC2F2B4)
+
 static int distant_drawn;
 static long __stdcall present(void *device, const void *from, const void *to, void *window, const void *dirty)
 {
@@ -4812,6 +4816,7 @@ static long __stdcall present(void *device, const void *from, const void *to, vo
     distant_drawn = 0;
     hires_sweep(device);
     hfr_stats.presents++;
+    free_space_frame(GetTickCount(), LOADING_FRAME);
     view = rect_refused ? present_window(DISPLAY_WINDOW) : 0;
     if (display_mode == BORDERLESS && !to && !window)
         to = view ? 0 : &present_to, window = view;
@@ -7185,6 +7190,7 @@ static void install(HINSTANCE self)
     keep_crash_log(path(name, L"runtime.log"), path(crash, L"runtime.crash.log"));
     runtime_log = CreateFileW(name, GENERIC_WRITE, FILE_SHARE_READ, 0, CREATE_ALWAYS, 0, 0);
     crash_watch(note_line, name, crash);
+    free_space_watch();
     GetSystemTime(&now);
     wsprintfA(started, "started %04u-%02u-%02u %02u:%02u:%02u UTC", now.wYear, now.wMonth, now.wDay, now.wHour,
               now.wMinute, now.wSecond);
@@ -7454,7 +7460,11 @@ BOOL WINAPI DllMain(HINSTANCE self, DWORD reason, LPVOID reserved)
     }
     if (reason == DLL_PROCESS_DETACH && sound_hooked && !sound_seen)
         note_text("sound: no stream came through the hooked audio client; the game played at the mix level");
-    if (reason == DLL_PROCESS_DETACH)
+    if (reason == DLL_PROCESS_DETACH) {
+        char line[96];
+        if (free_space_line(line))
+            note_text(line);
         note_value(EXIT_LINE, reserved ? 2 : 1);
+    }
     return TRUE;
 }

@@ -2,6 +2,7 @@
 #define WOZMOD_CRASH_LOG_H
 
 #include <windows.h>
+#include "free_space.h"
 
 #define EXIT_LINE "process exit"
 
@@ -117,6 +118,14 @@ static void crash_stack(const DWORD *sp)
     }
 }
 
+/** Logs the free address space, read now as well: a request that failed for want of it is a likely cause of the end. */
+static void crash_space(void)
+{
+    char line[96];
+    free_space_walk();
+    crash_line(free_space_line(line), 0);
+}
+
 /** Copies the log as it stands to the crash log, replacing an older one. */
 /* The log is still open for writing, so this open must share writing:
    https://learn.microsoft.com/en-us/windows/win32/fileio/creating-and-opening-files
@@ -159,6 +168,7 @@ static LONG WINAPI crash_filter(EXCEPTION_POINTERS *e)
         crash_value("crash: edx", c->Edx), crash_value("crash: esi", c->Esi), crash_value("crash: edi", c->Edi);
         crash_value("crash: ebp", c->Ebp), crash_value("crash: esp", c->Esp), crash_value("crash: eip", c->Eip);
         crash_stack((const DWORD *)c->Esp);
+        crash_space();
         crash_keep_now();
     }
     return crash_before ? crash_before(e) : EXCEPTION_CONTINUE_SEARCH;
@@ -178,6 +188,7 @@ static inline LPTOP_LEVEL_EXCEPTION_FILTER WINAPI crash_set_filter(LPTOP_LEVEL_E
     crash_line("crash: the C runtime is ending the run", 0);
     crash_where("crash: called from ", __builtin_return_address(0));
     crash_stack((const DWORD *)__builtin_frame_address(0));
+    crash_space();
     crash_keep_now();
     return crash_set_real(0);
 }
