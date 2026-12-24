@@ -4900,6 +4900,9 @@ static void boot_beat(void)
 /* No stock instruction names an address in .data past 0x1413144, and .data ends at 0x1414000. */
 #define VISIBILITY_GRID 0x1413200
 #define VISIBILITY_LIMITS 0x1413E00
+/** The most a ring can hold: the 96 x 96 ground blocks of the long distance, two tiles of four 36-byte vertices
+    each. */
+#define GROUND_RING_ROOM 0x288000
 #include "ground.h"
 #include "distant_soldiers.h"
 #include "motion_sampler.h"
@@ -5563,72 +5566,6 @@ static void movie_path(WCHAR *movie)
     note_text(line);
 }
 
-static void *ring_resize(void *old, unsigned size)
-{
-    return old ? HeapReAlloc(GetProcessHeap(), 0, old, size) : HeapAlloc(GetProcessHeap(), 0, size);
-}
-/** The most a ring can hold: the 96 x 96 ground blocks of the long distance, two tiles of four 36-byte vertices
-    each. */
-#define GROUND_RING_ROOM 0x288000
-static struct ring_upload rings = {ring_resize, GROUND_RING_ROOM};
-/** The engine's record of a ring's vertex buffer, one field before the ring's base. It locks size bytes, takes the
-    ring's end from size after the Lock (0x5B3FA7), and makes the buffer again at size after a Reset. */
-struct ground_buffer {
-    u32 stock[3];
-    void *buffer;
-    u32 more, size;
-};
-#define GROUND_BUFFER(field) (((struct ground_buffer **)(field))[-1])
-
-/** A larger buffer for an open ring that holds used bytes, in place of the one it had. */
-static void ring_grow(struct ru_slot *s, u32 used)
-{
-    typedef long(__stdcall *create_fn)(void *, u32, u32, u32, u32, void **, void *);
-    static int noted;
-    struct ground_buffer *g = GROUND_BUFFER(s->field);
-    u32 desc[6] = {0}, size = (used + used / 4 + 0xFFFF) & ~0xFFFFu;
-    void *device = 0, *larger = 0;
-    long result;
-    COM(s->buffer, RU_DESC, 2)(s->buffer, (u32)desc);
-    g->size = desc[4];
-    if (used <= desc[4] || COM(s->buffer, BUFFER_GET_DEVICE, 2)(s->buffer, (u32)&device) < 0)
-        return;
-    size = size < GROUND_RING_ROOM ? size : GROUND_RING_ROOM;
-    result = ((create_fn)(*(void ***)device)[DEVICE_CREATE_VERTEX_BUFFER])(device, size, desc[2], desc[5], desc[3],
-                                                                           &larger, 0);
-    COM(device, UNKNOWN_RELEASE, 1)(device);
-    if (result < 0) {
-        if (!noted)
-            noted = 1, note_value("ground ring: not grown, part of the ground is missing", (u32)result);
-        return;
-    }
-    COM(s->buffer, UNKNOWN_RELEASE, 1)(s->buffer);
-    g->buffer = s->buffer = larger, g->size = size;
-}
-
-static long __stdcall ring_lock(void *buffer, u32 offset, u32 size, void **out, u32 flags)
-{
-    static int noted;
-    u32 used;
-    long r = ru_lock(&rings, buffer, size, out, flags);
-    /* All six ring Locks push offset 0 (0x5B3F99 to 0x5B42ED). */
-    (void)offset;
-    if (rings.full && !noted)
-        noted = 1, note_value("ground rings: a ring locked in place, with no room for its copy", rings.full);
-    if (r >= 0 && ru_open(&rings, buffer, &used))
-        GROUND_BUFFER(out)->size = GROUND_RING_ROOM;
-    return r;
-}
-
-static long __stdcall ring_unlock(void *buffer)
-{
-    u32 used;
-    struct ru_slot *s = ru_open(&rings, buffer, &used);
-    if (s)
-        ring_grow(s, used), buffer = s->buffer;
-    return ru_unlock(&rings, buffer);
-}
-
 #define STAGE_LINE_MUSIC 0x4F4FF4
 #define STAGE_LINE_EFFECTS 0x4F5015
 #define FADE_BGM_LEVEL ((void (*)(u32))0x514200)
@@ -5844,12 +5781,8 @@ static int always(u32 id, struct frame *f, u32 *replace)
             formations(ground_device);
         return 1;
     case HOOK_GROUND_LAYER_BUILD:
-        if (ground_extended && ground_reuse(f))
+        if (ground_extended && ground_layers(f))
             f->eax = f->arg[1], *replace = 1;
-        return 1;
-    case HOOK_GROUND_LAYER_DONE:
-        if (recording && *(u32 *)(f->esp + 0x88) == 2)
-            ground_store();
         return 1;
     case HOOK_GROUND_PASS:
         *replace = ground_extended && FRAME_RUNS_EXTRA_TICKS && !FRAME_ON_DRAWN_TICK;

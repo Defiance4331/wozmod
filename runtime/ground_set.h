@@ -1,0 +1,27 @@
+#ifndef WOZMOD_GROUND_SET_H
+#define WOZMOD_GROUND_SET_H
+
+#include <string.h>
+
+#define GROUND_SIDE 96
+
+/** What the tiles of one ring set were built from, and what the scene needs of them again. While valid, the set's
+    vertex buffers hold those tiles and its commands are sorted. */
+struct ground_set {
+    struct ground_key {
+        unsigned rect, skipped, light;
+        float tints[10][4];
+        unsigned grid[GROUND_SIDE][4];
+        unsigned char mask[0x1e90];
+    } key;
+    int valid;
+    unsigned count[6];
+    float box[8];
+};
+
+/** Whether the set already holds the tiles of now. alone: nothing else, like water, has written to its open rings. */
+static int ground_holds(const struct ground_set *set, const struct ground_key *now, int alone)
+{
+    return alone && set->valid && !memcmp(now, &set->key, sizeof *now);
+}
+#endif

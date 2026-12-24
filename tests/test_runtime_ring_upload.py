@@ -189,27 +189,21 @@ int batch(unsigned short *out, unsigned *bounds, unsigned first, unsigned count,
 
 
 def test_ground_cache_requires_a_complete_pass_with_unchanged_inputs(c_library):
-    lib = c_library("ground_cache", r'''
-#include <stdlib.h>
-#include "ground_cache.h"
-int reuse(unsigned change) {
-    struct ground_cache *cache = calloc(1, sizeof *cache + 100);
-    struct ground_pass pass = {0};
-    unsigned char source[100] = {0};
-    unsigned bounds[8] = {0};
-    cache->valid = change != 1;
-    cache->source_size = 100;
-    if (change == 2) pass.grid[sizeof pass.grid - 1] = 1;
-    if (change == 3) pass.mask[sizeof pass.mask - 1] = 1;
-    if (change == 4) pass.lighting[5] = 1;
-    if (change == 5) pass.filter = 1;
-    if (change == 6) pass.rect = 1;
-    if (change == 7) source[99] = 1;
-    if (change == 8) bounds[6] = 1;
-    int match = ground_matches(cache, &pass, bounds, source, change == 9 ? 99 : 100);
-    free(cache);
-    return match;
+    """Bug: a key compared short or without a field, or a set that lost its tiles or got water, keeps old ground."""
+    lib = c_library("ground_set", r'''
+#include "ground_set.h"
+int holds(unsigned change) {
+    static struct ground_set set;
+    struct ground_key now;
+    memset(&now, 0, sizeof now);
+    set.valid = change != 1;
+    if (change == 2) now.rect = 1;
+    if (change == 3) now.skipped = 1;
+    if (change == 4) now.light = 1;
+    if (change == 5) now.tints[9][3] = 1;
+    if (change == 6) now.grid[GROUND_SIDE - 1][3] = 1;
+    if (change == 7) now.mask[sizeof now.mask - 1] = 1;
+    return ground_holds(&set, &now, change != 8);
 }
 ''')
-    assert lib.reuse(0) == 1
-    assert all(lib.reuse(change) == 0 for change in range(1, 10))
+    assert [change for change in range(9) if lib.holds(change)] == [0]
