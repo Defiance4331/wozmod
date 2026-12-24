@@ -23,7 +23,7 @@ from wozmod.runtime.prompts import PROMPT_SLOTS, STICK_ITEMS
 from wozmod.runtime.draw_distance import DRAW_DISTANCE
 from wozmod.runtime.runtime_edits import (
     ALLY_ATTACKS, CODE_EDITS, DEPTH_KEY, FOG_COLOUR, FONT_ROUTE, LINE_LIST, LIP_SAMPLE, PAD_CAMERA, PATH_CELLS,
-    SAVED_PAD, SE_PRECISION, SHADER_HANDLES, SHOTS_END, SOUND_3D, SQUARE_ROOT, STAGE_DUCK, STANDARD_CAMERA,
+    SAVED_PAD, SE_PRECISION, SHADER_HANDLES, SHADOWS_ONCE, SHOTS_END, SOUND_3D, SQUARE_ROOT, STAGE_DUCK, STANDARD_CAMERA,
     SYNC_INPUT_AFTER_PRESENT, UNUSED_MEMORY, V101_FIXES, camp_plate_edits, settings_rows,
 )
 from wozmod.runtime import camp_plate
@@ -188,9 +188,9 @@ def test_build_puts_each_edit_list_in_its_text_mode_group(stock_builds, variant:
     """Bugs: a release build keeps the cursor slot of a compiled-out row (MOVING CAMERA FIX); the Japanese text mode (no
     English group) leaves the Xbox defaults without the camera, version 1.01's menu fixes, enemy sounds that mute past
     their max distance, the path search's empty cell lists, the ends of shots, the sky's fog colour, the slower square
-    root and lip sample, or the crashes above 2 GB; an edit outside these lists reaches a build; a requested define or
-    its hooks do not reach the compiler. The build also checks each edit and hook against the stock bytes it replaces,
-    so a shifted address fails the fixture."""
+    root and lip sample, the second copy of the shadows, or the crashes above 2 GB; an edit outside these lists
+    reaches a build; a requested define or its hooks do not reach the compiler. The build also checks each edit and
+    hook against the stock bytes it replaces, so a shifted address fails the fixture."""
     options, expected_defines = OPTIONS[variant]
     header, defines = stock_builds[1][variant]
     assert defines == expected_defines
@@ -209,6 +209,7 @@ def test_build_puts_each_edit_list_in_its_text_mode_group(stock_builds, variant:
              "SQUARE_ROOT": (SQUARE_ROOT, {1, 2}), "LIP_SAMPLE": (LIP_SAMPLE, {1, 2}),
              "DEPTH_KEY": (DEPTH_KEY, {1, 2}),
              "DRAW_DISTANCE": (DRAW_DISTANCE, {1, 2}), "UNUSED_MEMORY": (UNUSED_MEMORY, {1, 2}),
+             "SHADOWS_ONCE": (SHADOWS_ONCE, {1, 2}),
              "camp plate": (camp_plate_edits(camp_plate.width(camp_plate.stock_plate(Path(os.environ["WOZMOD_GAME"])))),
                             {0})}
     groups = {group: set(edits) for group, edits in edit_groups(header).items()}

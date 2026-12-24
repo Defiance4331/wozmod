@@ -1140,6 +1140,22 @@ LINE_LIST = [
     (0x5B9E07, bytes.fromhex("896e08"), bytes.fromhex("894608")),
 ]
 
+# 0x5B64D0 queues every shadow caster twice, in scene+0x1154 and scene+0x1AB4, and 0x5B7330 draws both alike into one map.
+# It has a loop for the scenes with 0x801AA8 & 0x1004, as battles have (0x5B6680), and one for the others (0x5B6A31).
+# 0x5BF600 draws a see-through part again for its alpha up to 192, blended over the first. Both shadow map pixel shaders
+# (LINKDATA1 entries 10 and 11) write alpha 1, so there the second draw fails its alpha test everywhere. The shadow
+# mapper in use is at 0x140D660, set by 0x624350 and cleared by 0x624430.
+SHADOW_ALPHA_STEP = CAVE + 0x2D0
+SHADOW_ALPHA_STEP_CODE = b"".join((
+    bytes.fromhex("833d 60d64001 00"), b"\x0f" + rel32(b"\x85", SHADOW_ALPHA_STEP + 8, 0x5BF8D2),
+    bytes.fromhex("8b4650 85c0"), rel32(b"\xe9", SHADOW_ALPHA_STEP + 18, 0x5BF806)))
+SHADOWS_ONCE = [
+    (0x5B66A0, bytes.fromhex("8b4b10 8b5500"), bytes.fromhex("eb17 90909090")),
+    (0x5B6B71, bytes.fromhex("8b96c41a0000"), bytes.fromhex("eb1d 90909090")),
+    (0x5BF801, bytes.fromhex("8b4650 85c0"), rel32(b"\xe9", 0x5BF801, SHADOW_ALPHA_STEP)),
+    (SHADOW_ALPHA_STEP, b"\xcc" * len(SHADOW_ALPHA_STEP_CODE), SHADOW_ALPHA_STEP_CODE),
+]
+
 # 0x4B9960 starts one model worker and one cloth worker for every processor, and 0x4B9A76 divides the troops among them.
 # No stock code hands either kind a job, so one of each, what the game starts on one processor, does the same.
 # 0x5C9E40 allocates the game's heap and an arena that only its set-up (0x5D3919) and its end (0x5D3936) name. The game

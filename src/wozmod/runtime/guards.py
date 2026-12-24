@@ -148,6 +148,8 @@ FEATURES = (
     Feature("memory", "the game's heap", shown="memory for loading", edits=("UNUSED_MEMORY",),
             spans=((layout.DEFINES["GAME_HEAP_REFUSES"], 6), (layout.DEFINES["GAME_HEAP_FREE"], 0x5D35E7 - 0x5D3550))),
     Feature("shots", "ends of shots", shown="arrows and other shots", edits=("SHOTS_END",)),
+    Feature("shadows_once", "shadow map", shown="battle shadows", edits=("SHADOWS_ONCE",),
+            spans=((0x5B64D0, 0x5B6BA5 - 0x5B64D0), (0x5BF600, 0x5BF8FF - 0x5BF600))),
     Feature("fog_colour", "fog colour", shown="sky and screen effects", edits=("FOG_COLOUR",), calls=(0x4843D0,)),
     Feature("motion", "motion sampling", shown="character animation", edits=("SQUARE_ROOT", "LIP_SAMPLE"),
             calls=(0x4BE470, 0x623CC0, 0x4BE0E0),
