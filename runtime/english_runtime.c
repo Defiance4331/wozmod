@@ -21,6 +21,7 @@
 #include "free_space.h"
 #include "event_line.h"
 #include "voice_slots.h"
+#include "battle_log.h"
 #include "weapon_slots.h"
 #include "crowd.h"
 #include "ring_upload.h"
@@ -4753,6 +4754,9 @@ static void monitor_mode(u32 *w, u32 *h)
    be one: it reads back each of its back buffers (0x5C980C). DXVK takes the rectangle on any swap chain in a window:
    https://github.com/doitsujin/dxvk/blob/master/src/d3d9/d3d9_swapchain.cpp */
 #define D3DERR_INVALIDCALL ((long)0x8876086C)
+static long long battle_time_now(void);
+static void battle_presented(long long entered, long long returned);
+
 static HWND bars_window, picture_window;
 static int rect_refused;
 
@@ -4812,6 +4816,7 @@ static long __stdcall present(void *device, const void *from, const void *to, vo
         state_dump(device, "after reset: states");
 #endif
     long result;
+    long long entered;
     grip_frame(device, 0);
     distant_drawn = 0;
     hires_sweep(device);
@@ -4836,6 +4841,7 @@ static long __stdcall present(void *device, const void *from, const void *to, vo
         }
     }
 #endif
+    entered = battle_time_now();
     result = REAL(present_fn, device, DEVICE_PRESENT)(device, from, to, window, dirty);
 #ifdef ENRT_TEST
     if (av_at)
@@ -4845,6 +4851,7 @@ static long __stdcall present(void *device, const void *from, const void *to, vo
         note_text("display: Present refuses a destination rectangle; borderless presents into a child window");
         result = REAL(present_fn, device, DEVICE_PRESENT)(device, from, 0, view, dirty);
     }
+    battle_presented(entered, battle_time_now());
 #ifdef ENRT_BOOTLOG
     {
         static long failed = 1;
@@ -5649,6 +5656,8 @@ static void distance_limits(int extended)
     *(struct limits *)VISIBILITY_LIMITS = levels[extended];
 }
 
+#include "battle_watch.h"
+
 static int full_plus_step(int increase, u8 level, int *enabled, const WCHAR *key)
 {
     enum crowd_step step = crowd_step(GRAPHICS_QUALITY, level, *enabled, increase, !english);
@@ -5927,6 +5936,7 @@ static int always(u32 id, struct frame *f, u32 *replace)
         rebinding = 0;
         box_now ^= 1, box_count[box_now] = 0;
         tr_pump();
+        battle_pass();
 #ifdef ENRT_TEST
         enrt_test.reloads = reloads;
         test_frame();
@@ -7484,6 +7494,8 @@ BOOL WINAPI DllMain(HINSTANCE self, DWORD reason, LPVOID reserved)
         install(self);
         system_load();
     }
+    if (reason == DLL_PROCESS_DETACH)
+        battle_end("left", 0);
     if (reason == DLL_PROCESS_DETACH && sound_hooked && !sound_seen)
         note_text("sound: no stream came through the hooked audio client; the game played at the mix level");
     if (reason == DLL_PROCESS_DETACH) {

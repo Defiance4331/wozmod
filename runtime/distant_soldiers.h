@@ -37,6 +37,8 @@ static u8 *linked_horse(const u8 *rider)
 #define CAP (FIGURE_LIMIT * 6)
 static u32 last_visible[SQUADS];
 static unsigned figures;
+/** The men drawn in the last frame formations ran in. */
+static unsigned distant_men;
 /** A model without a skeleton of its own: its 44-byte entry in the game's table, and the pe_wbone index it hangs on, or
     -1 for one that bends with the horse. */
 static struct static_model {
@@ -491,7 +493,7 @@ static void formations(void *dev)
     }
     memset(totals, 0, next_key * sizeof *totals);
 
-    figures = pose_count = 0;
+    figures = pose_count = distant_men = 0;
     u32 now = battle_tick;
     scan_live(now);
     for (int pass = 0; pass < 2; pass++) {
@@ -638,6 +640,7 @@ static void formations(void *dev)
                     continue;
                 if (!live)
                     owners[i].active |= 1u << j;
+                distant_men++;
                 figure_pose[figures] = pose_count - 1;
                 unsigned variant = actor ? actor[0xeef] : soldier_texture_variant((u32)cast, RWORD(0x9c8fd0, 0), s[0x7d]);
                 u32 key = body_key(k, variant);

@@ -38,6 +38,8 @@ static void (*crash_counts)(void);
 static LPTOP_LEVEL_EXCEPTION_FILTER crash_before;
 static LPTOP_LEVEL_EXCEPTION_FILTER (WINAPI *crash_set_real)(LPTOP_LEVEL_EXCEPTION_FILTER) = SetUnhandledExceptionFilter;
 static WCHAR crash_log_path[MAX_PATH], crash_copy_path[MAX_PATH];
+/** Logs the battle that is running, if any, just before crash_keep_now copies the log. */
+static void (*crash_battle)(void);
 
 #define CRASH_STACK_DWORDS 1024
 #define CRASH_STACK_HITS 16
@@ -139,6 +141,8 @@ static void crash_keep_now(void)
     static char buffer[4096];
     DWORD got, wrote;
     HANDLE from, to;
+    if (crash_battle)
+        crash_battle();
     if (InterlockedExchange(&busy, 1))
         return;
     if (crash_counts)
