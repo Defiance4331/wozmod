@@ -109,17 +109,3 @@ static int upload_poses(void *dev)
         empty_atlas();
     return ok;
 }
-/** Binds the pose texture to vertex sampler 0. Returns nonzero when the device refuses it. */
-static int pe_bind(void *dev)
-{
-    float c5[4];
-    if (!pe_tex)
-        return 0;
-    shader_constants(c5);
-    if (RC(dev, 65, 3)(dev, 257, (u32)pe_tex) < 0)
-        return 1;
-    for (u32 t = 5; t <= 7; t++)
-        RC(dev, 69, 4)(dev, 257, t, t == 7 ? 0 : 1);
-    RC(dev, 69, 4)(dev, 257, 1, 3), RC(dev, 69, 4)(dev, 257, 2, 3);
-    return RC(dev, 94, 4)(dev, 5, (u32)c5, 1) < 0;
-}

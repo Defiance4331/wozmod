@@ -1180,6 +1180,138 @@ static void asks_for_poses(void)
                              && !requests[0].pose[0].seated && requests[1].pose[0].seated);
     pe_tex = NULL, distant_enabled = 0;
 }
+/* A device whose states are words, with a state block that names some of them. A recorded block leaves out the offset of
+   a stream, as Direct3D's does. */
+enum { SAMPLERS = 17, STREAMS = 16, RENDER = 0, VERTEX = 256, PIXEL = VERTEX + 4 * 256, SAMPLER = PIXEL + 4 * 224,
+       TEXTURE = SAMPLER + 16 * SAMPLERS, STREAM = TEXTURE + SAMPLERS, INDICES = STREAM + 4 * STREAMS, DECLARATION, SHADERS,
+       STATES = SHADERS + 2 };
+struct block { void **calls; u32 whole, kept[STATES]; u8 named[STATES]; };
+static u32 states[STATES], refused_call, lives, held_blocks, draws, blocks_of_all, recordings, capture_refused;
+static struct block *recording, own_block, whole_block;
+static u32 sets(u32 at, const void *from, u32 words)
+{
+    for (u32 i = 0; i < words; i++)
+        if (recording)
+            recording->named[at + i] = 1;
+        else
+            states[at + i] = ((const u32 *)from)[i];
+    return 0;
+}
+/* The place of a sampler, with vertex sampler 0 after the sixteen of the pixel shader. */
+static u32 unit(u32 n) { return n == 257 ? 16 : n; }
+static u32 __stdcall sets_render(void *d, u32 n, u32 v) { return sets(RENDER + n, &v, 1); }
+static u32 __stdcall sets_texture(void *d, u32 n, u32 v) { return sets(TEXTURE + unit(n), &v, 1); }
+static u32 __stdcall sets_sampler(void *d, u32 n, u32 t, u32 v) { return sets(SAMPLER + 16 * unit(n) + t, &v, 1); }
+static u32 __stdcall sets_declaration(void *d, u32 v) { return sets(DECLARATION, &v, 1); }
+static u32 __stdcall sets_vertex_shader(void *d, u32 v) { return sets(SHADERS, &v, 1); }
+static u32 __stdcall sets_pixel_shader(void *d, u32 v) { return sets(SHADERS + 1, &v, 1); }
+static u32 __stdcall sets_vertex(void *d, u32 r, const void *v, u32 n) { return sets(VERTEX + 4 * r, v, 4 * n); }
+static u32 __stdcall sets_pixel(void *d, u32 r, const void *v, u32 n) { return sets(PIXEL + 4 * r, v, 4 * n); }
+static u32 __stdcall sets_indices(void *d, u32 v) { return sets(INDICES, &v, 1); }
+static u32 __stdcall sets_frequency(void *d, u32 n, u32 v) { return sets(STREAM + 4 * n + 3, &v, 1); }
+static u32 __stdcall sets_stream(void *d, u32 n, u32 buffer, u32 offset, u32 stride)
+{
+    return sets(STREAM + 4 * n, (u32[]){buffer, stride, offset}, 3);
+}
+static u32 __stdcall gets_stream(void *d, u32 n, u32 *buffer, u32 *offset, u32 *stride)
+{
+    const u32 *s = states + STREAM + 4 * n;
+    lives++, *buffer = s[0], *stride = s[1], *offset = s[2];
+    return 0;
+}
+static u32 __stdcall captures(struct block *b)
+{
+    memcpy(b->kept, states, sizeof states);
+    return capture_refused;
+}
+static u32 __stdcall applies(struct block *b)
+{
+    for (u32 i = 0; i < STATES; i++)
+        if (b->whole || b->named[i] && !(i >= STREAM && i < INDICES && (i - STREAM) % 4 == 2))
+            states[i] = b->kept[i];
+    return 0;
+}
+static u32 __stdcall dies(void *object) { return lives--; }
+static u32 __stdcall block_dies(void *block) { return held_blocks--; }
+static u32 __stdcall begins(void *d)
+{
+    if (refused_call == 60)
+        return 0x8876086c;
+    recordings++, memset(own_block.named, 0, STATES), recording = &own_block;
+    return 0;
+}
+static u32 __stdcall ends(void *d, void **out)
+{
+    recording = NULL;
+    if (refused_call == 61)
+        return 0x8876086c;
+    held_blocks++, *out = &own_block;
+    return 0;
+}
+static u32 __stdcall makes_block(void *d, u32 type, void **out)
+{
+    blocks_of_all++, held_blocks++, whole_block.whole = 1, captures(&whole_block), *out = &whole_block;
+    return 0;
+}
+static u32 __stdcall draws_part(void *d, u32 a, u32 b, u32 c, u32 e, u32 f, u32 g) { return draws++, 0; }
+static u32 __stdcall locks_buffer(void *b, u32 a, u32 c, void **out, u32 e)
+{
+    static u8 room[4096];
+    *out = room;
+    return 0;
+}
+/* Whether two draws show both parts of a man in the game's light and leave each state and object as the game had it. */
+static int gives_back(void *dev, const char *who)
+{
+    static u32 game_states[STATES];
+    static void *object_calls[16] = {[2] = dies};
+    static void **objects[2] = {object_calls, object_calls};
+    int same = 1;
+    draws = blocks_of_all = recordings = 0;
+    for (u32 round = 0; round < 2; round++) {
+        for (u32 i = 0; i < STATES; i++)
+            states[i] = 0x5a000000 + 0x10000 * round + i;
+        states[STREAM] = (u32)(objects + round), states[STREAM + 4] = (u32)(objects + !round);
+        memcpy(game_states, states, sizeof states);
+        u32 before = lives;
+        same &= draw_batch(dev, view) && lives == before && held_blocks == !!own_states;
+        for (u32 i = 0; i < STATES; i++)
+            if (states[i] != game_states[i])
+                same = 0, fprintf(stderr, "%s: state %u is %x, was %x\n", who, i, states[i], game_states[i]);
+    }
+    return same && draws == 6;
+}
+static void keeps_states(void)
+{
+    static void *calls[120], *block_calls[8] = {[2] = block_dies, [4] = captures, [5] = applies};
+    static void *buffer_calls[16] = {[2] = dies, [11] = locks_buffer, [12] = unlocks};
+    static void **dev = calls, **buffer = buffer_calls;
+    static void *texture[1] = {buffer_calls}, *pixels_of[1] = {texture}, *list[1] = {pixels_of};
+    static void *textures[5] = {[2] = (void *)1, [4] = list};
+    static const float tint[12];
+    own_block.calls = whole_block.calls = block_calls;
+    calls[23] = makes_texture, calls[57] = sets_render, calls[59] = makes_block, calls[60] = begins, calls[61] = ends, calls[65] = sets_texture;
+    calls[69] = sets_sampler, calls[82] = draws_part, calls[87] = sets_declaration, calls[92] = sets_vertex_shader;
+    calls[94] = sets_vertex, calls[100] = sets_stream, calls[101] = gets_stream, calls[102] = sets_frequency;
+    calls[104] = sets_indices, calls[107] = sets_pixel_shader, calls[109] = sets_pixel;
+    RP(0x8b6b24, 0) = (u8 *)textures, RWORD(0x8b6b40, 0) = 1;
+    pose_count = 0, figures = 1, keys[0] = 0, totals[0] = 1;
+    material = rv = rp = rd = stream = &buffer, pe_tex = NULL, no_texture = 0;
+    bank[0] = (struct resident){.vb = &buffer, .ib = &buffer, .parts = 2, .opaque = 1,
+                                .range = {{0, 3, tint}, {3, 3, tint}}};
+    upload_poses(&dev), pe_tex = &buffer;
+    printf("states_own %d\n", gives_back(&dev, "own") && recordings == 1 && !blocks_of_all);
+    int falls_back = 1;
+    for (refused_call = 60; refused_call < 62; refused_call++)
+        forget_own_states(), falls_back &= gives_back(&dev, "refused") && blocks_of_all == 2 && recordings < 2;
+    refused_call = 0, forget_own_states(), capture_refused = 0x8876086c;
+    falls_back &= gives_back(&dev, "capture") && blocks_of_all == 2;
+    printf("states_refused %d\n", falls_back);
+    capture_refused = 0, draw_batch(&dev, view);
+    int held = held_blocks;
+    clear_outfits();
+    printf("states_reset %d\n", held == 1 && !held_blocks && !own_states);
+}
 int main(void)
 {
     if (game > (u8 *)0x402850)
@@ -1216,6 +1348,7 @@ int main(void)
     printf("refused %d\n", draws_with(rvs_blend, NULL, 1) && draws_with(rvs, rvs_blend, 0));
     printf("placed %d\n", kept_after_a_move_of(40) && !kept_after_a_move_of(3000));
     asks_for_poses();
+    keeps_states();
     return 0;
 }
 """]), encoding="utf-8")
@@ -1263,6 +1396,29 @@ def test_a_card_that_refuses_the_blend_still_shows_the_men(battle):
     """Bug: Direct3D refuses the shader that blends two poses, and every distant man is gone. Or the simple shader gets
     poses to blend, and shows only the first."""
     assert battle["refused"]
+
+
+@pytest.mark.linux_only("runs the runtime's hooks through MinGW and Wine")
+@pytest.mark.skipif(os.environ.get("WOZMOD_RUNTIME_COMPILE") != "1", reason="set WOZMOD_RUNTIME_COMPILE=1")
+def test_the_draw_gives_the_game_every_state_back(battle):
+    """Bug: the draw sets a state its block does not name, or the block loses the offset of a vertex stream, and the
+    game goes on with ours. Or each frame leaves a reference behind, or saves the whole device again."""
+    assert battle["states_own"]
+
+
+@pytest.mark.linux_only("runs the runtime's hooks through MinGW and Wine")
+@pytest.mark.skipif(os.environ.get("WOZMOD_RUNTIME_COMPILE") != "1", reason="set WOZMOD_RUNTIME_COMPILE=1")
+def test_a_reset_finds_no_state_block(battle):
+    """Bug: the block outlives the clearing before a Reset, and Direct3D refuses the Reset for good."""
+    assert battle["states_reset"]
+
+
+@pytest.mark.linux_only("runs the runtime's hooks through MinGW and Wine")
+@pytest.mark.skipif(os.environ.get("WOZMOD_RUNTIME_COMPILE") != "1", reason="set WOZMOD_RUNTIME_COMPILE=1")
+def test_a_card_that_refuses_the_state_block_still_shows_the_men(battle):
+    """Bug: Direct3D refuses to record or to fill the block, and the distant men are gone, or the game keeps our
+    states."""
+    assert battle["states_refused"]
 
 
 @pytest.mark.linux_only("runs the runtime's hooks through MinGW and Wine")

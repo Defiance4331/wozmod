@@ -136,6 +136,7 @@ static void drop_gpu(void **p);
 #include "soldier_movement.h"
 #include "soldier_contact.h"
 #include "soldier_transfer.h"
+#include "soldier_device.h"
 static void remember_squad(int i, const u8 *s)
 {
     struct owner *o = owners + i;
@@ -331,6 +332,7 @@ static void drop_gpu(void **p)
 }
 static void clear_outfits(void)
 {
+    forget_own_states();
     for (int i = 0; i < KINDS; i++) {
         drop_gpu(&bank[i].vb);
         drop_gpu(&bank[i].ib);
@@ -368,31 +370,8 @@ static int res_init(void *dev)
         return 4;
     return 0;
 }
-enum { D3DRS_ZENABLE = 7, D3DRS_ZWRITEENABLE = 14, D3DRS_ALPHATESTENABLE = 15, D3DRS_SRCBLEND = 19,
-       D3DRS_DESTBLEND = 20, D3DRS_CULLMODE = 22, D3DRS_ZFUNC = 23, D3DRS_ALPHAREF = 24, D3DRS_ALPHAFUNC = 25,
-       D3DRS_ALPHABLENDENABLE = 27, D3DRS_FOGENABLE = 28, D3DRS_SEPARATEALPHABLENDENABLE = 206 };
-enum { D3DCMP_LESSEQUAL = 4, D3DCMP_GREATER = 5, D3DCULL_CW = 2, D3DBLEND_SRCALPHA = 5,
-       D3DBLEND_INVSRCALPHA = 6 };
-static int set_states(void *dev, const u32 (*states)[2], unsigned count)
-{
-    for (unsigned i = 0; i < count; i++)
-        if (RC(dev, 57, 3)(dev, states[i][0], states[i][1]) < 0)
-            return 0;
-    return 1;
-}
-/** How the parts of a model are drawn, as 0x5BF600 does it: the opaque ones, then of the see-through ones the solid
-    pixels, which hide what is behind them, and last their soft edges, which do not. */
-enum { OPAQUE_PARTS, SOLID_PIXELS, SOFT_EDGES, DRAW_STEPS };
-static const u32 step_states[DRAW_STEPS][3][2] = {
-    {{D3DRS_ALPHAFUNC, D3DCMP_GREATER}, {D3DRS_ALPHAREF, 0}, {D3DRS_ZWRITEENABLE, 1}},
-    {{D3DRS_ALPHAFUNC, D3DCMP_GREATER}, {D3DRS_ALPHAREF, 192}, {D3DRS_ZWRITEENABLE, 1}},
-    {{D3DRS_ALPHAFUNC, D3DCMP_LESSEQUAL}, {D3DRS_ALPHAREF, 192}, {D3DRS_ZWRITEENABLE, 0}},
-};
 static int render_units(void *dev, float *m)
 {
-    int why = res_init(dev);
-    if (why)
-        return why;
     struct res_item *buf = 0;
     if (RC(stream, 11, 5)(stream, 0, figures * sizeof(*buf), (u32)&buf, 0x2000) < 0)
         return 20;
@@ -404,31 +383,15 @@ static int render_units(void *dev, float *m)
     for (u32 i = 0; i < figures; i++)
         buf[offsets[keys[i]]++] = figure_item(items + i, figure_pose[i]);
     RC(stream, 12, 1)(stream);
-    static const u32 states[][2] = {{D3DRS_ZENABLE, 1},
-                                    {D3DRS_ZFUNC, D3DCMP_LESSEQUAL},
-                                    {D3DRS_FOGENABLE, 0},
-                                    {D3DRS_ALPHATESTENABLE, 1},
-                                    {D3DRS_CULLMODE, D3DCULL_CW},
-                                    {D3DRS_ALPHABLENDENABLE, 1},
-                                    {D3DRS_SRCBLEND, D3DBLEND_SRCALPHA},
-                                    {D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA},
-                                    {D3DRS_SEPARATEALPHABLENDENABLE, 0}};
-    if (!set_states(dev, states, sizeof states / sizeof *states))
-        return 21;
-    if (RC(dev, 87, 2)(dev, (u32)rd) < 0 || RC(dev, 92, 2)(dev, (u32)rv) < 0 || RC(dev, 107, 2)(dev, (u32)rp) < 0 ||
-        RC(dev, 94, 4)(dev, 0, (u32)m, 4) < 0 || RC(dev, 102, 3)(dev, 1, 0x80000001) < 0)
-        return 22;
-    if (pe_bind(dev))
-        return 28;
-    if (material) {
-        if (RC(dev, 107, 2)(dev, (u32)material) < 0 || RC(dev, 109, 4)(dev, 0, (u32)lighting, 7) < 0 ||
-            RC(dev, 109, 4)(dev, 10, (u32)lighting[10], 1) < 0 || RC(dev, 94, 4)(dev, 4, (u32)eye, 1) < 0)
-            return 26;
-    }
+    int refused = set_scene(dev, m);
+    if (refused)
+        return refused;
+    if (material && !set_light(dev, material, lighting, eye))
+        return 26;
     float base_tint[3];
     stage_base_tint(*(const u32 *)0x801AA8, *(const float *const *)0xC23918, *(const float *)0x78EDC4, base_tint);
     for (int step = 0; step < DRAW_STEPS; step++) {
-        if (!set_states(dev, step_states[step], sizeof step_states[step] / sizeof *step_states[step]))
+        if (!set_step(dev, step))
             return 21;
         for (int key = 0; key < next_key; key++) {
             u32 count = totals[key];
@@ -447,11 +410,9 @@ static int render_units(void *dev, float *m)
             void *texture = from.textures ? soldier_texture(from.textures, variant, from.texture_stride) : 0;
             if (!texture)
                 continue;
-            if (RC(dev, 65, 3)(dev, 0, (u32)texture) < 0 || RC(dev, 104, 2)(dev, (u32)b->ib) < 0 ||
-                RC(dev, 100, 5)(dev, 0, (u32)b->vb, 0, sizeof(struct pe_vertex)) < 0)
+            if (!set_mesh(dev, texture, b->vb, b->ib))
                 return 23;
-            if (RC(dev, 102, 3)(dev, 0, 0x40000000 | count) < 0 ||
-                RC(dev, 100, 5)(dev, 1, (u32)stream, (offsets[key] - count) * sizeof(*buf), sizeof(*buf)) < 0)
+            if (!set_instances(dev, stream, offsets[key] - count, count))
                 return 24;
             for (; part < end; part++) {
                 const struct surface *surface = b->range + part;
@@ -459,7 +420,7 @@ static int render_units(void *dev, float *m)
                     continue;
                 float colors[12];
                 apply_surface_tint(colors, surface->color, base_tint);
-                if (material && RC(dev, 109, 4)(dev, 7, (u32)colors, 3) < 0)
+                if (material && !set_tint(dev, colors))
                     return 27;
                 if (R7(dev, 82)(dev, 4, 0, 0, b->vertices, surface->index, surface->length / 3) < 0)
                     return 25;
@@ -474,16 +435,17 @@ static int draw_batch(void *dev, float *m)
         return 1;
     if (!upload_poses(dev))
         return 0;
-    void *state = 0;
-    if (RC(dev, 59, 3)(dev, 1, (u32)&state) < 0)
-        return 0;
-    int err = render_units(dev, m);
-    RC(dev, 102, 3)(dev, 0, 1);
-    RC(dev, 102, 3)(dev, 1, 1);
-    if (RC(state, 5, 1)(state) < 0 || err)
+    int err = res_init(dev);
+    if (err) {
         note_value("distant soldiers: draw failed", err);
-    RC(state, 2, 1)(state);
-
+        return 0;
+    }
+    struct kept_states before;
+    if (!keep_states(dev, &before))
+        return 0;
+    err = render_units(dev, m);
+    if (!give_back_states(dev, &before) || err)
+        note_value("distant soldiers: draw failed", err);
     return !err;
 }
 static void formations(void *dev)
