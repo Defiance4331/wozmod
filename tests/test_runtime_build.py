@@ -22,9 +22,9 @@ from wozmod.runtime.musou import grip_index
 from wozmod.runtime.prompts import PROMPT_SLOTS, STICK_ITEMS
 from wozmod.runtime.draw_distance import DRAW_DISTANCE
 from wozmod.runtime.runtime_edits import (
-    ALLY_ATTACKS, CODE_EDITS, FONT_ROUTE, LINE_LIST, PAD_CAMERA, PATH_CELLS, SAVED_PAD, SE_PRECISION, SHADER_HANDLES,
-    SHOTS_END, SOUND_3D, STAGE_DUCK, STANDARD_CAMERA, SYNC_INPUT_AFTER_PRESENT, V101_FIXES, camp_plate_edits,
-    settings_rows,
+    ALLY_ATTACKS, CODE_EDITS, FOG_COLOUR, FONT_ROUTE, LINE_LIST, PAD_CAMERA, PATH_CELLS, SAVED_PAD,
+    SE_PRECISION, SHADER_HANDLES, SHOTS_END, SOUND_3D, STAGE_DUCK, STANDARD_CAMERA, SYNC_INPUT_AFTER_PRESENT,
+    V101_FIXES, camp_plate_edits, settings_rows,
 )
 from wozmod.runtime import camp_plate
 
@@ -187,8 +187,9 @@ def test_allies_take_the_ordinary_action_branch_against_the_enemy_commander() ->
 def test_build_puts_each_edit_list_in_its_text_mode_group(stock_builds, variant: str) -> None:
     """Bugs: a release build keeps the cursor slot of a compiled-out row (MOVING CAMERA FIX); the Japanese text mode (no
     English group) leaves the Xbox defaults without the camera, version 1.01's menu fixes, enemy sounds that mute past
-    their max distance, the path search's empty cell lists, the ends of shots, or the crashes above 2 GB; an edit outside these lists
-    reaches a build; a requested define or its hooks do not reach the compiler. The build also checks each edit and hook
+    their max distance, the path search's empty cell lists, the ends of shots, the sky's fog colour, or the crashes
+    above 2 GB; an edit outside these lists reaches a build; a requested define or its hooks do not reach the
+    compiler. The build also checks each edit and hook
     against the stock bytes it replaces, so a shifted address fails the fixture."""
     options, expected_defines = OPTIONS[variant]
     header, defines = stock_builds[1][variant]
@@ -204,6 +205,7 @@ def test_build_puts_each_edit_list_in_its_text_mode_group(stock_builds, variant:
              "PATH_CELLS": (PATH_CELLS, {1, 2}), "SE_PRECISION": (SE_PRECISION, {1, 2}),
              "STAGE_DUCK": (STAGE_DUCK, {1, 2}), "ALLY_ATTACKS": (ALLY_ATTACKS, {1, 2}),
              "SHADER_HANDLES": (SHADER_HANDLES, {1, 2}), "LINE_LIST": (LINE_LIST, {1, 2}), "SHOTS_END": (SHOTS_END, {1, 2}),
+             "FOG_COLOUR": (FOG_COLOUR, {1, 2}),
              "DRAW_DISTANCE": (DRAW_DISTANCE, {1, 2}),
              "camp plate": (camp_plate_edits(camp_plate.width(camp_plate.stock_plate(Path(os.environ["WOZMOD_GAME"])))),
                             {0})}

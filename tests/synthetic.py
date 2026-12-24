@@ -333,9 +333,10 @@ class X86Machine:
                 self.regs["ebp"], self.regs["esp"] = self.read(self.regs["ebp"], 4), self.regs["ebp"] + 4
             elif name == "jmp":
                 eip = ops[0].imm
-            elif name == "call" and ops[0].type == self.x86.X86_OP_IMM:
+            elif name == "call":
+                target = self.get(ops[0])
                 self.push(eip)
-                self.run(ops[0].imm)
+                self.run(target)
                 eip = self.regs["eip"]
             elif name in ("je", "jne", "jbe", "jb", "jae", "jl", "jge", "jns"):
                 zero, carry, less = self.flags["zf"], self.flags["cf"], self.flags["less"]

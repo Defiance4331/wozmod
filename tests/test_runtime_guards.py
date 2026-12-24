@@ -109,7 +109,7 @@ def test_every_stock_routine_an_edit_calls_is_a_guard_of_its_feature() -> None:
         own = [(va, va + len(before)) for va, before, _ in edits]
         for va, _, after in edits:
             for instruction in disassembler.disasm(after, va):
-                if instruction.mnemonic != "call":
+                if instruction.mnemonic != "call" or not instruction.op_str.startswith("0x"):
                     continue
                 target = int(instruction.op_str, 16)
                 if not any(start <= target < end for start, end in own) and not any(

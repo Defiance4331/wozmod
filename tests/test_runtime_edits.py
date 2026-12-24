@@ -441,3 +441,29 @@ def test_a_shot_that_ends_starts_the_next_in_another_slot() -> None:
     shots.machine.run(0x42BA00)
     assert shots.flying() == {13: (shots.second, 1)}
     assert (shots.machine.regs["eip"], shots.machine.regs["esi"]) == (0xDEAD0000, shots.shooter)
+
+
+def test_every_draw_that_sets_no_fog_colour_gets_zeros_after_its_shader() -> None:
+    """Bugs: the yellow sky, a draw that keeps the constant the last shader left (a redirect to a wrong address, zeros
+    sent to another register, or sent before the bind flushes the draws still queued); a wrapper that loses the
+    renderer or leaves the stack uneven for the draw it returns to."""
+    renderer, device, methods, shader, stack = 0x20000, 0x21000, 0x22000, 0x23000, 0xFFF00
+    log, set_constants = 0x24000, 0x5F6000
+    record_bind = b"\x89\x0d" + struct.pack("<I", log) + bytes.fromhex("8b442404 a3") + struct.pack("<I", log + 4) \
+        + bytes.fromhex("31c0 31c9 31d2 c20400")
+    record_constants = b"".join(
+        bytes([0x8B, 0x44, 0x24, 4 + 4 * i, 0xA3]) + struct.pack("<I", log + 8 + 4 * i) for i in range(4)) \
+        + b"\xa1" + struct.pack("<I", log + 4) + b"\xa3" + struct.pack("<I", log + 24) + bytes.fromhex("c21000")
+    seen = {}
+    for site in runtime_edits.BINDS_WITHOUT_FOG_COLOUR:
+        machine = _stock_machine([*runtime_edits.FOG_COLOUR, (runtime_edits.BIND_PIXEL_SHADER, b"", record_bind),
+                                  (set_constants, b"", record_constants)])
+        machine.write(renderer + 0xC8, 4, device)
+        machine.write(device, 4, methods)
+        machine.write(methods + 0x1B4, 4, set_constants)
+        machine.regs.update(ecx=renderer, esi=0x1234, esp=stack - 4)
+        machine.write(stack - 4, 4, shader)
+        machine.run(site, stop=site + 5)
+        seen[hex(site)] = ([machine.read(log + 4 * i, 4) for i in range(7)], machine.regs["esi"], machine.regs["esp"])
+    wanted = ([renderer, shader, device, 0, runtime_edits.NO_FOG_COLOUR, 1, shader], 0x1234, stack)
+    assert {site: result for site, result in seen.items() if result != wanted} == {}

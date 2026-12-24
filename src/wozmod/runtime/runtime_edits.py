@@ -1150,6 +1150,21 @@ SHOTS_END = [
             bytes.fromhex("8b742418 808ebc00000004 8b86a8000000")),
 ]
 
+# The sky's pixel shader (0x5C7570 looks up its vFogColor, constant c0) blends towards the fog colour. These eight draws
+# never set it, so they blend with what the last shader left there: after star glare (0x665DE0) that can be NaN, which
+# takes the blue out of the sky. Its other five draws set it; 0x500C90 and 0x5024F0 use the zeros at 0x140D630.
+BIND_PIXEL_SHADER = 0x4843D0
+NO_FOG_COLOUR = 0x140D630
+BINDS_WITHOUT_FOG_COLOUR = (0x482F32, 0x48344E, 0x48EE79, 0x4909F9, 0x49261A, 0x498DD6, 0x4FF44F, 0x51560C)
+BIND_WITH_NO_FOG = CAVE + 0xCC0
+BIND_WITH_NO_FOG_CODE = assembled(
+    BIND_WITH_NO_FOG, bytes.fromhex("56 8bf1 ff742408"), BIND_PIXEL_SHADER,
+    bytes.fromhex("8b86c8000000 8b08 6a01 68") + p32(NO_FOG_COLOUR) + bytes.fromhex("6a00 50 ff91b4010000 5e c20400"))
+FOG_COLOUR = [
+    *[(va, rel32(b"\xe8", va, BIND_PIXEL_SHADER), rel32(b"\xe8", va, BIND_WITH_NO_FOG)) for va in BINDS_WITHOUT_FOG_COLOUR],
+    (BIND_WITH_NO_FOG, b"\xcc" * len(BIND_WITH_NO_FOG_CODE), BIND_WITH_NO_FOG_CODE),
+]
+
 STANDARD_CAMERA = [
     *detour(0x47544C, bytes.fromhex("24f8 6a01 6a00"), CAVE + 0xA40, 0x475452,
             bytes.fromhex("24f8 0c01 6a01 6a00")),
