@@ -774,7 +774,9 @@ def battle(tmp_path_factory, wine_prefix):
         re.search(r"^struct frame \{.*?^\};$", source, re.M | re.S)[0],
         "static struct tr_clock tr = {.rate = 60, .tick60 = 1, .step = 1};",
         "static int distant_drawn, all_characters = 1, full_plus_row_plus_1 = 1;",
-        "static void note_value(const char *s, u32 value) {}",
+        "static struct { char text[96]; u32 value; } told[64]; static u32 told_count;",
+        "static void note_value(const char *s, u32 value)",
+        "{ if (told_count < 64) lstrcpynA(told[told_count].text, s, 96), told[told_count].value = value; told_count++; }",
         "static void ground_stage(int extended) {}",
         "static long __stdcall grip_draw(void *d, u32 a, u32 b, u32 c, u32 e, u32 f, u32 g) { return 0; }",
         '#include "distant_soldiers.h"', '#include "squad_budget.h"',
@@ -1067,6 +1069,7 @@ static long __stdcall makes(void *dev, const void *what, const void **out)
     *out = what;
     return 0;
 }
+static long __stdcall refuses(void *dev, const void *what, const void **out) { return 0x8876086c; }
 static long __stdcall makes_buffer(void *dev, u32 a, u32 b, u32 c, u32 d, const void **out, u32 e) { return 0; }
 /* Whether the men are drawn, and with that shader, where Direct3D refuses the other. */
 static int draws_with(const void *shader, const void *refused, int blending)
@@ -1312,6 +1315,43 @@ static void keeps_states(void)
     clear_outfits();
     printf("states_reset %d\n", held == 1 && !held_blocks && !own_states);
 }
+static long __stdcall saves_states(void *dev, u32 kind, const void **out)
+{
+    static const void *calls[6];
+    static const void **state = calls;
+    extern long __stdcall takes_one(void *);
+    calls[2] = calls[5] = takes_one, *out = &state;
+    return 0;
+}
+long __stdcall takes_one(void *object) { return 0; }
+static long __stdcall takes_three(void *dev, u32 a, u32 b) { return 0; }
+/* The lines of a card that refuses the shaders for two frames, then only the second one for two. */
+static void tells_of_faults(void)
+{
+    static const void *calls[120];
+    static const void **dev = calls;
+    float m[16] = {0};
+    calls[91] = calls[106] = calls[86] = makes, calls[26] = makes_buffer, calls[23] = makes_texture;
+    calls[59] = saves_states, calls[102] = takes_three;
+    for (int resets = 0; resets < 2; resets++) {
+        rv = rp = NULL, pe_tex = NULL, no_texture = pose_count = 0, figures = 1;
+        told_count = 0, notes_again(), refused_shader = rvs_blend;
+        for (int frame = 0; frame < 4; frame++) {
+            rv = NULL, calls[91] = frame < 2 ? refuses : makes, calls[106] = refuses;
+            draw_batch(&dev, m);
+        }
+    }
+    int failed[3] = {0}, mixes = 0, rows = 0;
+    for (u32 i = 0; i < told_count && i < 64; i++) {
+        if (!lstrcmpA(told[i].text, "distant soldiers: draw failed") && told[i].value < 3)
+            failed[told[i].value]++;
+        mixes += !lstrcmpA(told[i].text, "distant soldiers: Direct3D refused the shader that mixes two poses")
+                 && told[i].value == 0x8876086c;
+        rows += !lstrcmpA(told[i].text, "distant soldiers: pose texture of 4096 rows") && !told[i].value;
+    }
+    printf("told_once %d\n", failed[1] == 1 && failed[2] == 1 && mixes == 1 && rows == 1 && told_count == 4);
+    figures = 0, rv = rp = NULL, pe_tex = NULL;
+}
 int main(void)
 {
     if (game > (u8 *)0x402850)
@@ -1347,6 +1387,7 @@ int main(void)
     comes_back_in_a_change();
     printf("refused %d\n", draws_with(rvs_blend, NULL, 1) && draws_with(rvs, rvs_blend, 0));
     printf("placed %d\n", kept_after_a_move_of(40) && !kept_after_a_move_of(3000));
+    tells_of_faults();
     asks_for_poses();
     keeps_states();
     return 0;
@@ -1419,6 +1460,14 @@ def test_a_card_that_refuses_the_state_block_still_shows_the_men(battle):
     """Bug: Direct3D refuses to record or to fill the block, and the distant men are gone, or the game keeps our
     states."""
     assert battle["states_refused"]
+
+
+@pytest.mark.linux_only("runs the runtime's hooks through MinGW and Wine")
+@pytest.mark.skipif(os.environ.get("WOZMOD_RUNTIME_COMPILE") != "1", reason="set WOZMOD_RUNTIME_COMPILE=1")
+def test_a_fault_of_every_frame_is_logged_once(battle):
+    """Bugs: a card that refuses the men gets a file write in every frame; a second, different fault is taken for the
+    first and never logged; or a Reset, which may bring a fault of its own, leaves the log silent."""
+    assert battle["told_once"]
 
 
 @pytest.mark.linux_only("runs the runtime's hooks through MinGW and Wine")

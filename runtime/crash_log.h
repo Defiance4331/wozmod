@@ -33,6 +33,8 @@ static inline void keep_crash_log(const WCHAR *log, const WCHAR *crash)
 /** Writes one log line: text, then *value unless value is null. */
 typedef void (*crash_line_fn)(const char *text, const unsigned int *value);
 static crash_line_fn crash_line;
+/** Logs what a run counted, just before a crash's log is copied; may be null. */
+static void (*crash_counts)(void);
 static LPTOP_LEVEL_EXCEPTION_FILTER crash_before;
 static LPTOP_LEVEL_EXCEPTION_FILTER (WINAPI *crash_set_real)(LPTOP_LEVEL_EXCEPTION_FILTER) = SetUnhandledExceptionFilter;
 static WCHAR crash_log_path[MAX_PATH], crash_copy_path[MAX_PATH];
@@ -139,6 +141,8 @@ static void crash_keep_now(void)
     HANDLE from, to;
     if (InterlockedExchange(&busy, 1))
         return;
+    if (crash_counts)
+        crash_counts();
     from = CreateFileW(crash_log_path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, 0, OPEN_EXISTING, 0, 0);
     if (from != INVALID_HANDLE_VALUE) {
         to = CreateFileW(crash_copy_path, GENERIC_WRITE, FILE_SHARE_READ, 0, CREATE_ALWAYS, 0, 0);

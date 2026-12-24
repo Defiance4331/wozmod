@@ -128,21 +128,25 @@ static int keep_own_states(void *dev, struct kept_states *k)
         drop_streams(k);
     return ok;
 }
-/** Keeps the game's states in k, for one give_back_states. Returns 0 when Direct3D cannot, and nothing may be drawn. */
-static int keep_states(void *dev, struct kept_states *k)
+/** Keeps the game's states in k, for one give_back_states. Returns Direct3D's error, below 0, when it cannot, and nothing
+    may be drawn. */
+static long keep_states(void *dev, struct kept_states *k)
 {
     *k = (struct kept_states){0};
-    return keep_own_states(dev, k) || RC(dev, 59, 3)(dev, 1, (u32)&k->whole) >= 0;
+    return keep_own_states(dev, k) ? 0 : (long)RC(dev, 59, 3)(dev, 1, (u32)&k->whole);
 }
-static int give_back_states(void *dev, struct kept_states *k)
+/** Returns Direct3D's last error, below 0, when a state did not come back. */
+static long give_back_states(void *dev, struct kept_states *k)
 {
     RC(dev, 102, 3)(dev, 0, 1);
     RC(dev, 102, 3)(dev, 1, 1);
     void *block = k->whole ? k->whole : own_states;
-    int ok = RC(block, 5, 1)(block) >= 0;
-    for (u32 i = 0; i < 2 && !k->whole; i++)
-        ok &= RC(dev, 100, 5)(dev, i, (u32)k->streams[i].buffer, k->streams[i].offset, k->streams[i].stride) >= 0;
+    long result = RC(block, 5, 1)(block);
+    for (u32 i = 0; i < 2 && !k->whole; i++) {
+        long placed = RC(dev, 100, 5)(dev, i, (u32)k->streams[i].buffer, k->streams[i].offset, k->streams[i].stride);
+        result = placed < 0 ? placed : result;
+    }
     drop_streams(k);
     drop_gpu(&k->whole);
-    return ok;
+    return result;
 }

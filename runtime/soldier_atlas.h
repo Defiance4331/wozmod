@@ -52,19 +52,18 @@ static void pe_clear(void)
 static int upload_poses(void *dev)
 {
     typedef long(__stdcall * com9)(void *, u32, u32, u32, u32, u32, u32, u32, u32);
-    static unsigned made, refused;
+    static unsigned made;
     plan_rows();
     if (pe_tex && made != pe_rows)
         drop_gpu(&pe_tex);
     while (!pe_tex) {
         long result = RC(dev, 23, 9)(dev, PE_W, pe_rows, 1, 0, 116, 1, (u32)&pe_tex, 0);
+        note_pose_rows(pe_rows, result);
         if (result >= 0) {
-            made = pe_rows, refused = 0;
+            made = pe_rows;
             break;
         }
-        if (refused != pe_rows)
-            note_value("distant soldiers: Direct3D refused a pose texture of this height:", pe_rows);
-        refused = pe_rows, pe_tex = 0;
+        pe_tex = 0;
         if (!plan_lower()) {
             empty_atlas();
             return 0;
@@ -80,20 +79,25 @@ static int upload_poses(void *dev)
     const struct pose_slot *last = missing[missing_count - 1];
     unsigned first = (unsigned)(missing[0] - atlas);
     RECT rect = {0, first, PE_W, (unsigned)(last - atlas) + last->pose.lines};
-    int ok = RC(pe_tex, 19, 5)(pe_tex, 0, (u32)&lock, (u32)&rect, 0) >= 0;
-    if (ok) {
+    long result = RC(pe_tex, 19, 5)(pe_tex, 0, (u32)&lock, (u32)&rect, 0);
+    int ok = result >= 0;
+    if (!ok)
+        note_once("distant soldiers: not drawn, their pose texture did not open", result);
+    else {
         for (unsigned i = 0; i < missing_count; i++) {
             const struct pose *p = &missing[i]->pose;
             unsigned row = (unsigned)(missing[i] - atlas);
             const float *root = p->seated ? pe_identity : (const float *)0x140a2f0;
             unsigned bones = pe_eval_at(&draw_pose, p->model, p->set, p->entry, p->clip, p->frame, &p->from, root);
             if (!bones) {
+                note_once("distant soldiers: not drawn, the game gave no pose for a model", 0);
                 ok = 0;
                 break;
             }
             if (p->model == HORSE_MODEL) {
                 int joint = pe_local(pe_skeleton(RP(0x8b6b3c, 188 * p->model)), 5);
                 if ((unsigned)joint >= bones) {
+                    note_once("distant soldiers: not drawn, a horse has no saddle", 0);
                     ok = 0;
                     break;
                 }
@@ -102,8 +106,10 @@ static int upload_poses(void *dev)
             const u8 *inv = RP(RP(0x8b6b3c, 188 * p->model), 64);
             pe_skin_row(pe_models + p->model, inv, (float *)(lock.bits + (row - first) * lock.pitch), lock.pitch / 4);
         }
-        if (RC(pe_tex, 20, 2)(pe_tex, 0) < 0)
+        if ((result = RC(pe_tex, 20, 2)(pe_tex, 0)) < 0) {
+            note_once("distant soldiers: not drawn, their pose texture did not close", result);
             ok = 0;
+        }
     }
     if (!ok)
         empty_atlas();

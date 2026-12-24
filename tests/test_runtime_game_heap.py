@@ -41,7 +41,8 @@ static u32 lent(void)
 int main(int argc, char **argv)
 {
     static struct { u8 *p; u32 size; u8 mark; } live[48];
-    u32 at, i, j, k, inside = 0, outside = 0, before;
+    u32 at, i, j, k, inside = 0, outside = 0, before, held = 0, most = 0;
+    char line[96], counted[96];
     u8 *code = (u8 *)0x5D3420;
     DWORD old;
     FILE *f = fopen("heap.bin", "rb");
@@ -63,6 +64,8 @@ int main(int argc, char **argv)
             for (j = 0; j < live[k].size + SPARE; j++)
                 if (live[k].p[j] != live[k].mark)
                     return printf("block %u lost its data\n", i), 1;
+            if (live[k].p < room || live[k].p >= room + ROOM)
+                held -= live[k].size;
             give(live[k].p), live[k].p = 0;
             continue;
         }
@@ -73,7 +76,7 @@ int main(int argc, char **argv)
         if (live[k].p >= room && live[k].p < room + ROOM)
             inside++;
         else
-            for (outside++, j = 0; j < live[k].size; j++)
+            for (outside++, held += live[k].size, most = held > most ? held : most, j = 0; j < live[k].size; j++)
                 if (live[k].p[j])
                     return printf("block %u is not zeroed\n", i), 1;
         memset(live[k].p, live[k].mark, live[k].size + SPARE);
@@ -81,6 +84,8 @@ int main(int argc, char **argv)
     for (k = 0; k < 48; k++)
         give(live[k].p);
     printf("both served %d, free %u, kept %u\n", inside > 1000 && outside > 1000, heap[4], lent() - before);
+    wsprintfA(counted, "game heap: %u requests outside its fixed block, at most %u KB at once", outside, (most + 1023) / 1024);
+    printf("counted %d, held %u, tells %d\n", (u32)heap_most == most, (u32)heap_bytes, !strcmp(heap_line(line), counted));
     return 0;
 }
 """
@@ -127,8 +132,9 @@ class TestFullHeap:
     def test_it_lends_from_the_process_and_takes_every_block_back(self, heap_program):
         """Bugs: a lent block freed as one of the heap's own (the game's free walks off its list and crashes) or never
         freed; a texture's 64-byte alignment lost; old bytes in a block the game expects clear; fewer spare bytes
-        behind a block than the game's own leave, so a write one past the end damages the process heap."""
-        assert heap_program() == ["both served 1, free 1048560, kept 0"]
+        behind a block than the game's own leave, so a write one past the end damages the process heap; the most bytes
+        lent at once counts blocks already given back, falls with them, or misses the highest moment."""
+        assert heap_program() == ["both served 1, free 1048560, kept 0", "counted 1, held 0, tells 1"]
 
     def test_it_refuses_as_the_game_did_and_logs_it_when_the_process_is_out_of_memory_too(self, heap_program):
         """Bug: the failed block's address is worked out from 0, so the game writes to a wild address with no line in

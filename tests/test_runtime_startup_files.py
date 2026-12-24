@@ -30,6 +30,7 @@ int record_names(const char *json, char *out, unsigned size)
     }
     return next < 0 ? -1 : count;
 }
+int version(const char *json, char *out, unsigned size) { return record_version(json, out, size); }
 int table(const unsigned *t, unsigned size) { return table_ok(t, size); }
 int slots(const unsigned char *d, unsigned size) { return slots_ok(d, size); }
 int gains(const unsigned char *d, unsigned size) { return gains_ok(d, size); }
@@ -45,6 +46,7 @@ int package(const unsigned char *d, unsigned size, const unsigned char *slots, u
 def files(c_library):
     lib = c_library("startup_files", GLUE)
     lib.record_names.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint]
+    lib.version.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint]
     lib.table.argtypes = [ctypes.c_char_p, ctypes.c_uint]
     lib.slots.argtypes = [ctypes.c_char_p, ctypes.c_uint]
     lib.gains.argtypes = [ctypes.c_char_p, ctypes.c_uint]
@@ -98,6 +100,20 @@ def test_the_dll_reads_the_records_own_file_list_wherever_its_sections_put_their
     got = {case: _names(files, json.dumps(record, indent=1).encode()) for case, record in records.items()}
     assert got == {"format 1": sorted(listed), "format 2, steps first": sorted(listed),
                    "format 2, steps after": sorted(listed), "only a section's list": None}
+
+
+def test_the_dll_reads_which_version_wrote_the_record(files):
+    """Bugs: a section's version is taken for wozmod's, one that does not fit writes past the line's buffer, or a record
+    without one leaves the buffer as it was and says it is read."""
+    def version(record: dict) -> bytes | None:
+        out = ctypes.create_string_buffer(b"-" * 8)
+        found = files.version(json.dumps(record, indent=1).encode(), out, 8)
+        assert out.raw[8:] == b"\0"
+        return out.value if found else None
+
+    step = {"steps": {"text": {"version": "9"}}}
+    assert [version(r) for r in (step | {"version": "0.4.0"}, step, {"version": "1.2.345"}, {"version": "1.2.3456"},
+                                 {"version": 4})] == [b"0.4.0", None, b"1.2.345", None, None]
 
 
 def test_the_dll_takes_the_table_the_build_writes_and_refuses_one_cut_short(files):

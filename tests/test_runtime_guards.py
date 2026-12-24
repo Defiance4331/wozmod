@@ -367,13 +367,14 @@ def test_a_run_wozmod_turns_off_logs_no_line_that_says_it_serves_anything(releas
     """Bug: a check logs what it found as if wozmod used it (the entry index's "entries served" line) before all the
     checks have decided, so the log of a run that turned wozmod off reads as if wozmod were serving its files. The
     release DLL runs under Wine in a stand-in game whose code differs from stock, with an install that has one entry
-    and none of the other files: besides its start, its refusals and its exit, the log holds the off line only."""
+    and none of the other files: besides its start, the PC, its refusals and its exit, the log holds the off line
+    only."""
     _, dll = release
     (tmp_path / "game/wozmod/entries").mkdir(parents=True)
     (tmp_path / "game/wozmod/entries/12.bin").write_bytes(b"entry")
     lines = (run_stand_in(dll, tmp_path, wine_prefix) / "wozmod/runtime.log").read_text(encoding="ascii").splitlines()
     assert any(line.startswith("refused: core, the code differs from stock at") for line in lines)
-    assert [line for line in lines[1:] if not line.startswith(("refused: ", "process exit"))] == [
+    assert [line for line in lines[1:] if not line.startswith(("system: ", "refused: ", "process exit"))] == [
         "wozmod is off: it patched nothing, and the game runs as stock"]
 
 

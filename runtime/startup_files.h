@@ -23,11 +23,10 @@ static inline int table_ok(const unsigned *t, unsigned size)
         && t[1] <= size - 4 && t[t[1] / 4] <= (size - t[1]) / 4 - 1;
 }
 
-/** Where the first key of the top-level "files" object starts in the install record, or 0. json is wozmod/install.json
-    (wozmod.install._write_manifest), NUL-ended. Later formats may hold "files" keys in sections of their own. */
-static inline const char *record_files(const char *json)
+/** Where the value of a top-level key, given with its quotes, starts in the install record, or 0. json is
+    wozmod/install.json (wozmod.install._write_manifest), NUL-ended. Sections may hold the same keys of their own. */
+static inline const char *record_value(const char *json, const char *key)
 {
-    static const char key[] = "\"files\"";
     const char *p = record_space(json), *end;
     unsigned depth = 0, i;
     if (*p != '{')
@@ -49,12 +48,34 @@ static inline const char *record_files(const char *json)
             ;
         i = !key[i] && p + i == end;
         p = record_space(end);
-        if (i && depth == 1 && *p == ':') {
-            p = record_space(p + 1);
-            return *p == '{' ? p + 1 : 0;
-        }
+        if (i && depth == 1 && *p == ':')
+            return record_space(p + 1);
     }
     return 0;
+}
+
+/** Where the first key of the record's "files" object starts, or 0. */
+static inline const char *record_files(const char *json)
+{
+    const char *p = record_value(json, "\"files\"");
+    return p && *p == '{' ? p + 1 : 0;
+}
+
+/** Copies the version of wozmod that wrote the record into out (size bytes, NUL-ended). Returns 0 where the record has
+    none that fits. */
+static inline int record_version(const char *json, char *out, unsigned size)
+{
+    const char *p = record_value(json, "\"version\"");
+    unsigned n = 0;
+    if (!p || *p++ != '"')
+        return 0;
+    for (; *p != '"'; p++) {
+        if (*p == '\\' || (unsigned char)*p < 0x20 || n + 1 >= size)
+            return 0;
+        out[n++] = *p;
+    }
+    out[n] = 0;
+    return n > 0;
 }
 
 /** Copies the next file's path at *at into out (size bytes, NUL-ended, '/' as written) and moves *at past it: 1.

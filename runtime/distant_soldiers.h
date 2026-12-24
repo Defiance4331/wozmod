@@ -1,4 +1,5 @@
 static int distant_enabled;
+#include "pc_log.h"
 #include "soldier_shader.h"
 #include "soldier_vertex.h"
 #include "soldier_lighting.h"
@@ -358,7 +359,12 @@ static void clear_outfits(void)
 static int res_init(void *dev)
 {
     if (!rv) {
-        blends = RC(dev, 91, 3)(dev, (u32)rvs_blend, (u32)&rv) >= 0;
+        long result = RC(dev, 91, 3)(dev, (u32)rvs_blend, (u32)&rv);
+        blends = result >= 0;
+        if (blends)
+            note_once("distant soldiers: Direct3D took the shader that mixes two poses", 0);
+        else
+            note_once("distant soldiers: Direct3D refused the shader that mixes two poses", result);
         if (!blends && RC(dev, 91, 3)(dev, (u32)rvs, (u32)&rv) < 0)
             return 1;
     }
@@ -400,16 +406,23 @@ static int render_units(void *dev, float *m)
             /* The six coats share one mesh (0x46AE6C). */
             int k = key >= WEAPON_BASE ? key_mesh[key] : key >= HORSE_MODEL ? HORSE_MODEL : key;
             struct resident *b = bank + k;
-            if (!b->vb && (step || pe_mesh(dev, k, b)))
-                continue;
+            if (!b->vb) {
+                int fault = step ? 0 : pe_mesh(dev, k, b);
+                if (fault)
+                    note_once("distant soldiers: a model left out, its mesh failed", fault);
+                if (step || fault)
+                    continue;
+            }
             u32 part = step ? b->opaque : 0, end = step ? b->parts : b->opaque;
             if (part == end)
                 continue;
             struct mesh_source from = mesh_source(k);
             unsigned variant = key >= WEAPON_BASE ? key_variant[key] : key - k;
             void *texture = from.textures ? soldier_texture(from.textures, variant, from.texture_stride) : 0;
-            if (!texture)
+            if (!texture) {
+                note_once("distant soldiers: a model left out, it has no texture", 0);
                 continue;
+            }
             if (!set_mesh(dev, texture, b->vb, b->ib))
                 return 23;
             if (!set_instances(dev, stream, offsets[key] - count, count))
@@ -437,15 +450,20 @@ static int draw_batch(void *dev, float *m)
         return 0;
     int err = res_init(dev);
     if (err) {
-        note_value("distant soldiers: draw failed", err);
+        note_once("distant soldiers: draw failed", err);
         return 0;
     }
     struct kept_states before;
-    if (!keep_states(dev, &before))
+    long result = keep_states(dev, &before);
+    if (result < 0) {
+        note_once("distant soldiers: not drawn, the game's drawing states were not saved", result);
         return 0;
+    }
     err = render_units(dev, m);
-    if (!give_back_states(dev, &before) || err)
-        note_value("distant soldiers: draw failed", err);
+    if (err)
+        note_once("distant soldiers: draw failed", err);
+    if ((result = give_back_states(dev, &before)) < 0)
+        note_once("distant soldiers: the game's drawing states did not come back", result);
     return !err;
 }
 static void formations(void *dev)
@@ -455,7 +473,11 @@ static void formations(void *dev)
     distant_drawn = 1;
     lit_this_frame = 0;
     float m[16], fog[4];
-    if (RC(dev, 95, 4)(dev, 0, (u32)m, 4) < 0 || RC(dev, 95, 4)(dev, 18, (u32)fog, 1) < 0) {
+    long result = RC(dev, 95, 4)(dev, 0, (u32)m, 4);
+    if (result >= 0)
+        result = RC(dev, 95, 4)(dev, 18, (u32)fog, 1);
+    if (result < 0) {
+        note_once("distant soldiers: not drawn, Direct3D did not tell the camera or the fog", result);
         return;
     }
     float sides[4][4];
@@ -463,8 +485,10 @@ static void formations(void *dev)
     const float pixel = pixel_size(m);
     int width = *(u8 *)0xc25960, height = *(u8 *)0xc25961;
     const u8 *base = RP(0xc25910, 0);
-    if (!base)
+    if (!base) {
+        note_once("distant soldiers: not drawn, the stage has no ground", 0);
         return;
+    }
     memset(totals, 0, next_key * sizeof *totals);
 
     figures = pose_count = 0;

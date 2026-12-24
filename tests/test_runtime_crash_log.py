@@ -62,6 +62,7 @@ static void line(const char *text, const unsigned int *value)
     DWORD n;
     WriteFile(log_file, out, value ? wsprintfA(out, "%s 0x%08x\r\n", text, *value) : wsprintfA(out, "%s\r\n", text), &n, 0);
 }
+static void counts(void) { line("counted", 0); }
 static LONG WINAPI runtime_filter(EXCEPTION_POINTERS *e) { (void)e; ExitProcess(3); }
 /* The game's SetUnhandledExceptionFilter import slot, which the DLL points at crash_set_filter. */
 static LPTOP_LEVEL_EXCEPTION_FILTER (WINAPI *volatile slot)(LPTOP_LEVEL_EXCEPTION_FILTER) = crash_set_filter;
@@ -72,6 +73,7 @@ int main(int argc, char **argv)
 {
     log_file = CreateFileW(L"runtime.log", GENERIC_WRITE, FILE_SHARE_READ, 0, CREATE_ALWAYS, 0, 0);  /* as the DLL */
     crash_watch(line, L"runtime.log", L"runtime.crash.log");
+    crash_counts = counts;
     slot(runtime_filter);  /* the C runtime's start-up filter, set after ours */
     if (argc > 1 && argv[1][0] == 'e')
         runtime_exit();
@@ -147,6 +149,15 @@ def test_the_c_runtime_ending_the_run_is_logged_and_kept(tmp_path: Path, wine: d
 
 
 REGISTERS = ("eax", "ebx", "ecx", "edx", "esi", "edi", "ebp", "esp", "eip")
+
+
+@pytest.mark.skipif(os.environ.get("WOZMOD_RUNTIME_COMPILE") != "1", reason="set WOZMOD_RUNTIME_COMPILE=1")
+@pytest.mark.parametrize("end", ["read", "exit"])
+def test_what_a_run_counted_is_in_the_kept_log(tmp_path: Path, wine: dict[str, str], end: str) -> None:
+    """Bug: the counts are left out of either end, or written after the log is copied, so the player's
+    runtime.crash.log lacks them."""
+    _, _, crash, _ = _crash(tmp_path, wine, end)
+    assert (crash or b"").splitlines().count(b"counted") == 1
 
 
 @pytest.mark.skipif(os.environ.get("WOZMOD_RUNTIME_COMPILE") != "1", reason="set WOZMOD_RUNTIME_COMPILE=1")

@@ -4947,7 +4947,7 @@ static long __stdcall reset(void *device, void *params)
     if (result >= 0)
         COM(device, DEVICE_SET_VERTEX_SHADER, 2)(device, 0), COM(device, DEVICE_SET_PIXEL_SHADER, 2)(device, 0);
     if (result >= 0)
-        hires_attach(), prompts_sharpen(0);
+        hires_attach(), prompts_sharpen(0), notes_again();
     return result;
 }
 
@@ -4980,6 +4980,7 @@ static long __stdcall create_device(void *d3d, u32 adapter, u32 type, void *wind
     long result;
     present_d3d = d3d, present_adapter = adapter, present_params(params);
     result = REAL(create_device_fn, d3d, D3D_CREATE_DEVICE)(d3d, adapter, type, window, flags, params, device);
+    note_card(d3d, adapter, monitor_refresh());
 #ifdef ENRT_BOOTLOG
     {
         u32 mode[4] = {0};
@@ -7076,6 +7077,19 @@ static void guard_refused(unsigned feature, unsigned va)
     note_value(line, va);
 }
 
+/** Logs the version of wozmod that install.json names, where it names one. */
+static void note_version(void)
+{
+    WCHAR name[MAX_PATH];
+    char line[48], version[32];
+    u32 size;
+    char *json = (char *)load(path(name, L"install.json"), &size);
+    if (json && record_version(json, version, sizeof version))
+        wsprintfA(line, "wozmod %s", version), note_text(line);
+    if (json)
+        HeapFree(GetProcessHeap(), 0, json);
+}
+
 /** 1 when every file install.json lists is in place; 0 after a log line for each one missing. */
 static int record_check(void)
 {
@@ -7176,6 +7190,14 @@ static int patch(void)
     return 1;
 }
 
+/** Logs what the run counted. Nothing where wozmod is off, since the game's heap is then stock and uncounted. */
+static void note_counts(void)
+{
+    char line[96];
+    if (wozmod_on)
+        note_text(heap_line(line));
+}
+
 static void install(HINSTANCE self)
 {
     WCHAR name[MAX_PATH], crash[MAX_PATH], value[16];
@@ -7195,6 +7217,8 @@ static void install(HINSTANCE self)
     wsprintfA(started, "started %04u-%02u-%02u %02u:%02u:%02u UTC", now.wYear, now.wMonth, now.wDay, now.wHour,
               now.wMinute, now.wSecond);
     note_text(started);
+    crash_counts = note_counts;
+    note_version(), note_system();
     GetPrivateProfileStringW(L"language", L"text", L"english", value, 16, path(name, L"settings.ini"));
     text_saved = !lstrcmpiW(value, L"japanese");
     GetPrivateProfileStringW(L"language", L"voice", L"english", value, 16, name);
@@ -7453,6 +7477,8 @@ __declspec(dllexport) int WINAPI D3DPERF_EndEvent(void)
 
 BOOL WINAPI DllMain(HINSTANCE self, DWORD reason, LPVOID reserved)
 {
+    if (reason == DLL_PROCESS_DETACH)
+        note_counts();
     if (reason == DLL_PROCESS_ATTACH) {
         DisableThreadLibraryCalls(self);
         install(self);
