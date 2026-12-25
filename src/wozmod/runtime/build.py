@@ -18,8 +18,8 @@ from .latin_font import WIDTHS
 from . import camp_plate
 from .runtime_edits import (
     ALLY_ATTACKS, CODE_EDITS, DEPTH_KEY, FOG_COLOUR, FONT_ROUTE, LINE_LIST, LIP_SAMPLE, PAD_CAMERA, PATH_CELLS,
-    SAVED_PAD, SE_PRECISION, SHADER_HANDLES, SHADOWS_ONCE, SHOTS_END, SOUND_3D, SQUARE_ROOT, STAGE_DUCK, STANDARD_CAMERA,
-    SYNC_INPUT_AFTER_PRESENT, UNUSED_MEMORY, V101_FIXES, camp_plate_edits, settings_rows,
+    SAVED_PAD, SCENE_QUEUES, SE_PRECISION, SHADER_HANDLES, SHADOWS_ONCE, SHOTS_END, SOUND_3D, SQUARE_ROOT, STAGE_DUCK,
+    STANDARD_CAMERA, SYNC_INPUT_AFTER_PRESENT, UNUSED_MEMORY, V101_FIXES, camp_plate_edits, settings_rows,
 )
 
 
@@ -34,7 +34,7 @@ def edit_lists(camp_width: int, *, moving_fix: bool = False) -> list[tuple[int, 
             ("SHADER_HANDLES", SHADER_HANDLES), ("LINE_LIST", LINE_LIST),
             ("SHOTS_END", SHOTS_END), ("FOG_COLOUR", FOG_COLOUR), ("SQUARE_ROOT", SQUARE_ROOT),
             ("LIP_SAMPLE", LIP_SAMPLE), ("DEPTH_KEY", DEPTH_KEY), ("UNUSED_MEMORY", UNUSED_MEMORY),
-            ("SHADOWS_ONCE", SHADOWS_ONCE)]
+            ("SHADOWS_ONCE", SHADOWS_ONCE), ("SCENE_QUEUES", SCENE_QUEUES)]
     return [
         (ENGLISH, "FONT_ROUTE", FONT_ROUTE), (ENGLISH, "CODE_EDITS", CODE_EDITS),
         (ENGLISH, "camp plate", camp_plate_edits(camp_width)),

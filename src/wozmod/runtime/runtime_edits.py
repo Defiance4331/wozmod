@@ -1140,6 +1140,54 @@ LINE_LIST = [
     (0x5B9E07, bytes.fromhex("896e08"), bytes.fromhex("894608")),
 ]
 
+# A scene queue has a place for each packet, a state record for each place and 6,144 parts to draw (0x5B89D0), and
+# 0x5BBBE0 puts packet n in place n without a look at any of the three ends. It now leaves out a packet that has no
+# place, or whose model (packet+0x28, read as 0x5B8F90 does) has more parts than are left.
+SCENE_PACKET = 0x5BBBE0
+SCENE_PACKET_STOCK = assembled(
+    SCENE_PACKET, bytes.fromhex(
+        "53 8b5c240c 56 8bf1 8b8644020000 8340040c 57 8b38 8b0f 8d5730 8910 8b442428 83c10c 890a d98640020000"
+        "8b4c2424 8b542420 50 8bc3 85c0 51 8944241c db44241c 52 7d06 d80544e76c00 8b442424 dec9 51 8b4e08 8b1499"
+        "d95c2424 d9442424 8b4c242c d91c24 52 8b542424 50 8b8644020000 51 52 50 56 8bcf"), 0x5BA620,
+    bytes.fromhex("8b4e08 893c99 57 8bce"), 0x5B8F90, bytes.fromhex("5f 5e 5b c21c00")) + b"\xcc" * 11
+SCENE_PACKET_CODE = assembled(
+    SCENE_PACKET, bytes.fromhex(
+        "53 8b5c240c 56 8bf1 57 8d542410 3b5e0c f5 722f"
+        "8b02 0fb64804 8b400c 8b4030 0fb67a0c 8b44b80c 8b0488 8b4808 03480c 038e14020000 038e18020000 398e1c020000 7252"
+        "8b8644020000 8340040c 8b38 8b0f 83c10c 894f30 830030"
+        "ff7218 ff7214 ff7210 53 db0424 d88e40020000 d91c24 8b4e08 ff3499 ff7208 ff720c ff32 50 56 8bcf"), 0x5BA620,
+    bytes.fromhex("8b4e08 893c99 57 8bce"), 0x5B8F90, bytes.fromhex("5f 5e 5b c21c00"))
+
+# 0x5B6C30 makes the queues. The eight of the stage (scene+0x1F74) draw from one pool of 2,048 objects a frame, which
+# ends in a check (0x5B5F80), so each holds the pool. The models (scene+0x344) are what the 255 characters (0x9DE420) of
+# a battle carry, with four places each and four or five more for one kind of weapon and for a horse (0x46ACB0), and 17
+# dropped items (0x4B5BC0) and 64 shots (0x507F80). The others keep their records and get as many places: 512 shadow
+# casters (0x5B6D21), 256 pieces of water (0x5B709D), and one packet for each character, solid or faded.
+# No code puts a packet in the second eight (scene+0x3254), scene+0x49F8 or scene+0x4EAC, so those hold next to nothing.
+# 0x5B9E20 looks into every place to empty a queue, and now ends at the last that a packet is in.
+# The loop at 0x5B68D2 puts the receivers of shadows, and with them up to two boxes, into room for 0x210 (0x5B6868), so
+# their list ends at 0x20E.
+STAGE_OBJECTS = SCENE_MODELS = 0x800
+SHADOW_CASTERS = CHARACTER_PACKETS = 0x200
+WATER_OBJECTS = 0x100
+UNFILLED = 2
+SCENE_QUEUES = [
+    (SCENE_PACKET, SCENE_PACKET_STOCK, SCENE_PACKET_CODE),
+    (0x5BA5EB, bytes.fromhex("3b460c"), bytes.fromhex("3b4610")),
+    *(immediate(va, "68", stock, size) for size, stock, vas in (
+        (STAGE_OBJECTS, 0x400, (0x5B6EFF, 0x5B6F37, 0x5B6F80, 0x5B6FB8, 0x5B6FF3, 0x5B7036)),
+        (STAGE_OBJECTS, 0x220, (0x5B6F2D, 0x5B6FAE)), (STAGE_OBJECTS, 0x200, (0x5B6FE6,)),
+        (STAGE_OBJECTS, 0x180, (0x5B7019,)), (STAGE_OBJECTS, 0x80, (0x5B7026,)),
+        (SCENE_MODELS, 0x200, (0x5B6E60,)), (SCENE_MODELS, 0x400, (0x5B6E6A,)),
+        (SHADOW_CASTERS, 0x400, (0x5B6E8D, 0x5B6EAC)), (WATER_OBJECTS, 0x400, (0x5B70C0,)),
+        (CHARACTER_PACKETS, 0x400, (0x5B70E3, 0x5B7131)),
+        (UNFILLED, 0x1800, (0x5B705D, 0x5B7109, 0x5B714F)), (UNFILLED, 0x400, (0x5B7062, 0x5B710E, 0x5B7154)),
+        (UNFILLED, 0x800, (0x5B6F18,)), (UNFILLED, 0x220, (0x5B6F50,)), (UNFILLED, 0x80, (0x5B7051,)),
+        (UNFILLED, 0x200, (0x5B6F99, 0x5B6FD1, 0x5B700C, 0x5B7104, 0x5B714A)),
+    ) for va in vas),
+    immediate(0x5B6D3A, "68", 0x210, 0x20E),
+]
+
 # 0x5B64D0 queues every shadow caster twice, in scene+0x1154 and scene+0x1AB4, and 0x5B7330 draws both alike into one map.
 # It has a loop for the scenes with 0x801AA8 & 0x1004, as battles have (0x5B6680), and one for the others (0x5B6A31).
 # 0x5BF600 draws a see-through part again for its alpha up to 192, blended over the first. Both shadow map pixel shaders
