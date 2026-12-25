@@ -808,9 +808,11 @@ DISPLAY_FPS = (60, 120, 144, 165, 240)
 
 
 def display(memory: int, block: int, fps: int | str | None = None,
-            all_characters: bool | int | None = None, long_distance: bool | int | None = None) -> dict:
+            all_characters: bool | int | None = None, long_distance: bool | int | None = None,
+            fast_menu: bool | int | None = None) -> dict:
     """Read or update live display settings via TestOp.DISPLAY. ``fps`` applies on the next pump even in battle;
-    ``all_characters`` and ``long_distance`` apply on the next stage load and refuse changes while in battle."""
+    ``all_characters`` and ``long_distance`` apply on the next stage load and refuse changes while in battle;
+    ``fast_menu`` uncaps non-battle menu/intro pacing while no input is held."""
     arg = 0
     if fps is not None:
         if isinstance(fps, bool):
@@ -829,11 +831,13 @@ def display(memory: int, block: int, fps: int | str | None = None,
         arg |= 0x20000 | (int(bool(all_characters)) << 16)
     if long_distance is not None:
         arg |= 0x80000 | (int(bool(long_distance)) << 18)
+    if fast_menu is not None:
+        arg |= 0x200000 | (int(bool(fast_menu)) << 20)
     test_command(memory, block, TestOp.DISPLAY, arg)
     packed, = struct.unpack("<I", os.pread(memory, 4, block + 48))
     rate = packed & 0xFFFF
     return {"fps": "monitor" if rate == 0 else rate, "all_characters": bool(packed & 0x10000),
-            "long_distance": bool(packed & 0x20000)}
+            "long_distance": bool(packed & 0x20000), "fast_menu": bool(packed & 0x40000)}
 
 
 def wait_frames(memory: int, block: int, count: int, seconds: float) -> dict:
@@ -1124,7 +1128,7 @@ def perform(root: Path, request: dict) -> dict:
                 return wait_frames(memory.fileno(), block, request["frames"], request.get("seconds", 30))
             if action == "display":
                 return display(memory.fileno(), block, request.get("fps"), request.get("all_characters"),
-                               request.get("long_distance"))
+                               request.get("long_distance"), request.get("fast_menu"))
             if action in ("script", "scene"):
                 number = request["number"]
                 if not isinstance(number, int) or not 0 <= number <= 0xFF:
@@ -2050,7 +2054,7 @@ def route_input(root: Path) -> str:
 
 
 def drive_step(root: Path, keys: list | dict, until: dict | None, every: float | None, label: str,
-               quick: bool = False, before: dict | None = None) -> dict | None:
+               quick: bool = False, before: dict | None = None, fast: bool = False) -> dict | None:
     """Send keys (or one request), then wait until the screen shows ``until``, resending every
     ``every`` seconds; without ``until``, settle instead. With ``every``, nothing is sent once ``until`` shows, not even
     the first time when ``before`` shows it already. ``quick`` (routes): a step with a screen to
@@ -2058,12 +2062,18 @@ def drive_step(root: Path, keys: list | dict, until: dict | None, every: float |
     That holds only if the screen did not show ``until`` already: ``before`` is the last screen seen (None: unknown),
     and when it shows ``until`` the poll gates nothing, so the keys settle ROUTE_GAP seconds instead (a menu cursor
     still moving drops the next input). An ``until`` with ``gap`` S waits S more seconds once its screen shows: the
-    screen is drawn before it takes input (a battle loads for seconds after its first frame). Returns the screen that matched, None after a step with nothing to wait for."""
+    screen is drawn before it takes input (a battle loads for seconds after its first frame). With ``fast``, menu
+    animation waits scale down conservatively for the 8x fast-menu clock. Returns the screen that matched, None after
+    a step with nothing to wait for."""
     deadline, sent = time.monotonic() + TOUR_WAIT * (2 if until and "every" in until else 1), None
     pad = route_input(root) == "pad"
+    scale = 0.25 if fast else 1.0
     every = every or (until or {}).get("every")
+    if every and fast:
+        every = max(0.2, every * scale)
     gated = quick and until is not None and "seconds" not in until
-    key_gap = ROUTE_KEY_GAP if quick else TOUR_GAP
+    key_gap = max(0.06, ROUTE_KEY_GAP * scale) if quick else TOUR_GAP
+    settle_gap = ROUTE_GAP * scale
 
     def drawn() -> dict | None:
         try:
@@ -2073,7 +2083,7 @@ def drive_step(root: Path, keys: list | dict, until: dict | None, every: float |
 
     def arrived(seen: dict) -> dict:
         if gated and until.get("gap"):
-            time.sleep(until["gap"])
+            time.sleep(until["gap"] * scale)
         return seen
 
     if every and until and before is not None and "seconds" not in until and routes.shows(before, until):
@@ -2090,22 +2100,22 @@ def drive_step(root: Path, keys: list | dict, until: dict | None, every: float |
                 ask(root, {"action": "pad", "names": [PAD_FOR_KEY.get(k, k) for k in keys], "hold": 0.08, "gap": key_gap},
                     30 + len(keys) * key_gap)
                 if gated and (before is None or routes.shows(before, until)):
-                    time.sleep(ROUTE_GAP)
+                    time.sleep(settle_gap)
             elif keys:
-                extra = ({"settle": ROUTE_GAP if before is None or routes.shows(before, until) else 0} if gated
-                         else {"settle": ROUTE_KEY_GAP} if quick else {})
+                extra = ({"settle": settle_gap if before is None or routes.shows(before, until) else 0} if gated
+                         else {"settle": key_gap} if quick else {})
                 ask(root, {"action": "key", "key": keys[0], "hold": 0.08, **extra} if len(keys) == 1 else
                     {"action": "keys", "keys": keys, "hold": 0.08, "gap": key_gap, **extra},
                     30 + len(keys) * key_gap)
             sent = time.monotonic()
         if until is None or "seconds" in until:
-            time.sleep(until["seconds"] if until else 0 if quick else TOUR_SETTLE)
+            time.sleep(until["seconds"] * scale if until else 0 if quick else TOUR_SETTLE)
             return None
         if seen := drawn():
             return arrived(seen)
         if time.monotonic() >= deadline:
             raise TimeoutError(f"{label}: {until} not drawn in {TOUR_WAIT} s")
-        time.sleep(ROUTE_POLL if gated else 0.5)
+        time.sleep((0.03 if fast else ROUTE_POLL) if gated else 0.5)
 
 
 DREAM_STATE = 0xC275E4
@@ -2428,55 +2438,71 @@ def route(root: Path, target: str, stage: int | None = None, movie: int | None =
             if not routes.SCREENS[start].get("transient") and not routes.shows(seen, routes.SCREENS[start]):
                 raise ValueError(f"the screen no longer shows {start}; start a fresh run")
         passed = [start]
-        for source, destination, steps in plan:
-            for n, (keys, until) in enumerate(steps):
-                if keys is routes.DREAM_STEP:
-                    pick_dream(root, stage, f"{source} -> {destination}", seen)
-                    continue
-                if keys is routes.OFFICER_STEP:
-                    pick_officers(root, officers or [], f"{source} -> {destination}")
-                    continue
-                if keys is routes.TEAMS_STEP:
-                    pick_teams(root, officers or [], f"{source} -> {destination}")
-                    continue
-                if keys is routes.UPGRADE_STEP:
-                    stage_upgrade(root)
-                    continue
-                if keys is routes.DISCARD_STEP:
-                    stage_discard(root)
-                    continue
-                if keys is routes.FREE_STAGE_STEP:
-                    pick_free_stage(root, stage, f"{source} -> {destination}")
-                    continue
-                if keys is routes.NARRATION_STEP:
-                    # Escape cancels a Story Z chapter's narration, even while it still fades in (0x55FF49).
-                    narration = routes.SCREENS["story-stage-narration"]
-                    seen = drive_step(root, [], narration, None, f"{source} -> {destination}", quick=True, before=seen) \
-                        if stage < 40 else drive_step(root, ["Escape"], {**narration, "every": 1}, None,
-                                                      f"{source} -> {destination}", quick=True, before=seen)
-                    continue
-                if keys is routes.CAMP_NEXT_STEP:
-                    pick_camp_next(root, f"{source} -> {destination}", seen)
-                    continue
-                if keys is routes.STORY_FIRST_STEP:
-                    pick_story_first(root, f"{source} -> {destination}", seen)
-                    continue
-                if keys is routes.MOVIE_STEP:
-                    pick_movie(root, DEFAULT_MOVIE if movie is None else movie, f"{source} -> {destination}", seen)
-                    continue
-                if (source == "boot" or source in routes.PAUSE_SOURCES) and isinstance(keys, list) and route_input(root) == "pad":
-                    keys = ["START" if k == "Escape" else k for k in keys]
-                if keys is routes.STORY_STEP:
-                    keys = routes.story_keys(stage)[0]
-                elif keys is routes.CHAPTER_STEP:
-                    keys, until = routes.story_keys(stage)[1], routes.strip(stage)
-                if n == len(steps) - 1 and until is not None and "seconds" not in until:
-                    default_gap = (0 if source.startswith("menu@") and destination.startswith("menu@")
-                                   else MENU_SETTLE if destination.startswith("menu@") else routes.ARRIVE_GAP)
-                    until = {"gap": default_gap, **until}
-                seen = drive_step(root, keys, until, None, f"{source} -> {destination}", quick=True, before=seen)
-            passed.append(destination)
-            settle(destination)
+        fast = False
+        try:
+            if plan:
+                try:
+                    fast = bool(ask(root, {"action": "display", "fast_menu": True}).get("fast_menu"))
+                except (Refused, ValueError, RuntimeError):
+                    pass
+            battle_targets = routes.PAUSE_SOURCES | {"free-battle", "vs-battle"}
+            for source, destination, steps in plan:
+                fast_edge = fast and destination not in battle_targets
+                for n, (keys, until) in enumerate(steps):
+                    if keys is routes.DREAM_STEP:
+                        pick_dream(root, stage, f"{source} -> {destination}", seen)
+                        continue
+                    if keys is routes.OFFICER_STEP:
+                        pick_officers(root, officers or [], f"{source} -> {destination}")
+                        continue
+                    if keys is routes.TEAMS_STEP:
+                        pick_teams(root, officers or [], f"{source} -> {destination}")
+                        continue
+                    if keys is routes.UPGRADE_STEP:
+                        stage_upgrade(root)
+                        continue
+                    if keys is routes.DISCARD_STEP:
+                        stage_discard(root)
+                        continue
+                    if keys is routes.FREE_STAGE_STEP:
+                        pick_free_stage(root, stage, f"{source} -> {destination}")
+                        continue
+                    if keys is routes.NARRATION_STEP:
+                        # Escape cancels a Story Z chapter's narration, even while it still fades in (0x55FF49).
+                        narration = routes.SCREENS["story-stage-narration"]
+                        seen = drive_step(root, [], narration, None, f"{source} -> {destination}", quick=True,
+                                          before=seen, fast=fast_edge) \
+                            if stage < 40 else drive_step(root, ["Escape"], {**narration, "every": 1}, None,
+                                                          f"{source} -> {destination}", quick=True, before=seen,
+                                                          fast=fast_edge)
+                        continue
+                    if keys is routes.CAMP_NEXT_STEP:
+                        pick_camp_next(root, f"{source} -> {destination}", seen)
+                        continue
+                    if keys is routes.STORY_FIRST_STEP:
+                        pick_story_first(root, f"{source} -> {destination}", seen)
+                        continue
+                    if keys is routes.MOVIE_STEP:
+                        pick_movie(root, DEFAULT_MOVIE if movie is None else movie, f"{source} -> {destination}", seen)
+                        continue
+                    if (source == "boot" or source in routes.PAUSE_SOURCES) and isinstance(keys, list) and route_input(root) == "pad":
+                        keys = ["START" if k == "Escape" else k for k in keys]
+                    if keys is routes.STORY_STEP:
+                        keys = routes.story_keys(stage)[0]
+                    elif keys is routes.CHAPTER_STEP:
+                        keys, until = routes.story_keys(stage)[1], routes.strip(stage)
+                    if n == len(steps) - 1 and until is not None and "seconds" not in until:
+                        default_gap = (0 if source.startswith("menu@") and destination.startswith("menu@")
+                                       else MENU_SETTLE if destination.startswith("menu@") else routes.ARRIVE_GAP)
+                        until = {"gap": default_gap, **until}
+                    seen = drive_step(root, keys, until, None, f"{source} -> {destination}", quick=True, before=seen,
+                                      fast=fast_edge)
+                passed.append(destination)
+                settle(destination)
+        finally:
+            if fast:
+                with contextlib.suppress(OSError, ValueError, RuntimeError, TimeoutError):
+                    ask(root, {"action": "display", "fast_menu": False})
     except (OSError, ValueError, RuntimeError) as exc:
         print(f"game-harness: route to {target}: {exc}", file=sys.stderr)
         return 1

@@ -4291,6 +4291,22 @@ static void (__cdecl *const tr_press_keep_at)(void) = tr_press_skip;
 static union { double d; float f; } tr_slot[TR_SLOTS + 1];
 static u32 tr_sym[TR_SYM_SLOT + TR_SLOTS], tr_thunk[TR_SITES + 1], tr_wanted = 60, tr_sites_on = 1;
 #ifdef ENRT_TEST
+static int test_fast_menu;
+static int test_input_held(void)
+{
+    u32 i;
+    if (MENU_WORD(0, 0) || MENU_WORD(1, 0))
+        return 1;
+    for (i = 0; i < 256; i++)
+        if (KEYS_HELD[i] & 0x80)
+            return 1;
+    for (i = 0; i < 8 && pad_present(i); i++)
+        if (PAD_DEVICE(i)->buttons)
+            return 1;
+    return 0;
+}
+#endif
+#ifdef ENRT_TEST
 /** tools/frame_tie_oracle.py finds this by its magic, and its members by their names here. rate 0 follows the FRAME
     RATE setting; sites 0 leaves the catalogue out; scenes has a bit for each scene id rate applies in besides the
     battle's; the sites from skip_lo up to skip_hi stay stock. */
@@ -4365,7 +4381,11 @@ static void tr_apply(u32 rate)
     }
     for (i = 0; i < TR_SITES; i++) {
         const struct tr_site *s = &tr_sites[i];
+#ifdef ENRT_TEST
+        u32 on = tr_sites_on && (rate != 60 || s->every_rate || s->va == 0x5CA36D);
+#else
         u32 on = tr_sites_on && (rate != 60 || s->every_rate);
+#endif
         for (k = 0; k < s->len && k < sizeof code; k++)
             code[k] = tr_stock[s->stock + k];
 #ifdef ENRT_TEST
@@ -4432,6 +4452,8 @@ static void tr_pump(void)
         tr_present(&tr);
     was = now;
 #ifdef ENRT_TEST
+    if (SCENE != 2 && SCENE != 6)
+        tr.limit = test_fast_menu && !test_input_held() ? TR_LIMIT_OFF : 60;
     true_rate.applied = tr.rate, true_rate.ticks = tr.ticks, true_rate.periods = tr.periods;
     if (true_rate.monitor == 1)
         true_rate.monitor = monitor_refresh();
@@ -4795,6 +4817,19 @@ static long __stdcall present(void *device, const void *from, const void *to, vo
         to = view ? 0 : &present_to, window = view;
 #ifdef ENRT_TEST
     av_u64 av_at = av_mode ? av_before(device, tr.ticks) : 0;
+    if (test_fast_menu && SCENE != 2 && SCENE != 6 && !av_mode && !test_input_held()) {
+        static u32 fast_skip;
+        static DWORD fast_shown;
+        if (++fast_skip < 8)
+            return 0;
+        fast_skip = 0;
+        {
+            DWORD elapsed = GetTickCount() - fast_shown;
+            if (fast_shown && elapsed < 16)
+                Sleep(16 - elapsed);
+            fast_shown = GetTickCount();
+        }
+    }
 #endif
     result = REAL(present_fn, device, DEVICE_PRESENT)(device, from, to, window, dirty);
 #ifdef ENRT_TEST
@@ -5612,13 +5647,15 @@ static struct stage_duck stage_duck;
 static int all_characters, long_distance;
 #ifdef ENRT_TEST
 /** Live test-session display query and update. Bits 0-15 carry fps (0 unchanged, 1 monitor, or a rate from fps_rates);
-    bits 17/16 carry all_characters (present/value); bits 19/18 carry long_distance (present/value). Stage-load flags
-    cannot change while a battle is loaded because terrain windows are sized at stage load (0x517E60). */
+    bits 17/16 carry all_characters (present/value); bits 19/18 carry long_distance (present/value); bits 21/20 carry
+    fast_menu (present/value). Stage-load flags cannot change while a battle is loaded because terrain windows are sized
+    at stage load (0x517E60). */
 static enum test_result test_display(u32 arg, u32 *out)
 {
     u32 rate = arg & 0xFFFF, next_fps = fps_choice, i;
     int next_all = arg & 0x20000 ? (int)(arg >> 16 & 1) : all_characters;
     int next_far = arg & 0x80000 ? (int)(arg >> 18 & 1) : long_distance;
+    int next_fast = arg & 0x200000 ? (int)(arg >> 20 & 1) : test_fast_menu;
     if (STAGE_DATA && (next_all != all_characters || next_far != long_distance))
         return TEST_RESULT_IN_BATTLE;
     if (rate) {
@@ -5632,8 +5669,10 @@ static enum test_result test_display(u32 arg, u32 *out)
     fps_choice = next_fps;
     all_characters = next_all;
     long_distance = next_far;
+    test_fast_menu = next_fast;
     monitor_hz = monitor_refresh();
-    *out = (fps_rates[fps_choice] & 0xFFFF) | ((u32)all_characters << 16) | ((u32)long_distance << 17);
+    *out = (fps_rates[fps_choice] & 0xFFFF) | ((u32)all_characters << 16) | ((u32)long_distance << 17)
+           | ((u32)test_fast_menu << 18);
     return TEST_RESULT_OK;
 }
 #endif

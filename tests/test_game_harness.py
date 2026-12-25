@@ -1976,20 +1976,20 @@ def test_display_bit_packing_round_trip_and_invalid_fps_rejection(monkeypatch):
             os.pwrite(memory, struct.pack("<I", reply[0]), block + 48)
 
         monkeypatch.setattr(harness, "test_command", fake_cmd)
-        reply[0] = 240 | 0x10000
-        assert harness.display(fd, 0, fps=240, all_characters=True, long_distance=False) == {
-            "fps": 240, "all_characters": True, "long_distance": False,
+        reply[0] = 240 | 0x10000 | 0x40000
+        assert harness.display(fd, 0, fps=240, all_characters=True, long_distance=False, fast_menu=True) == {
+            "fps": 240, "all_characters": True, "long_distance": False, "fast_menu": True,
         }
         reply[0] = 0 | 0x30000
-        assert harness.display(fd, 0, fps="monitor") == {
-            "fps": "monitor", "all_characters": True, "long_distance": True,
+        assert harness.display(fd, 0, fps="monitor", fast_menu=False) == {
+            "fps": "monitor", "all_characters": True, "long_distance": True, "fast_menu": False,
         }
         assert harness.display(fd, 0) == {
-            "fps": "monitor", "all_characters": True, "long_distance": True,
+            "fps": "monitor", "all_characters": True, "long_distance": True, "fast_menu": False,
         }
         assert seen == [
-            (harness.TestOp.DISPLAY, 240 | 0x30000 | 0x80000),
-            (harness.TestOp.DISPLAY, 1),
+            (harness.TestOp.DISPLAY, 240 | 0x30000 | 0x80000 | 0x300000),
+            (harness.TestOp.DISPLAY, 1 | 0x200000),
             (harness.TestOp.DISPLAY, 0),
         ]
         for bad in (90, True, "bogus"):
@@ -2000,6 +2000,48 @@ def test_display_bit_packing_round_trip_and_invalid_fps_rejection(monkeypatch):
         assert harness.TestResult.IN_BATTLE != harness.TestResult.BAD_VALUE
         assert "battle" in refusals[harness.TestResult.IN_BATTLE]
         assert "fps" in refusals[harness.TestResult.BAD_VALUE]
+
+
+def test_route_toggles_fast_menu_and_always_restores_it_on_failure(tmp_path, monkeypatch):
+    """Bugs: route() leaves fast_menu enabled after returning or failing (corrupting captures/timing), or aborts
+    when driving an older DLL that does not support TestOp.DISPLAY."""
+    (tmp_path / "evidence").mkdir()
+    toggles: list[bool] = []
+    fail_on_step = [False]
+    refuse_display = [False]
+
+    def fake_ask(root, request, timeout=30):
+        if request["action"] == "display":
+            if refuse_display[0]:
+                raise harness.Refused(harness.TestResult.UNKNOWN_OP, "unknown op")
+            toggles.append(bool(request["fast_menu"]))
+            return {"ok": True, "fast_menu": bool(request["fast_menu"])}
+        if request["action"] == "screen":
+            return {"ok": True, "texts": [], "windows": [], "textures": [{"texture": "4085.0"}]}
+        raise AssertionError(request)
+
+    def fake_drive(root, keys, until, every, label, quick=False, before=None, fast=False):
+        if fail_on_step[0]:
+            raise RuntimeError("boom")
+        return {"texts": [], "windows": [], "textures": [{"texture": "4085.6"}]}
+
+    monkeypatch.setattr(harness, "ask", fake_ask)
+    monkeypatch.setattr(harness, "drive_step", fake_drive)
+
+    assert harness.route(tmp_path, "menu") == 0
+    assert toggles == [True, False]
+
+    toggles.clear()
+    (tmp_path / "evidence/route.json").unlink()
+    fail_on_step[0] = True
+    assert harness.route(tmp_path, "menu") == 1
+    assert toggles == [True, False]
+
+    toggles.clear()
+    fail_on_step[0] = False
+    refuse_display[0] = True
+    assert harness.route(tmp_path, "menu") == 0
+    assert toggles == []
 
 
 def test_wait_frames_handles_uint32_wrap_and_rejects_bad_counts():
