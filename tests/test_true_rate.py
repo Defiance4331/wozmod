@@ -335,7 +335,7 @@ def test_a_patch_resolves_its_symbols_and_branches(clock):
                        (0x2000000B, "jmp", "0x412449")]
 
 
-def _run_rows(tmp_path: Path, vas: tuple[int, ...], rate: int, program: str) -> list[str]:
+def _run_rows(tmp_path: Path, vas: tuple[int, ...], rate: int, program: str, wine_prefix) -> list[str]:
     """The lines ``program`` (C, given the rate) prints with the rows at ``vas`` in memory at their own addresses."""
     if not (shutil.which("i686-w64-mingw32-gcc") and shutil.which("wine")):
         pytest.skip("i686-w64-mingw32-gcc or wine absent")
@@ -362,8 +362,7 @@ def _run_rows(tmp_path: Path, vas: tuple[int, ...], rate: int, program: str) -> 
     subprocess.run(["i686-w64-mingw32-gcc", "-std=gnu11", "-w", "-Wl,--image-base,0x400000",
                     "-Wl,--disable-dynamicbase", "-I", str(layout.C_SOURCE.parent), "rows.c", "-o", "rows.exe"],
                    cwd=tmp_path, check=True)
-    env = {**os.environ, "WINEPREFIX": str(tmp_path / "prefix"), "WINEDEBUG": "-all",
-           "WINEDLLOVERRIDES": "winedbg.exe=d;mscoree,mshtml="}
+    env = wine_prefix("winedbg.exe=d;mscoree,mshtml=")
     done = subprocess.run(["wine", "rows.exe", str(rate)], cwd=tmp_path, env=env, capture_output=True,
                           encoding="utf-8", check=True, timeout=120)
     return done.stdout.splitlines()
@@ -377,7 +376,7 @@ class TestHair:
     pytestmark = runs_rows
 
     @pytest.mark.parametrize("rate", (60, 240))
-    def test_it_steps_once_a_pass_over_the_time_of_all_its_ticks(self, tmp_path, private_display, rate):
+    def test_it_steps_once_a_pass_over_the_time_of_all_its_ticks(self, tmp_path, wine_prefix, rate):
         """Bug: a catch-up of k ticks steps the hair in its first tick, by one tick's time, so the next step finds the
         man k ticks ahead and flings the hair at k times his speed; at 60, where most rows are off, as well."""
         lines = _run_rows(tmp_path, (0x41E00F, 0x46B1B0), rate, r"""
@@ -411,11 +410,11 @@ int main(int argc, char **argv)
     }
     return 0;
 }
-""")
+""", wine_prefix)
         assert lines == ["1/1 1.00 1.00", "7/7 7.00 7.00", "1/1 1.00 1.00", "2/2 2.00 2.00"]
 
     @pytest.mark.parametrize("rate", (60, 240))
-    def test_it_snaps_to_rest_at_the_same_distance_off_the_path_at_every_rate(self, tmp_path, private_display, rate):
+    def test_it_snaps_to_rest_at_the_same_distance_off_the_path_at_every_rate(self, tmp_path, wine_prefix, rate):
         """Bug: the snap's limit is an acceleration, so over a step of 1/240 s a sixteenth of the distance stock allows
         snaps the hair on every start and stop; or a long catch-up step changes the limit too."""
         lines = _run_rows(tmp_path, (0x628992,), rate, r"""
@@ -446,8 +445,23 @@ int main(int argc, char **argv)
     }
     return 0;
 }
-""")
+""", wine_prefix)
         assert lines == ["0011"] * 3
+
+
+@pytest.mark.linux_only("assembles with 32-bit MinGW GNU as")
+def test_assemble_many_scopes_local_labels_and_rejects_undefined_cross_snippet_labels():
+    """Bugs: batching snippets into one assembly file makes identical local labels ('done:') collide across snippets,
+    or lets an undefined label in snippet A silently resolve to a label defined in snippet B."""
+    if not shutil.which(true_rate.ASSEMBLER):
+        pytest.skip(f"{true_rate.ASSEMBLER} absent")
+    snippets = ["jmp done; nop; done: ret", "jmp done; nop; nop; done: ret", "je 1f; nop; 1: ret"]
+    batched = true_rate.assemble_many(snippets)
+    assert batched == [true_rate.assemble(s) for s in snippets]
+    with pytest.raises(true_rate.CatalogueError, match="does not define"):
+        true_rate.assemble_many(["jmp shared; ret", "shared: ret"])
+    with pytest.raises(true_rate.CatalogueError, match="does not define"):
+        true_rate.assemble_many(["je 1f; ret", "1: ret"])
 
 
 def test_the_catalogue_loads_with_known_kinds_and_classes():

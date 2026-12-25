@@ -10,7 +10,7 @@ import pytest
 TABLE = Path(__file__).resolve().parents[1] / "data/text/table.json"
 
 
-@pytest.fixture
+@pytest.fixture(scope="module")
 def resolver():
     from wozmod.text.resolver import DonorResolver
 
@@ -20,7 +20,7 @@ def resolver():
     return DonorResolver(Path(root))
 
 
-@pytest.fixture
+@pytest.fixture(scope="module")
 def game_dir() -> Path:
     root = os.environ.get("WOZMOD_GAME")
     if not root:
@@ -28,9 +28,23 @@ def game_dir() -> Path:
     return Path(root)
 
 
-@pytest.fixture
+@pytest.fixture(scope="module")
 def table_rows() -> list[dict]:
     return json.loads(TABLE.read_text(encoding="utf-8"))["rows"]
+
+
+@pytest.fixture(scope="module")
+def resolved_table(game_dir, resolver):
+    from wozmod.text.build import resolved_text
+
+    return resolved_text(game_dir, resolver, TABLE)
+
+
+@pytest.fixture(scope="module")
+def stock_moz_scripts(game_dir):
+    from wozmod.text.script_alignment import moz_scripts
+
+    return moz_scripts(game_dir / "LINKDATA2")
 
 
 PLACEHOLDER_STOCK = {
@@ -108,12 +122,12 @@ def test_rows_that_insert_a_donor_string_read_as_they_did(resolver, table_rows):
 
 
 @pytest.mark.slow_first
-def test_the_real_table_builds_from_the_shipped_rows(tmp_path, resolver, game_dir, table_rows):
+def test_the_real_table_builds_from_the_shipped_rows(tmp_path, resolved_table, table_rows):
     """Catches a row whose donor text the renderer cannot draw or whose stock string is gone, which only the build from
     real files sees."""
-    from wozmod.text.build import resolved_text, write_table
+    from wozmod.text.build import write_table
 
-    rows, pairs, parts = resolved_text(game_dir, resolver, TABLE)
+    rows, pairs, parts = resolved_table
     write_table(pairs, parts, tmp_path / "table.bin")
     assert len(rows) == len(table_rows)
 
@@ -148,7 +162,8 @@ def test_series_titles_use_the_western_number(resolver, game_dir, table_rows):
 
 
 @pytest.mark.slow_first
-def test_each_shown_notice_and_spoken_line_takes_the_donor_record_its_command_shows(resolver, game_dir, table_rows):
+def test_each_shown_notice_and_spoken_line_takes_the_donor_record_its_command_shows(
+        resolver, game_dir, table_rows, stock_moz_scripts):
     """Bugs: a notice or Dream line row paired by its place in its table, so a record MOZ inserts or drops (Dream stage
     46's notices) puts every later row one donor record off; a pointer typed one record off; a shared string's row
     (one that points into another donor file than the stages that show it) whose words none of those stages gives.
@@ -163,13 +178,13 @@ def test_each_shown_notice_and_spoken_line_takes_the_donor_record_its_command_sh
     from wozmod.formats.linkdata import decoded_member, ps2_members
     from wozmod.formats.scripts import NOTICE, SPEAK, donor_text, parse_script, quote_tables, quote_text
     from wozmod.text.script_alignment import (
-        PSP_STAGE_MEMBERS, dream_teams, moz_scripts, stage_joins, wo1_scripts, wo2_x360,
+        PSP_STAGE_MEMBERS, dream_teams, stage_joins, wo1_scripts, wo2_x360,
     )
     from wozmod.text.keys import stock_key
     from wozmod.voices.build import PSP_TEXT
 
     stock, folders = game_dir, resolver.donors
-    moz = moz_scripts(stock / "LINKDATA2")
+    moz = stock_moz_scripts
     quote_keys = {k[0] for tbl in quote_tables(game_files.archive(stock / "LINKDATA1")[4084])
                   for line in tbl if (k := stock_key(quote_text(line)))}
     members = ps2_members(folders.folder("wo2-psp") / PSP_TEXT, list(PSP_STAGE_MEMBERS.values()))
@@ -224,7 +239,7 @@ def test_each_shown_notice_and_spoken_line_takes_the_donor_record_its_command_sh
     assert reviewed <= excepted, f"stale reviewed notices: {sorted(reviewed - excepted)}"
 
 
-def test_each_shown_notice_names_the_same_officer_as_stock(resolver, game_dir):
+def test_each_shown_notice_names_the_same_officer_as_stock(resolved_table, game_dir, stock_moz_scripts):
     """Bugs: MOZ replaces a stage's officer (Battle of Honnoji, stage 124 notices 2/7/8/32/33: Toshiie Maeda ->
     Kazumasu Takigawa, issue #29; stage 61 notice 33: NPC Gyuki -> Coltan) and notice_join still pairs the rewritten
     Japanese notice with the old donor notice; a mispaired notice (stage 46.91) names a different force or drops the
@@ -239,11 +254,10 @@ def test_each_shown_notice_names_the_same_officer_as_stock(resolver, game_dir):
     from wozmod.formats.linkdata import archive
     from wozmod.formats.pe import pointer_strings
     from wozmod.formats.scripts import NOTICE
-    from wozmod.text.build import NAME_PARTS, NAME_TABLE, resolved_text
-    from wozmod.text.script_alignment import moz_scripts
+    from wozmod.text.build import NAME_PARTS, NAME_TABLE
 
     stock = game_dir
-    rows, _, parts = resolved_text(stock, resolver, TABLE)
+    rows, _, parts = resolved_table
     by_ja = {row["ja"]: row["en"] for row in rows}
     exe = game_files.exe(stock)
     part_en: dict[str, set[str]] = {}
@@ -303,7 +317,7 @@ def test_each_shown_notice_names_the_same_officer_as_stock(resolver, game_dir):
                 if e["check"] == "notice_names"}
     tag_re = re.compile(r"\[(\d\d)([^\[\]]+)\]")
     wrong, excepted = [], set()
-    for stage, script in sorted(moz_scripts(stock / "LINKDATA2").items()):
+    for stage, script in sorted(stock_moz_scripts.items()):
         shown = {c[1] for event in script.events for c in event if c[0] == NOTICE}
         for r, line in enumerate(script.notices.records):
             if r not in shown:

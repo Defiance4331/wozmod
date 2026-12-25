@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from itertools import pairwise
+import hashlib
+import os
 import re
 import shutil
 import struct
@@ -415,19 +417,48 @@ def data_header(exe: bytes, edits: list[tuple[int, str, list[tuple[int, bytes, b
     ])
 
 
-def compile_dll(output: Path, header: str, defines: tuple[str, ...] = ()) -> None:
+def _dll_cache_entry(compiler_path: str, flags: list[str], shader: str, header: str) -> Path | None:
+    cache_dir = os.environ.get("WOZMOD_DLL_CACHE")
+    if not cache_dir:
+        return None
+    resolved = Path(compiler_path).resolve()
+    try:
+        st = resolved.stat()
+    except OSError:
+        return None
+    digest = hashlib.sha256()
+    digest.update(f"{resolved}\0{st.st_size}\0{st.st_mtime_ns}\0".encode("utf-8"))
+    for flag in flags:
+        digest.update(flag.encode("utf-8") + b"\0")
+    digest.update(C_SOURCE.read_bytes())
+    for header_file in sorted(C_SOURCE.parent.glob("*.h")):
+        digest.update(header_file.name.encode("utf-8") + b"\0" + header_file.read_bytes())
+    digest.update(shader.encode("ascii") + b"\0" + header.encode("utf-8"))
+    return Path(cache_dir) / f"{digest.hexdigest()[:32]}.dll"
+
+
+def compile_dll(output: Path, header: str, defines: tuple[str, ...] = (), *, cache: bool = True) -> None:
     """Compile with MinGW (i686-w64-mingw32-gcc; the release build pins what it builds, packaging/pins.py)."""
     flags = ["-std=c11", "-O2", "-Wall", "-Werror", "-shared", "-static-libgcc",
              "-fno-asynchronous-unwind-tables", *(f"-D{d}" for d in defines),
              f"-Wl,--no-insert-timestamp,--kill-at,--disable-dynamicbase,--image-base,{DLL_BASE:#x}",
              "-o", "d3d9.dll", "english_runtime.c", "-lgdi32", "-lole32"]
-    if shutil.which(COMPILER) is None:
+    compiler_path = shutil.which(COMPILER)
+    if compiler_path is None:
         raise FileNotFoundError(f"{COMPILER} is missing: install the 32-bit MinGW-w64 compiler")
+    shader = shader_header()
+    cached = _dll_cache_entry(compiler_path, flags, shader, header) if cache else None
+    if cached is not None and cached.is_file():
+        dll = cached.read_bytes()
+        if dll[:2] == b"MZ":
+            with replacing(output) as temporary:
+                temporary.write_bytes(dll)
+            return
     with tempfile.TemporaryDirectory() as tmp:
         shutil.copyfile(C_SOURCE, Path(tmp, "english_runtime.c"))
         for header_file in C_SOURCE.parent.glob("*.h"):
             shutil.copyfile(header_file, Path(tmp, header_file.name))
-        Path(tmp, "soldier_shader.h").write_text(shader_header(), encoding="ascii")
+        Path(tmp, "soldier_shader.h").write_text(shader, encoding="ascii")
         Path(tmp, "enrt_data.h").write_text(header, encoding="utf-8")
         subprocess.run([COMPILER, *flags, "-fopt-info-ipa-optimized=ipa.txt"], cwd=tmp, check=True)
         unreachable = [line for line in Path(tmp, "ipa.txt").read_text(encoding="utf-8").splitlines()
@@ -435,5 +466,12 @@ def compile_dll(output: Path, header: str, defines: tuple[str, ...] = ()) -> Non
         _require(not unreachable, "the compiler dropped a call as unreachable: " + "; ".join(unreachable))
         dll = Path(tmp, "d3d9.dll").read_bytes()
     _require(dll[:2] == b"MZ", "the compiler wrote no PE image")
+    if cached is not None:
+        try:
+            cached.parent.mkdir(parents=True, exist_ok=True)
+            with replacing(cached) as temporary:
+                temporary.write_bytes(dll)
+        except OSError:
+            pass
     with replacing(output) as temporary:
         temporary.write_bytes(dll)

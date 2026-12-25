@@ -413,3 +413,23 @@ def test_bad_release_metadata_cannot_fall_back_to_a_checkout_key(tmp_path):
         path.write_text(contents, encoding="utf-8")
         with pytest.raises(step_keys.StepKeyError):
             step_keys.keys(root)
+
+
+def test_live_toolchain_hashes_only_runtime_packages(monkeypatch):
+    """Bug: live_toolchain hashes every installed dev tool (pytest, ruff, capstone), so upgrading or adding a dev
+    package invalidates every step's checkout key and reference build cache."""
+    import importlib.metadata
+
+    dists = [
+        SimpleNamespace(name="pillow", version="12.1.0", requires=[]),
+        SimpleNamespace(name="wozmod-native", version="0.1.0", requires=[]),
+        SimpleNamespace(name="pytest", version="9.0.2", requires=[]),
+        SimpleNamespace(name="ruff", version="0.15.12", requires=[]),
+    ]
+    monkeypatch.setattr(importlib.metadata, "distributions", lambda: dists)
+    before = step_keys.live_toolchain(need_ffmpeg=False)["packages"]
+    assert before == ["pillow==12.1.0", "wozmod-native==0.1.0"]
+    dists.append(SimpleNamespace(name="new-dev-tool", version="1.0.0", requires=[]))
+    assert step_keys.live_toolchain(need_ffmpeg=False)["packages"] == before
+    dists[0] = SimpleNamespace(name="pillow", version="12.2.0", requires=[])
+    assert step_keys.live_toolchain(need_ffmpeg=False)["packages"] == ["pillow==12.2.0", "wozmod-native==0.1.0"]

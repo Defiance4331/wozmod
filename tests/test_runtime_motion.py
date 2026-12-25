@@ -221,7 +221,7 @@ int main(void)
 
 
 @pytest.fixture(scope="module")
-def beside_stock(tmp_path_factory, private_display) -> dict[str, int]:
+def beside_stock(tmp_path_factory, wine_prefix) -> dict[str, int]:
     """What differs between the stock code and the runtime's, each run in the game's own image on the same input."""
     if not (shutil.which("i686-w64-mingw32-gcc") and shutil.which("wine")):
         pytest.skip("i686-w64-mingw32-gcc or wine absent")
@@ -243,8 +243,7 @@ def beside_stock(tmp_path_factory, private_display) -> dict[str, int]:
     subprocess.run(["i686-w64-mingw32-gcc", "-std=c11", "-O2", "-w", "-Wl,--image-base,0x300000",
                     "-Wl,--disable-dynamicbase", "-I", str(layout.C_SOURCE.parent), "motion.c", "-o", "motion.exe"],
                    cwd=folder, check=True)
-    env = {**os.environ, "WINEPREFIX": str(folder / "prefix"), "WINEDEBUG": "-all",
-           "WINEDLLOVERRIDES": "winedbg.exe=d;mscoree,mshtml="}
+    env = wine_prefix("winedbg.exe=d;mscoree,mshtml=")
     done = subprocess.run(["wine", "motion.exe"], cwd=folder, env=env, capture_output=True, encoding="utf-8", timeout=120)
     return {name: int(value) for name, value in (line.split() for line in done.stdout.splitlines())}
 

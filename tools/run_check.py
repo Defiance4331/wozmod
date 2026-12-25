@@ -56,8 +56,7 @@ def launch(root: Path, pad: str | None = None, size: str | None = None, video: b
     ``unplugged`` (game_harness.py plug on); ``spare``: a second XInput identity, linked by reenumerate; ``size``:
     render at WxH instead of 1080p upscaled; ``video``: output 1080p without FSR, so the video command keeps the game
     at full speed."""
-    command = ["nice", "-n", "10", "ionice", "-c2", "-n7",
-               sys.executable, str(Path(harness.__file__).resolve()), "run", "--root", str(root), "--slot",
+    command = [sys.executable, str(Path(harness.__file__).resolve()), "run", "--root", str(root), "--slot",
                "--target", harness.TARGET, "--game", str(root / "game"), "--timeout", "1800",
                *(["--pad", pad, "--route-input", "keys" if route_keys else "pad"] if pad else []),
                *(["--spare", spare] if pad and spare else []),
@@ -144,6 +143,7 @@ def run_name(label: str, attempt: int) -> str:
 def test_build(install: Path, into: Path) -> Path:
     """This checkout's runtime as a --test build, from the install's stock OROCHI_Z.exe. No --log: it writes on the game
     thread, which timing and video runs must not pay; only tour reads it, so pass a --log build with --dll for that."""
+    os.environ.setdefault("WOZMOD_DLL_CACHE", str(prepare_run.WORK / "verify/dll-cache"))
     return build_dll(install / "OROCHI_Z.exe", into / "d3d9.dll", test=True)
 
 

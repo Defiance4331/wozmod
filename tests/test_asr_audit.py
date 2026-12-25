@@ -46,7 +46,12 @@ def test_an_early_substitution_does_not_hide_the_rest_of_a_long_spoken_line():
 def test_audit_defaults_to_gpu_and_cpu_requires_an_explicit_choice(monkeypatch, capsys):
     monkeypatch.setattr(asr_audit, "speech_option", lambda name: None)
     assert asr_audit.parse_args(["--model", "model.bin"]).engine == "cpp"
+    assert asr_audit.parse_args(["--model", "model.bin"]).batch_size == asr_audit.CPP_BATCH_SIZE
+    assert asr_audit.parse_args(["--model", "model.bin", "--batch-size", "512"]).batch_size == 512
     assert asr_audit.parse_args(["--engine", "cpu"]).engine == "cpu"
+    with pytest.raises(SystemExit) as error:
+        asr_audit.parse_args(["--engine", "cpu", "--batch-size", "0"])
+    assert error.value.code == 2
     with pytest.raises(SystemExit) as error:
         asr_audit.parse_args([])
     assert error.value.code == 2

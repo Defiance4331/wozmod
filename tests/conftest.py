@@ -26,6 +26,8 @@ RUNTIME = Path(__file__).resolve().parents[1] / "runtime"
 MACHINE = pytest.StashKey[int | None]()
 REQUIRE_INPUTS = os.environ.get("WOZMOD_REQUIRE_INPUTS") == "1"
 os.environ.update(checkout.inputs())
+if os.name == "posix":
+    os.environ.setdefault("WOZMOD_DLL_CACHE", str(checkout.work() / "verify/dll-cache"))
 TEST_TMP = Path(__file__).resolve().parents[1] / "work" / "test-tmp"
 TEST_TMP.mkdir(parents=True, exist_ok=True)
 os.environ["TMPDIR"] = str(TEST_TMP)
@@ -94,6 +96,59 @@ def private_display():
             server.terminate()
             server.wait()
             os.environ.pop("DISPLAY", None)
+
+
+def _wine_template() -> Path:
+    import fcntl
+    import getpass
+    import hashlib
+
+    wine_bin = Path(shutil.which("wine")).resolve()
+    version = subprocess.check_output([str(wine_bin), "--version"], text=True, encoding="utf-8").strip()
+    stamp = f"{getpass.getuser()}\n{wine_bin}\n{wine_bin.stat().st_mtime_ns}\n{version}\n"
+    base = checkout.work() / "verify/wine-test-template"
+    target = base / hashlib.sha256(stamp.encode()).hexdigest()[:16]
+    if target.is_dir():
+        return target
+    base.mkdir(parents=True, exist_ok=True)
+    with target.with_suffix(".lock").open("a", encoding="utf-8") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if target.is_dir():
+            return target
+        partial = target.with_suffix(".partial")
+        shutil.rmtree(partial, ignore_errors=True)
+        partial.mkdir()
+        env = {**os.environ, "WINEPREFIX": str(partial), "WINEDEBUG": "-all", "WINEDLLOVERRIDES": "mscoree,mshtml="}
+        subprocess.run(["wineboot", "-i"], env=env, check=True, capture_output=True, timeout=120)
+        subprocess.run(["wineserver", "-w"], env=env, check=True, timeout=60)
+        partial.rename(target)
+    return target
+
+
+@pytest.fixture(scope="session")
+def wine_prefix(private_display, tmp_path_factory):
+    """wine_prefix(overrides='mscoree,mshtml=') -> env dict: a worker-local Wine prefix cloned via reflink from the
+    shared machine template with a warmed persistent wineserver on /dev/null so subprocess pipe capture returns as
+    soon as the test executable exits."""
+    if os.name != "posix" or not shutil.which("wine"):
+        pytest.skip("wine absent")
+    template = _wine_template()
+    prefix = tmp_path_factory.mktemp("wine-session") / "prefix"
+    subprocess.run(["cp", "--reflink=auto", "-a", str(template), str(prefix)], check=True)
+    base = {**os.environ, "WINEPREFIX": str(prefix), "WINEDEBUG": "-all", "WINEDLLOVERRIDES": "mscoree,mshtml="}
+    subprocess.run(["wineserver", "-p"], env=base, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                   stderr=subprocess.DEVNULL, check=True)
+    subprocess.run(["wine", "cmd", "/c", "exit", "0"], env=base, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                   stderr=subprocess.DEVNULL, check=True, timeout=60)
+
+    def env(overrides: str = "mscoree,mshtml=") -> dict[str, str]:
+        return {**os.environ, "WINEPREFIX": str(prefix), "WINEDEBUG": "-all", "WINEDLLOVERRIDES": overrides}
+
+    try:
+        yield env
+    finally:
+        subprocess.run(["wineserver", "-k"], env=base, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, check=False)
 
 
 # before xdist reads xdist_group: https://github.com/pytest-dev/pytest-xdist/blob/v3.8.0/src/xdist/remote.py#L236-L254

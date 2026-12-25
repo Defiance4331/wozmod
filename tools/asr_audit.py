@@ -41,6 +41,7 @@ SETTINGS = {"faster_whisper": "1.2.1", "model": "Systran/faster-whisper-large-v3
 MATCH = 0.6
 CROSSED_MARGIN = 0.15
 CROSSED_FLOOR = 0.5
+CPP_BATCH_SIZE = 1024
 
 
 def _norm(text: str) -> str:
@@ -161,7 +162,7 @@ def cpp_batch(recipe: dict, model: Path, pending: dict[Path, bytes]) -> None:
                             "-c:a", "pcm_s16le", name], input=riff, check=True, cwd=folder)
             return name
 
-        with ThreadPoolExecutor(max_workers=4) as workers:
+        with ThreadPoolExecutor(max_workers=min(os.cpu_count() or 4, 16)) as workers:
             names = list(workers.map(convert, enumerate(pending.values())))
         for name in names:
             command.extend(["-f", name])
@@ -257,10 +258,14 @@ def parse_args(argv=None) -> argparse.Namespace:
     parser.add_argument("--ids", help="only these voice ids, comma separated")
     parser.add_argument("--engine", choices=("cpu", "cuda", "cpp", "cpp-cpu"), default="cpp",
                         help="default: cpp (GPU required). Select cpu or cpp-cpu for CPU inference")
+    parser.add_argument("--batch-size", type=int, default=CPP_BATCH_SIZE,
+                        help=f"clips per whisper-cli invocation (default {CPP_BATCH_SIZE})")
     parser.add_argument("--model", type=Path, default=speech_option("WOZMOD_WHISPER_MODEL"))
     parser.add_argument("--compare-all", action="store_true", help="compare every reviewed context")
     parser.add_argument("--compare", action="store_true", help="score a fixed panel against reviewed verdicts")
     args = parser.parse_args(argv)
+    if args.batch_size < 1:
+        parser.error("--batch-size must be at least 1")
     if args.engine.startswith("cpp") and not args.model:
         parser.error("set WOZMOD_WHISPER_MODEL or pass --model for whisper.cpp, or select --engine cpu")
     args.compare = args.compare or args.compare_all
@@ -301,24 +306,28 @@ def main() -> int:
     pending = {}
     recognize = None
     digests, new = {}, 0
-    for clip in dict.fromkeys(c.banked for c in found if c.banked and (not wanted or c.voice_id in wanted)
-                              and (selected is None or c.id in selected)):
-        riff = donor_clips(world.banks, [clip])[clip]
-        digest = hashlib.sha256(riff).hexdigest()
-        cached = cache / f"{digest}.txt"
-        if not cached.exists() and cached not in pending:
-            if args.limit is not None and new >= args.limit:
-                continue
-            if args.engine.startswith("cpp"):
-                pending[cached] = riff
-                if len(pending) == 256:
-                    flush()
-            else:
-                if recognize is None:
-                    recognize = transcriber(args.engine, recipe)
-                cached.write_text(recognize(riff), encoding="utf-8")
-            new += 1
-        digests[clip] = digest
+    clips = list(dict.fromkeys(c.banked for c in found if c.banked and (not wanted or c.voice_id in wanted)
+                               and (selected is None or c.id in selected)))
+    for start in range(0, len(clips), args.batch_size):
+        chunk = clips[start:start + args.batch_size]
+        loaded = donor_clips(world.banks, chunk)
+        for clip in chunk:
+            riff = loaded[clip]
+            digest = hashlib.sha256(riff).hexdigest()
+            cached = cache / f"{digest}.txt"
+            if not cached.exists() and cached not in pending:
+                if args.limit is not None and new >= args.limit:
+                    continue
+                if args.engine.startswith("cpp"):
+                    pending[cached] = riff
+                    if len(pending) == args.batch_size:
+                        flush()
+                else:
+                    if recognize is None:
+                        recognize = transcriber(args.engine, recipe)
+                    cached.write_text(recognize(riff), encoding="utf-8")
+                new += 1
+            digests[clip] = digest
 
     if pending:
         flush()

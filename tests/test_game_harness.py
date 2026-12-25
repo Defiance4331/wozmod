@@ -1159,7 +1159,7 @@ def test_tap_keys_waits_the_settle_after_the_last_key_and_the_gap_only_between_k
     monkeypatch.setattr(harness.time, "sleep", sleeps.append)
     monkeypatch.setattr(harness, "game_pumps", lambda: contextlib.nullcontext())
     harness.tap_keys(["Down", "Return"], 0.08, 0.3, 0)
-    assert sleeps == [1, 0.08, 0.3, 0.08, 0]
+    assert sleeps == [harness.PRIME_SETTLE, 0.08, 0.3, 0.08, 0]
     sleeps.clear()
     harness.tap_keys(["Return"], 0.08, 1.0)
     assert sleeps == [0.08, 1.0]
@@ -1260,13 +1260,13 @@ def test_route_step_whose_screen_was_showing_already_settles_because_the_poll_ga
 
 
 def test_blind_route_step_and_the_tour_keep_their_settle(tmp_path, monkeypatch):
-    """Bug: a step with no screen to wait for loses its settle and the next key hits a menu mid-transition;
-    or the tour (not a route) changes timing."""
+    """Bug: a step with no screen to wait for loses its settle and the next key hits a menu mid-transition, or falls
+    back to the interactive 1 s settle instead of ROUTE_KEY_GAP; or the tour (not a route) changes timing."""
     sleeps, requests = [], []
     monkeypatch.setattr(harness, "send", lambda root, request, timeout: requests.append(request) or {"ok": True})
     monkeypatch.setattr(harness.time, "sleep", sleeps.append)
     harness.drive_step(tmp_path, ["Left"], None, None, "blind", quick=True)
-    assert "settle" not in requests[0] and sleeps == [0]
+    assert requests[0]["settle"] == harness.ROUTE_KEY_GAP and sleeps == [0]
     harness.drive_step(tmp_path, ["Left"], None, None, "blind tour step")
     assert sleeps[-1] == harness.TOUR_SETTLE
     requests.clear()
@@ -1333,15 +1333,17 @@ def test_check_learn_saves_each_screens_stock_relations_under_its_name_and_keeps
 
 def test_route_waits_for_the_main_menu_items_before_the_next_input(tmp_path, monkeypatch):
     """Bug: the menu's wheel art is its fingerprint and shows at once, so a route that goes on to Down Down Down
-    sends them while the items still slide in and the game loses or misapplies them."""
+    sends them while the items still slide in and the game loses or misapplies them; or a menu-to-menu cursor hop
+    pays MENU_SETTLE a second time after ROUTE_GAP."""
     events = []
     monkeypatch.setattr(harness, "send", lambda root, request, timeout: events.append(request["action"]) or
                         {"ok": True, "texts": [], "windows": [], "textures": [{"texture": "4085.6"}, {"texture": "4085.0"}]})
     monkeypatch.setattr(harness.time, "sleep", lambda seconds: events.append(("sleep", seconds)))
     (tmp_path / "evidence").mkdir()
-    harness.write_json(tmp_path / "evidence/route.json", {"at": "menu@story", "journal": 0})
+    harness.write_json(tmp_path / "evidence/route.json", {"at": "title", "journal": 0})
     assert harness.route(tmp_path, "menu@vs") == 0
-    assert events.index("keys") < events.index(("sleep", harness.MENU_SETTLE))
+    assert events.index("key") < events.index(("sleep", harness.MENU_SETTLE)) < events.index("keys")
+    assert events.count(("sleep", harness.MENU_SETTLE)) == 1
 
 
 def test_route_step_with_a_gap_waits_after_its_screen_shows_not_after_its_keys(tmp_path, monkeypatch):
@@ -1502,6 +1504,195 @@ def test_a_game_launch_waits_while_a_measuring_run_has_the_machine(tmp_path, mon
     assert not launched.wait(0.5)
     os.close(bench)
     assert launched.wait(5)
+
+
+def test_a_queued_game_waiting_for_a_slot_does_not_starve_a_measuring_run(tmp_path, monkeypatch):
+    """Bug: run() took machine_lock.hold('game') before take_slot(), so a third game waiting for a busy slot already
+    held LOCK_SH on .machine.lock and starved a waiting measuring run."""
+    monkeypatch.setattr(checkout, "REPO", tmp_path)
+    monkeypatch.delenv(harness.machine_lock.HELD, raising=False)
+    monkeypatch.setattr(harness, "launch_in_slot", lambda *arguments: 0)
+    (tmp_path / "work").mkdir()
+    slots = [harness.take_slot(f"busy-{i}", poll=0.01)[0] for i in range(2)]
+    root = tmp_path / "work/runtime-tests/queued"
+    _staged(root / "game")
+    (root / "launch.sh").write_text("exit 0\n", encoding="utf-8")
+    done = threading.Event()
+    threading.Thread(target=lambda: harness.main(["run", "--root", str(root), "--game", str(root / "game"),
+                                                  "--target", harness.TARGET]) or done.set(), daemon=True).start()
+    time.sleep(0.25)
+    got_measure = []
+    bench = threading.Thread(target=lambda: got_measure.append(harness.machine_lock.hold("measure", "bench", 0.01)),
+                             daemon=True)
+    bench.start()
+    bench.join(2)
+    try:
+        assert got_measure, "third game waiting for a slot blocked the measuring run"
+    finally:
+        for fd in got_measure:
+            os.close(fd)
+        for fd in slots:
+            os.close(fd)
+    assert done.wait(5)
+    log_text = (tmp_path / "work/machine-lock.log").read_text(encoding="utf-8")
+    assert "\tgame\tgame queued\t" in log_text
+
+
+def test_measure_command_upgrades_and_releases_exclusive_lock(tmp_path, monkeypatch):
+    """Bug: a timed game probe must hold LOCK_EX across the entire 45 s boot and route because a running game holds
+    LOCK_SH and cannot upgrade in place; releasing back to shared must let queued runs in immediately."""
+    import subprocess
+
+    monkeypatch.setattr(checkout, "REPO", tmp_path)
+    monkeypatch.delenv(harness.machine_lock.HELD, raising=False)
+    root = tmp_path / "work/runtime-tests/two-phase"
+    _staged(root / "game")
+    (root / "launch.sh").write_text("exit 0\n", encoding="utf-8")
+    ready, release = threading.Event(), threading.Event()
+
+    def fake_launch(run_root, *rest):
+        (run_root / "control").mkdir(exist_ok=True)
+        (run_root / "evidence").mkdir(exist_ok=True)
+        ready.set()
+        while not release.is_set():
+            req = run_root / "control/measure.json"
+            if req.exists():
+                taken = json.loads(req.read_text(encoding="utf-8"))
+                req.unlink(missing_ok=True)
+                exclusive = harness._MEASURE_SWITCH.fn(bool(taken["on"]), str(taken.get("what") or ""))
+                harness.write_json(run_root / "control/measure-done.json",
+                                   {"id": taken["id"], "exclusive": exclusive})
+            time.sleep(0.01)
+        return 0
+
+    monkeypatch.setattr(harness, "launch_in_slot", fake_launch)
+    done = threading.Event()
+    threading.Thread(target=lambda: harness.main(["run", "--root", str(root), "--game", str(root / "game"),
+                                                  "--target", harness.TARGET]) or done.set(), daemon=True).start()
+    assert ready.wait(5)
+    lock_dir = str(Path(harness.machine_lock.__file__).parent)
+    work_dir = str(tmp_path / "work")
+    clean_env = {k: v for k, v in os.environ.items() if k != harness.machine_lock.HELD}
+    shared_ready = tmp_path / "shared-ready"
+    shared_go = tmp_path / "shared-go"
+    shared_proc = subprocess.Popen(
+        [sys.executable, "-c",
+         f"import os, sys, time; from pathlib import Path; sys.path.insert(0, {lock_dir!r}); import machine_lock; "
+         f"machine_lock.work = lambda: Path({work_dir!r}); fd = machine_lock.hold('build', 'beside-boot', 0.01); "
+         f"Path({str(shared_ready)!r}).write_text('ok', encoding='utf-8')\n"
+         f"while not Path({str(shared_go)!r}).exists(): time.sleep(0.01)\n"
+         "os.close(fd)"],
+        env=clean_env,
+    )
+    after_ready = tmp_path / "after-ready"
+    other_proc = None
+    try:
+        deadline = time.monotonic() + 5
+        while not shared_ready.exists() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert shared_ready.exists()
+        upgrading = []
+        t = threading.Thread(target=lambda: upgrading.append(harness.request_measure(root, True, "timed-window", 5)),
+                             daemon=True)
+        t.start()
+        time.sleep(0.2)
+        assert not upgrading
+        shared_go.write_text("go", encoding="utf-8")
+        assert shared_proc.wait(5) == 0
+        t.join(5)
+        assert upgrading == [{"ok": True, "exclusive": True}]
+
+        other_proc = subprocess.Popen(
+            [sys.executable, "-c",
+             f"import os, sys; from pathlib import Path; sys.path.insert(0, {lock_dir!r}); import machine_lock; "
+             f"machine_lock.work = lambda: Path({work_dir!r}); fd = machine_lock.hold('build', 'after', 0.01); "
+             f"Path({str(after_ready)!r}).write_text('ok', encoding='utf-8'); os.close(fd)"],
+            env=clean_env,
+        )
+        time.sleep(0.2)
+        assert not after_ready.exists()
+        assert harness.request_measure(root, False, timeout=5) == {"ok": True, "exclusive": False}
+        assert other_proc.wait(5) == 0
+        assert after_ready.exists()
+    finally:
+        shared_go.write_text("go", encoding="utf-8")
+        shared_proc.kill()
+        shared_proc.wait()
+        if other_proc is not None:
+            other_proc.kill()
+            other_proc.wait()
+        release.set()
+    assert done.wait(5)
+    log_text = (tmp_path / "work/machine-lock.log").read_text(encoding="utf-8")
+    assert "\tmeasure\ttimed-window\t" in log_text
+
+
+def test_measure_wait_cancels_cleanly_on_timeout_and_leaves_no_stale_ticket(tmp_path, monkeypatch):
+    """Bug: a supervisor blocked waiting to upgrade to measure never wakes on timeout or game stop, leaving its
+    .machine.line ticket blocking every later run."""
+    import subprocess
+
+    monkeypatch.setattr(checkout, "REPO", tmp_path)
+    monkeypatch.delenv(harness.machine_lock.HELD, raising=False)
+    root = tmp_path / "work/runtime-tests/cancel-measure"
+    _staged(root / "game")
+    (root / "launch.sh").write_text("exit 0\n", encoding="utf-8")
+    ready, release = threading.Event(), threading.Event()
+
+    def fake_launch(run_root, *rest):
+        (run_root / "control").mkdir(exist_ok=True)
+        (run_root / "evidence").mkdir(exist_ok=True)
+        ready.set()
+        while not release.is_set():
+            req = run_root / "control/measure.json"
+            if req.exists():
+                taken = json.loads(req.read_text(encoding="utf-8"))
+                req.unlink(missing_ok=True)
+                deadline = time.monotonic() + float(taken.get("timeout", 5))
+                done = {"id": taken["id"]}
+                try:
+                    done["exclusive"] = harness._MEASURE_SWITCH.fn(
+                        bool(taken["on"]), str(taken.get("what") or ""), lambda: time.monotonic() >= deadline)
+                except (OSError, ValueError, RuntimeError) as exc:
+                    done["error"] = str(exc)
+                harness.write_json(run_root / "control/measure-done.json", done)
+            time.sleep(0.01)
+        return 0
+
+    monkeypatch.setattr(harness, "launch_in_slot", fake_launch)
+    done = threading.Event()
+    threading.Thread(target=lambda: harness.main(["run", "--root", str(root), "--game", str(root / "game"),
+                                                  "--target", harness.TARGET]) or done.set(), daemon=True).start()
+    assert ready.wait(5)
+    lock_dir = str(Path(harness.machine_lock.__file__).parent)
+    work_dir = str(tmp_path / "work")
+    clean_env = {k: v for k, v in os.environ.items() if k != harness.machine_lock.HELD}
+    blocker_ready = tmp_path / "blocker-ready"
+    blocker_go = tmp_path / "blocker-go"
+    blocker = subprocess.Popen(
+        [sys.executable, "-c",
+         f"import os, sys, time; from pathlib import Path; sys.path.insert(0, {lock_dir!r}); import machine_lock; "
+         f"machine_lock.work = lambda: Path({work_dir!r}); fd = machine_lock.hold('build', 'blocker', 0.01); "
+         f"Path({str(blocker_ready)!r}).write_text('ok', encoding='utf-8')\n"
+         f"while not Path({str(blocker_go)!r}).exists(): time.sleep(0.01)\n"
+         "os.close(fd)"],
+        env=clean_env,
+    )
+    try:
+        deadline = time.monotonic() + 5
+        while not blocker_ready.exists() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert blocker_ready.exists()
+        with pytest.raises((RuntimeError, TimeoutError)):
+            harness.request_measure(root, True, "timed-out", timeout=0.4)
+        time.sleep(0.1)
+        assert list((tmp_path / "work" / harness.machine_lock.LINE).iterdir()) == []
+    finally:
+        blocker_go.write_text("go", encoding="utf-8")
+        blocker.kill()
+        blocker.wait()
+        release.set()
+    assert done.wait(5)
 
 
 def test_a_resend_loop_sends_nothing_when_its_screen_is_up_already(monkeypatch):

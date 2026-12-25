@@ -63,6 +63,9 @@ graphics settings.
 - Hand back a change players see with the run's `evidence/contact-sheet.html`.
 - Run installs and art builds through `python3 tools/machine_lock.py COMMAND`, and
   time things with `python3 tools/bench.py`, once unless the owner asks for more.
+  Do not run concurrent `bench.py` or exclusive measuring jobs in parallel
+  (funnel them through one queue), and wait on background
+  jobs with `python3 tools/wait_job.py` rather than shell `sleep` loops.
   Builds, game runs and verification can wait for a benchmark, so give them a long
   timeout.
 - Stop only runs you started, and free disk space with `tools/cleanup.py`.

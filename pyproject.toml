@@ -31,6 +31,7 @@ dev = [
     "pytest>=9.0.2,<10",
     "pytest-xdist>=3.8,<4",
     "ruff>=0.15.12,<1",
+    "wozmod-native",
 ]
 build = ["pyinstaller>=6.19,<7"]
 # packaging/separator_model.py: writes the Dream voice separator's graphs from its checkpoint

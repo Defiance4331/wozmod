@@ -31,20 +31,28 @@ def arm(text: str) -> tuple[str, str]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--runs", type=int, default=1, metavar="N", help="runs per arm (default 1)")
+    parser.add_argument("--keep-going", action="store_true",
+                        help="run all rounds even after an arm fails instead of stopping on the first failure")
     parser.add_argument("arms", nargs="+", type=arm, metavar="NAME=COMMAND")
     args = parser.parse_args(argv)
     if len(args.arms) < 2 or len({name for name, _ in args.arms}) < len(args.arms):
         parser.error("give two or more arms with different names")
     times: dict[str, list[float]] = {name: [] for name, _ in args.arms}
     failed = dict.fromkeys(times, 0)
+    stopped = False
     for round_ in range(1, args.runs + 1):
         for name, command in args.arms:
             status, seconds = machine_lock.run(["sh", "-c", command], "measure")
             print(f"bench: {name} run {round_}: {seconds:.2f} s, exit {status}", file=sys.stderr, flush=True)
             if status:
                 failed[name] += 1
+                if not args.keep_going:
+                    stopped = True
+                    break
             else:
                 times[name].append(seconds)
+        if stopped:
+            break
     for name, passed in times.items():
         if len(passed) > 1:
             spread = f"median {statistics.median(passed):.2f} s, range {min(passed):.2f}-{max(passed):.2f} s"

@@ -17,7 +17,7 @@ import wozmod.install as installer
 from synthetic import fake_step_keys, separator_model, speech_model, stock_game
 from wozmod import movies, remembered
 from wozmod.donors import Donor, DonorFile
-from wozmod.install import STEPS, manifest, step_keys
+from wozmod.install import STEPS, manifest, step_keys, steps
 from wozmod.progress import Cancelled, Progress
 
 MOVIES = {"voice/movie001.wmv": b"first movie", "voice/movie002.wmv": b"second movie"}
@@ -76,6 +76,15 @@ def setup(tmp_path, monkeypatch):
     monkeypatch.setattr(remembered, "settings_path", lambda: tmp_path / "config/settings.json")
     for name, fake in (("_text_table", _fake_text), ("_voice_banks", _fake_voices), ("_menu_art", _fake_art)):
         monkeypatch.setattr(installer, name, fake)
+
+    def run_in_process(work, progress, log, mode=None, trace=None, *, executable=None):
+        for step, arguments in work.items():
+            if progress.cancel.is_set():
+                raise Cancelled()
+            steps.run_here(step, **arguments)
+            progress.finish(step)
+
+    monkeypatch.setattr(steps, "run", run_in_process)
     movie_keys = step_keys.movie_keys
     keys = fake_step_keys(monkeypatch)
     monkeypatch.setattr(step_keys, "movie_keys", movie_keys)

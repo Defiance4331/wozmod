@@ -95,7 +95,7 @@ def _stock() -> tuple[bytes, dict]:
 
 
 @pytest.fixture(scope="module")
-def heap_program(private_display, tmp_path_factory: pytest.TempPathFactory):
+def heap_program(wine_prefix, tmp_path_factory: pytest.TempPathFactory):
     """run(*args): the lines PROGRAM prints, with the game's own heap code at its address."""
     if not (shutil.which("i686-w64-mingw32-gcc") and shutil.which("wine")):
         pytest.skip("i686-w64-mingw32-gcc or wine absent")
@@ -109,8 +109,7 @@ def heap_program(private_display, tmp_path_factory: pytest.TempPathFactory):
     subprocess.run(["i686-w64-mingw32-gcc", "-std=gnu11", "-O2", "-Wall", "-Werror", "-Wl,--image-base,0x400000",
                     "-Wl,--disable-dynamicbase", "-I", str(layout.C_SOURCE.parent), "heap.c", "-o", "heap.exe"],
                    cwd=folder, check=True)
-    env = {**os.environ, "WINEPREFIX": str(folder / "prefix"), "WINEDEBUG": "-all",
-           "WINEDLLOVERRIDES": "winedbg.exe=d;mscoree,mshtml="}
+    env = wine_prefix("winedbg.exe=d;mscoree,mshtml=")
 
     def run(*args: str) -> list[str]:
         return subprocess.run(["wine", "heap.exe", *args], cwd=folder, env=env, capture_output=True, encoding="utf-8",

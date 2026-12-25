@@ -136,7 +136,7 @@ def test_the_text_hooks_look_up_the_kinds_the_context_model_says() -> None:
 
 
 @pytest.mark.skipif(os.environ.get("WOZMOD_RUNTIME_COMPILE") != "1", reason="set WOZMOD_RUNTIME_COMPILE=1")
-def test_each_text_hook_looks_up_the_key_the_context_model_uses(private_display, tmp_path: Path) -> None:
+def test_each_text_hook_looks_up_the_key_the_context_model_uses(wine_prefix, tmp_path: Path) -> None:
     """Bugs: the runtime looks a voiced line up by another key than contexts.lookup_keys (its text without the
     suffix first, or the suffix row never tried), or served() picks another loose folder than contexts.served_entry
     (the Japanese voice served the English-voice schedule, or the voice folder losing to the other), or a still
@@ -223,8 +223,8 @@ def test_each_text_hook_looks_up_the_key_the_context_model_uses(private_display,
     (tmp_path / "keys.c").write_text(glue, encoding="utf-8")
     subprocess.run(["i686-w64-mingw32-gcc", "-std=gnu11", "-O1", "-w", "-I", str(RUNTIME), str(tmp_path / "keys.c"),
                     "-o", str(tmp_path / "keys.exe")], check=True)
-    env = {**os.environ, "WINEPREFIX": str(tmp_path / "prefix"), "WINEDEBUG": "-all", "WINEDLLOVERRIDES": "mscoree,mshtml="}
-    out = subprocess.run(["wine", str(tmp_path / "keys.exe")], env={**env, "WINEDLLOVERRIDES": "winedbg.exe=d;mscoree,mshtml="},
+    env = wine_prefix("winedbg.exe=d;mscoree,mshtml=")
+    out = subprocess.run(["wine", str(tmp_path / "keys.exe")], env=env,
                          check=True, capture_output=True, timeout=120).stdout
     got = out.decode().replace("\r", "").split("\n")
     voiced, got = got[:len(lines)], got[len(lines):]

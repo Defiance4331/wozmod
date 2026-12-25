@@ -28,6 +28,7 @@ import contextlib
 import hashlib
 import json
 import math
+import os
 import re
 import signal
 import socket
@@ -98,20 +99,37 @@ def quoted(text: str) -> str:
     return "'" + text.replace("'", "''") + "'"
 
 
+def read_script(path: str) -> str:
+    """PowerShell that base64-encodes path with FileShare.ReadWrite|Delete so open logs (runtime.log) never fail."""
+    lit = quoted(path)
+    return (f"if (Test-Path {lit}) {{ "
+            f"$fs = [IO.FileStream]::new({lit}, [IO.FileMode]::Open, [IO.FileAccess]::Read, "
+            "[IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete); "
+            "$ms = [IO.MemoryStream]::new(); "
+            "try { $fs.CopyTo($ms); [Convert]::ToBase64String($ms.ToArray()) } "
+            "finally { $ms.Dispose(); $fs.Dispose() } }")
+
+
+def default_cpu_cores() -> int:
+    """Half the host threads, clamped to 4..16, for fast Windows installs without starving the host."""
+    return min(16, max(4, (os.process_cpu_count() or 8) // 2))
+
+
 class Machine:
     """The guest: PowerShell over SSH, keys and screenshots through QEMU's monitor."""
 
     KEYS = {":": "shift-semicolon", "\\": "backslash", "-": "minus", ".": "dot"}
 
     @staticmethod
-    def start(files: dict[str, Path]) -> None:
+    def start(files: dict[str, Path], *, width: int = 1920, height: int = 1080, cpu_cores: int | None = None) -> None:
         """Start the guest with files (name in SHARE: file or folder) mounted read-only."""
         disk = folder() / "storage/win11"
         if not (disk / "data.img").is_file():
             raise SystemExit(f"windows_vm: no machine in {disk}; {folder() / 'README.md'} says how to make one")
-        settings = {"VERSION": "11", "RAM_SIZE": "8G", "CPU_CORES": "8", "DISK_SIZE": "64G", "ALLOCATE": "N",
-                    "USERNAME": USER, "PASSWORD": "admin", "MONITOR": "7100", "WIDTH": "1920", "HEIGHT": "1080",
-                    "VGA": "virtio,xres=1920,yres=1080", "AUDIO": "Y"}
+        cores = default_cpu_cores() if cpu_cores is None else cpu_cores
+        settings = {"VERSION": "11", "RAM_SIZE": "8G", "CPU_CORES": str(cores), "DISK_SIZE": "64G", "ALLOCATE": "N",
+                    "USERNAME": USER, "PASSWORD": "admin", "MONITOR": "7100", "WIDTH": str(width), "HEIGHT": str(height),
+                    "VGA": f"virtio,xres={width},yres={height}", "AUDIO": "Y"}
         ports = {VIEWER: 8006, SSH: 22, MONITOR: 7100}
         subprocess.run(["docker", "run", "--detach", "--rm", "--name", NAME, "--device", "/dev/kvm", "--device", "/dev/net/tun",
                         "--cap-add", "NET_ADMIN", "--stop-timeout", "180", "--cpu-shares", "128",
@@ -190,7 +208,7 @@ class Machine:
 
     def read(self, path: str) -> str:
         """The text of a file in the guest; "" when there is none."""
-        found = self.run(f"if (Test-Path {quoted(path)}) {{ [Convert]::ToBase64String([IO.File]::ReadAllBytes({quoted(path)})) }}")
+        found = self.run(read_script(path))
         return base64.b64decode(found).decode("utf-8", errors="replace")
 
     def screenshot(self, path: Path) -> None:
@@ -431,30 +449,33 @@ def main() -> int:
     files |= {f"{option[2:]}.iso": found[name] for option, name in DISCS.items()}
     files |= {f"tools/{found[name].name}": found[name] for name in TOOLS.values()}
     signal.signal(signal.SIGTERM, exit_so_finally_runs)
-    with machine_lock.holding("build", f"windows_vm.py {package.name}") as row:
-        machine_lock.take((LOCK,), package.name)
-        machine = Machine()
-        session = Session(machine, out)
-        sha256, why = digest(package), ""
-        try:
-            machine.stop()
-            machine.start(files)
-            session.prepare(package)
-            session.install(package, found)
-            session.play()
-            session.close()
-            windows = machine.run("(Get-CimInstance Win32_OperatingSystem).Version")
-        except (RuntimeError, OSError, subprocess.SubprocessError) as error:
-            why = str(error)
-            with contextlib.suppress(RuntimeError, OSError, subprocess.SubprocessError):
-                machine.screenshot(out / "failed.png")
-                session.logs()
-        finally:
-            if session.game:
-                session.game.close()
-            if not options.keep:
+    vm_lock, _ = machine_lock.take((LOCK,), package.name)
+    try:
+        with machine_lock.holding("build", f"windows_vm.py {package.name}") as row:
+            machine = Machine()
+            session = Session(machine, out)
+            sha256, why = digest(package), ""
+            try:
                 machine.stop()
-        row["status"] = int(bool(why))
+                machine.start(files)
+                session.prepare(package)
+                session.install(package, found)
+                session.play()
+                session.close()
+                windows = machine.run("(Get-CimInstance Win32_OperatingSystem).Version")
+            except (RuntimeError, OSError, subprocess.SubprocessError) as error:
+                why = str(error)
+                with contextlib.suppress(RuntimeError, OSError, subprocess.SubprocessError):
+                    machine.screenshot(out / "failed.png")
+                    session.logs()
+            finally:
+                if session.game:
+                    session.game.close()
+                if not options.keep:
+                    machine.stop()
+            row["status"] = int(bool(why))
+    finally:
+        os.close(vm_lock)
     if why:
         session.note(f"FAILED: {why}")
         return 1

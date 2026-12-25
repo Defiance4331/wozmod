@@ -16,16 +16,9 @@ CLEAN, CRASHED = RUN + b"process exit 0x00000002\r\n", RUN
 
 
 @pytest.fixture(scope="module")
-def wine(private_display, tmp_path_factory: pytest.TempPathFactory) -> dict[str, str]:
-    """The environment for a Wine prefix made once per worker, before any test's time limit starts: a new prefix takes
-    most of a minute on a busy machine, which a run's limit (there for a hung crash dialog) must not pay."""
-    if not shutil.which("wine"):
-        pytest.skip("wine absent")
-    env = {**os.environ, "WINEPREFIX": str(tmp_path_factory.mktemp("wine") / "prefix"), "WINEDEBUG": "-all",
-           "WINEDLLOVERRIDES": "mscoree,mshtml="}
-    subprocess.run(["wineboot", "-i"], env=env, check=True, capture_output=True)
-    subprocess.run(["wineserver", "-w"], env=env, check=True)
-    return env
+def wine(wine_prefix) -> dict[str, str]:
+    """The environment for the worker's warmed Wine prefix."""
+    return wine_prefix()
 
 
 @pytest.mark.skipif(os.environ.get("WOZMOD_RUNTIME_COMPILE") != "1", reason="set WOZMOD_RUNTIME_COMPILE=1")

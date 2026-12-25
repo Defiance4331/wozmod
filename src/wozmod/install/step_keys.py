@@ -15,6 +15,7 @@ import os
 import re
 import shutil
 import sys
+import tomllib
 from collections.abc import Callable
 from functools import lru_cache
 from pathlib import Path
@@ -70,8 +71,50 @@ def mod_part(found: Manifest, root: Path, toolchain: dict) -> dict:
             "environment": list(found.environment), "starts": list(found.starts), "toolchain": _step_toolchain(found, toolchain)}
 
 
+def _req_name(requirement: str) -> str | None:
+    """Distribution name of a PEP 508 requirement when unconditional (no extra marker)."""
+    spec, _, marker = requirement.partition(";")
+    if marker and "extra" in marker:
+        return None
+    if match := re.match(r"\s*([A-Za-z0-9][A-Za-z0-9._-]*)", spec):
+        return re.sub(r"[-_.]+", "-", match.group(1)).lower()
+    return None
+
+
+def _runtime_packages() -> list[str]:
+    """Installed runtime dependencies of wozmod (transitively, including wozmod-native), excluding dev tools."""
+    seeds: list[str] = []
+    pyproject = resources.root() / "pyproject.toml"
+    if pyproject.is_file():
+        project = tomllib.loads(pyproject.read_text(encoding="utf-8")).get("project", {})
+        for req in (*project.get("dependencies", ()), *project.get("optional-dependencies", {}).get("native", ())):
+            if name := _req_name(req):
+                seeds.append(name)
+    if not seeds:
+        try:
+            for req in importlib.metadata.requires("wozmod") or ():
+                if name := _req_name(req):
+                    seeds.append(name)
+        except importlib.metadata.PackageNotFoundError:
+            pass
+        seeds.append("wozmod-native")
+    installed = {re.sub(r"[-_.]+", "-", d.name).lower(): d for d in importlib.metadata.distributions()}
+    seen: dict[str, str] = {}
+    todo = list(seeds)
+    while todo:
+        name = todo.pop()
+        if name in seen or name not in installed:
+            continue
+        dist = installed[name]
+        seen[name] = f"{dist.name}=={dist.version}"
+        for req in dist.requires or ():
+            if dep := _req_name(req):
+                todo.append(dep)
+    return sorted(seen.values())
+
+
 def live_toolchain(*, need_ffmpeg: bool = True) -> dict:
-    """A checkout's: the Python, its packages, the native codec's binary and the ffmpeg on this machine."""
+    """A checkout's: the Python, its runtime packages, the native codec's binary and the ffmpeg on this machine."""
     native = importlib.util.find_spec("wozmod_native")
     binaries = [] if native is None or not native.origin else sorted(
         p for p in Path(native.origin).parent.iterdir() if p.suffix in {".so", ".pyd", ".dll"})
@@ -82,7 +125,7 @@ def live_toolchain(*, need_ffmpeg: bool = True) -> dict:
     encoder = resources.voice_encoder() if need_ffmpeg else None
     voice_encoder = _file_digest(Path(encoder)) if encoder else None
     return {"python": [sys.version, platform.NAME, machine()],
-            "packages": sorted(f"{d.name}=={d.version}" for d in importlib.metadata.distributions()),
+            "packages": _runtime_packages(),
             "native": {p.name: _file_digest(p) for p in binaries}, "ffmpeg": ffmpeg,
             **({"voice_encoder": voice_encoder} if voice_encoder else {})}
 

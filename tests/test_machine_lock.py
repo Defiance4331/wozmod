@@ -240,3 +240,22 @@ def test_a_run_ahead_that_leaves_while_a_waiting_run_names_it_does_not_end_the_w
     os.close(game)
     assert bench.wait(2)
     os.close(got[0])
+
+
+def test_holding_records_wait_time_in_machine_lock_log(monkeypatch, tmp_path):
+    """Bug: machine-lock.log records only hold duration, hiding hours spent waiting in line behind other locks."""
+    lock = _machine(monkeypatch, tmp_path)
+    first = lock.hold("measure", "first bench", 0.01)
+    logged = []
+
+    def second():
+        with lock.holding("measure", "second bench", 0.01) as row:
+            logged.append(row["wait"])
+
+    waiter = _start(second)
+    time.sleep(0.25)
+    os.close(first)
+    assert waiter.wait(2)
+    assert logged and logged[0] >= 0.2
+    fields = (tmp_path / "work/machine-lock.log").read_text(encoding="utf-8").strip().splitlines()[-1].split("\t")
+    assert len(fields) == 7 and fields[4] == "measure" and fields[5] == "second bench"

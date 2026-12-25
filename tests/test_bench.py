@@ -55,3 +55,22 @@ def test_a_stop_between_two_runs_stops_the_bench(monkeypatch, tmp_path):
     before = {sig: signal.getsignal(sig) for sig in stops}
     assert machine_lock.run(["true"])[0] == 0
     assert {sig: signal.getsignal(sig) for sig in stops} == before
+
+
+def test_a_failed_arm_stops_the_bench_by_default_and_keep_going_continues(monkeypatch, tmp_path):
+    """Bug: a broken command fails on round 1 yet bench.py keeps acquiring the exclusive lock for every remaining arm
+    and round, wasting exclusive machine time on doomed runs."""
+    import bench
+    import checkout
+    import machine_lock
+
+    (tmp_path / "work").mkdir()
+    monkeypatch.setattr(checkout, "REPO", tmp_path)
+    monkeypatch.delenv(machine_lock.HELD, raising=False)
+    ran = tmp_path / "ran"
+    args = ["--runs", "2", f"A=echo A >> {ran}; exit 1", f"B=echo B >> {ran}"]
+    assert bench.main(args) == 1
+    assert ran.read_text(encoding="utf-8").split() == ["A"]
+    ran.unlink()
+    assert bench.main(["--keep-going", *args]) == 1
+    assert ran.read_text(encoding="utf-8").split() == ["A", "B", "A", "B"]

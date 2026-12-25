@@ -698,7 +698,7 @@ def test_grounded_walk_slides_along_a_wall_and_stops_at_a_second_contact(soldier
 
 @pytest.mark.linux_only("runs the Windows thread pool through MinGW and Wine")
 @pytest.mark.skipif(os.environ.get("WOZMOD_RUNTIME_COMPILE") != "1", reason="set WOZMOD_RUNTIME_COMPILE=1")
-def test_walkers_finish_each_batch_once_with_the_game_rounding_mode(tmp_path, private_display):
+def test_walkers_finish_each_batch_once_with_the_game_rounding_mode(tmp_path, wine_prefix):
     if not (shutil.which("i686-w64-mingw32-gcc") and shutil.which("wine")):
         pytest.skip("i686-w64-mingw32-gcc or wine absent")
     source = tmp_path / "walk.c"
@@ -750,13 +750,12 @@ int main(void)
     runtime = Path(__file__).resolve().parents[1] / "runtime"
     subprocess.run(["i686-w64-mingw32-gcc", "-O2", "-Wall", "-Werror", "-I", str(runtime),
                     str(source), "-o", str(exe)], check=True)
-    env = {**os.environ, "WINEPREFIX": str(tmp_path / "prefix"), "WINEDEBUG": "-all",
-           "WINEDLLOVERRIDES": "mscoree,mshtml="}
+    env = wine_prefix()
     subprocess.run(["wine", str(exe)], env=env, capture_output=True, check=True)
 
 
 @pytest.fixture(scope="module")
-def battle(tmp_path_factory, private_display):
+def battle(tmp_path_factory, wine_prefix):
     """What a Musou, the end of a battle, a new stage and a change of motion do to a distant man, by the runtime's own
     hooks: name to whether it held. The program's zeroed data covers the game's addresses."""
     if not (shutil.which("i686-w64-mingw32-gcc") and shutil.which("wine")):
@@ -1223,8 +1222,7 @@ int main(void)
     subprocess.run(["i686-w64-mingw32-gcc", "-std=gnu11", "-O0", "-w", "-Wl,--image-base,0x3d0000",
                     "-Wl,--disable-dynamicbase", "-I.", "-I", str(layout.C_SOURCE.parent), "battle.c",
                     "-o", "battle.exe"], cwd=folder, check=True)
-    env = {**os.environ, "WINEPREFIX": str(folder / "prefix"), "WINEDEBUG": "-all",
-           "WINEDLLOVERRIDES": "winedbg.exe=d;mscoree,mshtml="}
+    env = wine_prefix("winedbg.exe=d;mscoree,mshtml=")
     done = subprocess.run(["wine", "battle.exe"], cwd=folder, env=env, capture_output=True, encoding="utf-8",
                           check=True, timeout=120)
     return {name: held == "1" for name, held in (line.split() for line in done.stdout.splitlines())}

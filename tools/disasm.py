@@ -2,9 +2,8 @@
 """Disassemble the stock OROCHI_Z.exe, and find what refers to an address: the one tracked helper, instead of a
 per-task dis.py.
 
-    uv run python tools/disasm.py range 0x5974F0 0x597600 [--patched]   # LO to HI; --patched applies the runtime's
-                                                                         # English code edits (FONT_ROUTE, CODE_EDITS)
-    uv run python tools/disasm.py refs 0x5974F0                          # calls and jumps to it, and its 32-bit value
+    uv run python tools/disasm.py range 0x5974F0 0x597600 [LO HI...] [--patched]
+    uv run python tools/disasm.py refs 0x5974F0 [VA...]
 
 The exe is WOZMOD_GAME's from `[tests]` in work/harness.toml, or --exe.
 """
@@ -52,20 +51,24 @@ def patched(image: bytes, layout: dict) -> bytes:
     return bytes(out)
 
 
-def show_range(image: bytes, layout: dict, lo: int, hi: int) -> list[str]:
+def show_range(image: bytes, layout: dict, lo: int, hi: int,
+               md: capstone.Cs | None = None) -> list[str]:
     start = pe.file_offset(layout, lo)
-    md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_32)
+    md = md or capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_32)
     return [f"{i.address:06x}  {i.bytes.hex():<16} {i.mnemonic} {i.op_str}"
             for i in md.disasm(image[start:start + hi - lo], lo)]
 
 
-def refs(image: bytes, layout: dict, target: int) -> list[str]:
+def refs(image: bytes, layout: dict, target: int,
+         code: list[tuple[int, bytes]] | None = None,
+         md: capstone.Cs | None = None) -> list[str]:
     """Every call, jmp or jcc rel32 to target, then every place its 32-bit value appears (an immediate, displacement or
     pointer in any section). An immediate's instruction is decoded from the nearest start that ends just past it, so
     read it as a guess."""
-    md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_32)
+    md = md or capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_32)
+    code = code_sections(image, layout) if code is None else code
     found = []
-    for base, data in code_sections(image, layout):
+    for base, data in code:
         for opcode, size in REL32.items():
             at = data.find(opcode)
             while at != -1:
@@ -75,7 +78,7 @@ def refs(image: bytes, layout: dict, target: int) -> list[str]:
                         i = next(md.disasm(data[at:at + size], va))
                         found.append((va, f"{va:06x}  {i.mnemonic} {i.op_str}"))
                 at = data.find(opcode, at + 1)
-    value, code = struct.pack("<I", target), code_sections(image, layout)
+    value = struct.pack("<I", target)
     for s in layout["sections"]:
         data, base = image[s["raw"]:s["raw"] + s["raw_size"]], layout["image_base"] + s["rva"]
         at = data.find(value)
@@ -92,23 +95,53 @@ def refs(image: bytes, layout: dict, target: int) -> list[str]:
     return [line for _, line in sorted(found)]
 
 
+def _parse_ranges(tokens: list[str]) -> list[tuple[int, int]]:
+    ranges: list[tuple[int, int]] = []
+    i = 0
+    while i < len(tokens):
+        token = tokens[i]
+        for sep in ("..", "-"):
+            if sep in token:
+                lo_s, hi_s = token.split(sep, 1)
+                ranges.append((int(lo_s, 16), int(hi_s, 16)))
+                i += 1
+                break
+        else:
+            if i + 1 >= len(tokens):
+                raise ValueError(f"range expects LO HI pairs or LO-HI, got trailing {token!r}")
+            ranges.append((int(token, 16), int(tokens[i + 1], 16)))
+            i += 2
+    return ranges
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--exe", type=Path, help="another OROCHI_Z.exe")
     commands = parser.add_subparsers(dest="action", required=True)
     one = commands.add_parser("range")
-    one.add_argument("lo", type=lambda v: int(v, 16))
-    one.add_argument("hi", type=lambda v: int(v, 16))
+    one.add_argument("bounds", nargs="+", metavar="LO HI|LO-HI")
     one.add_argument("--patched", action="store_true")
-    commands.add_parser("refs").add_argument("va", type=lambda v: int(v, 16))
+    commands.add_parser("refs").add_argument("vas", nargs="+", type=lambda v: int(v, 16), metavar="VA")
     args = parser.parse_args(argv)
     try:
         image = (args.exe or stock_exe()).read_bytes()
         layout = pe.layout(image)
+        md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_32)
         if args.action == "range":
-            lines = show_range(patched(image, layout) if args.patched else image, layout, args.lo, args.hi)
+            pairs = _parse_ranges(args.bounds)
+            source = patched(image, layout) if args.patched else image
+            lines = []
+            for lo, hi in pairs:
+                if len(pairs) > 1:
+                    lines.append(f"== {lo:#x}..{hi:#x} ==")
+                lines.extend(show_range(source, layout, lo, hi, md))
         else:
-            lines = refs(image, layout, args.va)
+            code = code_sections(image, layout)
+            lines = []
+            for va in args.vas:
+                if len(args.vas) > 1:
+                    lines.append(f"== {va:#x} ==")
+                lines.extend(refs(image, layout, va, code, md))
     except (OSError, ValueError, KeyError) as exc:
         print(f"disasm: {exc}", file=sys.stderr)
         return 1

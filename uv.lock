@@ -493,6 +493,7 @@ dev = [
     { name = "pytest" },
     { name = "pytest-xdist" },
     { name = "ruff" },
+    { name = "wozmod-native" },
 ]
 model = [
     { name = "numpy" },
@@ -515,6 +516,7 @@ dev = [
     { name = "pytest", specifier = ">=9.0.2,<10" },
     { name = "pytest-xdist", specifier = ">=3.8,<4" },
     { name = "ruff", specifier = ">=0.15.12,<1" },
+    { name = "wozmod-native", directory = "native" },
 ]
 model = [
     { name = "numpy", specifier = ">=2,<3" },

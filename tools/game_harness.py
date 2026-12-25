@@ -151,14 +151,15 @@ def write_json(path: Path, value: dict) -> None:
 
 
 X_INPUT = None
+PRIME_SETTLE = 0.1
 
 
 def prime_xwayland(xtst, x11, display) -> None:
     """Ready a new Xwayland connection for input: call it once, before the connection's first key or click."""
     if not xtst.XTestFakeMotionEvent(display, 0, 640, 360, 0):
         raise RuntimeError("XTEST pointer priming failed")
-    x11.XFlush(display)
-    time.sleep(1)
+    x11.XSync(display, 0)
+    time.sleep(PRIME_SETTLE)
 
 
 def x_input() -> tuple:
@@ -178,6 +179,7 @@ def x_input() -> tuple:
     x11.XKeysymToKeycode.argtypes = [display_type, ctypes.c_ulong]
     x11.XKeysymToKeycode.restype = ctypes.c_uint
     x11.XFlush.argtypes = [display_type]
+    x11.XSync.argtypes = [display_type, ctypes.c_int]
     x11.XCloseDisplay.argtypes = [display_type]
     xtst.XTestFakeKeyEvent.argtypes = [display_type, ctypes.c_uint, ctypes.c_int, ctypes.c_ulong]
     xtst.XTestFakeMotionEvent.argtypes = [
@@ -276,6 +278,7 @@ def click_point(x: int, y: int) -> None:
     x11.XOpenDisplay.argtypes = [ctypes.c_char_p]
     x11.XOpenDisplay.restype = display_type
     x11.XFlush.argtypes = [display_type]
+    x11.XSync.argtypes = [display_type, ctypes.c_int]
     x11.XCloseDisplay.argtypes = [display_type]
     xtst.XTestFakeMotionEvent.argtypes = [
         display_type, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_ulong,
@@ -1524,6 +1527,7 @@ def ended(root: Path) -> str | None:
 
 
 SLOTS = machine_lock.SLOTS
+_MEASURE_SWITCH = threading.local()
 
 
 def take_slot(holder: str = "", poll: float = 1.0) -> tuple[int, int]:
@@ -1536,6 +1540,35 @@ def slot_holders() -> list[str]:
     return machine_lock.holders(SLOTS)
 
 
+def request_measure(root: Path, on: bool, what: str = "", timeout: float = 600) -> dict:
+    """Ask a running game supervisor to upgrade its shared game lock to an exclusive measuring lock (on=True) or drop
+    back to shared (on=False), so boot and routing stay shared and only the timed window holds the machine alone."""
+    control = root / "control"
+    if not control.is_dir():
+        raise ValueError(f"{root} has no running harness control directory")
+    token = uuid.uuid4().hex
+    done_path = control / "measure-done.json"
+    done_path.unlink(missing_ok=True)
+    write_json(control / "measure.json", {"id": token, "on": on, "what": what, "timeout": timeout})
+    deadline = time.monotonic() + timeout
+    while True:
+        if done_path.is_file():
+            try:
+                reply = json.loads(done_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                reply = None
+            if isinstance(reply, dict) and reply.get("id") == token:
+                done_path.unlink(missing_ok=True)
+                if reply.get("error"):
+                    raise RuntimeError(reply["error"])
+                return {"ok": True, "exclusive": bool(reply.get("exclusive"))}
+        if reason := ended(root):
+            raise RuntimeError(reason)
+        if time.monotonic() >= deadline:
+            raise TimeoutError("the supervisor did not answer the measure lock request")
+        time.sleep(0.05)
+
+
 def run(root: Path, args: argparse.Namespace) -> int:
     """Launch the game in root, wait for its end and return the exit code. A root serves one launch: its control/ and
     evidence/ must not exist yet. MUSOU_HARNESS_HZ overrides the screen's refresh rate, which otherwise is the frame
@@ -1546,17 +1579,46 @@ def run(root: Path, args: argparse.Namespace) -> int:
     launcher = local_path(root, "launch.sh")
     if not launcher.is_file():
         raise ValueError("prepare and review a run-local launch.sh first")
-    machine = machine_lock.hold("game", "the game")
+    lock, slot = take_slot(root.name)
     try:
-        lock, slot = take_slot(root.name)
-        try:
+        with contextlib.ExitStack() as stack:
+            state: dict[str, object] = {"kind": None, "row": None}
+
+            def enter(kind: machine_lock.Kind, what: str, cancel: Callable[[], bool] | None = None) -> None:
+                stack.close()
+                state["kind"] = kind
+                state["row"] = stack.enter_context(machine_lock.holding(kind, what, poll=0.2 if cancel else 1.0,
+                                                                        cancel=cancel))
+
+            def switch(on: bool, what: str, cancel: Callable[[], bool] | None = None,
+                       stopping: Callable[[], bool] | None = None) -> bool:
+                if on:
+                    if state["kind"] != "measure":
+                        try:
+                            enter("measure", what or f"measure {root.name}", cancel=cancel)
+                        except BaseException:
+                            state["kind"] = None
+                            if stopping is None or not stopping():
+                                enter("game", f"game {root.name}", cancel=stopping)
+                            raise
+                    return True
+                if state["kind"] == "measure":
+                    enter("game", f"game {root.name}", cancel=stopping)
+                return False
+
+            enter("game", f"game {root.name}")
             write_json(root / "slot.json", {"slot": slot, "time": time.time()})
-            return launch_in_slot(root, args, game, launcher, slot)
-        finally:
-            os.close(lock)
+            previous = getattr(_MEASURE_SWITCH, "fn", None)
+            _MEASURE_SWITCH.fn = switch
+            try:
+                code = launch_in_slot(root, args, game, launcher, slot)
+            finally:
+                _MEASURE_SWITCH.fn = previous
+            if isinstance(state["row"], dict):
+                state["row"]["status"] = code
+            return code
     finally:
-        if machine is not None:
-            os.close(machine)
+        os.close(lock)
 
 
 AUDIO_DAEMONS = ("pipewire", "wireplumber", "pipewire-pulse")
@@ -1745,6 +1807,23 @@ def launch_in_slot(root: Path, args: argparse.Namespace, game: Path, launcher: P
                             done["error"] = str(exc)
                         write_json(root / "control/pad-done.json", done)
                         request.unlink()
+                    measure_req = root / "control/measure.json"
+                    if measure_req.exists():
+                        taken = json.loads(measure_req.read_text(encoding="utf-8"))
+                        measure_req.unlink(missing_ok=True)
+                        done = {"id": taken.get("id")}
+                        switch = getattr(_MEASURE_SWITCH, "fn", None)
+                        wait_deadline = time.monotonic() + float(taken.get("timeout", 600))
+                        stopping = lambda: served.exists() or process.poll() is not None
+                        cancel = lambda: stopping() or time.monotonic() >= wait_deadline
+                        try:
+                            if switch is None:
+                                raise RuntimeError("this session has no supervisor lock controller")
+                            done["exclusive"] = switch(bool(taken.get("on")), str(taken.get("what") or ""),
+                                                       cancel, stopping)
+                        except (OSError, ValueError, RuntimeError) as exc:
+                            done["error"] = str(exc)
+                        write_json(root / "control/measure-done.json", done)
                     time.sleep(0.02)
                 if served.exists():
                     os.killpg(process.pid, signal.SIGKILL)
@@ -1855,9 +1934,9 @@ def stage_route(stage: int, dialog: float = 25) -> list:
 
 TOUR_WAIT, TOUR_SETTLE, TOUR_GAP = 90, 2.0, 0.5
 ROUTE_POLL = 0.1
-ROUTE_GAP = 0.6
-ROUTE_KEY_GAP = 0.3
-MENU_SETTLE = 1.2
+ROUTE_GAP = 0.4
+ROUTE_KEY_GAP = 0.2
+MENU_SETTLE = 0.8
 SCREEN_WIDTH, LINE_HEIGHT = 1280, 24
 CJK = re.compile("[\u3000-\u30ff\u3400-\u9fff\uff00-\uffef]")
 IMAGE_CHANGE = 0.03
@@ -1952,7 +2031,8 @@ def drive_step(root: Path, keys: list | dict, until: dict | None, every: float |
                 if gated and (before is None or routes.shows(before, until)):
                     time.sleep(ROUTE_GAP)
             elif keys:
-                extra = {"settle": ROUTE_GAP if before is None or routes.shows(before, until) else 0} if gated else {}
+                extra = ({"settle": ROUTE_GAP if before is None or routes.shows(before, until) else 0} if gated
+                         else {"settle": ROUTE_KEY_GAP} if quick else {})
                 ask(root, {"action": "key", "key": keys[0], "hold": 0.08, **extra} if len(keys) == 1 else
                     {"action": "keys", "keys": keys, "hold": 0.08, "gap": key_gap, **extra},
                     30 + len(keys) * key_gap)
@@ -2311,7 +2391,7 @@ def route(root: Path, target: str, stage: int | None = None, movie: int | None =
                     # Escape cancels a Story Z chapter's narration, even while it still fades in (0x55FF49).
                     narration = routes.SCREENS["story-stage-narration"]
                     seen = drive_step(root, [], narration, None, f"{source} -> {destination}", quick=True, before=seen) \
-                        if stage < 40 else drive_step(root, ["Escape"], {**narration, "every": 3}, None,
+                        if stage < 40 else drive_step(root, ["Escape"], {**narration, "every": 1}, None,
                                                       f"{source} -> {destination}", quick=True, before=seen)
                     continue
                 if keys is routes.CAMP_NEXT_STEP:
@@ -2330,7 +2410,9 @@ def route(root: Path, target: str, stage: int | None = None, movie: int | None =
                 elif keys is routes.CHAPTER_STEP:
                     keys, until = routes.story_keys(stage)[1], routes.strip(stage)
                 if n == len(steps) - 1 and until is not None and "seconds" not in until:
-                    until = {"gap": MENU_SETTLE if destination.startswith("menu@") else routes.ARRIVE_GAP, **until}
+                    default_gap = (0 if source.startswith("menu@") and destination.startswith("menu@")
+                                   else MENU_SETTLE if destination.startswith("menu@") else routes.ARRIVE_GAP)
+                    until = {"gap": default_gap, **until}
                 seen = drive_step(root, keys, until, None, f"{source} -> {destination}", quick=True, before=seen)
             passed.append(destination)
             settle(destination)
@@ -2723,11 +2805,11 @@ def main(argv: list[str] | None = None) -> int:
     for action in ("run", "status", "key", "click", "pad", "plug", "reenumerate", "capture", "record", "video", "peek", "poke",
                    "find", "screen", "wait", "say", "notice", "win", "lose", "scripts", "script", "scene", "spawn", "mount", "switch",
                    "teleport", "keep", "unlock", "crash", "slow-voice", "av-probe", "lip-test", "stock-voices",
-                   "reload", "preview", "tour", "route", "check", "recheck", "stop", "_audio", "_serve"):
+                   "reload", "preview", "tour", "route", "check", "recheck", "measure", "stop", "_audio", "_serve"):
         command = commands.add_parser(action, description=DESCRIPTIONS.get(action))
         command.add_argument("--root", required=True, type=Path,
                              help="the run directory, or a bare run name under work/runtime-tests")
-        command.add_argument("--timeout", type=bounded, default=1800 if action == "run" else 30)
+        command.add_argument("--timeout", type=bounded, default=1800 if action == "run" else 600 if action == "measure" else 30)
         if action == "run":
             command.add_argument("--target", required=True, choices=[TARGET, XENIA])
             command.add_argument("--game", type=Path, required=True)
@@ -2749,6 +2831,9 @@ def main(argv: list[str] | None = None) -> int:
                                  help="stop the game after this long with no command (run_check --to passes 900)")
         if action == "plug":
             command.add_argument("state", choices=["on", "off"])
+        if action == "measure":
+            command.add_argument("state", choices=["on", "off"])
+            command.add_argument("--what", default="", help="label logged in machine-lock.log for the measured window")
         if action == "key":
             command.add_argument("keys", nargs="+", metavar="key")
         if action == "click":
@@ -2899,6 +2984,9 @@ def main(argv: list[str] | None = None) -> int:
             return preview(root, args.table, args.screen, args.expect)
         if args.action == "check":
             return check(root, args.spec.resolve(strict=True), args.only, args.learn)
+        if args.action == "measure":
+            print(json.dumps(request_measure(root, args.state == "on", args.what, args.timeout)))
+            return 0
         request = {"action": args.action}
         timeout = args.timeout
         if args.action == "key" and len(args.keys) == 1:

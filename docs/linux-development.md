@@ -19,6 +19,11 @@ save fixtures. For example, run
 `uv run python tools/run_check.py --install work/install --to title --name smoke --video`.
 End a manual run with `uv run python tools/game_harness.py stop --root RUN`.
 
+Run parameter sweeps and ablations on Linux under Wine/DXVK first, and use the
+Windows 11 VM (`tools/windows_vm.py`, software WARP at ~8 FPS) only to confirm a
+final candidate or gate a release. Use `game_harness.py measure on|off --root RUN`
+around timed windows so boot and routing stay under the shared game lock.
+
 A fresh Wine version or changed DXVK files produce a new prefix on first use.
 Each run sees its own writable overlay. No Steam installation or custom launcher
 is needed. Screenshots use gamescopectl. For video, install GStreamer with
@@ -55,7 +60,8 @@ WOZMOD_WHISPER_MODEL = "/path/to/ggml-large-v3.bin"
 
 With a model configured, `uv run --extra native python tools/asr_audit.py --compare`
 uses whisper.cpp and requires a GPU backend announcement. Use a GPU-enabled build
-(Vulkan or CUDA). The CLI loads the model once per batch of up to 256 independent clips.
+(Vulkan or CUDA). The CLI loads the model once per batch of up to 1024 independent clips
+(`--batch-size`).
 Rerunning reuses completed transcripts. The CPU still handles decoding and
 scoring. For CPU inference, select `--engine cpp-cpu` or use `--engine cpu`
 with `uv run --extra native --with faster-whisper==1.2.1`. The default audit requires a configured

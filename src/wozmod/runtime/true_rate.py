@@ -138,33 +138,94 @@ def check(exe: bytes, sites: list[Site]) -> None:
             raise CatalogueError(f"{s.va:#x}: operand offset past the instruction")
 
 
-def assemble(text: str) -> bytes:
-    """Bytes of Intel-syntax lines (GNU as of the MinGW toolchain that also builds the DLL)."""
+_LOCAL_LABEL = re.compile(r"(?m)^\s*([A-Za-z_.$][A-Za-z0-9_.$]*):")
+
+
+def _scope_labels(text: str, index: int) -> str:
+    body = text.replace(";", "\n")
+    for label in dict.fromkeys(_LOCAL_LABEL.findall(body)):
+        body = re.sub(rf"(?<![A-Za-z0-9_.$]){re.escape(label)}(?![A-Za-z0-9_.$])", f"_s{index}_{label}", body)
+    return body
+
+
+def assemble_many(snippets: list[str]) -> list[bytes]:
+    """Assemble multiple Intel-syntax snippets in one GNU as invocation, returning exact bytes per snippet."""
+    if not snippets:
+        return []
     if shutil.which(ASSEMBLER) is None:
         raise FileNotFoundError(f"{ASSEMBLER} is missing: install 32-bit MinGW-w64 binutils")
+    lines = [".intel_syntax noprefix"]
+    for i, text in enumerate(snippets):
+        lines.extend([f'.section .s{i:x},"x"', f"_b{i:x}:", _scope_labels(text, i), f"_e{i:x}:"])
+    lines.append('.section .lens,"r"')
+    lines.extend(f".long _e{i:x} - _b{i:x}" for i in range(len(snippets)))
+    lines.append("")
     with tempfile.TemporaryDirectory() as tmp:
         source, obj = Path(tmp, "a.s"), Path(tmp, "a.o")
-        source.write_text(".intel_syntax noprefix\n" + text.replace(";", "\n") + "\n", encoding="ascii")
+        source.write_text("\n".join(lines), encoding="ascii")
         subprocess.run([ASSEMBLER, "-o", str(obj), str(source)], check=True, capture_output=True)
         image = obj.read_bytes()
     sections = struct.unpack_from("<H", image, 2)[0]
     optional = struct.unpack_from("<H", image, 16)[0]
     header = 20 + optional
+    found: dict[bytes, tuple[int, int, int]] = {}
     for i in range(sections):
         name, _, _, size, pointer, _, _, relocations = struct.unpack_from("<8sIIIIIIH", image, header + 40 * i)
-        if name.rstrip(b"\0") == b".text":
-            if relocations:
-                raise CatalogueError(f"code refers to a label it does not define: {text.strip()[:80]!r}")
-            return image[pointer:pointer + size]
-    raise CatalogueError("assembler wrote no .text")
+        found[name.rstrip(b"\0")] = (size, pointer, relocations)
+    if b".lens" not in found:
+        raise CatalogueError("assembler wrote no .lens")
+    lens_size, lens_ptr, _ = found[b".lens"]
+    if lens_size < 4 * len(snippets):
+        raise CatalogueError("assembler wrote truncated .lens")
+    lengths = struct.unpack_from(f"<{len(snippets)}I", image, lens_ptr)
+    results: list[bytes] = []
+    for i, length in enumerate(lengths):
+        key = f".s{i:x}".encode("ascii")
+        if key not in found:
+            raise CatalogueError(f"assembler wrote no {key.decode()}")
+        size, pointer, relocations = found[key]
+        if relocations:
+            raise CatalogueError(f"code refers to a label it does not define: {snippets[i].strip()[:80]!r}")
+        if length > size:
+            raise CatalogueError(f"snippet {i} length past section size")
+        code = image[pointer:pointer + length]
+        results.append(code + b"\x90" * (-len(code) % 4))
+    return results
 
 
-def records(text: str, slots: dict[str, int]) -> bytes:
-    """Code records (true_rate.h) for assembly with symbols."""
-    out = bytearray()
+def assemble(text: str) -> bytes:
+    """Bytes of Intel-syntax lines (GNU as of the MinGW toolchain that also builds the DLL)."""
+    return assemble_many([text])[0]
+
+
+def _prepare_records(text: str, slots: dict[str, int]) -> tuple[list, list[str]]:
+    """Split assembly with symbols into (plan entries, snippets to assemble)."""
     parts = re.split(r"\{(call|jmp):(0x[0-9a-fA-F]+)\}", text)
     symbols = dict(SYMBOLS)
     symbols.update({f"slot:{name}": FIRST_SLOT + i for name, i in slots.items()})
+    plan, snippets = [], []
+    for i, part in enumerate(parts):
+        if i % 3 == 0:
+            if not part.strip():
+                continue
+            used = {}
+
+            def sentinel(m: re.Match, used=used) -> str:
+                name = m.group(1)
+                if name not in symbols:
+                    raise CatalogueError(f"unknown symbol {{{name}}}")
+                used[SENTINEL + 0x100 * symbols[name]] = symbols[name]
+                return hex(SENTINEL + 0x100 * symbols[name])
+
+            snippets.append(re.sub(r"\{([a-z0-9_:]+)\}", sentinel, part))
+            plan.append(("code", used))
+        elif i % 3 == 1:
+            plan.append(("branch", part, int(parts[i + 1], 16)))
+    return plan, snippets
+
+
+def _encode_records(plan: list, assembled: list[bytes], cursor: list[int]) -> bytes:
+    out = bytearray()
 
     def literal(code: bytes):
         for i in range(0, len(code), 255):
@@ -172,20 +233,11 @@ def records(text: str, slots: dict[str, int]) -> bytes:
             out.extend([TR_BYTES, len(chunk)])
             out.extend(chunk)
 
-    for i, part in enumerate(parts):
-        if i % 3 == 0:
-            if not part.strip():
-                continue
-            used = {}
-
-            def sentinel(m: re.Match) -> str:
-                name = m.group(1)
-                if name not in symbols:
-                    raise CatalogueError(f"unknown symbol {{{name}}}")
-                used[SENTINEL + 0x100 * symbols[name]] = symbols[name]
-                return hex(SENTINEL + 0x100 * symbols[name])
-
-            code = assemble(re.sub(r"\{([a-z0-9_:]+)\}", sentinel, part))
+    for item in plan:
+        if item[0] == "code":
+            used = item[1]
+            code = assembled[cursor[0]]
+            cursor[0] += 1
             at = 0
             for k in range(len(code) - 3):
                 value = struct.unpack_from("<I", code, k)[0]
@@ -194,12 +246,18 @@ def records(text: str, slots: dict[str, int]) -> bytes:
                     out.extend([TR_ABS, used[value]])
                     at = k + 4
             literal(code[at:])
-        elif i % 3 == 1:
-            op, target = part, int(parts[i + 1], 16)
+        else:
+            _, op, target = item
             out.append(TR_BYTES), out.append(1), out.append(0xE8 if op == "call" else 0xE9)
             out.append(TR_REL), out.extend(struct.pack("<I", target))
     out.append(TR_END)
     return bytes(out)
+
+
+def records(text: str, slots: dict[str, int]) -> bytes:
+    """Code records (true_rate.h) for assembly with symbols."""
+    plan, snippets = _prepare_records(text, slots)
+    return _encode_records(plan, assemble_many(snippets), [0])
 
 
 def require_in_image(layout: dict, va: int) -> None:
@@ -216,24 +274,36 @@ def pack(exe: bytes, sites: list[Site], slots: list[Slot] = ()) -> Packed:
         require_in_image(layout, named.source)
         p.slots.append((named.source, named.type == "f64", TRANSFORMS[named.transform]))
         slot_of[named.name] = len(p.slots) - 1
+    pending: list[tuple] = []
+    snippets: list[str] = []
     for s in sites:
-        slot, code_at, alt_at = 0, 0, 0
         if s.kind == "operand" and s.slot:
             if s.slot not in slot_of:
                 raise CatalogueError(f"{s.va:#x}: no slot {s.slot}")
-            slot = slot_of[s.slot]
+            pending.append((s, slot_of[s.slot], None, None))
         elif s.kind == "operand":
             source = struct.unpack_from("<I", s.stock, s.operand)[0]
             require_in_image(layout, source)
             p.slots.append((source, s.type == "f64", TRANSFORMS[s.transform]))
             slot = len(p.slots) - 1
             slot_of[f"{s.va:x}"] = slot
+            pending.append((s, slot, None, None))
         else:
             code = s.code or " ".join(f".byte {b:#x};" for b in s.stock)
+            code_plan, code_snips = _prepare_records(code, slot_of)
+            snippets.extend(code_snips)
+            alt_plan, alt_snips = _prepare_records(s.alt, slot_of)
+            snippets.extend(alt_snips)
+            pending.append((s, 0, code_plan, alt_plan))
+    assembled = assemble_many(snippets)
+    cursor = [0]
+    for s, slot, code_plan, alt_plan in pending:
+        code_at, alt_at = 0, 0
+        if code_plan is not None:
             code_at = len(p.pool)
-            p.pool += records(code, slot_of)
+            p.pool += _encode_records(code_plan, assembled, cursor)
             alt_at = len(p.pool)
-            p.pool += records(s.alt, slot_of)
+            p.pool += _encode_records(alt_plan, assembled, cursor)
         p.sites.append((s.va, len(s.stock), KINDS.index(s.kind), s.operand, SYMBOLS[s.when], int(s.every_rate), slot,
                         code_at, alt_at, s.stock))
     return p

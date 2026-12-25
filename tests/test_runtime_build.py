@@ -96,7 +96,7 @@ def test_compiler_gets_every_header_and_the_requested_defines(tmp_path: Path, mo
 
     monkeypatch.setattr(runtime.subprocess, "run", fake_run)
     output = tmp_path / "d3d9.dll"
-    runtime.compile_dll(output, "synthetic header\n", ("ENRT_TEST",))
+    runtime.compile_dll(output, "synthetic header\n", ("ENRT_TEST",), cache=False)
     assert output.read_bytes() == b"MZsynthetic-dll"
     assert [(command[0], "-DENRT_TEST" in command) for command in calls] == [("i686-w64-mingw32-gcc", True)]
 
@@ -121,7 +121,7 @@ def test_a_call_the_compiler_drops_as_unreachable_refuses_the_build(tmp_path: Pa
 
     monkeypatch.setattr(runtime.subprocess, "run", fake_run)
     with pytest.raises(runtime.RuntimeBuildError, match="non-function in se_reload_other_language"):
-        runtime.compile_dll(tmp_path / "d3d9.dll", "synthetic header\n")
+        runtime.compile_dll(tmp_path / "d3d9.dll", "synthetic header\n", cache=False)
     assert not (tmp_path / "d3d9.dll").exists()
 
 
@@ -248,9 +248,21 @@ def compiles(test):
 @pytest.fixture(scope="module")
 def compiled(tmp_path_factory: pytest.TempPathFactory):
     """compiled(defines): the DLL SYNTHETIC_HEADER compiles to with these defines, compiled once per module."""
+    from concurrent.futures import ThreadPoolExecutor
+
     directory, built = tmp_path_factory.mktemp("runtime-compile"), {}
+    variants = (RELEASE, TEST, ("ENRT_MOVING_FIX",))
+
+    def _make(item: tuple[int, tuple[str, ...]]) -> tuple[tuple[str, ...], bytes]:
+        idx, defines = item
+        output = directory / f"{idx}.dll"
+        runtime.compile_dll(output, SYNTHETIC_HEADER, defines)
+        return defines, output.read_bytes()
 
     def dll(defines: tuple[str, ...]) -> bytes:
+        if not built and defines in variants:
+            with ThreadPoolExecutor(max_workers=len(variants)) as pool:
+                built.update(pool.map(_make, enumerate(variants)))
         if defines not in built:
             output = directory / f"{len(built)}.dll"
             runtime.compile_dll(output, SYNTHETIC_HEADER, defines)
@@ -290,8 +302,31 @@ def test_test_build_keeps_the_harness_mailbox_version_and_size(compiled) -> None
 
 @compiles
 def test_repeated_dll_builds_do_not_add_wall_clock_timestamps(compiled, tmp_path: Path) -> None:
-    runtime.compile_dll(tmp_path / "again.dll", SYNTHETIC_HEADER, TEST)
+    runtime.compile_dll(tmp_path / "again.dll", SYNTHETIC_HEADER, TEST, cache=False)
     assert (tmp_path / "again.dll").read_bytes() == compiled(TEST)
+
+
+def test_dll_cache_reuses_identical_inputs_and_invalidates_on_header_or_define_change(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Bug: the DLL cache ignores header or define changes and serves a stale DLL, or never hits on identical inputs."""
+    calls = []
+    compiler = tmp_path / "fake-gcc"
+    compiler.write_bytes(b"gcc")
+    monkeypatch.setattr(runtime.shutil, "which", lambda name: str(compiler))
+    monkeypatch.setenv("WOZMOD_DLL_CACHE", str(tmp_path / "cache"))
+
+    def fake_run(command, **kwargs):
+        calls.append(command)
+        _fake_compile(command, Path(kwargs["cwd"]), "")
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(runtime.subprocess, "run", fake_run)
+    runtime.compile_dll(tmp_path / "a.dll", "hdr1\n", ("ENRT_TEST",))
+    runtime.compile_dll(tmp_path / "b.dll", "hdr1\n", ("ENRT_TEST",))
+    assert len(calls) == 1 and (tmp_path / "b.dll").read_bytes() == b"MZsynthetic-dll"
+    runtime.compile_dll(tmp_path / "c.dll", "hdr2\n", ("ENRT_TEST",))
+    runtime.compile_dll(tmp_path / "d.dll", "hdr1\n", ())
+    assert len(calls) == 3
 
 
 HOOK_IDS = {h.name: h.id for h in runtime.HOOKS}

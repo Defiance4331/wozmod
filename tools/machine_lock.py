@@ -22,9 +22,9 @@ machine meanwhile, such as playing or streaming a game, goes first; on an otherw
 
 Each lock is a flock on a file the kernel releases when its holder exits, so a crashed or killed run never leaves the
 machine locked. The descriptor is not inherited, so a process COMMAND leaves behind (a wineserver) cannot hold it.
-Each finished build or measured run appends a row to work/machine-lock.log: start, minutes held, CPU minutes used,
-exit, kind, command. -h or --help prints this; any other option before COMMAND is refused, since no command starts
-with one.
+Each finished build, game or measured run appends a row to work/machine-lock.log: start, minutes held, CPU minutes used,
+exit, kind, command, minutes waited. -h or --help prints this; any other option before COMMAND is refused, since no
+command starts with one.
 """
 
 from __future__ import annotations
@@ -39,6 +39,7 @@ import signal
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from typing import Literal
 
 from pathlib import Path
@@ -119,18 +120,22 @@ def _publish_ticket(line: Path, name: str, holder: str) -> int:
     return ticket
 
 
-def _wait_turn(kind: Kind, holder: str, poll: float) -> int:
+def _wait_turn(kind: Kind, holder: str, poll: float,
+               cancel: Callable[[], bool] | None = None) -> tuple[int, float]:
     """Wait in line for the machine, then hold it: alone (a measuring run) or shared (any other, beside the shared runs
     next to it in line). A run goes in when no run ahead of it in line (_place) still waits (for a shared run: no
-    measuring one), and the runs on the machine allow it. Returns the held descriptor."""
+    measuring one), and the runs on the machine allow it. Returns (held descriptor, seconds waited). Raises
+    InterruptedError if ``cancel()`` returns True while waiting."""
     alone = kind == ALONE
     line = work() / LINE
     line.mkdir(exist_ok=True)
     name = f"{_place(kind, line):020d}-{os.getpid()}-{kind}"
     ticket = _publish_ticket(line, name, holder)
-    told = False
+    told, waited_from = False, time.monotonic()
     try:
         while True:
+            if cancel is not None and cancel():
+                raise InterruptedError(f"machine_lock: {holder} cancelled while waiting")
             ahead = [t for t in sorted(line.iterdir()) if not t.name.startswith(".") and t.name < name and _alive(t)]
             if not (ahead if alone else [t for t in ahead if t.name.endswith(ALONE_TICKETS)]):
                 machine = os.open(work() / MACHINE, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
@@ -142,7 +147,7 @@ def _wait_turn(kind: Kind, holder: str, poll: float) -> int:
                     if alone:
                         os.ftruncate(machine, 0)
                         os.pwrite(machine, json.dumps({"run": holder, "since": time.time()}).encode(), 0)
-                    return machine
+                    return machine, time.monotonic() - waited_from
             if not told:
                 print(f"machine_lock: {holder} waits for the machine, held by {_busy(ahead)}", file=sys.stderr,
                       flush=True)
@@ -191,29 +196,34 @@ def background() -> None:
         ctypes.CDLL(None, use_errno=True).syscall(number, 1, 0, IDLE_CLASS)
 
 
+def _hold_timed(kind: Kind, what: str, poll: float = 1.0,
+                cancel: Callable[[], bool] | None = None) -> tuple[int | None, float]:
+    background()
+    if held := os.environ.get(HELD):
+        if kind == ALONE and held != ALONE:
+            raise RuntimeError(f"machine_lock: {what} measures, so it needs the machine alone, but it runs inside a "
+                               f"run that holds it shared ({held}); start it on its own")
+        return None, 0.0
+    return _wait_turn(kind, f"{what} (pid {os.getpid()}, in {os.getcwd()})", poll, cancel=cancel)
+
+
 def hold(kind: Kind, what: str, poll: float = 1.0) -> int | None:
     """Hold the machine for a run of kind (what names it): put the calling thread at the lowest priority
     (background()), wait in line, saying who has the machine, then hold it, alone for a measuring run and shared for
     any other. The descriptor stays open, so the lock lasts until it is closed or the process ends; None inside a run
     that holds the machine already (HELD), whose part this run is. A measuring run cannot have the machine alone
     inside a run that holds it shared, so that raises: start it on its own."""
-    background()
-    if held := os.environ.get(HELD):
-        if kind == ALONE and held != ALONE:
-            raise RuntimeError(f"machine_lock: {what} measures, so it needs the machine alone, but it runs inside a "
-                               f"run that holds it shared ({held}); start it on its own")
-        return None
-    return _wait_turn(kind, f"{what} (pid {os.getpid()}, in {os.getcwd()})", poll)
+    return _hold_timed(kind, what, poll)[0]
 
 
 @contextlib.contextmanager
-def holding(kind: Kind, what: str, poll: float = 1.0):
+def holding(kind: Kind, what: str, poll: float = 1.0, cancel: Callable[[], bool] | None = None):
     """hold() for the with block, and log its row in work/machine-lock.log; every process the block starts inherits
     HELD, so the runs inside it go on at once. Yields the row's fields: set "status" to the exit status the row
     records (0 by default, "error" when the block raises). Inside a run that holds the machine already, it holds and
     logs nothing."""
-    fd = hold(kind, what, poll)
-    row: dict = {}
+    fd, waited = _hold_timed(kind, what, poll, cancel=cancel)
+    row: dict = {"wait": waited}
     if fd is None:
         yield row
         return
@@ -233,7 +243,7 @@ def holding(kind: Kind, what: str, poll: float = 1.0):
             with (work() / "machine-lock.log").open("a", encoding="utf-8") as log:
                 log.write(f"{time.strftime('%Y-%m-%d %H:%M', time.localtime(start))}\t"
                           f"{(time.monotonic() - began) / 60:.1f}\t{cpu / 60:.1f}\t{row.get('status', 0)}\t{kind}\t"
-                          f"{what}\n")
+                          f"{what}\t{waited / 60:.1f}\n")
         finally:
             os.close(fd)
 
