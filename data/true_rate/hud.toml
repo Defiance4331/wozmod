@@ -144,6 +144,15 @@ class = "a"
 what = "screen fade layer fading in: alpha += rate (to 255) once a frame; on the other frames by 0"
 alt = "xor ecx, ecx; movzx edx, byte ptr [edi]"
 
+[[site]]
+va = 0x4B0626
+stock = "e8258f0900 85c0"
+kind = "patch"
+class = "c"
+what = """battle scene state 8 (pause, retire, the end) leaves once 0x549550 finds no fade running, as it does for one to
+black (every way into the state starts one: 0x4AFE00, 0x4B0140) before its first step; now once the picture is black"""
+code = "cmp byte ptr [0xc27622], 0xff"
+
 # ---- The HUD (battle draw 0x573CF0, once a draw).
 # Banner popups 0xC549F8 + 6 player (three each, 40 frames: fade in 8, hold, fade out 8) count down in 0x573AC0.
 # 0x573650 draws them after that, in the same frame, and plays the shown banner's cue (a voice via 0x499670,

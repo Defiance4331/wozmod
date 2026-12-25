@@ -449,6 +449,28 @@ int main(int argc, char **argv)
         assert lines == ["0011"] * 3
 
 
+class TestPauseFade:
+    pytestmark = runs_rows
+
+    def test_the_battle_leaves_only_once_the_fade_to_black_has_ended(self, tmp_path, wine_prefix):
+        """Bug: above 60 FPS a pass tests the fade before its first step, finds none running, and cuts to the pause."""
+        lines = _run_rows(tmp_path, (0x4B0626,), 240, r"""
+int main(int argc, char **argv)
+{
+    static const u8 still_fading[] = {0x0F, 0x95, 0xC0, 0x0F, 0xB6, 0xC0, 0xC3}, levels[] = {0, 128, 255};
+    DWORD old;
+    if (game > (u8 *)0x4B0626 || !VirtualProtect(game, sizeof game, PAGE_EXECUTE_READWRITE, &old) || !tr_build())
+        return 1;
+    tr_apply(atoi(argv[1]));
+    memcpy((void *)0x4B062D, still_fading, sizeof still_fading);
+    for (int i = 0; i < 3; i++)
+        *(u8 *)0xC27622 = levels[i], printf("%d %d\n", levels[i], ((int (*)(void))0x4B0626)());
+    return 0;
+}
+""", wine_prefix)
+        assert lines == ["0 1", "128 1", "255 0"]
+
+
 @pytest.mark.linux_only("assembles with 32-bit MinGW GNU as")
 def test_assemble_many_scopes_local_labels_and_rejects_undefined_cross_snippet_labels():
     """Bugs: batching snippets into one assembly file makes identical local labels ('done:') collide across snippets,
