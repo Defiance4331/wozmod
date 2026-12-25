@@ -19,7 +19,8 @@ paths = ["runtime/*", "src/wozmod/runtime/*", "data/art/musou/index.json", "data
 run = ["tests/test_runtime_build.py", "tests/test_runtime_guards.py", "tests/test_runtime_crash_log.py",
        "tests/test_install_stock.py", "tests/test_text_contexts.py", "tests/test_runtime_motion.py",
        "tests/test_runtime_soldiers.py", "tests/test_true_rate.py", "tests/test_runtime_game_heap.py",
-       "tests/test_runtime_battle_log.py", "tests/test_runtime_ground.py", "tests/test_runtime_old_skeleton.py",
+       "tests/test_runtime_battle_log.py", "tests/test_runtime_ground.py", "tests/test_runtime_log_queue.py",
+       "tests/test_runtime_old_skeleton.py",
        "tests/test_runtime_pc_log.py", "tests/test_runtime_scene_queues.py", "tests/test_runtime_visible_cells.py",
        "tests/test_runtime_edits.py::test_the_icon_nudge_makes_both_upgrade_skills_panels_as_version_101_draws_them"]
 from = """#11 (88e0639), #12 (e4fed46) and #18 (bf81034) changed runtime/ and src/wozmod/runtime/guards.py; #20 (4bbb7f9)

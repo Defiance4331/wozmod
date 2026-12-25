@@ -7204,6 +7204,9 @@ static int patch(void)
 static void note_counts(void)
 {
     char line[96];
+#ifdef ENRT_TEST
+    log_queue_write(runtime_log);
+#endif
     if (wozmod_on)
         note_text(heap_line(line));
 }

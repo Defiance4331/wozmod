@@ -1,7 +1,10 @@
 #ifndef WOZMOD_SOUND_TRACE_H
 #define WOZMOD_SOUND_TRACE_H
+#include "log_queue.h"
+
 /** Test builds only (ENRT_TEST): a runtime.log line for every sound the game asks for and every effect it starts, "snd
-    TAG ms ret ...", in hex, floats as their bits. Set snd_trace.on to 0 to stop them. */
+    TAG ms ret ...", in hex, floats as their bits. They reach the log a moment after the lines around them. Set
+    snd_trace.on to 0 to stop them. */
 
 #define SND_SLOTS 0xC0CC48u
 #define SND_LISTENER 0xBFD9C0u
@@ -123,7 +126,6 @@ static void snd_line(const char *tag, struct frame *f, const u32 *v, u32 n)
 {
     char line[256], *p = line;
     u32 i;
-    DWORD written;
     if (!snd_trace.on || runtime_log == INVALID_HANDLE_VALUE)
         return;
     *p++ = 's', *p++ = 'n', *p++ = 'd', *p++ = ' ';
@@ -134,7 +136,7 @@ static void snd_line(const char *tag, struct frame *f, const u32 *v, u32 n)
     for (i = 0; i < n; i++)
         *p++ = ' ', p = put_hex(p, v[i], 8);
     *p++ = '\r', *p++ = '\n';
-    WriteFile(runtime_log, line, p - line, &written, 0);
+    log_queue_add(runtime_log, line, p - line);
     snd_trace.lines++;
 }
 
