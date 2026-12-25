@@ -543,7 +543,7 @@ enum test_op {
     TEST_OP_REPORT = 1, TEST_OP_WINDOW = 2, TEST_OP_SCRIPT_KIND = 3, TEST_OP_SCRIPT_INDEX = 4, TEST_OP_UNLOCK = 5,
     TEST_OP_SCENE = 8, TEST_OP_TROOPS = 9, TEST_OP_MOUNT = 10, TEST_OP_SWITCH = 11, TEST_OP_TELEPORT = 12,
     TEST_OP_KEEP = 13, TEST_OP_CRASH = 14, TEST_OP_SLOW_VOICE = 15, TEST_OP_LIP_STALL = 16, TEST_OP_STOCK_VOICES = 17,
-    TEST_OP_AV_PROBE = 30
+    TEST_OP_DISPLAY = 18, TEST_OP_AV_PROBE = 30
 };
 
 /** Only TEST_RESULT_BUSY is worth a retry. From 5 on, the number's meaning depends on the op. */
@@ -551,7 +551,7 @@ enum test_result {
     TEST_RESULT_OK = 0, TEST_RESULT_NO_SUCH_WINDOW = 1, TEST_RESULT_UNKNOWN_OP = 2, TEST_RESULT_NO_BATTLE = 3,
     TEST_RESULT_BUSY = 4,
     TEST_RESULT_NOT_FOUND = 5, TEST_RESULT_SCENE_REFUSED = 5, TEST_RESULT_IN_BATTLE = 5, TEST_RESULT_STILL_RUNNING = 5,
-    TEST_RESULT_RIDING_OR_HELD = 6, TEST_RESULT_OFFICER_DOWN = 6,
+    TEST_RESULT_RIDING_OR_HELD = 6, TEST_RESULT_OFFICER_DOWN = 6, TEST_RESULT_BAD_VALUE = 6,
     TEST_RESULT_NO_HORSE_HERE = 7, TEST_RESULT_CAST_NOT_LOADED = 7,
     TEST_RESULT_NO_HORSE_CAME = 8,
     TEST_RESULT_MOUNT_FAILED = 9
@@ -938,6 +938,8 @@ static u32 scene_cast_ready(const u8 *script)
 }
 
 
+static enum test_result test_display(u32 arg, u32 *out);
+
 static void test_frame(void)
 {
     struct test_block *b = &enrt_test;
@@ -1134,6 +1136,9 @@ static void test_frame(void)
     case TEST_OP_STOCK_VOICES:
         test_stock_voices = b->arg & 1;
         b->result = TEST_RESULT_OK;
+        break;
+    case TEST_OP_DISPLAY:
+        b->result = test_display(b->arg, (u32 *)b->input);
         break;
     case TEST_OP_AV_PROBE: {
         LARGE_INTEGER hz;
@@ -5605,6 +5610,33 @@ static struct stage_duck stage_duck;
 #define GRAPHICS_QUALITY (*(u8 *)0x801528)
 #define FOG_LEVEL (*(u8 *)0x801527)
 static int all_characters, long_distance;
+#ifdef ENRT_TEST
+/** Live test-session display query and update. Bits 0-15 carry fps (0 unchanged, 1 monitor, or a rate from fps_rates);
+    bits 17/16 carry all_characters (present/value); bits 19/18 carry long_distance (present/value). Stage-load flags
+    cannot change while a battle is loaded because terrain windows are sized at stage load (0x517E60). */
+static enum test_result test_display(u32 arg, u32 *out)
+{
+    u32 rate = arg & 0xFFFF, next_fps = fps_choice, i;
+    int next_all = arg & 0x20000 ? (int)(arg >> 16 & 1) : all_characters;
+    int next_far = arg & 0x80000 ? (int)(arg >> 18 & 1) : long_distance;
+    if (STAGE_DATA && (next_all != all_characters || next_far != long_distance))
+        return TEST_RESULT_IN_BATTLE;
+    if (rate) {
+        u32 want = rate == 1 ? 0 : rate;
+        for (i = 0; i < FPS_CHOICES && fps_rates[i] != want; i++)
+            ;
+        if (i == FPS_CHOICES)
+            return TEST_RESULT_BAD_VALUE;
+        next_fps = i;
+    }
+    fps_choice = next_fps;
+    all_characters = next_all;
+    long_distance = next_far;
+    monitor_hz = monitor_refresh();
+    *out = (fps_rates[fps_choice] & 0xFFFF) | ((u32)all_characters << 16) | ((u32)long_distance << 17);
+    return TEST_RESULT_OK;
+}
+#endif
 
 /** Writes the stage's limits block (VISIBILITY_LIMITS) in the layout draw_distance.py's code edits read. Call it at
     each stage load, before the terrain windows are allocated. */

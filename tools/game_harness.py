@@ -751,6 +751,11 @@ OP_REFUSALS = {
     TestOp.SWITCH: {
         TestResult.NOT_FOUND: "no such team member, or that one is already active",
         TestResult.OFFICER_DOWN: "that officer is down"},
+    TestOp.DISPLAY: {
+        TestResult.IN_BATTLE:
+            "a battle is loaded, with its terrain windows allocated: leave to the menu before changing "
+            "all_characters or long_distance",
+        TestResult.BAD_VALUE: "fps must be one of 60, 120, 144, 165, 240, or monitor"},
 }
 KEEPS = {"life": DEFINES["KEEP_LIFE"], "clock": DEFINES["KEEP_CLOCK"], "no-defeat": DEFINES["KEEP_NO_DEFEAT"],
          "no-victory": DEFINES["KEEP_NO_VICTORY"], "rival": DEFINES["KEEP_RIVAL"]}
@@ -797,6 +802,56 @@ def keep(memory: int, block: int, names: list[str]) -> dict:
         raise ValueError(f"keep takes {', '.join(KEEPS)} (none: stop keeping), not {', '.join(sorted(unknown))}")
     test_command(memory, block, TestOp.KEEP, sum(KEEPS[n] for n in set(names)))
     return {"keep": sorted(set(names))}
+
+
+DISPLAY_FPS = (60, 120, 144, 165, 240)
+
+
+def display(memory: int, block: int, fps: int | str | None = None,
+            all_characters: bool | int | None = None, long_distance: bool | int | None = None) -> dict:
+    """Read or update live display settings via TestOp.DISPLAY. ``fps`` applies on the next pump even in battle;
+    ``all_characters`` and ``long_distance`` apply on the next stage load and refuse changes while in battle."""
+    arg = 0
+    if fps is not None:
+        if isinstance(fps, bool):
+            raise ValueError("fps must be one of 60, 120, 144, 165, 240, or monitor")
+        if fps == "monitor":
+            arg |= 1
+        else:
+            try:
+                rate = int(fps)
+            except (TypeError, ValueError) as exc:
+                raise ValueError("fps must be one of 60, 120, 144, 165, 240, or monitor") from exc
+            if rate not in DISPLAY_FPS:
+                raise ValueError("fps must be one of 60, 120, 144, 165, 240, or monitor")
+            arg |= rate
+    if all_characters is not None:
+        arg |= 0x20000 | (int(bool(all_characters)) << 16)
+    if long_distance is not None:
+        arg |= 0x80000 | (int(bool(long_distance)) << 18)
+    test_command(memory, block, TestOp.DISPLAY, arg)
+    packed, = struct.unpack("<I", os.pread(memory, 4, block + 48))
+    rate = packed & 0xFFFF
+    return {"fps": "monitor" if rate == 0 else rate, "all_characters": bool(packed & 0x10000),
+            "long_distance": bool(packed & 0x20000)}
+
+
+def wait_frames(memory: int, block: int, count: int, seconds: float) -> dict:
+    """Wait until the game presents ``count`` new frames, polling the mailbox frame counter directly."""
+    if not isinstance(count, int) or isinstance(count, bool) or not 0 < count <= 60000:
+        raise ValueError("wait-frames takes an integer from 1 to 60000")
+    if not isinstance(seconds, (int, float)) or isinstance(seconds, bool) or not 0 < seconds <= 600:
+        raise ValueError("wait-frames seconds must be greater than 0 and at most 600")
+    start, = struct.unpack("<I", os.pread(memory, 4, block + 24))
+    deadline = time.monotonic() + seconds
+    while True:
+        now, = struct.unpack("<I", os.pread(memory, 4, block + 24))
+        elapsed = (now - start) & 0xFFFFFFFF
+        if elapsed >= count:
+            return {"frames": elapsed, "from": start, "to": now}
+        if time.monotonic() >= deadline:
+            raise TimeoutError(f"only {elapsed} of {count} frames ran within {seconds:g} s")
+        time.sleep(0.005)
 
 
 def mount(memory: int, block: int, slot: int) -> dict:
@@ -1058,12 +1113,18 @@ def perform(root: Path, request: dict) -> dict:
     if action == "scripts":
         with open(f"/proc/{game_pid()}/mem", "rb", buffering=0) as memory:
             return stage_scripts(memory.fileno())
-    if action in ("screen", "wait", "say", "notice", "win", "lose", "script", "scene", "unlock", "spawn",
-                  "mount", "switch", "teleport", "keep", "crash", "slow-voice", "av-probe", "lip-test", "stock-voices"):
+    if action in ("screen", "wait", "wait-frames", "display", "say", "notice", "win", "lose", "script", "scene",
+                  "unlock", "spawn", "mount", "switch", "teleport", "keep", "crash", "slow-voice", "av-probe",
+                  "lip-test", "stock-voices"):
         with open(f"/proc/{game_pid()}/mem", "r+b", buffering=0) as memory:
             block = test_block(memory.fileno())
             if action == "screen":
                 return screen(memory.fileno(), block)
+            if action == "wait-frames":
+                return wait_frames(memory.fileno(), block, request["frames"], request.get("seconds", 30))
+            if action == "display":
+                return display(memory.fileno(), block, request.get("fps"), request.get("all_characters"),
+                               request.get("long_distance"))
             if action in ("script", "scene"):
                 number = request["number"]
                 if not isinstance(number, int) or not 0 <= number <= 0xFF:
@@ -2803,9 +2864,10 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="action", required=True)
     for action in ("run", "status", "key", "click", "pad", "plug", "reenumerate", "capture", "record", "video", "peek", "poke",
-                   "find", "screen", "wait", "say", "notice", "win", "lose", "scripts", "script", "scene", "spawn", "mount", "switch",
-                   "teleport", "keep", "unlock", "crash", "slow-voice", "av-probe", "lip-test", "stock-voices",
-                   "reload", "preview", "tour", "route", "check", "recheck", "measure", "stop", "_audio", "_serve"):
+                   "find", "screen", "wait", "wait-frames", "display", "say", "notice", "win", "lose", "scripts", "script",
+                   "scene", "spawn", "mount", "switch", "teleport", "keep", "unlock", "crash", "slow-voice", "av-probe",
+                   "lip-test", "stock-voices", "reload", "preview", "tour", "route", "check", "recheck", "measure",
+                   "stop", "_audio", "_serve"):
         command = commands.add_parser(action, description=DESCRIPTIONS.get(action))
         command.add_argument("--root", required=True, type=Path,
                              help="the run directory, or a bare run name under work/runtime-tests")
@@ -2872,6 +2934,15 @@ def main(argv: list[str] | None = None) -> int:
             wanted.add_argument("--texture", help="drawn package texture key.member, such as 4079.12")
             command.add_argument("--capture", metavar="NAME",
                                  help="capture evidence/NAME.png on the frame that matches, as the capture command does")
+        if action == "wait-frames":
+            command.add_argument("frames", type=int, help="number of presented game frames to wait for")
+        if action == "display":
+            command.add_argument("--fps", choices=[*[str(r) for r in DISPLAY_FPS], "monitor"],
+                                 help="live frame-rate cap (applies immediately, even in battle)")
+            command.add_argument("--all-characters", type=int, choices=(0, 1),
+                                 help="enable Full+ character rendering on the next stage load (must be outside battle)")
+            command.add_argument("--long-distance", type=int, choices=(0, 1),
+                                 help="enable extended draw distance on the next stage load (must be outside battle)")
         if action in ("say", "notice"):
             command.add_argument("text", help="English or stock Japanese; the runtime translates and wraps it")
         if action == "script":
@@ -3019,6 +3090,16 @@ def main(argv: list[str] | None = None) -> int:
             if args.capture:
                 request["capture"] = args.capture
                 timeout += 10
+        if args.action == "wait-frames":
+            request.update(frames=args.frames, seconds=args.timeout)
+            timeout += 5
+        if args.action == "display":
+            if args.fps is not None:
+                request["fps"] = args.fps
+            if args.all_characters is not None:
+                request["all_characters"] = bool(args.all_characters)
+            if args.long_distance is not None:
+                request["long_distance"] = bool(args.long_distance)
         if args.action in ("say", "notice"):
             request["text"] = args.text
         if args.action in ("script", "scene"):

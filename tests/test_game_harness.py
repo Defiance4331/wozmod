@@ -1956,3 +1956,75 @@ def test_tick_recording_cannot_fall_back_to_the_compositor(tmp_path, monkeypatch
     with pytest.raises(ValueError, match="test runtime"):
         harness.perform(tmp_path, {"action": "video", "name": "clip", "seconds": 1, "tick_frames": True})
     assert not (tmp_path / "game/frames.bin").exists()
+
+
+def test_display_bit_packing_round_trip_and_invalid_fps_rejection(monkeypatch):
+    """Bug: display() encodes the wrong arg bits for fps/all_characters/long_distance, decodes monitor (0) as 0
+    instead of 'monitor', or posts invalid fps values to the runtime."""
+    import struct
+    import tempfile
+
+    seen: list[tuple[int, int]] = []
+    reply = [0]
+
+    with tempfile.TemporaryFile() as mem:
+        mem.truncate(128)
+        fd = mem.fileno()
+
+        def fake_cmd(memory, block, op, arg=0, data=b"", busy=0):
+            seen.append((op, arg))
+            os.pwrite(memory, struct.pack("<I", reply[0]), block + 48)
+
+        monkeypatch.setattr(harness, "test_command", fake_cmd)
+        reply[0] = 240 | 0x10000
+        assert harness.display(fd, 0, fps=240, all_characters=True, long_distance=False) == {
+            "fps": 240, "all_characters": True, "long_distance": False,
+        }
+        reply[0] = 0 | 0x30000
+        assert harness.display(fd, 0, fps="monitor") == {
+            "fps": "monitor", "all_characters": True, "long_distance": True,
+        }
+        assert harness.display(fd, 0) == {
+            "fps": "monitor", "all_characters": True, "long_distance": True,
+        }
+        assert seen == [
+            (harness.TestOp.DISPLAY, 240 | 0x30000 | 0x80000),
+            (harness.TestOp.DISPLAY, 1),
+            (harness.TestOp.DISPLAY, 0),
+        ]
+        for bad in (90, True, "bogus"):
+            with pytest.raises(ValueError, match="fps"):
+                harness.display(fd, 0, fps=bad)
+        assert len(seen) == 3
+        refusals = harness.OP_REFUSALS[harness.TestOp.DISPLAY]
+        assert harness.TestResult.IN_BATTLE != harness.TestResult.BAD_VALUE
+        assert "battle" in refusals[harness.TestResult.IN_BATTLE]
+        assert "fps" in refusals[harness.TestResult.BAD_VALUE]
+
+
+def test_wait_frames_handles_uint32_wrap_and_rejects_bad_counts():
+    """Bug: wait_frames() subtracts without uint32 wrap handling and stalls across 0xFFFFFFFF -> 0, or accepts 0,
+    negative, or boolean frame counts."""
+    import struct
+    import tempfile
+    import threading
+    import time
+
+    with tempfile.TemporaryFile() as mem:
+        mem.truncate(64)
+        fd = mem.fileno()
+        os.pwrite(fd, struct.pack("<I", 0xFFFFFFFE), 24)
+
+        def advance():
+            time.sleep(0.02)
+            os.pwrite(fd, struct.pack("<I", 2), 24)
+
+        worker = threading.Thread(target=advance)
+        worker.start()
+        try:
+            assert harness.wait_frames(fd, 0, 3, 2.0) == {"frames": 4, "from": 0xFFFFFFFE, "to": 2}
+        finally:
+            worker.join()
+        for bad in (0, -1, True, 60001):
+            with pytest.raises(ValueError, match="wait-frames"):
+                harness.wait_frames(fd, 0, bad, 1.0)

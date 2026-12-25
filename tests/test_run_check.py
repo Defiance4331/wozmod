@@ -729,3 +729,103 @@ def test_a_proton_whose_try_copy_changed_is_not_patched(tools, wine_staging, tmp
         tools.prepare_run.prepare("broken", staged.install, None, "s", staged.cache)
     assert script.read_bytes() == b"def try_copy(*args): raise RuntimeError"
     assert not (staged.template.parent / "broken").exists()
+
+
+def test_session_reuses_loaded_battle_and_exits_to_menu_on_stage_or_display_change(tools, tmp_path, monkeypatch):
+    """Bugs: Session.enter() either re-routes on the same stage and settings (losing warm reuse), or fails to leave
+    a loaded battle to menu before changing stage-load settings or switching stages, or leaves measure/game dirty on
+    exit or error."""
+    monkeypatch.setattr(tools.prepare_run, "WORK", tmp_path)
+    (tmp_path / "runtime-tests").mkdir()
+    install = tmp_path / "install"
+    install.mkdir()
+    dll = tmp_path / "d3d9.dll"
+    dll.write_bytes(tools.game_harness.TEST_MAGIC)
+
+    state = {"at": "boot", "fps": 60, "all_characters": False, "long_distance": False}
+    events: list[tuple] = []
+
+    def stage(name, *a, **k):
+        root = tmp_path / "runtime-tests" / name
+        (root / "game").mkdir(parents=True)
+        (root / "evidence").mkdir()
+        return root
+
+    def start(root, pad=None, **kwargs):
+        events.append(("start", kwargs.get("hz")))
+        return SimpleNamespace(poll=lambda: None)
+
+    def fake_stop(root, proc):
+        events.append(("stop", root.name))
+        (root / "evidence/exit.json").write_text('{"reason":"stopped"}', encoding="utf-8")
+
+    def fake_route(root, target, stage=None, movie=None, officers=None):
+        events.append(("route", state["at"], target, stage))
+        state["at"] = "menu@dream" if target == "menu" else target
+        return 0
+
+    def fake_ask(root, request, timeout=30):
+        if request["action"] == "display":
+            if "fps" in request:
+                state["fps"] = request["fps"]
+            for key in ("all_characters", "long_distance"):
+                if key in request and request[key] != state[key]:
+                    assert state["at"] not in tools.run_check.LOADED_SCREENS
+                    state[key] = request[key]
+            events.append(("display", state["at"], {k: request[k] for k in request if k != "action"}))
+            return {"fps": state["fps"], "all_characters": state["all_characters"],
+                    "long_distance": state["long_distance"]}
+        if request["action"] == "wait-frames":
+            events.append(("wait-frames", request["frames"]))
+            return {"frames": request["frames"], "from": 10, "to": 10 + request["frames"]}
+        raise AssertionError(request)
+
+    def fake_measure(root, on, what="", timeout=600):
+        events.append(("measure", on, what))
+        return {"ok": True, "exclusive": on}
+
+    monkeypatch.setattr(tools.run_check, "wait_up", lambda root, proc: True)
+    monkeypatch.setattr(tools.run_check, "stop", fake_stop)
+    monkeypatch.setattr(tools.run_check.harness, "route_position", lambda root: state["at"])
+    monkeypatch.setattr(tools.run_check.harness, "route", fake_route)
+    monkeypatch.setattr(tools.run_check.harness, "ask", fake_ask)
+    monkeypatch.setattr(tools.run_check.harness, "request_measure", fake_measure)
+
+    with tools.run_check.Session(install, dll=dll, hz=240, name="warm", stage=stage, start=start) as s:
+        root = s.root
+        s.enter("battle", stage=45, fps=240, all_characters=True, long_distance=True)
+        s.enter("battle", stage=45, fps=60)
+        s.wait_frames(3)
+        s.enter("battle", stage=45, all_characters=False, long_distance=False)
+        s.enter("battle", stage=135)
+        s.enter("battle", stage=135, clean=True)
+        with pytest.raises(RuntimeError, match="probe failed"):
+            with s.measure("crowd-135"):
+                raise RuntimeError("probe failed")
+    assert not (root / "game").exists()
+    assert events == [
+        ("start", 240),
+        ("display", "boot", {}),
+        ("display", "boot", {"fps": 240, "all_characters": True, "long_distance": True}),
+        ("route", "boot", "battle", 45),
+        ("display", "battle", {"fps": 60}),
+        ("wait-frames", 3),
+        ("display", "battle", {}),
+        ("route", "battle", "menu", None),
+        ("display", "menu@dream", {"all_characters": False, "long_distance": False}),
+        ("route", "menu@dream", "battle", 45),
+        ("route", "battle", "menu", None),
+        ("route", "menu@dream", "battle", 135),
+        ("route", "battle", "menu", None),
+        ("route", "menu@dream", "battle", 135),
+        ("measure", True, "crowd-135"),
+        ("measure", False, ""),
+        ("stop", root.name),
+    ]
+
+    state["at"] = "boot"
+    with pytest.raises(RuntimeError, match="keep game"):
+        with tools.run_check.Session(install, dll=dll, name="err", stage=stage, start=start) as s2:
+            err_root = s2.root
+            raise RuntimeError("keep game")
+    assert (err_root / "game").is_dir()

@@ -23,6 +23,7 @@ Exit 1 on any FAIL row, a run that did not end by our stop, or a game that never
 from __future__ import annotations
 
 import argparse
+import contextlib
 import os
 import shutil
 import signal
@@ -50,21 +51,22 @@ RETRIES = 2
 
 def launch(root: Path, pad: str | None = None, size: str | None = None, video: bool = False,
            idle: float | None = None, unplugged: bool = False, route_keys: bool = False,
-           spare: str | None = None) -> subprocess.Popen:
+           spare: str | None = None, hz: int | None = None) -> subprocess.Popen:
     """The supervisor, in a game slot, in its own process group so it can be ended whole; ``pad``: a virtual pad of
     that model (harness PAD_MODELS), which routes press unless ``route_keys``, plugged in after the start when
     ``unplugged`` (game_harness.py plug on); ``spare``: a second XInput identity, linked by reenumerate; ``size``:
     render at WxH instead of 1080p upscaled; ``video``: output 1080p without FSR, so the video command keeps the game
-    at full speed."""
+    at full speed; ``hz``: Gamescope refresh rate override (MUSOU_HARNESS_HZ)."""
     command = [sys.executable, str(Path(harness.__file__).resolve()), "run", "--root", str(root), "--slot",
                "--target", harness.TARGET, "--game", str(root / "game"), "--timeout", "1800",
                *(["--pad", pad, "--route-input", "keys" if route_keys else "pad"] if pad else []),
                *(["--spare", spare] if pad and spare else []),
                *(["--unplugged"] if pad and unplugged else []), *(["--size", size] if size else []),
                *(["--video"] if video else []), *(["--idle", str(idle)] if idle else [])]
+    extra = {"env": {**os.environ, "MUSOU_HARNESS_HZ": str(hz)}} if hz is not None else {}
     with (root / "run.log").open("w", encoding="utf-8") as log:
         return subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
-                                start_new_session=True)
+                                start_new_session=True, **extra)
 
 
 def wait_slot(root: Path, proc: subprocess.Popen, report: float = SLOT_REPORT) -> bool:
@@ -249,6 +251,173 @@ def staged_run(args: argparse.Namespace, dll: Path | None, to: str | None, spec:
 
 
 STOCK = "language.text=japanese"
+BATTLE_SCREENS = frozenset({"battle", "story-battle", "story-wei-battle", "free-battle"})
+LOADED_SCREENS = BATTLE_SCREENS | frozenset({"pre-battle", "story-pre-battle", "story-wei-pre-battle", "free-pre-battle"})
+
+
+class Session:
+    """One live game session reused across probes: stage and boot once, route and adjust display settings between
+    probes, and guarantee stop and disposable game-copy cleanup on exit."""
+
+    def __init__(
+        self,
+        install: Path,
+        *,
+        dll: Path | None = None,
+        save: str = "full-unlock",
+        settings: list[str] | None = None,
+        replace: list[str] | None = None,
+        art: Path | None = None,
+        pad: str | None = None,
+        size: str | None = None,
+        video: bool = False,
+        idle: float | None = IDLE,
+        hz: int | None = None,
+        name: str = "session",
+        stage=prepare_run.prepare,
+        start=launch,
+        build=test_build,
+    ) -> None:
+        self.install = Path(install)
+        self.dll = Path(dll) if dll else None
+        self.save = save
+        self.settings = list(settings or [])
+        self.replace = list(replace or [])
+        self.art = Path(art) if art else None
+        self.pad, self.size, self.video, self.idle, self.hz, self.name = pad, size, video, idle, hz, name
+        self._stage, self._start, self._build = stage, start, build
+        self._built_dir: tempfile.TemporaryDirectory[str] | None = None
+        self.root: Path | None = None
+        self._proc: subprocess.Popen | None = None
+        self.stage: int | None = None
+
+    def __enter__(self) -> Session:
+        if self.dll and not is_test_build(self.dll):
+            raise ValueError(f"{self.dll} is not a --test build; omit dll to build this checkout's test runtime")
+        prepare_run.WORK.mkdir(parents=True, exist_ok=True)
+        dll = self.dll
+        if dll is None:
+            self._built_dir = tempfile.TemporaryDirectory(dir=prepare_run.WORK, prefix=".test-dll-")
+            dll = self._build(self.install.resolve(strict=True), Path(self._built_dir.name))
+        settings = self.settings + ([f"display.size={self.size}"] if self.size else [])
+        start_kwargs: dict = {"size": self.size, "video": self.video, "idle": self.idle}
+        if self.hz is not None:
+            start_kwargs["hz"] = self.hz
+        for attempt in range(RETRIES + 1):
+            root = self._stage(
+                run_name(self.name, attempt), self.install.resolve(strict=True), dll, self.save,
+                settings=settings, replace=self.replace, art=self.art and self.art.resolve(strict=True),
+            )
+            proc = self._start(root, self.pad, **start_kwargs)
+            up = False
+            try:
+                up = wait_up(root, proc)
+            except BaseException:
+                stop(root, proc)
+                raise
+            if up:
+                self.root, self._proc, self.stage = root, proc, None
+                return self
+            stop(root, proc)
+            record = harness.exit_info(root)
+            if not ended_before_game_started(up, record, root) or attempt == RETRIES:
+                reason = record["reason"] if record else "missing exit.json (see run.log)"
+                raise RuntimeError(
+                    f"session {root.name} failed to start: {harness.describe_exit(record) if record else reason}"
+                )
+        raise RuntimeError("session failed to start")
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        try:
+            if self.root is not None and self._proc is not None:
+                stop(self.root, self._proc)
+                record = harness.exit_info(self.root)
+                if (exc_type is None and record and record.get("reason") == "stopped"
+                        and (self.root / "game").is_dir() and self.root.parent == prepare_run.WORK / "runtime-tests"):
+                    shutil.rmtree(self.root / "game")
+        finally:
+            self._proc = None
+            if self._built_dir is not None:
+                self._built_dir.cleanup()
+                self._built_dir = None
+
+    def _require_open(self) -> Path:
+        if self.root is None or self._proc is None:
+            raise RuntimeError("session is not open; enter it with `with Session(...) as s:`")
+        return self.root
+
+    def ask(self, request: dict, timeout: float = 30) -> dict:
+        """Send one harness action to the running session and raise on refusal or error."""
+        return harness.ask(self._require_open(), request, timeout)
+
+    def configure(self, *, fps: int | str | None = None, all_characters: bool | None = None,
+                  long_distance: bool | None = None) -> dict:
+        """Read or update live display settings (`fps` works anywhere; `all_characters` and `long_distance` require
+        being outside a loaded stage when changed)."""
+        request: dict = {"action": "display"}
+        if fps is not None:
+            request["fps"] = fps
+        if all_characters is not None:
+            request["all_characters"] = bool(all_characters)
+        if long_distance is not None:
+            request["long_distance"] = bool(long_distance)
+        return self.ask(request)
+
+    def wait_frames(self, frames: int = 1, timeout: float | None = None) -> dict:
+        """Wait until the game presents ``frames`` new frames instead of sleeping by wall clock."""
+        seconds = max(30.0, frames / 30.0 + 10.0) if timeout is None else timeout
+        return self.ask({"action": "wait-frames", "frames": frames, "seconds": seconds}, timeout=seconds + 5)
+
+    @contextlib.contextmanager
+    def measure(self, what: str = "", timeout: float = 600):
+        """Upgrade this session's shared game lock to an exclusive measuring lock for a timed window, then downgrade."""
+        root = self._require_open()
+        harness.request_measure(root, True, what, timeout)
+        failed = False
+        try:
+            yield
+        except BaseException:
+            failed = True
+            raise
+        finally:
+            try:
+                harness.request_measure(root, False, "", 30)
+            except (OSError, ValueError, RuntimeError, TimeoutError):
+                if not failed:
+                    raise
+
+    def enter(self, screen: str, *, stage: int | None = None, clean: bool = False,
+              fps: int | str | None = None, all_characters: bool | None = None,
+              long_distance: bool | None = None, movie: int | None = None,
+              officers: list[str] | None = None) -> str:
+        """Move the running session to ``screen``, reusing the loaded battle when already on the same stage and
+        settings with ``clean=False``, and leaving to the menu first when reloading or changing stage-load settings."""
+        root = self._require_open()
+        routes.require_reachable(screen)
+        position = harness.route_position(root)
+        want_stage = routes.DREAM_STAGES[0] if (screen == "battle" and stage is None) else stage
+        stage_settings_change = False
+        if all_characters is not None or long_distance is not None:
+            current = self.configure()
+            stage_settings_change = (
+                (all_characters is not None and bool(all_characters) != current["all_characters"])
+                or (long_distance is not None and bool(long_distance) != current["long_distance"])
+            )
+        need_exit = position in LOADED_SCREENS and (
+            stage_settings_change
+            or (position == screen and (clean or self.stage != want_stage))
+        )
+        if need_exit:
+            if harness.route(root, "menu"):
+                raise RuntimeError(f"failed to leave {position} to menu before entering {screen}")
+            position, self.stage = harness.route_position(root), None
+        if fps is not None or all_characters is not None or long_distance is not None:
+            self.configure(fps=fps, all_characters=all_characters, long_distance=long_distance)
+        if position != screen or (screen in BATTLE_SCREENS and self.stage != want_stage):
+            if harness.route(root, screen, want_stage, movie, officers):
+                raise RuntimeError(f"route to {screen} (stage={want_stage}) failed")
+            self.stage = want_stage if screen in BATTLE_SCREENS else None
+        return harness.route_position(root) or screen
 
 
 def ab(args: argparse.Namespace, run=run_check, stage=prepare_run.prepare) -> int:
