@@ -228,8 +228,9 @@ normal `Full` setting so it still loads without the mod.
   settings.
 - **Reporting a bug or crash.** In setup, select the game folder and click
   **Report a problem**. Pick the affected run or the last setup failure.
-  Review the preview. You can omit hardware and gameplay details before you
-  save. Attach just the saved text file to your issue and say what went
+  Review the summary and scroll down for technical details. You can omit
+  hardware and gameplay details from both sections before you save.
+  Attach just the saved text file to your issue and say what went
   wrong and what you expected. Nothing is uploaded automatically.
   Keep raw logs, saves and memory dumps private.
 

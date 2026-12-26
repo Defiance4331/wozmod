@@ -45,7 +45,17 @@ _FIELDS = {
 }
 _ROW = struct.Struct("<16I")
 _SIZE = 272 * _ROW.size
-_REASONS = ("permission", "missing", "space", "io", "validation", "unexpected", "changed-movie200", "changed-movie201")
+_REASONS = {
+    "permission": "Setup was denied access to a file or folder.",
+    "missing": "A required file or folder was missing.",
+    "space": "There was not enough free disk space.",
+    "io": "Setup could not read or write a file.",
+    "validation": "A setup check failed.",
+    "unexpected": "Setup encountered an unexpected error.",
+    "changed-movie200": "Another mod changed movie200.",
+    "changed-movie201": "Another mod changed movie201.",
+}
+DETAILS = "Technical details"
 
 
 @contextmanager
@@ -94,7 +104,16 @@ def _setup(data: bytes) -> str:
     if (not re.fullmatch(r"[0-9]{1,5}(?:\.[0-9]{1,5}){2}", version) or operation not in ("install", "uninstall")
             or why not in _REASONS or not set(steps) <= allowed):
         return ""
-    return f"wozmod setup {version}\n{operation} failed during {', '.join(steps) or 'preflight'}\nReason: {why}\n"
+    title = "Installation failed" if operation == "install" else "Uninstall failed"
+    summary = [title, _REASONS[why]]
+    for step in steps:
+        if step.startswith("input="):
+            summary.append(f"Input to check: {INPUTS[step.removeprefix('input=')].label}")
+        elif step in STEPS:
+            summary.append(f"Setup step: {STEPS[step][0]}")
+    summary.extend(("", DETAILS, f"wozmod setup {version}",
+                    f"{operation} failed during {', '.join(steps) or 'preflight'}", f"Reason: {why}"))
+    return "\n".join(summary) + "\n"
 
 
 def _describe(kind: int, values: list[int]) -> str:
@@ -129,6 +148,50 @@ def _describe(kind: int, values: list[int]) -> str:
     return label + " " + " ".join(f"{key}={v if v != 0xffffffff else '?'}" for key, v in zip(keys, values, strict=False))
 
 
+def _scene(state: list[int], team: list[int] | None) -> list[str]:
+    scene = {2: "Battle", 6: "Battle event", 7: "Pause menu"}.get(state[0])
+    stage = state[2]
+    if not scene or stage == 0xffffffff:
+        return []
+    lines = [f"Last recorded scene: {scene}, stage {stage}"]
+    if team and team[0] == stage:
+        for player, start in enumerate((1, 5), 1):
+            slot = team[start + 3]
+            if slot < 3 and team[start + slot] < 96:
+                lines.append(f"Player {player}: character ID {team[start + slot]}")
+    return lines
+
+
+def _summary(snapshots: dict[int, tuple[int, list[int]]], outcome: str) -> list[str]:
+    titles = {"exception": "Game crashed", "normal exit": "Game closed normally",
+              "runtime termination": "The runtime stopped the game",
+              "running or exit unconfirmed": "No exit recorded"}
+    summary = [titles[outcome]]
+    if 9 in snapshots:
+        ms, fault = snapshots[9]
+        seconds = ms // 1000
+        when = f"{seconds // 60} min {seconds % 60} sec" if seconds >= 60 else f"{seconds} sec"
+        summary[0] += " after " + (when if seconds else "less than a second")
+        location = {1: "the game", 2: "wozmod", 3: "system Direct3D 9"}.get(fault[1])
+        action = {0: "read", 1: "write to", 8: "execute code in"}.get(fault[3])
+        if fault[0] == 0xc0000005 and action:
+            summary.append(f"The program tried to {action} memory it could not access.")
+        if location:
+            summary.append(f"Crash location: {location}")
+    elif outcome == "running or exit unconfirmed":
+        summary.append("The game may still be running or may have closed unexpectedly.")
+    if 6 in snapshots:
+        _, state = snapshots[6]
+        summary.extend(_scene(state, snapshots[7][1] if 7 in snapshots else None))
+    if 5 in snapshots:
+        _, display = snapshots[5]
+        width, height, _, fps = display[:4]
+        if 0 < width < 0xffffffff and 0 < height < 0xffffffff:
+            rate = f" at {fps} FPS" if 0 < fps < 0xffffffff else ""
+            summary.append(f"Display settings: {width} x {height}{rate}")
+    return summary
+
+
 def read(game: Path | None, session: str, *, hardware: bool = True, gameplay: bool = True) -> str:
     """Return the exact preview to export, or empty for absent, legacy or invalid records."""
     if session not in SESSIONS or (session != "setup" and not game):
@@ -151,6 +214,7 @@ def read(game: Path | None, session: str, *, hardware: bool = True, gameplay: bo
         return ""
     version = ".".join(map(str, header[4:7]))
     lines, events = [], []
+    snapshots = {}
     fixed = {13: 29, 15: 22}
     lost = count = 0
     outcome = "running or exit unconfirmed"
@@ -169,9 +233,12 @@ def read(game: Path | None, session: str, *, hardware: bool = True, gameplay: bo
             count = max(count, v[7 if kind == 6 else 1])
         if not hardware and kind in (2, 3, 5, 11) or not gameplay and kind in (6, 7, 8, 15, 17, 18, 19, 20, 21, 23, 24, 25, 28):
             continue
+        if slot < 16:
+            snapshots[kind] = (ms, v)
         (lines if slot < 16 else events).append((seq, f"+{ms}ms {_describe(kind, v)}"))
-    result = [f"wozmod {version} | DLL checksum {header[7]:08x} | {outcome}", *(line for _, line in sorted(lines)),
-              f"Recent events (overwritten at least {max(0, count - 256)}, incomplete {lost})",
+    result = [*_summary(snapshots, outcome), "", DETAILS,
+              f"wozmod {version} | DLL checksum {header[7]:08x} | {outcome}", *(line for _, line in sorted(lines)),
+              "", f"Recent events (overwritten at least {max(0, count - 256)}, incomplete {lost})",
               *(line for _, line in sorted(events))]
     return "\n".join(result) + "\n"
 

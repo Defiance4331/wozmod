@@ -403,11 +403,11 @@ class SetupWindow:
     def show_reports(self) -> None:
         from wozmod.install.report_window import show
         folder = self.vars["game"].get().strip()
-        checks = [f"wozmod {__version__} setup checks"]
+        checks = [f"Setup checks for wozmod {__version__}"]
         for name, good in self.good.items():
             if name in INPUTS:
                 state = "ready" if good else "unchecked or invalid" if self.vars[name].get().strip() else "empty"
-                checks.append(f"{name}: {state}")
+                checks.append(f"{INPUTS[name].label}: {state}")
         show(self.root, Path(folder) if folder else None, "\n".join(checks) + "\n")
 
     def toggle_details(self) -> None:

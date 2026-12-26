@@ -18,6 +18,9 @@ def test_one_session_excludes_private_text_and_torn_events(tmp_path):
 
     put(0, 1, 1, 0x574f5a01, 0, 3, 1)
     put(2, 2, 3, 0, 1234, 5678)
+    put(4, 3, 5, 1920, 1080, 3, 165)
+    put(5, 5, 6, 7, 2, 107)
+    put(6, 6, 7, 107, 11, 14, 16, 1, 96, 96, 96, 0)
     put(8, 9, 9, 0xc0000005, 3, 0x14408f, 0, 0)
     put(17, 7, 19, 1, 2, 0, 107)
     put(18, 4, 17, 3, 42)
@@ -31,11 +34,23 @@ def test_one_session_excludes_private_text_and_torn_events(tmp_path):
     assert main(["report", "--game", str(tmp_path), "--output", str(output)]) == 0
     text = output.read_text(encoding="ascii")
     assert "0xc0000005" in text and "system-d3d9" in text and "0x14408f" in text and "read" in text
-    assert text.index("row=42") < text.index("stage=107")
+    summary, details = text.split("Technical details")
+    assert summary.startswith("Game crashed after less than a second")
+    assert "Pause menu, stage 107" in summary and "Player 1: character ID 14" in summary
+    assert "Player 2" not in summary and "1920 x 1080 at 165 FPS" in summary
+    assert details.index("row=42") < details.index("transition from=1")
+    assert "1920" not in reports.read(tmp_path, "session", hardware=False)
+    assert "character ID" not in reports.read(tmp_path, "session", gameplay=False)
     assert "PRIVATE" not in text and "999" not in text
     assert "vendor=1234" in text
     short = reports.read(tmp_path, "session", hardware=False, gameplay=False)
     assert "1234" not in short and "107" not in short and "row=" not in short
+    put(5, 10, 6, 2, 2, 108)
+    data[8 * 64 + 60] = 0
+    (game / "session.bin").write_bytes(data)
+    summary = reports.read(tmp_path, "session").split("Technical details")[0]
+    assert summary.startswith("No exit recorded") and "Battle, stage 108" in summary
+    assert "Player 1" not in summary and "crashed" not in summary
     assert not reports.read(tmp_path, "previous")
     assert main(["report", "--game", str(tmp_path), "--output", str(output)]) == 1
 

@@ -593,10 +593,14 @@ def test_report_saves_only_the_reviewed_session(shown, tmp_path, monkeypatch):
             yield child
             yield from widgets(child)
 
-    button = next(w for w in widgets(root) if w.winfo_class() == "TButton" and w.cget("text") == "Save report…")
+    dialog = next(w for w in root.winfo_children() if w.winfo_class() == "Toplevel")
+    preview = next(w for w in widgets(dialog) if w.winfo_class() == "Text").get("1.0", "end-1c")
+    assert preview.startswith("Installation failed") and "denied access" in preview
+    button = next(w for w in widgets(dialog) if w.winfo_class() == "TButton" and w.cget("text") == "Save report…")
     path = tmp_path / "report.txt"
     monkeypatch.setattr(filedialog, "asksaveasfilename", lambda **kwargs: str(path))
     reports.failure("install", ["art"], FileNotFoundError("PRIVATE"))
     button.invoke()
     exported = path.read_text(encoding="ascii")
+    assert exported == preview
     assert "permission" in exported and "PRIVATE" not in exported and "missing" not in exported
