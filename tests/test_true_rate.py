@@ -20,8 +20,6 @@ GLUE = r'''
 #include "true_rate.h"
 static struct tr_clock c;
 void set_rate(unsigned int n) { tr_set_rate(&c, n); }
-long long submit(int smooth, int vsync, long long waited, long long ready)
-{ return tr_submit_at(c.rate, smooth, vsync, 12000000, waited, ready); }
 unsigned int tick(void) { tr_tick(&c); return c.tick60; }
 unsigned int frame(double seconds) { tr_frame(&c, seconds); return c.frame60; }
 unsigned int skipped(void) { tr_skipped(&c); return c.frame60; }
@@ -53,8 +51,6 @@ RATES = (60, 100, 120, 144, 165, 180, 240)
 @pytest.fixture(scope="module")
 def clock(c_library):
     lib = c_library("true_rate", GLUE)
-    lib.submit.restype = ctypes.c_longlong
-    lib.submit.argtypes = [ctypes.c_int] * 2 + [ctypes.c_longlong] * 2
     lib.step.restype = ctypes.c_float
     lib.transform.restype = ctypes.c_double
     lib.transform.argtypes = [ctypes.c_int, ctypes.c_double, ctypes.c_double]
@@ -63,16 +59,29 @@ def clock(c_library):
     return lib
 
 
-def test_only_early_unsynced_frames_at_240_or_more_can_wait_before_present(clock):
-    """A second limiter can delay a late frame, fight VSYNC or change the default input timing."""
-    start = 1 << 40
-    for rate in (*RATES, 360):
-        clock.set_rate(rate)
-        ready = start + 1000
-        assert clock.submit(0, 0, start, ready) == clock.submit(1, 1, start, ready) == ready
-        assert clock.submit(1, 0, start, ready) == (start + 10_500_000 // rate if rate >= 240 else ready)
-        assert clock.submit(1, 0, start, start + 50000) == start + 50000
-        assert clock.submit(1, 0, start + 50000, ready) == ready
+def test_only_early_unsynced_frames_at_240_or_more_can_wait_before_present(c_library):
+    """Regression: even the early 240+ frames once eligible for pacing must reach Present on the first clock read."""
+    watch = (layout.C_SOURCE.parent / "battle_watch.h").read_text(encoding="utf-8")
+    counter = watch[watch.index("static long long battle_counter("):watch.index("static u32 battle_up_seconds(")]
+    probe = c_library("submit", r"""
+typedef struct { long long QuadPart; } LARGE_INTEGER;
+static struct { int open; } battle;
+static long long now;
+static void QueryPerformanceCounter(LARGE_INTEGER *sample) { sample->QuadPart = now++; }
+""" + counter + r"""
+long long submit(int playing, long long ready)
+{
+    battle.open = playing;
+    now = ready;
+    long long entered = battle_time_now();
+    return now == ready + playing ? entered : -1;
+}
+""")
+    probe.submit.argtypes = [ctypes.c_int, ctypes.c_longlong]
+    probe.submit.restype = ctypes.c_longlong
+    for ready in (0, 1 << 40, (1 << 40) + 50000):
+        assert probe.submit(1, ready) == ready
+        assert probe.submit(0, ready) == 0
 
 
 @pytest.mark.parametrize("rate", RATES)

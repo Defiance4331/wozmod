@@ -39,7 +39,7 @@ MANIFEST = installer.MANIFEST
 ART_FILES = re.compile(r"wozmod/(entries/[0-9]+\.bin|glyphs\.bin|hires\.bin|prompts-(xbox|playstation|nintendo)(-hires)?\.bin)")
 SETTINGS = {"language.text": ("english", "japanese"), "language.voice": ("english", "japanese"),
             "camera.fov": None, "camera.moving_fix": ("on", "off"), "display.fps": ("60", "120", "144", "165", "240", "monitor"), "display.vsync": ("on", "off"),
-            "display.all_characters": ("1", "0"), "display.long_distance": ("1", "0"), "display.smooth_pacing": ("1", "0"),
+            "display.all_characters": ("1", "0"), "display.long_distance": ("1", "0"),
             "display.mode": ("fullscreen", "windowed", "borderless"),
             "display.size": tuple(f"{w}x{h}" for w, h in c_array(
                 "display_sizes", (REPO / "runtime/display_fit.h").read_text(encoding="utf-8")))}

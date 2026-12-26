@@ -4213,7 +4213,7 @@ static void camera_follow(const struct frame *f)
 static const u32 fps_rates[] = {60, 120, 144, 165, 240, 0};
 #define FPS_CHOICES (sizeof fps_rates / sizeof *fps_rates)
 #define FPS_MAX 360
-static u32 fps_choice, vsync = 1, monitor_hz = 60, smooth_pacing;
+static u32 fps_choice, vsync = 1, monitor_hz = 60;
 /** tools/frame_tie_oracle.py finds this by its magic, and its members by their names here. */
 static struct { char magic[16]; u32 unused[3], presents; } hfr_stats = {"ENRT-HFR-STATS"};
 static const char *const fps_label[2] = {"FRAME RATE", "\x83\x74\x83\x8c\x81\x5b\x83\x80\x83\x8c\x81\x5b\x83\x67"};
@@ -4758,8 +4758,8 @@ static void monitor_mode(u32 *w, u32 *h)
    be one: it reads back each of its back buffers (0x5C980C). DXVK takes the rectangle on any swap chain in a window:
    https://github.com/doitsujin/dxvk/blob/master/src/d3d9/d3d9_swapchain.cpp */
 #define D3DERR_INVALIDCALL ((long)0x8876086C)
-static void battle_ready(struct battle_present *p);
-static void battle_presented(struct battle_present *p);
+static long long battle_time_now(void);
+static void battle_presented(long long entered, long long returned);
 
 static HWND bars_window, picture_window;
 static int rect_refused;
@@ -4820,7 +4820,7 @@ static long __stdcall present(void *device, const void *from, const void *to, vo
         state_dump(device, "after reset: states");
 #endif
     long result;
-    struct battle_present frame;
+    long long entered;
     grip_frame(device, 0);
     distant_drawn = 0;
     hires_sweep(device);
@@ -4845,7 +4845,7 @@ static long __stdcall present(void *device, const void *from, const void *to, vo
         }
     }
 #endif
-    battle_ready(&frame);
+    entered = battle_time_now();
     SNAP(FRAMES, hfr_stats.presents, 0);
     result = REAL(present_fn, device, DEVICE_PRESENT)(device, from, to, window, dirty);
 #ifdef ENRT_TEST
@@ -4864,7 +4864,7 @@ static long __stdcall present(void *device, const void *from, const void *to, vo
         previous_result = result;
     }
     SNAP(FRAMES, hfr_stats.presents, 1, result);
-    battle_presented(&frame);
+    battle_presented(entered, battle_time_now());
 #ifdef ENRT_BOOTLOG
     {
         static long failed = 1;
@@ -7320,7 +7320,6 @@ static void install(HINSTANCE self)
             break;
     GetPrivateProfileStringW(L"display", L"vsync", L"on", value, 16, name);
     vsync = !!lstrcmpiW(value, L"off");
-    smooth_pacing = GetPrivateProfileIntW(L"display", L"smooth_pacing", 0, name) == 1;
 #ifdef ENRT_MOVING_FIX
     GetPrivateProfileStringW(L"camera", L"moving_fix", L"on", value, 16, name);
     moving_fix = !!lstrcmpiW(value, L"off");

@@ -13,6 +13,11 @@ static long long battle_counter(void)
     return now.QuadPart;
 }
 
+static long long battle_time_now(void)
+{
+    return battle.open ? battle_counter() : 0;
+}
+
 static u32 battle_up_seconds(void)
 {
     ULARGE_INTEGER now = {{0}}, made = {{0}};
@@ -100,38 +105,22 @@ static void battle_pass(void)
         battle_begin();
 }
 
-/** Marks the end of work and the start of Present. 0x5CA347 calls Present before the wait at 0x5CA3D0. */
-static void battle_ready(struct battle_present *p)
+/** Call after each Present with battle_time_now from before and after it. */
+static void battle_presented(long long entered, long long returned)
 {
-    p->ready = 0;
-    if (!battle.open)
-        return;
-    p->waited = LIMITER_WAITED;
-    p->ready = p->entered = battle_counter();
-    long long due = tr_submit_at(tr.rate, smooth_pacing, vsync, battle.hz, p->waited, p->ready);
-    while (p->entered < due) {
-        Sleep(0);
-        p->entered = battle_counter();
-    }
-}
-
-/** Call after the Present that follows battle_ready. */
-static void battle_presented(struct battle_present *p)
-{
+    struct battle_present p = {LIMITER_WAITED, entered, returned, tr.rate, tr.ticks, distant_enabled ? distant_men : 0,
+                               SCENE == 2 && !(BATTLE_FLAGS & EVENT_SCENE_ON)};
     char line[200];
     u32 length;
-    if (!battle.open || !p->ready)
+    if (!battle.open || !entered)
         return;
-    p->returned = battle_counter();
-    p->rate = tr.rate, p->ticks = tr.ticks, p->men = distant_enabled ? distant_men : 0;
-    p->playing = SCENE == 2 && !(BATTLE_FLAGS & EVENT_SCENE_ON);
-    length = battle_frame(&battle, p);
+    length = battle_frame(&battle, &p);
     if (!length)
         return;
 #ifdef WOZMOD_INCIDENT_H
     EVENT(STALL, battle.stage, length);
 #endif
-    battle_stall(&battle, p, length, line);
+    battle_stall(&battle, &p, length, line);
     note_text(line);
 }
 
