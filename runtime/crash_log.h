@@ -53,6 +53,21 @@ static void crash_value(const char *text, unsigned int value)
     none. A module outside the game's folder is named with its folder, since Windows has a d3d9.dll too. */
 static int crash_where(const char *what, const void *at)
 {
+#ifdef WOZMOD_INCIDENT_H
+    DWORD offset = 0;
+    unsigned id = incident_address((DWORD)at, &offset);
+    if (!id)
+        return 0;
+    const char *names[] = {"unknown", "game", "proxy", "system-d3d9"};
+    char description[96];
+    lstrcpyA(description, what);
+    lstrcatA(description, names[id]);
+    lstrcatA(description, ", offset");
+    crash_value(description, offset);
+    if (!lstrcmpA(what, "crash: stack holds "))
+        EVENT(CALLER, id, offset);
+    return 1;
+#else
     MEMORY_BASIC_INFORMATION page;
     HMODULE module;
     char line[160], file[MAX_PATH], game[MAX_PATH], *name = file, *folder = file;
@@ -79,6 +94,7 @@ static int crash_where(const char *what, const void *at)
     lstrcpyA(line + n, ", offset");
     crash_value(line, (unsigned int)((const char *)at - (const char *)module));
     return 1;
+#endif
 }
 
 /** 1 when at is a return address: the code before it is a call (E8 rel32, or FF /2). Reads only at's memory region. */
@@ -166,15 +182,25 @@ static LONG WINAPI crash_filter(EXCEPTION_POINTERS *e)
     const EXCEPTION_RECORD *r = e->ExceptionRecord;
     const CONTEXT *c = e->ContextRecord;
     if (!InterlockedExchange(&once, 1)) {
+#ifdef WOZMOD_INCIDENT_H
+        incident_fault(r);
+#ifdef WOZMOD_PRIVATE_DUMP_H
+        private_capture(e);
+#endif
+#endif
         crash_value("crash: exception", (unsigned int)r->ExceptionCode);
+#ifndef WOZMOD_INCIDENT_H
         crash_value("crash: address", (unsigned int)r->ExceptionAddress);
+#endif
         crash_where("crash: in ", r->ExceptionAddress);
+#ifndef WOZMOD_INCIDENT_H
         if (r->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && r->NumberParameters >= 2)
             crash_value("crash: access (0 read, 1 write, 8 run)", (unsigned int)r->ExceptionInformation[0]),
                 crash_value("crash: of address", (unsigned int)r->ExceptionInformation[1]);
         crash_value("crash: eax", c->Eax), crash_value("crash: ebx", c->Ebx), crash_value("crash: ecx", c->Ecx);
         crash_value("crash: edx", c->Edx), crash_value("crash: esi", c->Esi), crash_value("crash: edi", c->Edi);
         crash_value("crash: ebp", c->Ebp), crash_value("crash: esp", c->Esp), crash_value("crash: eip", c->Eip);
+#endif
         crash_stack((const DWORD *)c->Esp);
         crash_space();
         crash_keep_now();
@@ -193,6 +219,9 @@ static inline LPTOP_LEVEL_EXCEPTION_FILTER WINAPI crash_set_filter(LPTOP_LEVEL_E
         crash_set_real(crash_filter);
         return was;
     }
+#ifdef WOZMOD_INCIDENT_H
+    RECORD(15, RUNTIME_END, 1);
+#endif
     crash_line("crash: the C runtime is ending the run", 0);
     crash_where("crash: called from ", __builtin_return_address(0));
     crash_stack((const DWORD *)__builtin_frame_address(0));

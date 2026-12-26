@@ -117,6 +117,66 @@ static void battle_presented(long long entered, long long returned)
     length = battle_frame(&battle, &p);
     if (!length)
         return;
+#ifdef WOZMOD_INCIDENT_H
+    EVENT(STALL, battle.stage, length);
+#endif
     battle_stall(&battle, &p, length, line);
     note_text(line);
 }
+
+#ifdef WOZMOD_INCIDENT_H
+struct pose_sample {
+    u32 action, actor, ready, seen;
+};
+static struct pose_sample pending_pose[2];
+
+static void incident_pass(void)
+{
+    static u32 before = ~0u, last_stage = ~0u, active[2], last_tick;
+    u32 scene = SCENE, mode = *(volatile u32 *)0x801A98;
+    u32 stage = battle.open ? battle.stage : ~0u;
+    u32 now = GetTickCount();
+    int changed = scene != before || stage != last_stage;
+    if (changed) {
+        EVENT(SCENE_CHANGE, before, scene, mode, stage);
+        before = scene;
+        last_stage = stage;
+    }
+    if (battle.open) {
+        const volatile u32 *team = (const volatile u32 *)0x801ABC;
+        if (changed || active[0] != team[30] || active[1] != team[78]) {
+            active[0] = team[30];
+            active[1] = team[78];
+            SNAP(TEAM, stage, team[0], team[10], team[20], active[0], team[48], team[58], team[68], active[1]);
+            EVENT(SWITCH_ACTOR, stage, active[0], active[1], tr.ticks);
+            changed = 1;
+        }
+    }
+    for (u32 i = 0; i < 2; i++) {
+        static struct pose_sample previous[2];
+        struct pose_sample pose = pending_pose[i];
+        pending_pose[i].seen = 0;
+        if (changed)
+            previous[i].seen = 0;
+        if (battle.open && pose.seen && memcmp(&pose, previous + i, sizeof pose)) {
+            EVENT(ACTION, i + 1, pose.action, pose.actor, pose.ready, tr.ticks);
+            previous[i] = pose;
+        }
+    }
+    if (!changed && now - last_tick < 1000)
+        return;
+    last_tick = now;
+    SNAP(STATE, scene, mode, stage, tr.ticks, pad_last ? pad_last_family : 0, BGM_OPTION, SE_OPTION,
+         history_count, free_space_least, free_space_block);
+    SNAP(DISPLAY, SCREEN_W, SCREEN_H, display_mode, fps_rates[fps_choice], tr.rate, vsync, GRAPHICS_QUALITY,
+         distant_enabled, FOG_LEVEL, CHARACTER_LEVEL);
+    if (battle.open) {
+        u32 squads = 0;
+        for (unsigned i = 0; i < SQUADS; i++)
+            squads += !!(SQUAD_FLAGS(SQUAD(i)) & SQUAD_ON_FIELD);
+        SNAP(PERFORMANCE, stage, battle.frame.count, battle.frame.worst_us, battle.work.worst_us,
+             battle.present.worst_us, battle.late, battle.stalls, battle.most_men,
+             (DWORD)((battle_counter() - battle.began) / battle.hz), squads, free_units(), POOL_END - POOL_FIRST);
+    }
+}
+#endif

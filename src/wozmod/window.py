@@ -13,6 +13,7 @@ from pathlib import Path
 from tkinter import filedialog, font as tkfont, messagebox, ttk
 
 from wozmod import resources
+from wozmod.install import reports
 from wozmod.version import __version__
 from wozmod.install import (FILE_PROGRAMS, FILES, INPUTS, PROGRAMS, TOOLS, InstallError, check_input, file_problem, install,
                             REINSTALL_QUESTION, install_state, program_status, uninstall)
@@ -129,6 +130,8 @@ class SetupWindow:
         self.uninstall_button = ttk.Button(buttons, text="Uninstall", style="Link.Toolbutton",
                                            command=lambda: self.run("uninstall"))
         self.uninstall_button.grid(row=0, column=2, sticky="e")
+        ttk.Button(buttons, text="Report a problem", style="Link.Toolbutton",
+                   command=self.show_reports).grid(row=0, column=3, sticky="e", padx=(8, 0))
 
         self.run_frame = ttk.Frame(frame)
         self.run_frame.grid(row=row + 2, column=0, columnspan=3, sticky="nsew", pady=(12, 0))
@@ -397,6 +400,16 @@ class SetupWindow:
 
     action = ""
 
+    def show_reports(self) -> None:
+        from wozmod.install.report_window import show
+        folder = self.vars["game"].get().strip()
+        checks = [f"wozmod {__version__} setup checks"]
+        for name, good in self.good.items():
+            if name in INPUTS:
+                state = "ready" if good else "unchecked or invalid" if self.vars[name].get().strip() else "empty"
+                checks.append(f"{name}: {state}")
+        show(self.root, Path(folder) if folder else None, "\n".join(checks) + "\n")
+
     def toggle_details(self) -> None:
         shown = self.details.winfo_ismapped()
         (self.details.grid_remove if shown else self.details.grid)()
@@ -464,13 +477,15 @@ class SetupWindow:
                 inputs["speech"] = resources.root() / "speech"
                 inputs["separator"] = resources.root() / "dream-voice"
                 notes: list[str] = []
-                install(Path(values["game"]), inputs, force=True, log=log, progress=progress, note=notes.append)
+                with reports.track(action, progress):
+                    install(Path(values["game"]), inputs, force=True, log=log, progress=progress, note=notes.append)
                 message = f"Done. Start the game as usual. {LANGUAGES}"
                 if cancel.is_set():
                     message = f"The files were already being placed, so the install finished. Start the game as usual. {LANGUAGES}"
                 message = "\n".join([message, *notes])
             else:
-                changed = uninstall(Path(values["game"]), log=log, keep_settings=keep)
+                with reports.track(action, progress):
+                    changed = uninstall(Path(values["game"]), log=log, keep_settings=keep)
                 message = "Done. wozmod is removed." if not changed else (
                     "Done. wozmod is removed, except files you changed. They stay in place.")
             self.events.put(("finished", message, True, duration(progress.elapsed()) if action == "install" else ""))

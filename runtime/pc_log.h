@@ -87,6 +87,10 @@ static void note_system(void)
               (unsigned)windows.dwBuildNumber, wine ? ", Wine " : "", wine ? wine() : "");
     note_value(line, 0);
     GetSystemInfo(&system);
+#ifdef WOZMOD_INCIDENT_H
+    SNAP(SYSTEM_INFO_ROW, windows.dwMajorVersion, windows.dwMinorVersion, windows.dwBuildNumber, !!wine,
+         system.wProcessorArchitecture, system.dwNumberOfProcessors);
+#endif
     wsprintfA(line, "system: %s, %u logical processors", processor_name(name), (unsigned)system.dwNumberOfProcessors);
     note_value(line, 0);
 }
@@ -117,6 +121,10 @@ static void note_card(void *d3d, unsigned adapter, unsigned refresh)
         return;
     noted = 1;
     result = ((identify_fn)(*(void ***)d3d)[GET_ADAPTER_IDENTIFIER])(d3d, adapter, 0, &id);
+#ifdef WOZMOD_INCIDENT_H
+    SNAP(CARD, result, card->vendor, card->device, card->version[3], card->version[2], card->version[1],
+         card->version[0], refresh);
+#endif
     if (result < 0)
         note_value("graphics card: unknown,", (unsigned)result);
     else {

@@ -23,7 +23,8 @@ from wozmod.progress import Progress
 
 MANIFEST = "wozmod/install.json"
 RECORD_FORMAT = 2
-RUNTIME_FILES = ("wozmod/settings.ini", "wozmod/runtime.log", "wozmod/runtime.crash.log")
+RUNTIME_FILES = ("wozmod/settings.ini", "wozmod/runtime.log", "wozmod/runtime.crash.log",
+                 "wozmod/session.bin", "wozmod/previous.bin", "wozmod/fault.bin", "wozmod/unfinished.bin")
 
 
 _MOD_PATH = re.compile(r"d3d9\.dll|wozmod(/[A-Za-z0-9_][A-Za-z0-9_.-]*)+")

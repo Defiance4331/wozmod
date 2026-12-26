@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from wozmod.atomic import replacing
+from wozmod.version import __version__
 from wozmod.formats import pe
 
 from .guards import blob, guard_list
@@ -438,7 +439,7 @@ def _dll_cache_entry(compiler_path: str, flags: list[str], shader: str, header: 
 
 def compile_dll(output: Path, header: str, defines: tuple[str, ...] = (), *, cache: bool = True) -> None:
     """Compile with MinGW (i686-w64-mingw32-gcc; the release build pins what it builds, packaging/pins.py)."""
-    flags = ["-std=c11", "-O2", "-Wall", "-Werror", "-shared", "-static-libgcc",
+    flags = ["-DREPORT_VERSION=" + __version__.replace(".", ","), "-std=c11", "-O2", "-Wall", "-Werror", "-shared", "-static-libgcc",
              "-fno-asynchronous-unwind-tables", *(f"-D{d}" for d in defines),
              f"-Wl,--no-insert-timestamp,--kill-at,--disable-dynamicbase,--image-base,{DLL_BASE:#x}",
              "-o", "d3d9.dll", "english_runtime.c", "-lgdi32", "-lole32", "-lkernel32", "-lsynchronization"]

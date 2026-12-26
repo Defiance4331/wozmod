@@ -577,3 +577,26 @@ def test_the_scroll_bar_shows_only_while_the_content_does_not_fit(shown):
     _wait(root, lambda: win.scrollbar.winfo_manager() == "grid")
     root.geometry(f"{root.winfo_width()}x{win.frame.winfo_reqheight() + 50}")
     _wait(root, lambda: not win.scrollbar.winfo_manager())
+
+
+def test_report_saves_only_the_reviewed_session(shown, tmp_path, monkeypatch):
+    """A new incident while the save dialog is open must not replace the preview."""
+    from wozmod.install import reports
+    from tkinter import filedialog
+    win, root = shown
+    reports.failure("install", ["check"], PermissionError("PRIVATE"))
+    win.show_reports()
+    root.update()
+
+    def widgets(parent):
+        for child in parent.winfo_children():
+            yield child
+            yield from widgets(child)
+
+    button = next(w for w in widgets(root) if w.winfo_class() == "TButton" and w.cget("text") == "Save report…")
+    path = tmp_path / "report.txt"
+    monkeypatch.setattr(filedialog, "asksaveasfilename", lambda **kwargs: str(path))
+    reports.failure("install", ["art"], FileNotFoundError("PRIVATE"))
+    button.invoke()
+    exported = path.read_text(encoding="ascii")
+    assert "permission" in exported and "PRIVATE" not in exported and "missing" not in exported

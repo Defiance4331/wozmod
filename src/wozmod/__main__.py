@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 
 from wozmod import remembered, resources
+from wozmod.install import reports
 from wozmod.version import __version__
 from wozmod.install import steps
 from wozmod.install import (FILES, IMAGE_FIRST, INPUTS, PROGRAMS, REINSTALL_QUESTION, TOOLS, InstallError, check_input,
@@ -130,8 +131,9 @@ def run_install(args: argparse.Namespace) -> int:
     view = TerminalView()
     progress = Progress(view)
     notes: list[str] = []
-    install(args.game, {name: getattr(args, attribute(name)) for name in INPUTS if name != "game"},
-            force=args.force, log=lambda _: None, progress=progress, note=notes.append)
+    with reports.track("install", progress):
+        install(args.game, {name: getattr(args, attribute(name)) for name in INPUTS if name != "game"},
+                force=args.force, log=lambda _: None, progress=progress, note=notes.append)
     view.finish(progress, f"Installed in {duration(progress.elapsed())}. Start the game as usual.")
     for line in notes:
         print(line)
@@ -148,7 +150,8 @@ def run_uninstall(args: argparse.Namespace) -> int:
     keep = not args.remove_settings
     if not (args.keep_settings or args.remove_settings) and interactive():
         keep = ask_yes("Keep your wozmod settings (language, field of view, frame rate, camera)?", True)
-    return 1 if uninstall(args.game, log=print, keep_settings=keep) else 0
+    with reports.track("uninstall", None):
+        return 1 if uninstall(args.game, log=print, keep_settings=keep) else 0
 
 
 def main(argv=None) -> int:
@@ -170,7 +173,39 @@ def main(argv=None) -> int:
     settings.add_argument("--keep-settings", action="store_true", help="keep your settings (the default)")
     settings.add_argument("--remove-settings", action="store_true",
                           help="also delete the settings and log the game wrote, leaving the stock folder")
+    private = commands.add_parser("private-dump", help="ask Windows to offer a private crash dump on next launch")
+    private.add_argument("--cancel", action="store_true", help="cancel the pending offer")
+    report = commands.add_parser("report", help="preview or save one local diagnostic report")
+    report.add_argument("--game", type=Path)
+    report.add_argument("--session", choices=reports.SESSIONS, default="session")
+    report.add_argument("--output", type=Path, help="save to a new file instead of printing")
+    report.add_argument("--no-hardware", action="store_true")
+    report.add_argument("--no-gameplay", action="store_true")
     args = parser.parse_args(argv)
+    if args.command == "private-dump":
+        try:
+            reports.private_request(not args.cancel)
+        except OSError as error:
+            print(f"Cannot change the dump request: {error}", file=sys.stderr)
+            return 1
+        print("Request cancelled." if args.cancel else
+              "Confirm at next launch. Dumps may contain personal data. Never post them publicly.")
+        return 0
+    if args.command == "report":
+        text = reports.read(args.game, args.session, hardware=not args.no_hardware, gameplay=not args.no_gameplay)
+        if not text:
+            print("No compatible report found. For a game session, supply --game.", file=sys.stderr)
+            return 1
+        if not args.output:
+            print(text, end="")
+            return 0
+        try:
+            with args.output.open("xb") as stream:
+                stream.write(text.encode("ascii"))
+        except OSError as error:
+            print(f"Could not save report: {error}", file=sys.stderr)
+            return 1
+        return 0
     try:
         if args.command is None:
             if not interactive():

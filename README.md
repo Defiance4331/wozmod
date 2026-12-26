@@ -226,11 +226,35 @@ normal `Full` setting so it still loads without the mod.
   turning your controller into an Xbox controller. Turn Steam Input off for
   this game to see the matching icons, or leave it on if you prefer Steam's
   settings.
-- **Reporting a bug or crash.** Open an issue on GitHub and attach
-  `wozmod/runtime.log`. For controller issues, it logs every connect,
-  disconnect and switch between controller and keyboard. If the game crashed
-  or froze, also attach `wozmod/runtime.crash.log` (saved from the last
-  crash, so it is safe to relaunch the game first).
+- **Reporting a bug or crash.** In setup, select the game folder and click
+  **Report a problem**. Pick the affected run or the last setup failure.
+  Review the preview. You can omit hardware and gameplay details before you
+  save. Attach just the saved text file to your issue and say what went
+  wrong and what you expected. Nothing is uploaded automatically.
+  Keep raw logs, saves and memory dumps private.
+
+The latest run can still be open. An unconfirmed exit can mean the game
+was closed from outside. After restarting, check the previous crash or
+unconfirmed exit. The game keeps one local record of each kind and the
+previous normal exit. Each holds at most 256 recent events plus summaries.
+Older versions cannot produce these reports. Setup failures are kept
+separately on this computer.
+
+To preview from the terminal, run `wozmod report --game GAME_FOLDER`.
+Choose `--session previous`, `--session fault`, or `--session unfinished`
+for an earlier run. Use `wozmod report --session setup` for setup failures.
+Add `--no-hardware` or `--no-gameplay` to omit details. Add
+`--output wozmod-report.txt` to save to a new file.
+
+**Private debugging on Windows.** Only when investigating a repeatable
+crash privately, run `wozmod private-dump`. The next launch asks you to
+confirm once when graphics start. Choose No or run
+`wozmod private-dump --cancel` before launch to cancel. If the game catches
+an exception after confirmation it tries to write
+`%LOCALAPPDATA%\wozmod\private.dmp`. This file can contain personal
+information and game data. Never post it publicly. The report tool
+cannot read it. Delete it manually after use. An existing dump blocks
+new captures.
 
 ## Use the terminal instead
 

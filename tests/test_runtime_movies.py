@@ -42,7 +42,8 @@ typedef uint32_t u32;
 static WCHAR root[MAX_PATH];
 static int english = 1, voice_saved = 0;
 static int bgm_stops, movie_plays, pumps;
-static u32 last_movie_id;
+static u32 last_movie_id, report_movie, report_route;
+#define EVENT(kind, id, route) (report_movie = (id), report_route = (route))
 static WCHAR last_movie_path[MAX_PATH];
 
 static WCHAR *path(WCHAR *out, const WCHAR *rel)
@@ -165,6 +166,8 @@ int main(void)
         story_credits_select(wo2[i], 1);
         lstrcpyW(buf, i == 0 ? L"./movie/movie027_s.wmv" : L"./movie/movie027.wmv");
         movie_path(buf);
+        check_i("report movie", report_movie, 27);
+        check_i("report text route", report_route, 1);
         check_w("wo2 path", buf, L"./wozmod/movie/text/movie027_wo2.wmv");
     }}
 

@@ -17,7 +17,7 @@
 #include "pad_owner.h"
 #include "prompt_hires.h"
 #include "device_hooks.h"
-#include "crash_log.h"
+
 #include "free_space.h"
 #include "event_line.h"
 #include "voice_slots.h"
@@ -390,6 +390,16 @@ static u32 texture(u32 handle)
 #define SQUAD_NOT_READY (0xC40002 | SQUAD_ON_FIELD | 0x4000 | 0x100000)
 #define UNIT(i) ((u8 *)0x7DDC30 + 0xD0 * (i))
 #define UNIT_USED(u) (*(const volatile u32 *)((u) + 0xBC) & 1)
+#define POOL_FIRST 2
+#define POOL_END 222
+
+static u32 free_units(void)
+{
+    u32 i, n = 0;
+    for (i = POOL_FIRST; i < POOL_END; i++)
+        n += !UNIT_USED(UNIT(i));
+    return n;
+}
 
 #ifdef ENRT_TEST
 
@@ -433,8 +443,6 @@ static u32 texture(u32 handle)
 #define SQUAD_ARMY(s) ((s)[0x77])
 #define SQUAD_GENERIC(s) ((*(const u8 *const *)((s) + 8))[6] >= 0x67)
 #define UNIT_AT(u) ((const float *)(*(const u8 *const *)((u) + 0x14) + 0x40))
-#define POOL_FIRST 2
-#define POOL_END 222
 /* 0x440850 spawns a whole squad, a leader and up to 12 soldiers, or none when the unit pool has too few free. */
 #define SPAWN_SQUAD ((void (*)(u8 *))0x440850)
 #define DESPAWN_SQUAD ((void (*)(u8 *))0x43EA70)
@@ -442,14 +450,6 @@ static u32 texture(u32 handle)
 #define MAP_POSITION ((void (*)(float *, const float *))0x4AC400)
 #define NAV_CELL ((u32 (*)(const u8 *))0x4ABB60)
 #define NAV_CELL_SIZE 5000
-
-static u32 free_units(void)
-{
-    u32 i, n = 0;
-    for (i = POOL_FIRST; i < POOL_END; i++)
-        n += !UNIT_USED(UNIT(i));
-    return n;
-}
 
 static float far2(const u8 *squad, const float *me)
 {
@@ -2026,6 +2026,10 @@ static WCHAR *path(WCHAR *out, const WCHAR *name)
     return out;
 }
 
+
+#include "incident.h"
+#include "private_dump.h"
+#include "crash_log.h"
 
 static u8 *load(const WCHAR *name, u32 *size)
 {
@@ -3660,6 +3664,11 @@ static void prompts_show(int set)
 static u32 menu_word(u32 player, int repeat, u32 caller)
 {
     u32 w = MENU_WORD(player, repeat);
+    static u32 last_site;
+    if (w && caller - 0x400000 < 0x300000 && caller != last_site) {
+        last_site = caller;
+        EVENT(MENU_SITE, caller - 0x400000);
+    }
     return pad_last && caller - 0x520000 < 0x90000 ? (w & ~0xC0u) | (w & 0x40) << 1 | (w & 0x80) >> 1 : w;
 }
 
@@ -3679,16 +3688,16 @@ static void input_note(const char *s, u32 value)
 static void keys_read(void)
 {
     static u8 held[256];
-    u32 i, pressed = 0, first = 0;
+    u32 i, pressed = 0;
     for (i = 0; i < 256; i++) {
         u8 now = KEYS_HELD[i] & 0x80;
-        if (now & ~held[i] && !pressed)
-            first = i;
         pressed |= now & ~held[i];
         held[i] = now;
     }
-    if (pressed && pad_last)
-        input_note("input: keyboard now, by key (DIK code)", 0x100 | first);
+    if (pressed && pad_last) {
+        input_note("input: keyboard now", 0);
+        EVENT(PROMPT, 0);
+    }
     if (pressed)
         pad_last = 0;
 }
@@ -3820,7 +3829,7 @@ enum {
     X(short, GetGamepadAxis, void *, int) X(_Bool, GetGamepadButton, void *, int) \
     X(void *, OpenJoystick, u32) X(void, CloseJoystick, void *) X(int, GetNumJoystickButtons, void *) \
     X(short, GetJoystickAxis, void *, int) X(_Bool, GetJoystickButton, void *, int) \
-    X(u8, GetJoystickHat, void *, int) X(const char *, GetJoystickNameForID, u32)
+    X(u8, GetJoystickHat, void *, int)
 #define PAD_FN(result, name, ...) result (*name)(__VA_ARGS__);
 static struct { PAD_API(PAD_FN) } sdl;
 
@@ -3915,7 +3924,6 @@ static void pad_connect(u32 id, u32 index)
     struct controller *c = pad_find(0);
     int mapped = sdl.IsGamepad(id), type, buttons, south, xbox;
     void *pair[2];
-    const char *name;
     if (!c)
         return;
     c->handle = mapped ? sdl.OpenGamepad(id) : sdl.OpenJoystick(id);
@@ -3933,8 +3941,7 @@ static void pad_connect(u32 id, u32 index)
     c->id = id;
     c->dualsense = type == 6;
     pad_capture(c);
-    name = sdl.GetJoystickNameForID(id);
-    note_value(name ? name : "pad: unnamed", id);
+    EVENT(PAD, index, c->family, mapped, 1);
     note_value("pad family", index << 8 | c->family);
     pair[0] = c;
     pair[1] = GAME_NEW(0x1B8);
@@ -4002,7 +4009,8 @@ static void pad_read(u32 index, struct controller *c, const u8 *pad)
                 active = 0x200 | i;
         }
         if (active && !c->active && (!pad_last || pad_last_family != c->family)) {
-            input_note("input: pad now (index << 16 | family << 12 | cause)", index << 16 | c->family << 12 | active);
+            input_note("input: pad family now", c->family);
+            EVENT(PROMPT, c->family);
             pad_last = 1;
             pad_last_family = c->family;
         }
@@ -4060,6 +4068,7 @@ static void pad_drop(u32 index)
     for (i = index; i + 1 < count && i < 7; i++)
         if (begin[2 * i + 1])
             PAD_NUMBER(begin[2 * i + 1], i);
+    EVENT(PAD, index, 0, 0, 0);
     note_value("pad: removed device", index);
 }
 
@@ -4837,6 +4846,7 @@ static long __stdcall present(void *device, const void *from, const void *to, vo
     }
 #endif
     entered = battle_time_now();
+    SNAP(FRAMES, hfr_stats.presents, 0);
     result = REAL(present_fn, device, DEVICE_PRESENT)(device, from, to, window, dirty);
 #ifdef ENRT_TEST
     if (av_at)
@@ -4846,6 +4856,14 @@ static long __stdcall present(void *device, const void *from, const void *to, vo
         note_text("display: Present refuses a destination rectangle; borderless presents into a child window");
         result = REAL(present_fn, device, DEVICE_PRESENT)(device, from, 0, view, dirty);
     }
+    static long previous_result;
+    if (previous_result != result) {
+        EVENT(GRAPHICS, 1, result);
+        if (result < 0)
+            RECORD(13, LAST_ERROR_ROW, 1, result, hfr_stats.presents);
+        previous_result = result;
+    }
+    SNAP(FRAMES, hfr_stats.presents, 1, result);
     battle_presented(entered, battle_time_now());
 #ifdef ENRT_BOOTLOG
     {
@@ -4933,11 +4951,15 @@ static long __stdcall reset(void *device, void *params)
     if (device == hires_device)
         hires_detach();
     present_params(params);
+    EVENT(GRAPHICS, 2, 0);
     result = REAL(reset_fn, device, DEVICE_RESET)(device, params);
 #ifdef ENRT_BOOTLOG
     if (++boot_resets <= 5 || boot_resets % 500 == 0 || result >= 0)
         boot_params("boot: Reset result", result, params), note_value("boot: Reset try", boot_resets);
 #endif
+    EVENT(GRAPHICS, 3, result);
+    if (result < 0)
+        RECORD(13, LAST_ERROR_ROW, 3, result, hfr_stats.presents);
     monitor_at = 0;
 #ifdef ENRT_LOG
     note_value("reset: result", (u32)result);
@@ -4984,6 +5006,7 @@ static long __stdcall create_device(void *d3d, u32 adapter, u32 type, void *wind
     long result;
     present_d3d = d3d, present_adapter = adapter, present_params(params);
     result = REAL(create_device_fn, d3d, D3D_CREATE_DEVICE)(d3d, adapter, type, window, flags, params, device);
+    EVENT(GRAPHICS, 0, result);
     note_card(d3d, adapter, monitor_refresh());
 #ifdef ENRT_BOOTLOG
     {
@@ -5573,6 +5596,9 @@ static void movie_path(WCHAR *movie)
         lstrcatW(lstrcatW(lstrcatW(movie, dirs[d]), L"/"), file);
         break;
     }
+    if (n >= 12 && file[5] >= '0' && file[5] <= '9' && file[6] >= '0' && file[6] <= '9' &&
+        file[7] >= '0' && file[7] <= '9')
+        EVENT(MOVIE, 100 * (file[5] - '0') + 10 * (file[6] - '0') + file[7] - '0', d);
     for (i = 0; i + 1 < sizeof line && movie[i]; i++)
         line[i] = movie[i] < 0x80 ? (char)movie[i] : '?';
     line[i] = 0;
@@ -5751,6 +5777,11 @@ static int always(u32 id, struct frame *f, u32 *replace)
         return display_hook(id, f, replace);
     switch (id) {
     case HOOK_POSE_CLIP:
+        if (f->ecx == (u32)GRIP_PLAYER(0) || f->ecx == (u32)GRIP_PLAYER(1)) {
+            u32 player = f->ecx == (u32)GRIP_PLAYER(1);
+            pending_pose[player] = (struct pose_sample){f->eax, *(const u32 *)(f->ecx + 0xea0),
+                                                       !!*(const u32 *)(f->ecx + 0xe98), 1};
+        }
         if ((f->eax == 173 || f->eax == 199) && (slot = musou_pose((const u8 *)f->ecx, f->eax)))
             f->eax = slot, *replace = 1;
         return 1;
@@ -5809,6 +5840,7 @@ static int always(u32 id, struct frame *f, u32 *replace)
         crowd_rank((const struct crowd_row *)(f->esp + 0x30), f->esi, (u32 *)(f->esp + 0x14));
         return 1;
     case HOOK_STAGE_MODEL_POOLS:
+        EVENT(STAGE_LOAD, SCRIPT_STAGE, *(const u32 *)0x801AA4);
         if (soldiers) {
             VirtualFree(soldiers, 0, MEM_RELEASE);
             soldiers = NULL;
@@ -5883,6 +5915,7 @@ static int always(u32 id, struct frame *f, u32 *replace)
             f->edx = stage_duck_gain(&stage_duck, f->edx, STAGE_DUCK_EFFECTS);
         return 1;
     case HOOK_STAGE_LINE_LOADED:
+        EVENT(SCRIPT_EVENT, SCRIPT_STAGE, spoken_line, tr.ticks);
         stage_duck_line(&stage_duck, f->edi && VOICE_SIZE(VOICE_MANAGER, 0));
         return 1;
     case HOOK_STAGE_WINDOW_RELEASED:
@@ -5924,6 +5957,8 @@ static int always(u32 id, struct frame *f, u32 *replace)
         glyph_draw(id, f);
         return 1;
     case HOOK_MESSAGE_PUMP:
+        if (!pump_thread)
+            pump_thread = GetCurrentThreadId();
 #ifdef ENRT_BOOTLOG
         boot_beat();
 #endif
@@ -5934,12 +5969,19 @@ static int always(u32 id, struct frame *f, u32 *replace)
         box_now ^= 1, box_count[box_now] = 0;
         tr_pump();
         battle_pass();
+        incident_pass();
 #ifdef ENRT_TEST
         enrt_test.reloads = reloads;
         test_frame();
 #endif
         return 1;
-    case HOOK_SETTINGS_ROW_DRAWN:
+    case HOOK_SETTINGS_ROW_DRAWN: {
+        static u32 last_row = ~0u;
+        if (last_row != SETTINGS_CURSOR) {
+            last_row = SETTINGS_CURSOR;
+            EVENT(CURSOR, SCENE, last_row);
+        }
+    }
         if (option_row_plus_1 && f->ebp - STOCK_ROWS <= rows + 2 + MOVING_ROWS)
             option_row(f->ebp - STOCK_ROWS, f->edi, f->ebx);
         else if (f->ebp - STOCK_ROWS < rows)
@@ -6143,6 +6185,8 @@ static int always(u32 id, struct frame *f, u32 *replace)
         /* 0x5D8160 asks for the offset (36), then the size (37), with the record of the buffer it loads in edi. */
         slot = voice_slot(slots, slots_size, spoken_stage, spoken_line, f->arg[1]);
         voice = english_voice(slot);
+        if (id == HOOK_VOICE_OFFSET)
+            EVENT(VOICE, spoken_stage, spoken_line, f->arg[1], !!voice, VOICES_JAPANESE);
         if (id == HOOK_VOICE_OFFSET)
             dialogue_load(&dialogue, VOICE_MANAGER, f->edi, voice ? clip_gain(gains, slot) : 0);
         if (voice)
@@ -7096,8 +7140,25 @@ static void note_version(void)
     char line[48], version[32];
     u32 size;
     char *json = (char *)load(path(name, L"install.json"), &size);
-    if (json && record_version(json, version, sizeof version))
-        wsprintfA(line, "wozmod %s", version), note_text(line);
+    if (json && record_version(json, version, sizeof version)) {
+        unsigned part[3] = {0}, n = 0;
+        const char *v = version;
+        while (*v && n < 3) {
+            if (*v < '0' || *v > '9')
+                break;
+            while (*v >= '0' && *v <= '9' && part[n] < 10000)
+                part[n] = 10 * part[n] + *v++ - '0';
+            n++;
+            if (*v != '.' || n == 3)
+                break;
+            v++;
+        }
+        if (n == 3 && !*v) {
+            SNAP(CONTENT, part[0], part[1], part[2]);
+            wsprintfA(line, "wozmod %s", version);
+            note_text(line);
+        }
+    }
     if (json)
         HeapFree(GetProcessHeap(), 0, json);
 }
@@ -7227,6 +7288,8 @@ static void install(HINSTANCE self)
     lstrcpyW(root + n, L"wozmod\\");
     keep_crash_log(path(name, L"runtime.log"), path(crash, L"runtime.crash.log"));
     runtime_log = CreateFileW(name, GENERIC_WRITE, FILE_SHARE_READ, 0, CREATE_ALWAYS, 0, 0);
+    if (runtime_log != INVALID_HANDLE_VALUE)
+        incident_open(self);
     crash_watch(note_line, name, crash);
     free_space_watch();
     GetSystemTime(&now);
@@ -7244,6 +7307,7 @@ static void install(HINSTANCE self)
     fov = GetPrivateProfileIntW(L"camera", L"fov", FOV_MIN, name);
     fov = fov < FOV_MIN ? FOV_MIN : fov > FOV_MAX ? FOV_MAX : fov / FOV_STEP * FOV_STEP;
     english = !text_saved;
+    SNAP(OPTIONS, text_saved, voice_saved, all_characters, long_distance, fov, 0);
     if (!startup_checks()) {
         note_text("wozmod is off: it patched nothing, and the game runs as stock");
         return;
@@ -7263,6 +7327,7 @@ static void install(HINSTANCE self)
     rows = 2;
     table_time(&table_stamp);
     wozmod_on = patch();
+    SNAP(OPTIONS, text_saved, voice_saved, all_characters, long_distance, fov, wozmod_on);
 }
 
 
@@ -7463,6 +7528,7 @@ static void system_load(void)
     if (n && n < MAX_PATH - 10) {
         lstrcpyW(name + n, L"\\d3d9.dll");
         if ((system = LoadLibraryW(name)))
+            incident_module(3, system),
             system_create = (void *(WINAPI *)(UINT))GetProcAddress(system, "Direct3DCreate9");
     }
     if (!system_create)
@@ -7472,6 +7538,7 @@ static void system_load(void)
 __declspec(dllexport) void *WINAPI Direct3DCreate9(UINT version)
 {
     void *d3d;
+    private_offer();
     if (wozmod_on)
         sound_attach();
     d3d = system_create ? system_create(version) : 0;
@@ -7508,6 +7575,7 @@ BOOL WINAPI DllMain(HINSTANCE self, DWORD reason, LPVOID reserved)
         char line[96];
         if (free_space_line(line))
             note_text(line);
+        SNAP(CLOSED, reserved ? 2 : 1, history_count);
         note_value(EXIT_LINE, reserved ? 2 : 1);
     }
     return TRUE;
