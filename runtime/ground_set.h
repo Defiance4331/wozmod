@@ -20,8 +20,18 @@ struct ground_set {
 };
 
 /** Whether the set already holds the tiles of now. alone: nothing else, like water, has written to its open rings. */
-static int ground_holds(const struct ground_set *set, const struct ground_key *now, int alone)
+static inline int ground_holds(const struct ground_set *set, const struct ground_key *now, int alone)
 {
     return alone && set->valid && !memcmp(now, &set->key, sizeof *now);
+}
+
+/** Same check without copying 9.5 KB into a temporary ground_key first. */
+static inline int ground_matches(const struct ground_set *set, unsigned rect, unsigned skipped, unsigned light,
+                          const void *tints, const void *grid, const void *mask, int alone)
+{
+    return alone && set->valid && set->key.rect == rect && set->key.skipped == skipped && set->key.light == light
+           && !memcmp(tints, set->key.tints, sizeof set->key.tints)
+           && !memcmp(grid, set->key.grid, sizeof set->key.grid)
+           && !memcmp(mask, set->key.mask, sizeof set->key.mask);
 }
 #endif

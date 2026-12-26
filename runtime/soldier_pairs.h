@@ -20,8 +20,12 @@ static void list_body(unsigned id, int comes)
 /** All bodies but the horses, sorted by cell and then as in bodies, so that each cell's are visited in that order. The
     cells repeat every PAIR_SIDE; two bodies whose cells only look alike are thousands of units apart. pair_place finds a
     body's place here by its number in pushers. */
-enum { PAIR_SIDE = 128, PAIR_CELLS = PAIR_SIDE * PAIR_SIDE };
-static u16 pair_first[PAIR_CELLS + 1], pair_id[PUSH_CAP], pair_place[PUSH_CAP];
+enum { PAIR_SIDE = 64, PAIR_CELLS = PAIR_SIDE * PAIR_SIDE, PAIR_ID_MASK = 0x3fff, PAIR_CALM = 0x4000,
+       PAIR_LIVE = 0x8000 };
+_Static_assert(PUSH_CAP <= PAIR_ID_MASK + 1, "pair_id flags fit above PUSH_CAP");
+static u16 pair_first[PAIR_CELLS + 1], pair_id[PUSH_CAP], pair_place[PUSH_CAP], body_cell[PUSH_CAP];
+static unsigned long long calm_cells[PAIR_CELLS / 64], rest_cells[PAIR_CELLS / 64];
+static unsigned calm_count, rest_count;
 static float pair_x[PUSH_CAP + 3], pair_z[PUSH_CAP + 3], pair_yc[PUSH_CAP + 3], pair_r[PUSH_CAP + 3],
     pair_h[PUSH_CAP + 3];
 /** How near something that moves comes to a man who stands before his squad wakes or stands anew: farther than a man or
@@ -40,20 +44,34 @@ static unsigned pair_cell(int cx, int cz)
 static void sort_pairs(void)
 {
     memset(pair_first, 0, sizeof pair_first);
+    memset(calm_cells, 0, sizeof calm_cells);
+    memset(rest_cells, 0, sizeof rest_cells);
+    calm_count = rest_count = 0;
     for (unsigned n = 0; n < body_count; n++) {
         const struct pusher *p = pushers + bodies[n];
-        if (!p->horse)
-            pair_first[pair_cell(p->cx, p->cz)]++;
+        if (p->horse) {
+            body_cell[n] = PAIR_CELLS;
+            continue;
+        }
+        unsigned c = pair_cell(p->cx, p->cz);
+        body_cell[n] = (u16)c;
+        pair_first[c]++;
+        if (p->calm)
+            calm_cells[c >> 6] |= 1ull << (c & 63), calm_count++;
+        if (p->rests)
+            rest_cells[c >> 6] |= 1ull << (c & 63), rest_count++;
     }
     unsigned end = 0;
     for (unsigned c = 0; c <= PAIR_CELLS; c++)
         end += pair_first[c], pair_first[c] = (u16)end;
     for (unsigned n = body_count; n-- > 0;) {
-        const struct pusher *p = pushers + bodies[n];
-        if (p->horse)
+        unsigned c = body_cell[n];
+        if (c == PAIR_CELLS)
             continue;
-        unsigned at = --pair_first[pair_cell(p->cx, p->cz)];
-        pair_id[at] = bodies[n], pair_place[bodies[n]] = (u16)at;
+        const struct pusher *p = pushers + bodies[n];
+        unsigned at = --pair_first[c];
+        u16 flags = (u16)((p->calm ? PAIR_CALM : 0) | (p->live ? PAIR_LIVE : 0));
+        pair_id[at] = (u16)(bodies[n] | flags), pair_place[bodies[n]] = (u16)at;
         pair_x[at] = p->x, pair_z[at] = p->z, pair_yc[at] = p->yc, pair_h[at] = p->h;
         pair_r[at] = p->r + (p->calm ? WAKE_REACH : SWAY);
     }
@@ -72,12 +90,19 @@ static int comes(unsigned i, unsigned j);
 /** Wakes the men in reach of p, whom a push has just moved: in their own turns they meet him where he is now. */
 static void rouse(const struct pusher *p)
 {
+    if (!calm_count)
+        return;
     int cx = push_coord(p->x - p->ox), cz = push_coord(p->z - p->oz);
     for (int x = cx - 1; x <= cx + 1; x++)
         for (int z = cz - 1; z <= cz + 1; z++) {
             unsigned c = pair_cell(x, z);
+            if (!(calm_cells[c >> 6] & (1ull << (c & 63))))
+                continue;
             for (unsigned at = pair_first[c]; at < pair_first[c + 1]; at++) {
-                const struct pusher *b = pushers + pair_id[at];
+                u16 entry = pair_id[at];
+                if (!(entry & PAIR_CALM))
+                    continue;
+                const struct pusher *b = pushers + (entry & PAIR_ID_MASK);
                 float dx = pair_x[at] - p->x, dz = pair_z[at] - p->z, reach = p->r + pair_r[at];
                 if (b->calm && dx * dx + dz * dz <= reach * reach && __builtin_fabsf(b->yc - p->yc) <= p->h + b->h)
                     wake(b);
@@ -121,8 +146,12 @@ static void meet(struct pusher *a, struct pusher *b, float ax, float az)
 /** Meets a with the bodies sorted from first to end. ax, az is where a was when its turn came. */
 __attribute__((target("sse2"))) static void meet_men(struct pusher *a, float ax, float az, unsigned first, unsigned end)
 {
-    const __m128 x = _mm_set1_ps(ax), y = _mm_set1_ps(a->yc), z = _mm_set1_ps(az), r = _mm_set1_ps(a->r),
-                 h = _mm_set1_ps(a->h), sign = _mm_set1_ps(-0.f);
+    const __m128 x = _mm_shuffle_ps(_mm_load_ss(&ax), _mm_load_ss(&ax), 0),
+                 y = _mm_shuffle_ps(_mm_load_ss(&a->yc), _mm_load_ss(&a->yc), 0),
+                 z = _mm_shuffle_ps(_mm_load_ss(&az), _mm_load_ss(&az), 0),
+                 r = _mm_shuffle_ps(_mm_load_ss(&a->r), _mm_load_ss(&a->r), 0),
+                 h = _mm_shuffle_ps(_mm_load_ss(&a->h), _mm_load_ss(&a->h), 0),
+                 sign = _mm_castsi128_ps(_mm_set1_epi32((int)0x80000000u));
     for (unsigned at = first; at < end; at += 4) {
         __m128 dx = _mm_sub_ps(_mm_loadu_ps(pair_x + at), x), dz = _mm_sub_ps(_mm_loadu_ps(pair_z + at), z);
         __m128 dy = _mm_andnot_ps(sign, _mm_sub_ps(_mm_loadu_ps(pair_yc + at), y));
@@ -134,8 +163,11 @@ __attribute__((target("sse2"))) static void meet_men(struct pusher *a, float ax,
             met &= (1u << (end - at)) - 1;
         for (; met; met &= met - 1) {
             unsigned q = at + (unsigned)__builtin_ctz(met);
-            struct pusher *b = pushers + pair_id[q];
-            if (b != a && !(b->live && a->live))
+            u16 entry = pair_id[q];
+            if (a->live && (entry & PAIR_LIVE))
+                continue;
+            struct pusher *b = pushers + (entry & PAIR_ID_MASK);
+            if (b != a)
                 meet(a, b, ax, az);
         }
     }
@@ -145,9 +177,12 @@ static void meet_horse(struct pusher *a, float ax, float az, int cx, int cz)
 {
     unsigned c = pair_cell(cx, cz);
     for (unsigned q = pair_first[c]; q < pair_first[c + 1]; q++) {
-        struct pusher *b = pushers + pair_id[q];
+        u16 entry = pair_id[q];
+        if (entry & PAIR_LIVE)
+            continue;
+        struct pusher *b = pushers + (entry & PAIR_ID_MASK);
         float dx = pair_x[q] - ax, dz = pair_z[q] - az, most = HORSE_REACH + pair_r[q];
-        if (b->live || dx * dx + dz * dz > most * most || __builtin_fabsf(b->yc - a->yc) > a->h + b->h)
+        if (dx * dx + dz * dz > most * most || __builtin_fabsf(b->yc - a->yc) > a->h + b->h)
             continue;
         meet(a, b, ax, az);
     }
@@ -156,6 +191,8 @@ static void meet_horse(struct pusher *a, float ax, float az, int cx, int cz)
     (rouse). */
 static void wake_for_comers(void)
 {
+    if (!rest_count)
+        return;
     for (unsigned n = 0; n < comer_count; n++) {
         const struct pusher *a = pushers + comers[n];
         float reach = (a->horse ? HORSE_REACH : a->r) + SWAY;
@@ -163,8 +200,13 @@ static void wake_for_comers(void)
         for (int x = cx - cells; x <= cx + cells; x++)
             for (int z = cz - cells; z <= cz + cells; z++) {
                 unsigned c = pair_cell(x, z);
+                if (!(rest_cells[c >> 6] & (1ull << (c & 63))))
+                    continue;
                 for (unsigned q = pair_first[c]; q < pair_first[c + 1]; q++) {
-                    const struct pusher *b = pushers + pair_id[q];
+                    u16 entry = pair_id[q];
+                    if (!(entry & PAIR_CALM))
+                        continue;
+                    const struct pusher *b = pushers + (entry & PAIR_ID_MASK);
                     float dx = b->x - a->x, dz = b->z - a->z, most = reach + b->r;
                     if (b->rests && dx * dx + dz * dz <= most * most)
                         wake(b);

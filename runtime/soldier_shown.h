@@ -42,13 +42,21 @@ static void show_man(unsigned i, unsigned j)
         w->yaw += w->yaw > pi ? -2 * pi : w->yaw < -pi ? 2 * pi : 0;
     }
     if (same && at.motion) {
-        const u8 *cast = member_cast(SQUAD(i), j);
-        float last = at.running ? m->L[at.motion] : cast ? pe_last_frame(pe_set_of(cast[7]), at.motion) : -1;
-        w->frame = frames_since(from.mframe, at.mframe, last), w->wrap = last + 1;
+        if (at.mframe >= from.mframe)
+            w->frame = at.mframe - from.mframe;
+        else {
+            const u8 *cast = member_cast(SQUAD(i), j);
+            float last = at.running ? m->L[at.motion] : cast ? pe_last_frame(pe_set_of(cast[7]), at.motion) : -1;
+            w->frame = frames_since(from.mframe, at.mframe, last), w->wrap = last + 1;
+        }
     }
     if (at.mounted && same_gait) {
-        float last = pe_last_frame(HORSE_SET, at.gait);
-        w->gait_frame = frames_since(from.gait_frame, at.gait_frame, last), w->gait_wrap = last + 1;
+        if (at.gait_frame >= from.gait_frame)
+            w->gait_frame = at.gait_frame - from.gait_frame;
+        else {
+            float last = pe_last_frame(HORSE_SET, at.gait);
+            w->gait_frame = frames_since(from.gait_frame, at.gait_frame, last), w->gait_wrap = last + 1;
+        }
     }
     if (same && from.blend.left > at.blend.left)
         w->at.blend = from.blend, w->at.blend.left = at.blend.left, w->change = from.blend.left - at.blend.left;

@@ -350,14 +350,14 @@ unsigned full_draw(int phase) {
 }
 /* What the vertex shader gets for a man in the rows 3 and 9 of a new texture, part of the way between them. With from, he
    rides a horse in the rows 12 and 14, whose saddle is half of the way from there to another place. */
-void figure(const float *place, const float *from, const float *to, float part, struct res_item *item, float *c5) {
+void figure(const float *place, const float *from, const float *to, float part, struct res_item *item, float *c56) {
     begin();
     requests[0].part = .5f, pose_row[0][0] = 12, pose_row[0][1] = 14;
     requests[1] = (struct pose_request){{{.seated = from != NULL}}, part}, pose_row[1][0] = 3, pose_row[1][1] = 9;
     if (from)
         memcpy(saddle[12], from, sizeof *saddle), memcpy(saddle[14], to, sizeof *saddle);
     *item = figure_item((const struct figure *)place, 1);
-    shader_constants(c5);
+    shader_constants((float (*)[4])c56);
 }
 ''')
     lib.cell.argtypes = [ctypes.c_float]
@@ -1104,7 +1104,7 @@ static int draws_with(const void *shader, const void *refused, int blending)
     static const void *calls[120];
     static const void **dev = calls;
     calls[91] = calls[106] = calls[86] = makes, calls[26] = makes_buffer;
-    rv = NULL, refused_shader = refused;
+    rv = rv_plain = NULL, refused_shader = refused;
     return res_init(&dev) == 0 && rv == shader && blends == blending;
 }
 static float view[16] = {[0] = 1, [5] = 1, [10] = 1, [15] = 20000};
@@ -1326,7 +1326,7 @@ static void keeps_states(void)
     calls[104] = sets_indices, calls[107] = sets_pixel_shader, calls[109] = sets_pixel;
     RP(0x8b6b24, 0) = (u8 *)textures, RWORD(0x8b6b40, 0) = 1;
     pose_count = 0, figures = 1, keys[0] = 0, totals[0] = 1;
-    material = rv = rp = rd = stream = &buffer, pe_tex = NULL, no_texture = 0;
+    material = rv = rp = rd = stream = &buffer, rv_plain = pe_tex = NULL, no_texture = 0;
     bank[0] = (struct resident){.vb = &buffer, .ib = &buffer, .parts = 2, .opaque = 1,
                                 .range = {{0, 3, tint}, {3, 3, tint}}};
     upload_poses(&dev), pe_tex = &buffer;
@@ -2454,17 +2454,25 @@ def test_loose_hair_follows_the_bone_it_grows_from(soldiers):
     assert drawn == [(9, 21), (5, 4), (9, 21)]
 
 
+class _PeVertex(ctypes.Structure):
+    _fields_ = [
+        ("x", ctypes.c_float), ("y", ctypes.c_float), ("z", ctypes.c_float),
+        ("u", ctypes.c_float), ("v", ctypes.c_float), ("color", ctypes.c_uint32),
+        ("normal", ctypes.c_float * 3), ("weight", ctypes.c_float * 4),
+        ("at", ctypes.c_uint8 * 4), ("dv", ctypes.c_uint8 * 4), ("pad", ctypes.c_uint32),
+    ]
+
+
 def test_a_corner_moves_with_every_bone_it_names(soldiers):
     """Bug: the last weight, which the model leaves to be the rest, is lost, or an entry past the first line of the pose
     texture is read from the first line."""
-    entries_a_line, lines, entries = 86, 16384, (3, 85, 90)
+    entries_a_line, entries = 86, (3, 85, 90)
     corner = struct.pack("<3f2f4B3fI2f", 1, 2, 3, .5, .3, 6, 0, 3, 0, 0, 1, 0, 0xFF, .1, .9)
-    out = (ctypes.c_float * 21)()
+    out = _PeVertex()
     source = ctypes.create_string_buffer(bytes(len(corner)) + corner)
-    assert soldiers.corners(_part(1, 1, 0, 0), source, len(corner), (ctypes.c_int * 3)(*entries), 3, out) == 0
-    at, weights, line = out[9:12], out[13:16], out[17:20]
-    named = [round(line[i] * lines) * entries_a_line + round((at[i] * 3 * entries_a_line - .5) / 3) for i in range(3)]
-    assert dict(zip(named, weights, strict=True)) == pytest.approx({90: .5, 3: .3, 85: .2})
+    assert soldiers.corners(_part(1, 1, 0, 0), source, len(corner), (ctypes.c_int * 3)(*entries), 3, ctypes.byref(out)) == 0
+    named = [out.dv[i] * entries_a_line + out.at[i] for i in range(3)]
+    assert dict(zip(named, out.weight[:3], strict=True)) == pytest.approx({90: .5, 3: .3, 85: .2})
 
 
 def test_officers_cloth_hangs_from_the_belt_as_modelled(soldiers):
@@ -2474,11 +2482,11 @@ def test_officers_cloth_hangs_from_the_belt_as_modelled(soldiers):
     belt = struct.pack("<8fI4B8x", *[0] * 4, .25, .75, 0, 0, 2, 0, 1, 0, 0)
     corner = struct.pack("<8fI8f16B4f2f", .1, .2, .3, .4, .4, .3, .2, .1, 0, -1, 1, 0, 0, -1, 1, 0, 0, *range(16),
                          0, 0, 2, .5, .6, .7)
-    out = (ctypes.c_float * 21)()
-    assert soldiers.hang(_part(0, 1, 0, 0), corner, grid, belt * 4, 4, (ctypes.c_int * 2)(0, 1), out) == 0
-    assert out[:5] == pytest.approx([2, 1, -.5, .6, .7])
-    assert out[6:9] == pytest.approx([0, 0, -1])
-    assert out[13:17] == pytest.approx([.6 + .4 * .75, .4 * .25, 0, 0])
+    out = _PeVertex()
+    assert soldiers.hang(_part(0, 1, 0, 0), corner, grid, belt * 4, 4, (ctypes.c_int * 2)(0, 1), ctypes.byref(out)) == 0
+    assert [out.x, out.y, out.z, out.u, out.v] == pytest.approx([2, 1, -.5, .6, .7])
+    assert list(out.normal) == pytest.approx([0, 0, -1])
+    assert list(out.weight) == pytest.approx([.6 + .4 * .75, .4 * .25, 0, 0])
 
 
 def _instructions(tokens):
@@ -2624,7 +2632,7 @@ def _shade(tokens, inputs, constants, texel):
     shader = soldier_shader
     registers = {(shader.V, i): value for i, value in enumerate(inputs)}
     registers |= {(shader.C, i): value for i, value in enumerate(constants)}
-    name, reads, skipping = lambda token: (token >> 28 & 7 | token >> 8 & 0x18, token & 0x7FF), 0, False
+    name, reads, skip_depth = lambda token: (token >> 28 & 7 | token >> 8 & 0x18, token & 0x7FF), 0, 0
 
     def read(token, row=0):
         kind, number = name(token)
@@ -2633,12 +2641,19 @@ def _shade(tokens, inputs, constants, texel):
 
     for code, comparison, operands in _instructions(tokens):
         if code == shader.ENDIF:
-            skipping = False
-        if skipping or code in (31, shader.ENDIF):
+            if skip_depth:
+                skip_depth -= 1
+            continue
+        if skip_depth:
+            if code == shader.IFC:
+                skip_depth += 1
+            continue
+        if code == 31:
             continue
         if code == shader.IFC:
             a, b = read(operands[0])[0], read(operands[1])[0]
-            skipping = not {1: a > b, 2: a == b, 3: a >= b, 4: a < b, 5: a != b, 6: a <= b}[comparison]
+            if not {1: a > b, 2: a == b, 3: a >= b, 4: a < b, 5: a != b, 6: a <= b}[comparison]:
+                skip_depth = 1
             continue
         target, first, *rest = operands
         a, b = read(first), read(rest[0]) if rest and code not in (shader.TEXLDL, shader.M4X4) else None
@@ -2660,25 +2675,25 @@ def _shade(tokens, inputs, constants, texel):
     return {number: value for (kind, number), value in registers.items() if kind == shader.O}, reads
 
 
-def _drawn(soldiers, blend, part, saddle=None):
+def _drawn(soldiers, blend, part, saddle=None, weights=(1, 0, 0, 0)):
     """Where the shader draws the corner (10, 20, 30) of a figure at (1000, 50, 2000) turned a quarter, with its normal
-    along x, and the texture reads. Its one bone is moved by (0, 0, 8) in the first pose and by (4, 0, 0) in the second,
+    along x, and the texture reads. Its bone is moved by (0, 0, 8) in the first pose and by (4, 0, 0) in the second,
     which are in the rows 3 and 9 of a texture of 4096."""
-    place, item, c5 = (ctypes.c_float * 6)(1000, 50, 2000, 1, 0, .5), (ctypes.c_float * 16)(), (ctypes.c_float * 4)()
+    place, item, c56 = (ctypes.c_float * 6)(1000, 50, 2000, 1, 0, .5), (ctypes.c_float * 16)(), (ctypes.c_float * 8)()
     between = [(ctypes.c_float * 16)(*matrix) for matrix in saddle] if saddle else (None, None)
-    soldiers.figure(place, *between, part, item, c5)
+    soldiers.figure(place, *between, part, item, c56)
 
     def texel(u, v, w, level):
         axis, row, moved = int(u * 258), int(v * 4096), {3: (0, 0, 8), 9: (4, 0, 0)}
         return [float(i == axis) for i in range(3)] + [moved[row][axis]]
 
-    corner = [[10, 20, 30, 1], [0, 0, 0, 1], [1] * 4, [1, 0, 0, 1], [.5 / 258] * 4, [1, 0, 0, 0], [0] * 4]
+    corner = [[10, 20, 30, 1], [0, 0, 0, 1], [1] * 4, [1, 0, 0, 1], [0.0] * 4, list(weights), [0.0] * 4]
     layout, places = soldiers.vertex_layout(), {}
     for stream, offset, _, usage in itertools.takewhile(lambda element: element[0] != 0xFF, layout):
         places[usage & 0xFF, usage >> 8] = stream, offset // 4
     figure = [item[at:at + 4] for stream, at in map(places.get, soldier_shader.INPUTS) if stream == 1]
     view = [[float(i == j) for j in range(4)] for i in range(4)]
-    out, reads = _shade(soldier_shader.soldier(blend), corner + figure, [*view, [0] * 4, [*c5]], texel)
+    out, reads = _shade(soldier_shader.soldier(blend), corner + figure, [*view, [0] * 4, [*c56[:4]], [*c56[4:]]], texel)
     return [*out[0][:3]], [*out[4][:3]], out[2][3], reads
 
 
@@ -2692,10 +2707,26 @@ def test_a_man_is_drawn_between_his_two_poses(soldiers):
 
 
 def test_a_man_at_a_whole_frame_costs_the_graphics_card_one_pose(soldiers):
-    """Bug: every corner reads both poses, and players at 60 FPS pay for a blend they never see."""
+    """Bug: every corner reads both poses or zero-weight bone slots, wasting vertex texture reads."""
     at, _, _, reads = _drawn(soldiers, True, 0)
-    assert reads == 12 and at == pytest.approx([1000 + 30 + 8, 50 + 20, 2000 - 10], abs=1e-3)
-    assert _drawn(soldiers, True, .25)[3] == 24
+    assert reads == 3 and at == pytest.approx([1000 + 30 + 8, 50 + 20, 2000 - 10], abs=1e-3)
+    assert _drawn(soldiers, True, .25)[3] == 6
+    at2, _, _, reads2 = _drawn(soldiers, True, 0, weights=(.6, .4, 0, 0))
+    assert reads2 == 6 and at2 == pytest.approx([1000 + 30 + 8, 50 + 20, 2000 - 10], abs=1e-3)
+    assert _drawn(soldiers, True, .25, weights=(.25, .25, .25, .25))[3] == 24
+
+
+def test_gapped_bone_weights_pack_to_the_front_of_a_corner(soldiers):
+    """Bug: a vertex with weight 0 in an early slot leaves a gap before a later non-zero bone, so the zero-weight skip
+    drops the later bone."""
+    entries_a_line, entries = 86, (3, 85, 90)
+    corner = struct.pack("<3f2f4B3fI2f", 1, 2, 3, 0.0, .6, 6, 0, 3, 0, 0, 1, 0, 0xFF, .1, .9)
+    out = _PeVertex()
+    source = ctypes.create_string_buffer(bytes(len(corner)) + corner)
+    assert soldiers.corners(_part(1, 1, 0, 0), source, len(corner), (ctypes.c_int * 3)(*entries), 3, ctypes.byref(out)) == 0
+    assert list(out.weight) == pytest.approx([.6, .4, 0.0, 0.0])
+    named = [out.dv[i] * entries_a_line + out.at[i] for i in range(2)]
+    assert named == [3, 85]
 
 
 def test_a_card_that_refuses_the_blend_draws_the_same_men(soldiers):

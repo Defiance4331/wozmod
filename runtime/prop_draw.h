@@ -1,8 +1,8 @@
 #ifndef WOZMOD_PROP_DRAW_H
 #define WOZMOD_PROP_DRAW_H
+#include "prop_view.h"
 #pragma GCC push_options
 #pragma GCC target("sse2,fpmath=sse")
-#include "prop_view.h"
 /** The stock game picks what to draw by 5,000-unit map cells and never tests the object. These lists leave out the
     props that lie wholly outside the picture. */
 
@@ -83,12 +83,22 @@ static u32 __stdcall prop_drop(struct prop_bounds *b)
     return left;
 }
 
+struct prop_fast {
+    void *buffer;
+    u32 known;
+    struct extent box;
+};
+static struct prop_fast prop_fast[PROP_BUCKETS];
+
 /** Forgets the boxes of buffers that have died, before their addresses can come back in a list. */
 static void prop_forget(void)
 {
     struct prop_bounds *b = InterlockedExchangePointer((void *volatile *)&prop_dead, NULL), *dead;
     for (; b; b = dead) {
         struct prop_bounds **at = prop_bucket(b->buffer);
+        unsigned h = (unsigned)(at - prop_buckets);
+        if (prop_fast[h].buffer == b->buffer)
+            prop_fast[h].buffer = NULL;
         dead = b->dead;
         while (*at != b)
             at = &(*at)->next;
@@ -117,9 +127,14 @@ static const struct extent *prop_box(void *buffer)
     static void *vtable[3] = {(void *)prop_query, (void *)prop_hold, (void *)prop_drop};
     static const GUID ours = {0x6b1f7a52, 0x3c0d, 0x4e8e, {0x9a, 0x61, 0x57, 0x4f, 0x5a, 0x4d, 0x4f, 0x44}};
     struct prop_bounds **bucket = prop_bucket(buffer), *b;
+    struct prop_fast *fast = prop_fast + (unsigned)(bucket - prop_buckets);
+    if (__builtin_expect(fast->buffer == buffer, 1))
+        return fast->known ? &fast->box : NULL;
     for (b = *bucket; b; b = b->next)
-        if (b->buffer == buffer)
-            return b->known ? &b->box : NULL;
+        if (b->buffer == buffer) {
+            fast->buffer = buffer, fast->known = b->known, fast->box = b->box;
+            return b->known ? &fast->box : NULL;
+        }
     if (prop_locks == PROP_LOCKS || !(b = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof *b)))
         return NULL;
     prop_locks++;
@@ -127,13 +142,16 @@ static const struct extent *prop_box(void *buffer)
     if (RU_METHOD(attach_fn, buffer, 4)(buffer, &ours, b, sizeof b, 1) >= 0)
         b->known = prop_measure(buffer, &b->box);
     prop_drop(b);
-    return b->known ? &b->box : NULL;
+    fast->buffer = buffer, fast->known = b->known, fast->box = b->box;
+    return b->known ? &fast->box : NULL;
 }
 
-/** The view of one list, and the last object's planes: an object's parts follow each other. */
+/** The view of one list, and the last object's planes and vertex buffer: an object's parts follow each other. */
 struct prop_view {
     struct planes planes, object;
     const void *world;
+    void *last_vb;
+    const struct extent *last_box;
 };
 
 #ifdef ENRT_TEST
@@ -150,19 +168,24 @@ static enum prop_answer prop_answer(struct prop_view *view, const struct prop_en
     if ((e->node->kind != 0 && e->node->kind != 2) || !e->node->parts)
         return PROP_KIND;
     const u8 *model = r->object->model;
+    const struct prop_part *const *parts = (const struct prop_part *const *)(*(u32 *)(model + 0x54) + 4);
+    const int *const *palettes = (const int *const *)(*(u32 *)(model + 0x44) + 4);
+    const u32 *const *stream_lists = (const u32 *const *)(*(u32 *)(model + 0x3c) + 4);
+    const u32 stream_base = *(u32 *)(model + 0x38);
     unsigned beyond = (1u << VIEW_PLANES) - 1;
     for (u32 i = 0; i < e->node->parts && beyond; i++) {
-        const struct prop_part *part = ((const struct prop_part *const *)(*(u32 *)(model + 0x54) + 4))[e->node->part[i]];
-        const int *bones = ((const int *const *)(*(u32 *)(model + 0x44) + 4))[part->palette];
-        const u32 *streams = ((const u32 *const *)(*(u32 *)(model + 0x3c) + 4))[part->streams];
-        if (bones[0] != 1 || bones[2] != bones[3] || bones[2] < 0)
-            return PROP_BONES;
+        const struct prop_part *part = parts[e->node->part[i]];
         if (part->morphs)
             return PROP_MORPHS;
-        const u32 *stream = (const u32 *)(*(u32 *)(model + 0x38) + 8 * streams[2]);
+        const int *bones = palettes[part->palette];
+        if (bones[0] != 1 || bones[2] != bones[3] || bones[2] < 0)
+            return PROP_BONES;
+        const u32 *streams = stream_lists[part->streams];
+        const u32 *stream = (const u32 *)(stream_base + 8 * streams[2]);
         if (streams[1] != 1 || stream[1] != PROP_STRIDE || !stream[2])
             return PROP_STREAMS;
-        const struct extent *box = prop_box(((void **)stream[2])[3]);
+        void *vb = ((void **)stream[2])[3];
+        const struct extent *box = vb == view->last_vb ? view->last_box : (view->last_vb = vb, view->last_box = prop_box(vb));
         if (!box)
             return PROP_UNMEASURED;
         const float (*world)[4] = r->world[bones[2]];
@@ -187,6 +210,8 @@ static void prop_fetch(const struct prop_entry *near_by, const struct prop_entry
     if (near_by->record) {
         __builtin_prefetch(near_by->record->object);
         __builtin_prefetch(near_by->record->world);
+        if (near_by->record->object)
+            __builtin_prefetch(near_by->record->object->model + 0x40);
     }
 }
 
@@ -220,6 +245,7 @@ CALLED_BY_GAME static void draw_props(void *renderer, u32 count, const struct pr
     if (prop_dead)
         prop_forget();
     view_planes((const float (*)[4])((u8 *)renderer + 0x328), &view.planes), view.world = NULL;
+    view.last_vb = NULL, view.last_box = NULL;
     for (u32 i = 0; i < count; i++) {
         if (i + 2 * PROP_AHEAD < count)
             prop_fetch(&entries[i + PROP_AHEAD], &entries[i + 2 * PROP_AHEAD]);

@@ -150,8 +150,9 @@ SSE_FLOATS static int sample_motion(const u8 *pose, int layer, const u8 *clip, f
     int waiting = 0, stretch = 0;
     if (time < 0)
         time = 0;
-    if (time > *(const float *)(motion + 0x10))
-        return 0;
+    float duration = *(const float *)(motion + 0x10);
+    if (time > duration)
+        time = duration;
     for (int i = 0; i < tracks; i++) {
         const int b = entry[i].id < skeleton->header->ids ? skeleton->header->bone_of_id[entry[i].id] : -1;
         if (b < 0)

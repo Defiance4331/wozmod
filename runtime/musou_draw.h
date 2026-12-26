@@ -120,6 +120,14 @@ static long __stdcall grip_draw(void *d, u32 type, u32 base, u32 first, u32 coun
                 break;
             if (!offset && stride == 36 && grip_copy(s, d, vb)
                 && COM(d, DEVICE_SET_STREAM_SOURCE, 5)(d, 0, (u32)s->copy, 0, stride) >= 0) {
+#ifdef WOZMOD_EARLY_Z_H
+                ez_flush_rs(d, 0, 0);
+                if (ez_cur_ps_valid)
+                    ez_flush_ps(d, ez_cur_ps);
+#endif
+#ifdef WOZMOD_CONST_CACHE_H
+                const_cache_flush_constants(d);
+#endif
                 long result = draw(d, type, base, first, count, start, prim);
                 long restore = COM(d, DEVICE_SET_STREAM_SOURCE, 5)(d, 0, (u32)vb, 0, stride);
 #ifdef ENRT_TEST
@@ -134,6 +142,6 @@ static long __stdcall grip_draw(void *d, u32 type, u32 base, u32 first, u32 coun
             break;
         }
     }
-    return draw(d, type, base, first, count, start, prim);
+    return ez_draw_indexed(d, (ez_dip_fn)draw, type, (int)base, first, count, start, prim);
 }
 #endif

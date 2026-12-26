@@ -64,11 +64,13 @@ enum {
     DEVICE_GET_FVF = 90,
     DEVICE_SET_VERTEX_SHADER = 92,
     DEVICE_GET_VERTEX_SHADER = 93,
+    DEVICE_SET_VERTEX_SHADER_CONSTANT_F = 94,
     DEVICE_GET_VERTEX_SHADER_CONSTANT_F = 95,
     DEVICE_SET_STREAM_SOURCE = 100,
     DEVICE_GET_STREAM_SOURCE = 101,
     DEVICE_SET_PIXEL_SHADER = 107,
     DEVICE_GET_PIXEL_SHADER = 108,
+    DEVICE_SET_PIXEL_SHADER_CONSTANT_F = 109,
     DEVICE_GET_PIXEL_SHADER_CONSTANT_F = 110,
     TEXTURE_LOCK_RECT = 19,
     TEXTURE_UNLOCK_RECT = 20,
@@ -4624,6 +4626,9 @@ static u32 musou_pose(const u8 *actor, u32 action)
 #endif
     return table[clip];
 }
+static void hook_slot(void *object, u32 slot, void *fn);
+#include "const_cache.h"
+#include "early_z.h"
 #include "musou_draw.h"
 
 static int vtable_write(void **at, void *value)
@@ -4636,9 +4641,15 @@ static int vtable_write(void **at, void *value)
     return 1;
 }
 
+static volatile LONG hook_spin;
+
 static void hook_slot(void *object, u32 slot, void *fn)
 {
-    if (!hook_put(&hooks, object, slot, fn, vtable_write))
+    while (InterlockedExchange(&hook_spin, 1))
+        YieldProcessor();
+    int ok = hook_put(&hooks, object, slot, fn, vtable_write);
+    InterlockedExchange(&hook_spin, 0);
+    if (!ok)
         note_value("refused: could not hook vtable slot", slot);
 }
 
@@ -4935,12 +4946,17 @@ static void boot_beat(void)
 #include "old_skeleton.h"
 #include "motion_cache.h"
 #include "motion_change.h"
+#include "pose_parallel.h"
+#include "render_fast.h"
 #include "prop_draw.h"
 #include "squad_budget.h"
 #include "squad_target.h"
 
 static long __stdcall reset(void *device, void *params)
 {
+    const_cache_invalidate();
+    ez_invalidate_device_state();
+    render_fast_reset();
     clear_outfits();
     ground_release();
     long result;
@@ -4980,14 +4996,6 @@ static long __stdcall reset(void *device, void *params)
 #ifdef ENRT_LOG
 typedef long (__stdcall *create_fn)(void *, u32, u32, u32, u32, u32, u32, void **, void *);
 
-static long __stdcall create_texture(void *d, u32 w, u32 h, u32 levels, u32 usage, u32 format, u32 pool, void **out,
-                                     void *share)
-{
-    if (usage & 3)
-        note_value(usage & 1 ? "display: render target texture" : "display: depth texture", w << 16 | h);
-    return REAL(create_fn, d, DEVICE_CREATE_TEXTURE)(d, w, h, levels, usage, format, pool, out, share);
-}
-
 static long __stdcall create_target(void *d, u32 w, u32 h, u32 format, u32 ms, u32 q, u32 lock, void **out, void *share)
 {
     note_value("display: render target", w << 16 | h);
@@ -5025,14 +5033,13 @@ static long __stdcall create_device(void *d3d, u32 adapter, u32 type, void *wind
     note_value("display: device back buffer", ((u32 *)params)[PRESENT_BUFFER_W] << 16 | ((u32 *)params)[PRESENT_BUFFER_H]);
     note_value("display: device windowed", ((u32 *)params)[PRESENT_WINDOWED]);
     if (result >= 0)
-        hook_slot(*device, DEVICE_CREATE_TEXTURE, (void *)create_texture),
-            hook_slot(*device, DEVICE_CREATE_RENDER_TARGET, (void *)create_target),
+        hook_slot(*device, DEVICE_CREATE_RENDER_TARGET, (void *)create_target),
             hook_slot(*device, DEVICE_CREATE_DEPTH_STENCIL_SURFACE, (void *)create_depth);
 #endif
-    if (result >= 0 && served(grip_roster[93].key))
-        hook_slot(*device, DEVICE_DRAW_INDEXED_PRIMITIVE, (void *)watch_draw);
     if (result >= 0)
-        hook_slot(*device, DEVICE_RESET, (void *)reset), hook_slot(*device, DEVICE_PRESENT, (void *)present);
+        hook_slot(*device, DEVICE_DRAW_INDEXED_PRIMITIVE, (void *)watch_draw),
+            hook_slot(*device, DEVICE_RESET, (void *)reset), hook_slot(*device, DEVICE_PRESENT, (void *)present),
+            const_cache_hook_device(*device), ez_hook_device(*device);
 #ifdef ENRT_BOOTLOG
     if (result >= 0) {
         void **vtable = *(void ***)*device;
@@ -7018,6 +7025,25 @@ static int replace_function(u32 stock, const void *ours)
     return 1;
 }
 
+/** Sends a single 5-byte relative call instruction at site to ours. */
+static int replace_call(u32 site, const void *ours)
+{
+    u8 call[5] = {0xe8};
+    put32(call + 1, (u32)ours - (site + sizeof call));
+    if (!write_at(site, call, sizeof call))
+        return note_value("failed: could not write", site), 0;
+    return 1;
+}
+
+static int render_fast_install(void)
+{
+    return replace_call(0x515D74, sky_draw_no_z) && replace_call(0x6639A9, bloom_begin_ds)
+           && replace_call(0x663A31, bloom_end_ds) && replace_function(0x6679E0, bloom_push_rt)
+           && replace_call(0x66382C, bloom_quad_additive) && replace_call(0x66645E, star_push_first)
+           && replace_call(0x6664E6, star_push_first) && replace_call(0x666491, star_push_accum)
+           && replace_call(0x6662DF, star_cipow_stub);
+}
+
 static int motion_install(void)
 {
     static const u8 no_rest[5] = {0x0f, 0x1f, 0x44, 0x00, 0x00};
@@ -7034,6 +7060,20 @@ static int motion_install(void)
             return note_value("failed: could not write", calls[i][0]), 0;
     }
     return 1;
+}
+
+static int pose_parallel_install(void)
+{
+    pin_process_l3_ccd();
+    return replace_function(0x41D050, pose_all_characters) && replace_function(0x41E2C0, pose_world_trees)
+           && replace_function(0x4BE400, fast_motion_length) && replace_function(0x5F3829, fast_matrix_mul)
+           && replace_function(0x620770, fast_scale_bones) && replace_function(0x5DABD0, fast_zero_blocks)
+           && replace_function(0x412CB0, fast_sin_cos) && replace_function(0x5B7C90, fast_vec4_ne)
+           && replace_function(0x413160, fast_mat4_vec4) && replace_function(0x60EF80, mat3_inv_entry)
+           && replace_function(0x42F6B0, quad_query_entry) && replace_function(0x5B7FB0, fast_bone_transpose)
+           && replace_function(0x5BFBC4, bone_loop_5bfb20) && replace_function(0x5BFD57, bone_loop_5bfcb0)
+           && replace_function(0x622960, fast_bone_tree) && replace_function(0x5CA3C5, pacer_wait_entry)
+           && replace_function(0x5B8040, fast_bind_material);
 }
 
 static int visible_cells_install(void)
@@ -7247,8 +7287,9 @@ static int patch(void)
         count++;
     }
     display_install(hook_stubs + 48 * HOOK_COUNT);
-    if (!weapon_slots_install() || !motion_install() || !visible_cells_install() || !squad_target_install()
-        || !old_skeleton_install() || !props_install())
+    if (!weapon_slots_install() || !motion_install() || !pose_parallel_install() || !render_fast_install()
+        || !visible_cells_install()
+        || !squad_target_install() || !old_skeleton_install() || !props_install())
         return 0;
     crash_set_real = *(LPTOP_LEVEL_EXCEPTION_FILTER (WINAPI **)(LPTOP_LEVEL_EXCEPTION_FILTER))0x6CC1B8;
     {

@@ -37,42 +37,55 @@ def head():
     return vs
 
 
-def add_pose(weights, row):
+def add_pose(weight_kind, weights, row, init=False):
     """Add one pose to the vertex's matrix, r5 to r7: the matrices of its four bones, by `weights`, from the texture row
-    in the component `row` of the figure."""
-    vs = op(MOV, dst(R, 1, 1), src(V, FIGURE, row))
-    for sw in (X, Y, Z, W):
-        vs += op(MOV, dst(R, 10), src(C, 5, Y))
-        vs += op(MOV, dst(R, 10, 1), src(V, ENTRY_X, sw))
-        vs += op(ADD, dst(R, 10, 2), src(V, ENTRY_Y, sw), src(R, 1, X))
-        vs += op(MUL, dst(R, 10, 2), src(R, 10), src(C, 5, Z))
-        for k in range(3):
-            vs += op(TEXLDL, dst(R, 4), src(R, 10), src(S, 0))
-            vs += op(MAD, dst(R, 5 + k), src(R, 4), src(R, weights, sw), src(R, 5 + k))
-            if k < 2:
-                vs += op(ADD, dst(R, 10, 1), src(R, 10), src(C, 5, X))
+    in the component `row` of the figure. Non-zero weights are packed from x up, so a zero weight skips the rest. All
+    three column fetches for each bone issue back-to-back into distinct registers using precomputed column U coords."""
+    vs = op(MUL, dst(R, 1, 1), src(V, FIGURE, row), src(C, 5, Z))
+    vs += op(MAD, dst(R, 15), src(V, ENTRY_Y), src(C, 5, Z), src(R, 1, X))
+    for index, sw in enumerate((X, Y, Z, W)):
+        if index > 0:
+            vs += [IFC | NOT_EQUAL << 16 | 2 << 24, src(weight_kind, weights, sw), src(C, 5, Y)]
+        vs += op(MOV, dst(R, 10, 1), src(R, 16, sw))
+        vs += op(MOV, dst(R, 10, 2), src(R, 15, sw))
+        vs += op(MOV, dst(R, 13, 1), src(R, 17, sw))
+        vs += op(MOV, dst(R, 13, 2), src(R, 15, sw))
+        vs += op(MOV, dst(R, 14, 1), src(R, 18, sw))
+        vs += op(MOV, dst(R, 14, 2), src(R, 15, sw))
+        vs += op(TEXLDL, dst(R, 4), src(R, 10), src(S, 0))
+        vs += op(TEXLDL, dst(R, 11), src(R, 13), src(S, 0))
+        vs += op(TEXLDL, dst(R, 12), src(R, 14), src(S, 0))
+        for k, reg in enumerate((4, 11, 12)):
+            if init and index == 0:
+                vs += op(MUL, dst(R, 5 + k), src(R, reg), src(weight_kind, weights, sw))
+            else:
+                vs += op(MAD, dst(R, 5 + k), src(R, reg), src(weight_kind, weights, sw), src(R, 5 + k))
+    for _ in range(3):
+        vs += op(ENDIF)
     return vs
 
 
 def soldier(blend: bool):
-    """The vertex shader. c0 to c3 are the view, c4 the eye, and c5 the size of a texel, 0, the texture's share of its
-    greatest height, and 1. `blend` mixes a figure's two poses. A figure at a whole step has one pose, and skips the
-    other's twelve texture reads."""
+    """The vertex shader. c0 to c3 are the view, c4 the eye, c5 (1/PE_W, 0, 1/pe_rows, 1), and c6 (3/PE_W, 0.5/PE_W,
+    2/PE_W, 0). `blend` mixes a figure's two poses. A figure at a whole step has one pose, and skips the other's
+    texture reads."""
     vs = head() + op(31, 0x90000000, dst(S, 0))
-    for k in range(3):
-        vs += op(MOV, dst(R, 5 + k), src(C, 5, Y))
+    for reg in (10, 13, 14):
+        vs += op(MOV, dst(R, reg), src(C, 5, Y))
+    vs += op(MAD, dst(R, 16), src(V, ENTRY_X), src(C, 6, X), src(C, 6, Y))
+    vs += op(ADD, dst(R, 17), src(R, 16), src(C, 5, X))
+    vs += op(ADD, dst(R, 18), src(R, 16), src(C, 6, Z))
     if blend:
         vs += op(MOV, dst(R, 0), src(V, FIGURE, W))
         vs += op(ADD, dst(R, 2), src(C, 5, W), src(R, 0) | NEG)
         vs += op(MUL, dst(R, 3), src(V, WEIGHTS), src(R, 2))
-        vs += add_pose(3, Y)
+        vs += add_pose(R, 3, Y, init=True)
         vs += [IFC | NOT_EQUAL << 16 | 2 << 24, src(R, 0, W), src(C, 5, Y)]
         vs += op(MUL, dst(R, 3), src(V, WEIGHTS), src(R, 0))
-        vs += add_pose(3, Z)
+        vs += add_pose(R, 3, Z, init=False)
         vs += op(ENDIF)
     else:
-        vs += op(MOV, dst(R, 3), src(V, WEIGHTS))
-        vs += add_pose(3, Y)
+        vs += add_pose(V, WEIGHTS, Y, init=True)
     for k in range(3):
         vs += op(DP4, dst(R, 8, 1 << k), src(V, POSITION), src(R, 5 + k))
         vs += op(DP3, dst(R, 9, 1 << k), src(V, NORMAL), src(R, 5 + k))

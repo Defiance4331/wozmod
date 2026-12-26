@@ -22,15 +22,20 @@ _Static_assert(sizeof(struct terrain_cell) == 20 && sizeof(struct terrain_tile) 
     first slot of the scene's 18, where layer and turned pick slot 3 * (2 * layer + turned). A layer stops at a full
     ring. Grows box, the lows x, y, z, w and then the highs. SSE single precision rounds as the game's 24-bit x87 control
     word does. A window the grid cannot hold, which 0x524780 stores for a camera past the map's edge, shows no tile. */
+static unsigned char terrain_ring_opaque[6];
+
 __attribute__((target("sse2"), force_align_arg_pointer))
 static void terrain_emit(const struct terrain_in *t, struct ground_ring *rings, float *box)
 {
     static float terrain_u[256];
+    for (int i = 0; i < 6; i++)
+        terrain_ring_opaque[i] = 1;
     if (terrain_u[255] == 0)
         for (int i = 0; i < 256; i++)
             _mm_store_ss(terrain_u + i, _mm_div_ss(_mm_cvtsi32_ss(_mm_setzero_ps(), i), _mm_set_ss(255)));
     const __m128 scale = _mm_set_ps(1, t->scale, t->scale, t->scale), bias = _mm_set_ps(0, t->bias, t->bias, t->bias);
     const __m128 to_byte = _mm_set_ps(1.9921875f, 1, 1, 1);
+    const __m128i alpha_ff = _mm_set1_epi32((int)0xff000000u);
     int least = 32767, most = -32768, west = 1 << 20, east = -1, north = 1 << 20, south = -1;
     unsigned open = 7, x0 = t->rect[0], x1 = t->rect[2], y0 = t->rect[1], y1 = t->rect[3], stride = t->width + 1;
     if (x1 - x0 > GROUND_SIDE || y1 - y0 > GROUND_SIDE)
@@ -46,6 +51,9 @@ static void terrain_emit(const struct terrain_in *t, struct ground_ring *rings, 
                 if (t->mask[(z * 250 + x) >> 3] >> ((x + z * 2) & 7) & 1)
                     continue;
                 const struct terrain_cell *c = row + x;
+                if ((c->tile[0] == 0xffff || !(open & 1)) && (c->tile[1] == 0xffff || !(open & 2))
+                    && (c->tile[2] == 0xffff || !(open & 4)))
+                    continue;
                 unsigned turned = c->shape & 1, drawn = 0;
                 static const unsigned char order[2][4] = {{3, 2, 1, 0}, {2, 3, 0, 1}};
                 const struct terrain_cell *corner[4] = {c, c + 1, c + stride, c + stride + 1};
@@ -79,6 +87,10 @@ static void terrain_emit(const struct terrain_in *t, struct ground_ring *rings, 
                         rgba[i] = _mm_cvttps_epi32(_mm_mul_ps(_mm_mul_ps(shade, tint[i]), to_byte));
                     }
                     rgba[0] = _mm_packus_epi16(_mm_packs_epi32(rgba[0], rgba[1]), _mm_packs_epi32(rgba[2], rgba[3]));
+                    unsigned ring_i = 2 * layer + turned;
+                    if (terrain_ring_opaque[ring_i]
+                        && _mm_movemask_epi8(_mm_cmpeq_epi8(_mm_and_si128(rgba[0], alpha_ff), alpha_ff)) != 0xffff)
+                        terrain_ring_opaque[ring_i] = 0;
                     const __m128i normal_yz = _mm_cvtsi32_si128((int)0xbf800000);
                     for (unsigned i = 0; i < 4; i++, v += 9, uv += 2) {
                         __m128i colour_u = _mm_unpacklo_epi32(rgba[0], _mm_castps_si128(_mm_load_ss(terrain_u + uv[0])));

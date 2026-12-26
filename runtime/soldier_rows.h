@@ -88,12 +88,14 @@ static float pose_step(float pixel, float error)
 }
 /** Has r, whose first pose is the one to show, show instead the two around it that lie at whole steps of the clip, or of
     the change of motion: those come again, and stay in the texture. last is the last frame of the clip with a pose. */
+__attribute__((target("sse2,fpmath=sse")))
 static void show_between(struct pose_request *r, float step, float last)
 {
     struct pose *a = r->pose, *b = a + 1;
     int changing = a->from.clip != 0;
     float at = changing ? a->from.left : a->frame, end = changing ? a->from.total : last;
-    float low = (int)(at / step) * step, high = low + step < end ? low + step : end;
+    float low = step == 1.f ? (float)(int)at : (float)(int)(at * 2.f) * .5f;
+    float high = low + step < end ? low + step : end;
     if (at == low || at >= high)
         return;
     *b = *a;
@@ -104,17 +106,27 @@ static void show_between(struct pose_request *r, float step, float last)
     r->part = (changing ? high - at : at - low) / (high - low);
 }
 
-static int same_pose(const struct pose *a, const struct pose *b)
+static inline int same_pose(const struct pose *a, const struct pose *b)
 {
-    return a->clip == b->clip && a->model == b->model && a->entry == b->entry && a->frame == b->frame &&
-           a->set == b->set && a->seated == b->seated && !memcmp(&a->from, &b->from, sizeof a->from);
+    return a->clip == b->clip && a->frame == b->frame && a->model == b->model && a->set == b->set &&
+           a->seated == b->seated && a->entry == b->entry && a->from.clip == b->from.clip &&
+           (!a->from.clip || (a->from.frame == b->from.frame && a->from.left == b->from.left &&
+                              a->from.total == b->from.total));
 }
-static struct pose_slot **chain_of(const struct pose *pose)
+static inline struct pose_slot **chain_of(const struct pose *pose)
 {
-    unsigned words[] = {0, 0, 0, pose->clip >> 4, pose->model}, key = 0;
-    memcpy(words, &pose->frame, 4), memcpy(words + 1, &pose->from.frame, 8);
-    for (unsigned i = 0; i < sizeof words / sizeof *words; i++)
-        key = (key ^ words[i] ^ words[i] >> 16) * 2654435761u;
+    unsigned fbits;
+    memcpy(&fbits, &pose->frame, 4);
+    unsigned key = (fbits ^ (fbits >> 16)) * 2654435761u;
+    if (pose->from.clip) {
+        unsigned w[2];
+        memcpy(w, &pose->from.frame, 8);
+        key = (key ^ w[0] ^ (w[0] >> 16)) * 2654435761u;
+        key = (key ^ w[1] ^ (w[1] >> 16)) * 2654435761u;
+    }
+    unsigned c = pose->clip >> 4;
+    key = (key ^ c ^ (c >> 16)) * 2654435761u;
+    key = (key ^ pose->model) * 2654435761u;
     return chains + (key >> (32 - __builtin_ctz(2 * PE_H)));
 }
 /** Empties the rows of a pose. */
@@ -222,15 +234,16 @@ static struct res_item figure_item(const struct figure *f, unsigned i)
     const struct pose_request *r = requests + i;
     struct res_item item = {.alpha = f->alpha, .part = r->part};
     for (int k = 0; k < 2; k++)
-        item.row[k] = (pose_row[i][k] + .5f) / PE_H;
+        item.row[k] = pose_row[i][k] + .5f;
     if (r->pose[0].seated)
         stand_in_saddle(&item, f, saddle[pose_row[i - 1][0]], saddle[pose_row[i - 1][1]], r[-1].part);
     else
         stand_on_ground(&item, f);
     return item;
 }
-/** The vertex shader's c5: the size of a texel, 0, the texture's share of its greatest height upside down, and 1. */
-static void shader_constants(float c5[4])
+/** The vertex shader's c5 and c6: texel size, 0, inverse atlas height, 1; and column stride, half texel, 2 texels, 0. */
+static void shader_constants(float c[2][4])
 {
-    c5[0] = 1.f / PE_W, c5[1] = 0, c5[2] = (float)PE_H / pe_rows, c5[3] = 1;
+    c[0][0] = 1.f / PE_W, c[0][1] = 0, c[0][2] = 1.f / pe_rows, c[0][3] = 1;
+    c[1][0] = 3.f / PE_W, c[1][1] = .5f / PE_W, c[1][2] = 2.f / PE_W, c[1][3] = 0;
 }

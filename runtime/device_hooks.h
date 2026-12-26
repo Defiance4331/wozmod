@@ -2,7 +2,7 @@
 #define WOZMOD_DEVICE_HOOKS_H
 
 /** COM method hooks, kept per vtable. Objects of one interface can have different vtables, so hook every object. */
-#define HOOK_VTABLES 16
+#define HOOK_VTABLES 32
 #define HOOK_SLOTS 120
 
 struct hooked_vtable {

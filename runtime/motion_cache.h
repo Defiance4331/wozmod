@@ -1,7 +1,7 @@
 /** Motions decoded once and kept, up to MOTION_BYTES of them. A track that never moves becomes a finished turn matrix,
     and the others keep only the numbers that move. The skeleton is read at every pose, so a decoded motion is good for as
-    long as its motion is. Only the game's thread may use them: it poses the characters (0x41D050) and loads the motions
-    (0x4BF740), while the soldier lanes sample through 0x621580. */
+    long as its motion is. Only the game's thread modifies the cache (0x41D050, 0x4BF740); worker threads read
+    pre-prepared entries through decoded_pose_from while no eviction can run. */
 struct still_track {
     int id;
     float rows[3][4], place[4], scale[3];
@@ -29,7 +29,7 @@ struct decoded_motion {
 /** 255 characters in 255 motions of 16 KB, twice the usual size, fit. */
 enum { MOTION_BYTES = 4 << 20, MOTION_BUCKETS = 1024, MOTION_TRACKS = 256, MOTION_BONES = 256 };
 static struct decoded_motion *decoded_motions[MOTION_BUCKETS];
-static u32 decoded_bytes, decoded_clock;
+static u32 decoded_bytes, decoded_clock, decoded_evictions;
 /** Goes up each time the game loads a motion, whose address may be one that a freed motion had. */
 static u32 motion_loads;
 
@@ -43,7 +43,7 @@ static struct decoded_motion **decoded_link(const u8 *motion)
 static void drop_decoded(struct decoded_motion **link)
 {
     struct decoded_motion *gone = *link;
-    *link = gone->next, decoded_bytes -= gone->size;
+    *link = gone->next, decoded_bytes -= gone->size, decoded_evictions++;
     HeapFree(GetProcessHeap(), 0, gone);
 }
 static void drop_least_used(void)
@@ -176,15 +176,22 @@ SSE_FLOATS static inline float moving_number(const struct moving_part *p, float 
     float u = at ? (time - knots[at - 1]) / (knots[at] - knots[at - 1]) : time / knots[at];
     return ((u * k[0] + k[1]) * u + k[2]) * u + k[3];
 }
-/** All of a pose, as pose_at_rest and then sample_motion make it from layer 0. Returns 0, perhaps with some of it
-    written, when sample_motion may refuse, for a time of -0, and where two tracks move one bone. */
-SSE_FLOATS static int decoded_pose(const u8 *pose, const u8 *clip, float time)
+/** Looks up or decodes clip on the game thread and bumps its LRU clock. Returns NULL when the clip cannot be decoded. */
+static const struct decoded_motion *decoded_prepare(const u8 *clip)
 {
     const u8 *motion = RP(clip, 0xc);
     struct decoded_motion *decoded = *decoded_link(motion);
     if (!decoded && !(decoded = decode_motion(motion)))
-        return 0;
+        return NULL;
     decoded->used = ++decoded_clock;
+    return decoded;
+}
+/** Evaluates a pre-decoded motion into pose with no shared writes, safe to call from worker threads. Returns 0, perhaps
+    with some of pose written, when sample_motion may refuse, for a time of -0, and where two tracks move one bone. */
+SSE_FLOATS static int decoded_pose_from(const u8 *pose, const struct decoded_motion *decoded, float time)
+{
+    if (!decoded)
+        return 0;
     if (time < 0)
         time = 0;
     if (time > decoded->length || !(time < decoded->end) || __builtin_signbit(time))
@@ -244,6 +251,11 @@ SSE_FLOATS static int decoded_pose(const u8 *pose, const u8 *clip, float time)
     if (waiting)
         build_some(bone, waiting, rest_scaled);
     return 1;
+}
+/** All of a pose, as pose_at_rest and then sample_motion make it from layer 0. */
+SSE_FLOATS static int decoded_pose(const u8 *pose, const u8 *clip, float time)
+{
+    return decoded_pose_from(pose, decoded_prepare(clip), time);
 }
 /** Takes the place of the two calls in 0x41CBA0, of 0x6202D0 and then of 0x621580. */
 SSE_FLOATS CALLED_BY_GAME static void pose_character(const u8 *pose, int layer, const u8 *clip, float time)

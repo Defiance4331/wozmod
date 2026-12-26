@@ -84,7 +84,7 @@ static int copy_strip(const struct model_part *part, const u16 *strip, int shift
 }
 static void hang_corner(struct pe_vertex *corner, int m, int entry, float weight)
 {
-    corner->at[m] = (3 * (entry % PE_LINE) + .5f) / PE_W, corner->dv[m] = (float)(entry / PE_LINE) / PE_H;
+    corner->at[m] = (u8)(entry % PE_LINE), corner->dv[m] = (u8)(entry / PE_LINE);
     corner->weight[m] = weight;
 }
 /** Copies a part's vertices from src to out. entry holds the pose-row entry of each of its bones. Returns 0, or an
@@ -100,8 +100,7 @@ static int copy_corners(const struct model_part *part, const u8 *src, u32 stride
         float rest = 1;
         struct pe_vertex *o = out + j;
         *o = (struct pe_vertex){s[0], s[1], s[2], n[4], n[5], RWORD(n, 12), {n[0], n[1], n[2]}};
-        for (int m = 0; m < 4; m++)
-            o->at[m] = .5f / PE_W;
+        int slot = 0;
         for (int m = 0; m <= weights; m++) {
             float weight = m == weights ? rest : s[3 + m];
             rest -= weight;
@@ -109,7 +108,7 @@ static int copy_corners(const struct model_part *part, const u8 *src, u32 stride
                 continue;
             if (bones && (bones[m] % 3 || bones[m] / 3 >= bone_count))
                 return 17;
-            hang_corner(o, m, entry[bones ? bones[m] / 3 : 0], weight);
+            hang_corner(o, slot++, entry[bones ? bones[m] / 3 : 0], weight);
         }
     }
     return 0;
@@ -167,8 +166,10 @@ static int copy_cloth(const struct model_part *part, const struct cloth_corner *
         const float length = __builtin_sqrtf(normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]);
         out[j] = (struct pe_vertex){place[0], place[1], place[2], c->u, c->v, c->color,
                                     {normal[0] / length, normal[1] / length, normal[2] / length}};
+        int slot = 0;
         for (u32 m = 0; m < CLOTH_BONES; m++)
-            hang_corner(out + j, m, entry[m < bone_count ? m : 0], weight[m]);
+            if (weight[m] > 0)
+                hang_corner(out + j, slot++, entry[m < bone_count ? m : 0], weight[m]);
     }
     return 0;
 }

@@ -147,6 +147,12 @@ static void walk_some(unsigned due)
         walk_squad(step.at);
     walk_jobs();
 }
+static void show_squad_job(unsigned index, unsigned lane, void *ctx)
+{
+    (void)lane;
+    show_squad(((const u16 *)ctx)[index]);
+}
+
 /** Does what is left of the step, with the squads that left the field after their turn, and has it seen from now on. */
 static void end_step(void)
 {
@@ -160,13 +166,16 @@ static void end_step(void)
         push_apart();
         settle_bodies();
     }
-    for (unsigned i = 2; i < SQUADS; i++) {
-        if (walked[i] != step.clock)
-            continue;
-        note_rest(i);
-        if (tr.rate != 60)
-            show_squad(i);
-    }
+    u16 awake[SQUADS];
+    unsigned nawake = 0;
+    for (unsigned i = 2; i < SQUADS; i++)
+        if (walked[i] == step.clock)
+            awake[nawake++] = (u16)i;
+    int showing = tr.rate != 60 && work_begin(show_squad_job, awake, nawake, 32);
+    for (unsigned k = 0; k < nawake; k++)
+        note_rest(awake[k]);
+    if (showing)
+        work_join();
     if (tr.rate == 60)
         memset(shown_men, 0, sizeof shown_men);
     decision_round = (decision_round + RWORD(0x140a388, 0)) % 255;

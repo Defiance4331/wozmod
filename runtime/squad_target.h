@@ -71,18 +71,50 @@ SSE_VECTORS __attribute__((force_align_arg_pointer)) static const u8 *squad_to_f
                                                         : 4;
     const u16 *steps_to = map->steps[SQUAD_FIELD(s, u16, 0x70)] + ((here - map->first) >> 7 & 0xff) * map->width;
     float nearest = *(const float *)0x6CFC34;
+    if (reach == 255) {
+        for (const u8 *t = SQUAD(0); t < SQUAD(SQUADS); t += 0x88) {
+            const u32 its = SQUAD_FLAGS(t);
+            if (!(its & 1) || its & NO_TARGET || (t[0x77] == 2 ? 0 : t[0x77]) == side || t[0x84] & NO_TARGET_2 ||
+                t[0x78] == 3)
+                continue;
+            const struct cell c = cell_at(squad_place(t), 5000);
+            const u8 *there = cell_record(map, c);
+            if (!there || (steps_to[(there - map->first) >> 7 & 0xff] & 0xfff) > steps ||
+                !((int (*)(const u8 *, const u8 *))0x43C680)(s, t))
+                continue;
+            if (its & 0x8030)
+                return t;
+            if ((flags ^ its) & SQUAD_ON_FIELD ||
+                ((c.x != mine.x || c.z != mine.z) && !((int (*)(const struct cell *, const u8 *))0x4A7950)(&c, s)))
+                continue;
+            const float away = ((float (*)(const float *, const float *))0x4A73B0)(place, squad_place(t));
+            if (away < nearest)
+                nearest = away, best = t;
+        }
+        return best;
+    }
     /* 0x439AB0 puts a place left of the map in the last of 256 cells, far from every place in reach. */
-    const float to_edge = reach == 255 || centre.x >= 160 || centre.z >= 160 ? 1e9f : (reach + 1) * 1000;
-    const __m128 middle = _mm_cvtepi32_ps(_mm_set_epi32(centre.z * 1000, centre.x * 1000, centre.z * 1000, centre.x * 1000)),
-                 edge = _mm_set1_ps(to_edge), low = _mm_sub_ps(middle, edge), high = _mm_add_ps(middle, edge);
+    const int interior = centre.x > reach && centre.z > reach && centre.x < 160 && centre.z < 160;
+    const __m128 middle = _mm_cvtepi32_ps(_mm_set_epi32(centre.z * 1000, centre.x * 1000, centre.z * 1000, centre.x * 1000));
+    const __m128 edge_s = centre.x >= 160 || centre.z >= 160 ? _mm_castsi128_ps(_mm_set1_epi32(0x4e6e6b28))
+                                                             : _mm_cvtsi32_ss(_mm_setzero_ps(), (reach + 1) * 1000);
+    const __m128 edge = _mm_shuffle_ps(edge_s, edge_s, 0);
+    const __m128 low = _mm_sub_ps(middle, interior ? _mm_shuffle_ps(_mm_cvtsi32_ss(_mm_setzero_ps(), reach * 1000),
+                                                                    _mm_cvtsi32_ss(_mm_setzero_ps(), reach * 1000), 0)
+                                                   : edge);
+    const __m128 high = _mm_add_ps(middle, edge);
     for (const u8 *t = SQUAD(0); t < SQUAD(SQUADS); t += 0x88) {
-        const __m128 places = _mm_loadu_ps((const float *)(t + 0x28));
-        const int inside = _mm_movemask_ps(_mm_and_ps(_mm_cmpge_ps(places, low), _mm_cmple_ps(places, high)));
-        if ((inside & 3) != 3 && (inside & 12) != 12)
-            continue;
         const u32 its = SQUAD_FLAGS(t);
-        if (!(its & 1) || its & NO_TARGET || (t[0x77] == 2 ? 0 : t[0x77]) == side || t[0x84] & NO_TARGET_2 ||
-            t[0x78] == 3 || cell_gap(centre, cell_at(squad_place(t), 1000)) > reach)
+        if ((its & (1u | NO_TARGET)) != 1u)
+            continue;
+        const __m128 places = _mm_loadu_ps((const float *)(t + 0x28));
+        const __m128 upper = interior ? _mm_cmplt_ps(places, high) : _mm_cmple_ps(places, high);
+        const int inside = _mm_movemask_ps(_mm_and_ps(_mm_cmpge_ps(places, low), upper));
+        const int want = (its & SQUAD_ON_FIELD) ? 12 : 3;
+        if ((inside & want) != want)
+            continue;
+        if ((t[0x77] == 2 ? 0 : t[0x77]) == side || t[0x84] & NO_TARGET_2 || t[0x78] == 3
+            || (!interior && cell_gap(centre, cell_at(squad_place(t), 1000)) > reach))
             continue;
         const struct cell c = cell_at(squad_place(t), 5000);
         const u8 *there = cell_record(map, c);

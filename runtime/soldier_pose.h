@@ -1,3 +1,4 @@
+#include <emmintrin.h>
 #include "soldier_mesh.h"
 #include "soldier_motion.h"
 #define PE_BONES 256
@@ -71,7 +72,7 @@ static float pe_last_frame(unsigned set, unsigned motion)
     u32 clip = pe_clip_of(set, e);
     if (!clip || !RP(clip, 0xc))
         return -1;
-    int frames = ((pe_len_fn)0x4be400)(clip)-1;
+    int frames = ((pe_len_fn)0x4be400)(clip) - 1;
     return (float)(e[0x10] != 0xff && e[0x10] < frames ? e[0x10] : frames);
 }
 
@@ -324,30 +325,60 @@ static int pe_entry_index(const struct pe_model *pm, int slot, u32 joint)
 }
 
 #pragma GCC push_options
-#pragma GCC target("sse2,fpmath=sse")
-/** Writes draw_pose as palette matrices, three texels (columns) an entry and PE_LINE entries a line. inv is the model's
-    block of inverse binds, and pitch the floats in a line. */
-static void pe_skin_row(const struct pe_model *pm, const u8 *inv, float *pose, int pitch)
+#pragma GCC target("sse2")
+/** Writes scratch's pose as palette matrices, three texels (columns) an entry and PE_LINE entries a line. inv is the
+    model's block of inverse binds, and pitch the floats in a line. */
+static void pe_skin_row(const struct pose_scratch *scratch, const struct pe_model *pm, const u8 *inv, float *pose,
+                        int pitch)
 {
     for (int n = 0; n < pm->n; n++) {
-        float *row = pose + pitch * (n / PE_LINE) - 12 * (n / PE_LINE * PE_LINE);
+        float *dst = pose + pitch * (n / PE_LINE) + 12 * (n % PE_LINE);
         if (pm->e[n].joint < 0) {
-            memset(row + 12 * n, 0, 48);
+            __m128 z = _mm_setzero_ps();
+            _mm_storeu_ps(dst + 0, z);
+            _mm_storeu_ps(dst + 4, z);
+            _mm_storeu_ps(dst + 8, z);
             continue;
         }
-        const float *p = draw_pose.mats[pm->e[n].joint],
-                    *a = pm->e[n].slot < 0 ? pe_identity : (const float *)(inv + 16 + 64 * pm->e[n].slot);
-        float m[4][3];
-        for (int r = 0; r < 4; r++)
-            for (int c = 0; c < 3; c++) {
-                float s = 0;
-                for (int l = 0; l < 4; l++)
-                    s += a[4 * r + l] * p[4 * l + c];
-                m[r][c] = s;
-            }
-        for (int c = 0; c < 3; c++)
-            for (int r = 0; r < 4; r++)
-                row[(3 * n + c) * 4 + r] = m[r][c];
+        const float *p = scratch->mats[pm->e[n].joint];
+        __m128 b0 = _mm_loadu_ps(p + 0);
+        __m128 b1 = _mm_loadu_ps(p + 4);
+        __m128 b2 = _mm_loadu_ps(p + 8);
+        __m128 b3 = _mm_loadu_ps(p + 12);
+        if (pm->e[n].slot < 0) {
+            __m128 t0 = _mm_unpacklo_ps(b0, b1);
+            __m128 t1 = _mm_unpacklo_ps(b2, b3);
+            __m128 t2 = _mm_unpackhi_ps(b0, b1);
+            __m128 t3 = _mm_unpackhi_ps(b2, b3);
+            _mm_storeu_ps(dst + 0, _mm_movelh_ps(t0, t1));
+            _mm_storeu_ps(dst + 4, _mm_movehl_ps(t1, t0));
+            _mm_storeu_ps(dst + 8, _mm_movelh_ps(t2, t3));
+            continue;
+        }
+        const float *a = (const float *)(inv + 16 + 64 * pm->e[n].slot);
+        __m128 a0 = _mm_loadu_ps(a + 0);
+        __m128 a1 = _mm_loadu_ps(a + 4);
+        __m128 a2 = _mm_loadu_ps(a + 8);
+        __m128 a3 = _mm_loadu_ps(a + 12);
+        _MM_TRANSPOSE4_PS(a0, a1, a2, a3);
+        __m128 c0 = _mm_add_ps(
+            _mm_add_ps(_mm_add_ps(_mm_mul_ps(a0, _mm_shuffle_ps(b0, b0, 0x00)),
+                                  _mm_mul_ps(a1, _mm_shuffle_ps(b1, b1, 0x00))),
+                       _mm_mul_ps(a2, _mm_shuffle_ps(b2, b2, 0x00))),
+            _mm_mul_ps(a3, _mm_shuffle_ps(b3, b3, 0x00)));
+        __m128 c1 = _mm_add_ps(
+            _mm_add_ps(_mm_add_ps(_mm_mul_ps(a0, _mm_shuffle_ps(b0, b0, 0x55)),
+                                  _mm_mul_ps(a1, _mm_shuffle_ps(b1, b1, 0x55))),
+                       _mm_mul_ps(a2, _mm_shuffle_ps(b2, b2, 0x55))),
+            _mm_mul_ps(a3, _mm_shuffle_ps(b3, b3, 0x55)));
+        __m128 c2 = _mm_add_ps(
+            _mm_add_ps(_mm_add_ps(_mm_mul_ps(a0, _mm_shuffle_ps(b0, b0, 0xaa)),
+                                  _mm_mul_ps(a1, _mm_shuffle_ps(b1, b1, 0xaa))),
+                       _mm_mul_ps(a2, _mm_shuffle_ps(b2, b2, 0xaa))),
+            _mm_mul_ps(a3, _mm_shuffle_ps(b3, b3, 0xaa)));
+        _mm_storeu_ps(dst + 0, c0);
+        _mm_storeu_ps(dst + 4, c1);
+        _mm_storeu_ps(dst + 8, c2);
     }
 }
 #pragma GCC pop_options
@@ -403,6 +434,7 @@ static int pe_mesh(void *dev, int k, struct resident *b)
         err = 10;
     b->vertices = b->indices = b->parts = b->opaque = 0;
     for (int blended = 0; blended < 2 && !err; blended++) {
+        u32 pass_start = b->parts;
         for (u32 t = 0; t < RWORD(parts, 0) && !err; t++) {
             const struct model_part *part = (const struct model_part *)RP(parts, 4 + 4 * t);
             const int format = format_of(model, t);
@@ -413,8 +445,14 @@ static int pe_mesh(void *dev, int k, struct resident *b)
             void *v = bv ? RP(bv, 12) : 0, *i = bi ? RP(bi, 12) : 0;
             if (!v || !i || part->palette >= RWORD(maps, 0) || part->material >= RWORD(colors, 0) ||
                 (part->first_corner + part->corners) * stride > RWORD(bv, 20) ||
-                part->first_index + part->indices > RWORD(bi, 24) ||
-                b->parts >= sizeof b->range / sizeof *b->range) {
+                part->first_index + part->indices > RWORD(bi, 24)) {
+                err = 12;
+                break;
+            }
+            const float *color = (const float *)(colors + 16 + 64 * part->material);
+            struct surface *prev = b->parts > pass_start ? b->range + b->parts - 1 : NULL;
+            int merge = prev && (color == prev->color || memcmp(color, prev->color, 48) == 0);
+            if (!merge && b->parts >= sizeof b->range / sizeof *b->range) {
                 err = 12;
                 break;
             }
@@ -422,8 +460,6 @@ static int pe_mesh(void *dev, int k, struct resident *b)
             const u16 *strip = 0;
             const u32 *pal = (const u32 *)RP(maps, 4 + 4 * part->palette);
             int entry[PART_BONES];
-            struct surface *surface = b->range + b->parts++;
-            *surface = (struct surface){b->indices, 0, (const float *)(colors + 16 + 64 * part->material)};
             err = find_entries(&from, pal, entry);
             if (!err && RC(v, 11, 5)(v, 0, 0, (u32)&src, 16) < 0)
                 err = 11;
@@ -442,8 +478,13 @@ static int pe_mesh(void *dev, int k, struct resident *b)
                 RC(i, 12, 1)(i);
                 if (added < 0)
                     err = 13;
-                else
-                    surface->length = added, b->indices += added;
+                else if (added > 0) {
+                    if (merge)
+                        prev->length += added;
+                    else
+                        b->range[b->parts++] = (struct surface){b->indices, added, color};
+                    b->indices += added;
+                }
             }
             b->vertices += part->corners;
         }
@@ -565,6 +606,7 @@ place:
     return 0;
 }
 /** How many frames the idle clip of a squad's member has, at least 1. */
+__attribute__((target("sse2,fpmath=sse")))
 static unsigned pe_idle_length(unsigned squad, unsigned slot)
 {
     const u8 *cast = member_cast(SQUAD(squad), slot);
@@ -573,7 +615,7 @@ static unsigned pe_idle_length(unsigned squad, unsigned slot)
         return 1;
     pe_resolve(cast, &model, &set);
     float last = pe_last_frame(set, 0);
-    return last >= 0 ? (unsigned)last + 1 : 1;
+    return last >= 0 ? (unsigned)(int)last + 1 : 1;
 }
 
 /** The frame of a clip that loops at last + 1; 0 for a negative last. */

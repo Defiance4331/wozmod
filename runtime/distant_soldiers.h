@@ -92,9 +92,12 @@ static unsigned pe_idle_length(unsigned squad, unsigned slot);
 /** The frame of an idle clip of length frames that squad and slot show at game tick now. */
 static float idle_at_length(unsigned now, unsigned squad, unsigned slot, unsigned length)
 {
-    unsigned duration = length * tr.rate;
-    unsigned offset = (37 * slot + 103 * squad) * tr.rate / 240 * 60;
-    return (float)(((now % duration) * 60 + offset) % duration) / tr.rate;
+    unsigned rate = tr.rate;
+    if (__builtin_expect(rate == 240, 1))
+        return (float)((now + 37u * slot + 103u * squad) % (4u * length)) * .25f;
+    unsigned duration = length * rate;
+    unsigned offset = (37u * slot + 103u * squad) * rate / 240u * 60u;
+    return (float)(((now % duration) * 60u + offset) % duration) / (float)rate;
 }
 static float idle_frame(unsigned now, unsigned squad, unsigned slot)
 {
@@ -105,7 +108,7 @@ static unsigned motion_index(const u8 *a)
     return (RWORD(a, 0x18cc) - RWORD(RP(a, 0xe98), 8)) / 36;
 }
 
-static void *rv, *rp, *rd, *stream;
+static void *rv, *rv_plain, *rp, *rd, *stream;
 /** Whether rv blends two poses. Direct3D may refuse that shader, and the simpler one shows the exact pose. */
 static int blends;
 /** A mesh on the graphics card. Its parts are in range, the opaque ones first. */
@@ -119,7 +122,7 @@ struct resident {
 };
 static struct resident bank[KINDS];
 static struct figure items[CAP];
-static u32 keys[CAP], totals[DRAW_KEYS], offsets[DRAW_KEYS];
+static u32 keys[CAP], totals[DRAW_KEYS];
 /** The members of a squad the extra pass draws: bit j of active for member j, bit j + NO_MEMBER for its horse. A bit
     clears when the game submits that actor. */
 struct owner {
@@ -346,6 +349,7 @@ static void clear_outfits(void)
     drop_gpu(&material);
     lit_this_frame = 0;
     drop_gpu(&rv);
+    drop_gpu(&rv_plain);
     drop_gpu(&rp);
     drop_gpu(&rd);
     drop_gpu(&stream);
@@ -372,6 +376,8 @@ static int res_init(void *dev)
             note_once("distant soldiers: Direct3D refused the shader that mixes two poses", result);
         if (!blends && RC(dev, 91, 3)(dev, (u32)rvs, (u32)&rv) < 0)
             return 1;
+        if (blends && !rv_plain)
+            RC(dev, 91, 3)(dev, (u32)rvs, (u32)&rv_plain);
     }
     if (!rp && RC(dev, 106, 3)(dev, (u32)rps, (u32)&rp) < 0)
         return 2;
@@ -381,67 +387,154 @@ static int res_init(void *dev)
         return 4;
     return 0;
 }
+struct draw_key {
+    u16 key, k;
+    void *texture;
+    u32 off, n[4];
+};
+
 static int render_units(void *dev, float *m)
 {
+    _Static_assert(sizeof(struct figure) == 24, "figure size");
+    static u16 active_keys[DRAW_KEYS], b_cnt[DRAW_KEYS][4];
+    static u32 b_pos[DRAW_KEYS][4];
+    static struct draw_key draw_keys[DRAW_KEYS];
+    u32 active_count = 0;
+    for (int i = 0; i < next_key; i++) {
+        if (!totals[i])
+            continue;
+        active_keys[active_count++] = (u16)i;
+        b_cnt[i][0] = b_cnt[i][1] = b_cnt[i][2] = b_cnt[i][3] = 0;
+    }
+    for (u32 i = 0; i < figures; i++) {
+        u32 b = (requests[figure_pose[i]].part != 0.f ? 2u : 0u) | (items[i].alpha < 1.f ? 1u : 0u);
+        b_cnt[keys[i]][b]++;
+    }
+    u32 at = 0, any_fading = 0, draw_count = 0;
+    for (u32 ai = 0; ai < active_count; ai++) {
+        u16 key = active_keys[ai];
+        u32 off = at;
+        for (int b = 0; b < 4; b++) {
+            b_pos[key][b] = at;
+            at += b_cnt[key][b];
+        }
+        any_fading |= b_cnt[key][1] | b_cnt[key][3];
+        /* The six coats share one mesh (0x46AE6C). */
+        u16 k = (u16)(key >= WEAPON_BASE ? key_mesh[key] : key >= HORSE_MODEL ? HORSE_MODEL : key);
+        struct resident *res = bank + k;
+        if (!res->vb) {
+            int fault = pe_mesh(dev, k, res);
+            if (fault) {
+                note_once("distant soldiers: a model left out, its mesh failed", fault);
+                continue;
+            }
+        }
+        struct mesh_source from = mesh_source(k);
+        unsigned variant = key >= WEAPON_BASE ? key_variant[key] : (unsigned)(key - k);
+        void *texture = from.textures ? soldier_texture(from.textures, variant, from.texture_stride) : 0;
+        if (!texture) {
+            note_once("distant soldiers: a model left out, it has no texture", 0);
+            continue;
+        }
+        draw_keys[draw_count++] = (struct draw_key){key, k, texture, off,
+                                                    {b_cnt[key][0], b_cnt[key][1], b_cnt[key][2], b_cnt[key][3]}};
+    }
     struct res_item *buf = 0;
     if (RC(stream, 11, 5)(stream, 0, figures * sizeof(*buf), (u32)&buf, 0x2000) < 0)
         return 20;
-    u32 at = 0;
-    for (int i = 0; i < next_key; i++) {
-        offsets[i] = at;
-        at += totals[i];
+    struct res_item prev_item = {0};
+    u32 prev_pose = ~0u;
+    for (u32 i = 0; i < figures; i++) {
+        u32 key = keys[i], p = figure_pose[i];
+        u32 b = (requests[p].part != 0.f ? 2u : 0u) | (items[i].alpha < 1.f ? 1u : 0u);
+        int same = 0;
+        if (i != 0 && p == prev_pose) {
+            const u32 *fa = (const u32 *)(items + i), *fb = (const u32 *)(items + i - 1);
+            same = ((fa[0] ^ fb[0]) | (fa[1] ^ fb[1]) | (fa[2] ^ fb[2]) | (fa[3] ^ fb[3]) | (fa[4] ^ fb[4])
+                    | (fa[5] ^ fb[5])) == 0;
+        }
+        if (!same) {
+            prev_item = figure_item(items + i, p);
+            prev_pose = p;
+        }
+        buf[b_pos[key][b]++] = prev_item;
     }
-    for (u32 i = 0; i < figures; i++)
-        buf[offsets[keys[i]]++] = figure_item(items + i, figure_pose[i]);
     RC(stream, 12, 1)(stream);
-    int refused = set_scene(dev, m);
+    for (u32 i = 1; i < draw_count; i++) {
+        struct draw_key cur = draw_keys[i];
+        u32 j = i;
+        while (j > 0
+               && (draw_keys[j - 1].k > cur.k
+                   || (draw_keys[j - 1].k == cur.k && (u32)draw_keys[j - 1].texture > (u32)cur.texture))) {
+            draw_keys[j] = draw_keys[j - 1];
+            j--;
+        }
+        draw_keys[j] = cur;
+    }
+    int refused = set_scene(dev, m, material ? material : rp);
     if (refused)
         return refused;
-    if (material && !set_light(dev, material, lighting, eye))
+    if (material && !set_light(dev, lighting, eye))
         return 26;
     float base_tint[3];
     stage_base_tint(*(const u32 *)0x801AA8, *(const float *const *)0xC23918, *(const float *)0x78EDC4, base_tint);
+    void *last_tex = (void *)1, *last_vb = (void *)1, *last_ib = (void *)1, *last_vs = rv;
+    void *vs_exact = rv_plain ? rv_plain : rv;
+    u32 last_first = ~0u, last_count = ~0u;
+    const float *last_color = NULL;
     for (int step = 0; step < DRAW_STEPS; step++) {
+        if (step == OPAQUE_FADING && !any_fading)
+            continue;
         if (!set_step(dev, step))
             return 21;
-        for (int key = 0; key < next_key; key++) {
-            u32 count = totals[key];
-            if (!count)
+        int opaque_step = step <= OPAQUE_FADING;
+        for (u32 ai = 0; ai < draw_count; ai++) {
+            const struct draw_key *dk = draw_keys + ai;
+            struct resident *b = bank + dk->k;
+            u32 part0 = opaque_step ? 0 : b->opaque, end = opaque_step ? b->opaque : b->parts;
+            if (part0 == end)
                 continue;
-            /* The six coats share one mesh (0x46AE6C). */
-            int k = key >= WEAPON_BASE ? key_mesh[key] : key >= HORSE_MODEL ? HORSE_MODEL : key;
-            struct resident *b = bank + k;
-            if (!b->vb) {
-                int fault = step ? 0 : pe_mesh(dev, k, b);
-                if (fault)
-                    note_once("distant soldiers: a model left out, its mesh failed", fault);
-                if (step || fault)
-                    continue;
+            u32 ranges[2][2];
+            if (step == OPAQUE_PARTS) {
+                ranges[0][0] = dk->off, ranges[0][1] = dk->n[0];
+                ranges[1][0] = dk->off + dk->n[0] + dk->n[1], ranges[1][1] = dk->n[2];
+            } else if (step == OPAQUE_FADING) {
+                ranges[0][0] = dk->off + dk->n[0], ranges[0][1] = dk->n[1];
+                ranges[1][0] = dk->off + dk->n[0] + dk->n[1] + dk->n[2], ranges[1][1] = dk->n[3];
+            } else {
+                ranges[0][0] = dk->off, ranges[0][1] = dk->n[0] + dk->n[1];
+                ranges[1][0] = dk->off + dk->n[0] + dk->n[1], ranges[1][1] = dk->n[2] + dk->n[3];
             }
-            u32 part = step ? b->opaque : 0, end = step ? b->parts : b->opaque;
-            if (part == end)
+            if (!(ranges[0][1] | ranges[1][1]))
                 continue;
-            struct mesh_source from = mesh_source(k);
-            unsigned variant = key >= WEAPON_BASE ? key_variant[key] : key - k;
-            void *texture = from.textures ? soldier_texture(from.textures, variant, from.texture_stride) : 0;
-            if (!texture) {
-                note_once("distant soldiers: a model left out, it has no texture", 0);
-                continue;
-            }
-            if (!set_mesh(dev, texture, b->vb, b->ib))
+            if (!set_mesh(dev, dk->texture, b->vb, b->ib, &last_tex, &last_vb, &last_ib))
                 return 23;
-            if (!set_instances(dev, stream, offsets[key] - count, count))
-                return 24;
-            for (; part < end; part++) {
-                const struct surface *surface = b->range + part;
-                if (!surface->length)
+            for (int kind = 0; kind < 2; kind++) {
+                u32 first = ranges[kind][0], count = ranges[kind][1];
+                if (!count)
                     continue;
-                float colors[12];
-                apply_surface_tint(colors, surface->color, base_tint);
-                if (material && !set_tint(dev, colors))
-                    return 27;
-                if (R7(dev, 82)(dev, 4, 0, 0, b->vertices, surface->index, surface->length / 3) < 0)
-                    return 25;
+                void *want_vs = kind == 0 ? vs_exact : rv;
+                if (last_vs != want_vs) {
+                    if (RC(dev, 92, 2)(dev, (u32)want_vs) < 0)
+                        return 22;
+                    last_vs = want_vs;
+                }
+                if (!set_instances(dev, stream, first, count, &last_first, &last_count))
+                    return 24;
+                for (u32 part = part0; part < end; part++) {
+                    const struct surface *surface = b->range + part;
+                    if (!surface->length)
+                        continue;
+                    if (material && surface->color != last_color) {
+                        float colors[12];
+                        apply_surface_tint(colors, surface->color, base_tint);
+                        if (!set_tint(dev, colors))
+                            return 27;
+                        last_color = surface->color;
+                    }
+                    if (R7(dev, 82)(dev, 4, 0, 0, b->vertices, surface->index, surface->length / 3) < 0)
+                        return 25;
+                }
             }
         }
     }
@@ -464,13 +557,20 @@ static int draw_batch(void *dev, float *m)
         note_once("distant soldiers: not drawn, the game's drawing states were not saved", result);
         return 0;
     }
+#ifdef WOZMOD_EARLY_Z_H
+    ez_in_distant = 1;
+#endif
     err = render_units(dev, m);
+#ifdef WOZMOD_EARLY_Z_H
+    ez_in_distant = 0;
+#endif
     if (err)
         note_once("distant soldiers: draw failed", err);
     if ((result = give_back_states(dev, &before)) < 0)
         note_once("distant soldiers: the game's drawing states did not come back", result);
     return !err;
 }
+__attribute__((target("sse2,fpmath=sse"), force_align_arg_pointer))
 static void formations(void *dev)
 {
     if (!distant_enabled || distant_drawn || !dev)
@@ -478,9 +578,23 @@ static void formations(void *dev)
     distant_drawn = 1;
     lit_this_frame = 0;
     float m[16], fog[4];
-    long result = RC(dev, 95, 4)(dev, 0, (u32)m, 4);
+    long result = 0;
+#ifdef WOZMOD_CONST_CACHE_H
+    if (dev == const_cache_device && vs_const_valid[0] && vs_const_valid[1] && vs_const_valid[2] && vs_const_valid[3]
+        && vs_const_valid[18]) {
+        memcpy(m, vs_const_shadow[0], 64);
+        memcpy(fog, vs_const_shadow[18], 16);
+    } else {
+        const_cache_flush_constants(dev);
+        result = RC(dev, 95, 4)(dev, 0, (u32)m, 4);
+        if (result >= 0)
+            result = RC(dev, 95, 4)(dev, 18, (u32)fog, 1);
+    }
+#else
+    result = RC(dev, 95, 4)(dev, 0, (u32)m, 4);
     if (result >= 0)
         result = RC(dev, 95, 4)(dev, 18, (u32)fog, 1);
+#endif
     if (result < 0) {
         note_once("distant soldiers: not drawn, Direct3D did not tell the camera or the fog", result);
         return;
@@ -488,7 +602,10 @@ static void formations(void *dev)
     float sides[4][4];
     view_sides(m, sides);
     const float pixel = pixel_size(m);
+    const float near_clip = *(const float *)0x6ce690;
+    const float inv_cell = 1.f / 500.f;
     int width = *(u8 *)0xc25960, height = *(u8 *)0xc25961;
+    const float max_x = 500.f * width, max_z = 500.f * height;
     const u8 *base = RP(0xc25910, 0);
     if (!base) {
         note_once("distant soldiers: not drawn, the stage has no ground", 0);
@@ -498,6 +615,9 @@ static void formations(void *dev)
 
     figures = pose_count = distant_men = 0;
     u32 now = battle_tick;
+    const float left = step.left;
+    int has_facing = 0;
+    float last_facing = 0.f, last_sn = 0.f, last_cs = 1.f;
     scan_live(now);
     for (int pass = 0; pass < 2; pass++) {
         for (int i = 2; i < SQUADS; i++) {
@@ -515,9 +635,12 @@ static void formations(void *dev)
                 remember_squad(i, s);
             if (live && !owners[i].active)
                 continue;
-            const struct spot *spots = live ? NULL : squad_spots(i);
-            for (int j = 0; j <= (live ? 12 : s[116]); j++) {
-                float x, z, sn, cs, facing;
+            unsigned men = live ? 13u : (s[116] < 12 ? (unsigned)s[116] + 1u : 13u);
+            const struct kept *kf = live ? NULL : kept_for(i, kept + i);
+            int fast_shown = !live && kf && kf->n >= men && shown_men[i] >= men;
+            const struct spot *spots = (live || fast_shown) ? NULL : squad_spots(i);
+            for (unsigned j = 0; j < men; j++) {
+                float x, y, z, sn, cs, facing;
                 if (live && !(owners[i].active & member_bits(j)))
                     continue;
                 u8 *actor = live ? owners[i].actor[j] : NULL;
@@ -525,32 +648,43 @@ static void formations(void *dev)
                     owners[i].active &= ~member_bits(j);
                     continue;
                 }
+                const struct shown *sh = fast_shown ? &shown[i][j] : NULL;
+                int stood;
                 if (actor) {
                     x = *(float *)(actor + 64);
-                    z = *(float *)(actor + 72);
-                    facing = *(float *)(actor + 0x54);
-                } else
-                    x = spots[j].x, z = spots[j].z, facing = spots[j].yaw;
-
-                if (!(x >= 0 && z >= 0 && x < 500 * width && z < 500 * height))
-                    continue;
-                int a = x / 500, b = z / 500;
-                const u8 *v = base + 20 * (a + b * (width + 1)) + 4;
-                float u = x / 500 - a, t = z / 500 - b;
-                float y = *(short *)v * (1 - u) + *(short *)(v + 20) * u;
-                v += 20 * (width + 1);
-                y = y * (1 - t) + t * (*(short *)v * (1 - u) + *(short *)(v + 20) * u);
-                if (actor)
                     y = *(float *)(actor + 68);
-                else if (spots[j].stood)
+                    z = *(float *)(actor + 72);
+                    stood = 1;
+                } else if (sh) {
+                    x = sh->at.x - left * sh->x;
+                    z = sh->at.z - left * sh->z;
+                    y = sh->at.y - left * sh->y;
+                    stood = sh->at.stood;
+                } else {
+                    x = spots[j].x;
                     y = spots[j].y;
+                    z = spots[j].z;
+                    stood = spots[j].stood;
+                }
+
+                if (!(x >= 0 && z >= 0 && x < max_x && z < max_z))
+                    continue;
+                if (!stood) {
+                    float fx = x * inv_cell, fz = z * inv_cell;
+                    int a = (int)fx, b = (int)fz;
+                    const u8 *v = base + 20 * (a + b * (width + 1)) + 4;
+                    float u = fx - a, t = fz - b;
+                    y = *(short *)v * (1 - u) + *(short *)(v + 20) * u;
+                    v += 20 * (width + 1);
+                    y = y * (1 - t) + t * (*(short *)v * (1 - u) + *(short *)(v + 20) * u);
+                }
                 float w = x * m[12] + y * m[13] + z * m[14] + m[15];
                 /* The game drops a character nearer than this too (0x5056E0). */
-                if (!(w >= *(const float *)0x6ce690 && w < 45000) || !figure_in_view(sides, x, y, z))
+                if (!(w >= near_clip && w < 45000) || !figure_in_view(sides, x, y, z))
                     continue;
                 float alpha = 1;
                 if (w > 40000)
-                    alpha *= (45000 - w) / 5000;
+                    alpha *= (45000 - w) * (1.f / 5000.f);
                 float haze = fog[0] * w + fog[1];
                 if (haze >= 1)
                     continue;
@@ -563,26 +697,43 @@ static void formations(void *dev)
                 if (!cast || cast[6] >= 146) {
                     continue;
                 }
-                sin_cos(facing, &sn, &cs);
+                struct spot lazy_spot;
+                const struct spot *sp = spots ? spots + j : NULL;
+                if (sh) {
+                    lazy_spot = sh->at;
+                    lazy_spot.x = x, lazy_spot.y = y, lazy_spot.z = z;
+                    lazy_spot.yaw -= left * sh->yaw;
+                    lazy_spot.mframe = frame_before(lazy_spot.mframe, left * sh->frame, sh->wrap);
+                    lazy_spot.gait_frame = frame_before(lazy_spot.gait_frame, left * sh->gait_frame, sh->gait_wrap);
+                    lazy_spot.blend.left += left * sh->change;
+                    sp = &lazy_spot;
+                }
+                facing = actor ? *(float *)(actor + 0x54) : sp->yaw;
+                if (!has_facing || facing != last_facing) {
+                    sin_cos(facing, &last_sn, &last_cs);
+                    last_facing = facing;
+                    has_facing = 1;
+                }
+                sn = last_sn, cs = last_cs;
                 unsigned pm, ps, motion = 0;
                 float frame;
-                struct pose_blend change = actor ? change_of(actor) : spots[j].blend;
+                struct pose_blend change = actor ? change_of(actor) : sp->blend;
                 if (actor && RP(actor, 0xe98) && RP(actor, 0x18cc)) {
                     pm = RWORD(actor, 0xea0), ps = RP(actor, 0xe98)[0x1c];
                     motion = motion_index(actor), frame = *(float *)(actor + 0x18d8);
                 } else {
                     pe_resolve(cast, &pm, &ps);
-                    if (!actor && (spots[j].running || spots[j].busy)) {
-                        motion = spots[j].motion, frame = spots[j].mframe;
-                        if (spots[j].running && motion == 5)
+                    if (!actor && (sp->running || sp->busy)) {
+                        motion = sp->motion, frame = sp->mframe;
+                        if (sp->running && motion == 5)
                             frame = pe_wrap(frame, pe_last_frame(ps, 5));
                     } else
-                        frame = actor ? idle_frame(now, i, j) : spot_frame(spots + j, now, i, j, pe_idle_length(i, j));
+                        frame = actor ? idle_frame(now, i, j) : spot_frame(sp, now, i, j, pe_idle_length(i, j));
                 }
                 unsigned k = pm;
                 float size = blends ? w * pixel : 0;
                 u8 *horse = actor ? linked_horse(actor) : NULL;
-                int riding = actor ? horse != NULL : spots[j].mounted;
+                int riding = actor ? horse != NULL : sp->mounted;
                 if (pose_count + 1 + riding > draw_limit()) {
                     if (!draw_batch(dev, m))
                         return;
@@ -603,8 +754,8 @@ static void formations(void *dev)
                         gait = motion_index(horse);
                         phase = *(float *)(horse + 0x18d8);
                     } else {
-                        gait = spots[j].gait, phase = spots[j].gait_frame;
-                        motion = spots[j].motion, frame = spots[j].mframe;
+                        gait = sp->gait, phase = sp->gait_frame;
+                        motion = sp->motion, frame = sp->mframe;
                     }
                     /* The mount (0x43FE13) maps to its coat at 0x4B3800. */
                     selector = horse ? horse[0xf3c] : cast[8];

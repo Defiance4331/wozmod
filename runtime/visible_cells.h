@@ -50,36 +50,53 @@ __attribute__((target("sse2"))) static void mark_cells(cell_row *grid, const str
     const float *view = camera + 0x140 / 4;
     int columns = rect->right - 1 - rect->left, rows = rect->bottom - 1 - rect->top;
     const __m128 size = _mm_castsi128_ps(_mm_set1_epi32(0x7fffffff));
+    const __m128 cell_size_v = _mm_castsi128_ps(_mm_set1_epi32(0x43fa0000));
+    const __m128 wide_scale = _mm_castsi128_ps(_mm_set1_epi32(0x3fc00000));
+    __m128 vx[AXES], vh[AXES], vz[AXES], vw[AXES];
     __m128 by_x[VISIBLE_ROWS / 4][AXES];
     if (!window_in_grid(rect))
         return;
+    for (int k = 0; k < AXES; k++) {
+        __m128 t;
+        t = _mm_load_ss(view + column[k]);
+        vx[k] = _mm_shuffle_ps(t, t, 0);
+        t = _mm_load_ss(view + column[k] + 4);
+        vh[k] = _mm_shuffle_ps(t, t, 0);
+        t = _mm_load_ss(view + column[k] + 8);
+        vz[k] = _mm_shuffle_ps(t, t, 0);
+        t = _mm_load_ss(view + column[k] + 12);
+        vw[k] = _mm_shuffle_ps(t, t, 0);
+    }
+    __m128 flat_h = flat ? _mm_shuffle_ps(_mm_load_ss(flat), _mm_load_ss(flat), 0) : _mm_setzero_ps();
     for (int c = 0; c < columns; c += 4) {
         __m128i n = _mm_add_epi32(_mm_set1_epi32(rect->left + c), _mm_setr_epi32(1, 2, 3, 4));
-        __m128 x = _mm_mul_ps(_mm_cvtepi32_ps(n), _mm_set1_ps(CELL_SIZE));
+        __m128 x = _mm_mul_ps(_mm_cvtepi32_ps(n), cell_size_v);
         for (int k = 0; k < AXES; k++)
-            by_x[c / 4][k] = _mm_mul_ps(x, _mm_set1_ps(view[column[k]]));
+            by_x[c / 4][k] = _mm_mul_ps(x, vx[k]);
     }
-    for (int y = 0; y < rows; y++) {
-        const u8 *height = map_cell(rect->left + 1, rect->top + y + 1) + 4;
-        const __m128 z = _mm_set1_ps((rect->top + y + 1) * CELL_SIZE);
+    const u8 *row_height = map_cell(rect->left + 1, rect->top + 1) + 4;
+    int row_stride = (MAP_WIDTH + 1) * 20;
+    for (int y = 0; y < rows; y++, row_height += row_stride) {
+        const u8 *height = row_height;
+        __m128 zs = _mm_mul_ss(_mm_cvtsi32_ss(_mm_setzero_ps(), rect->top + y + 1), cell_size_v);
+        const __m128 z = _mm_shuffle_ps(zs, zs, 0);
         __m128 by_z[AXES];
         cell_row hit = {0};
         for (int k = 0; k < AXES; k++)
-            by_z[k] = _mm_mul_ps(z, _mm_set1_ps(view[column[k] + 8]));
+            by_z[k] = _mm_mul_ps(z, vz[k]);
         for (int c = 0; c < columns; c += 4, height += 80) {
             __m128 h, at[AXES];
             if (flat)
-                h = _mm_set1_ps(*flat);
+                h = flat_h;
             else
                 h = _mm_cvtepi32_ps(_mm_setr_epi32(*(const short *)height, *(const short *)(height + 20),
                                                    *(const short *)(height + 40), *(const short *)(height + 60)));
             for (int k = 0; k < AXES; k++) {
-                __m128 by_h = _mm_mul_ps(h, _mm_set1_ps(view[column[k] + 4]));
-                at[k] = _mm_add_ps(_mm_add_ps(_mm_add_ps(by_x[c / 4][k], by_h), by_z[k]),
-                                   _mm_set1_ps(view[column[k] + 12]));
+                __m128 by_h = _mm_mul_ps(h, vh[k]);
+                at[k] = _mm_add_ps(_mm_add_ps(_mm_add_ps(by_x[c / 4][k], by_h), by_z[k]), vw[k]);
             }
             if (wide)
-                at[REACH] = _mm_mul_ps(at[REACH], _mm_set1_ps(1.5f));
+                at[REACH] = _mm_mul_ps(at[REACH], wide_scale);
             __m128 in = _mm_and_ps(_mm_cmplt_ps(_mm_and_ps(at[ACROSS], size), at[REACH]),
                                    _mm_cmplt_ps(_mm_and_ps(at[DEPTH], size), at[REACH]));
             hit[c / 32] |= (u32)_mm_movemask_ps(in) << c % 32;
@@ -159,15 +176,28 @@ __attribute__((force_align_arg_pointer)) static void draw_visible_objects(u32 ke
     int left_first = facing[0] < 0, top_first = facing[2] < 0;
     if (!window_in_grid(rect))
         return;
-    for (int i = 0; i < rows; i++) {
+    cell_row col_mask;
+    for (int w = 0; w < CELL_WORDS; w++) {
+        int left = columns - 32 * w;
+        col_mask[w] = left <= 0 ? 0 : (left < 32 ? (1u << left) - 1 : ~0u);
+    }
+    int row_step = (MAP_WIDTH + 1) * 20;
+    const u8 *row = map_cell(rect->left, rect->top + (top_first ? 0 : rows - 1));
+    int row_delta = top_first ? row_step : -row_step;
+    for (int i = 0; i < rows; i++, row += row_delta) {
         int y = top_first ? i : rows - 1 - i;
-        const u8 *row = map_cell(rect->left, rect->top + y);
+        u32 any = 0;
         cell_row cells;
         for (int w = 0; w < CELL_WORDS; w++) {
-            int left = columns - 32 * w;
-            cells[w] = left <= 0 ? 0 : grid[y][w] & (left < 32 ? (1u << left) - 1 : ~0u);
+            cells[w] = grid[y][w] & col_mask[w];
+            any |= cells[w];
+        }
+        if (!any)
+            continue;
+        u32 row_first = (u32)(rect->top + y) * COVER_WIDTH + rect->left;
+        for (int w = 0; w < CELL_WORDS; w++) {
             if (cells[w]) {
-                u32 first = (rect->top + y) * COVER_WIDTH + rect->left + 32 * w;
+                u32 first = row_first + 32u * (u32)w;
                 unsigned long long bits;
                 memcpy(&bits, covered + first / 8, sizeof bits);
                 cells[w] &= ~(u32)(bits >> first % 8);

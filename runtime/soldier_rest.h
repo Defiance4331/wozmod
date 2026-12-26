@@ -44,7 +44,14 @@ static void wake(const struct pusher *p)
     rests[i].calm = rests[i].resting = 0;
     for (unsigned j = 0; j < kept[i].n; j++) {
         struct pusher *q = pushers + 13 * i + j;
+        if (q->calm && calm_count)
+            calm_count--;
+        if (q->rests && rest_count)
+            rest_count--;
         q->rests = q->calm = 0;
+        unsigned at = pair_place[13 * i + j];
+        pair_id[at] &= (u16)~PAIR_CALM;
+        pair_r[at] = q->r + SWAY;
         move_pair(q);
     }
 }

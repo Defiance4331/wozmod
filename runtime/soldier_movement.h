@@ -647,10 +647,8 @@ static void update_stage_generation(void)
             h = (h ^ w[0]) * 0x01000193u, h = (h ^ w[2]) * 0x01000193u, h = (h ^ w[4]) * 0x01000193u,
             h = (h ^ w[6]) * 0x01000193u;
         }
-    if (h != stage_hash_last) {
+    if (h != stage_hash_last)
         stage_hash_last = h, stage_gen++;
-        forget_body_samples();
-    }
 }
 static u32 stage_generation(void)
 {

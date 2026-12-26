@@ -271,23 +271,31 @@ static void gather_bodies(void)
 {
     unsigned next = MEN;
     body_count = comer_count = 0;
-    for (unsigned i = 2; i < SQUADS; i++)
-        for (unsigned j = 0; stepped[i] == step.clock && j < kept[i].n; j++)
+    for (unsigned i = 2; i < SQUADS; i++) {
+        if (stepped[i] != step.clock)
+            continue;
+        for (unsigned j = 0; j < kept[i].n; j++)
             if (!kept[i].m[j].mounted)
                 list_body(13 * i + j, comes(i, j));
-    for (unsigned i = 2; i < SQUADS; i++)
-        for (unsigned j = 0; stepped[i] == step.clock && j < kept[i].n; j++) {
+    }
+    const u8 *horse_type = NULL;
+    for (unsigned i = 2; i < SQUADS; i++) {
+        if (stepped[i] != step.clock)
+            continue;
+        for (unsigned j = 0; j < kept[i].n; j++) {
             struct kept_member *m = kept[i].m + j;
             if (!m->mounted)
                 continue;
-            const u8 *type = type_record(HORSE_MODEL, push_ai_eee);
+            if (!horse_type)
+                horse_type = type_record(HORSE_MODEL, push_ai_eee);
             struct pusher *q = pushers + next;
-            horse_contact(q, m->x, m->y, m->z, m->yaw, *(const float *)(type + 0x84) * .5f);
-            q->m = m, q->k = kept + i, q->body = m->body, q->r = *(const float *)(type + 0x88);
+            horse_contact(q, m->x, m->y, m->z, m->yaw, *(const float *)(horse_type + 0x84) * .5f);
+            q->m = m, q->k = kept + i, q->body = m->body, q->r = *(const float *)(horse_type + 0x88);
             q->cls = push_class(SQUAD(i), m), q->live = 0, q->hold = 1, q->keeps = q->runs = m->along;
             q->moves = !stays(i, j);
             list_body(next++, comes(i, j));
         }
+    }
     /* The characters 0x422200 admits (0x422246 to 0x42229F), less its test for a model, which depends on the camera. */
     for (unsigned k = 0; k < 255; k++) {
         u8 *la = (u8 *)0x9de420 + 0x2200 * k;
@@ -347,9 +355,9 @@ static void settle_bodies(void)
         if (p->live)
             continue;
         struct kept_member *m = p->m;
-        const u8 *s = SQUAD(p->k - kept);
         if (!p->npush && (p->horse || (m->before[0] == m->x && m->before[2] == m->z)))
             continue;
+        const u8 *s = SQUAD(p->k - kept);
         int hit = 0;
         if (!(m->busy.active && m->busy.airborne)) {
             hit = go_round(s, m, p->x - p->ox, p->z - p->oz, p->r);
