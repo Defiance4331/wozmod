@@ -42,7 +42,7 @@ static unsigned battle_within(const struct battle_times *t, unsigned percent)
 #define BATTLE_AWAY_US 2000000
 
 /** One battle, in the clock's own units. A frame goes from one Present's return to the next one's; work is the part
-    after the frame limiter's wait and before Present. */
+    between the last wait and the moment the picture is ready, before any wait to present it. */
 struct battle_log {
     int open;
     unsigned stage, rate, ticks_seen;
@@ -55,7 +55,7 @@ struct battle_log {
 /** What a frame's end tells battle_frame. waited is when the frame limiter's last wait ended, ticks a count that only
     a change of rate resets, and playing 0 in a pause or a scene. */
 struct battle_present {
-    long long waited, entered, returned;
+    long long waited, ready, entered, returned;
     unsigned rate, ticks, men;
     int playing;
 };
@@ -78,7 +78,7 @@ static unsigned battle_us(const struct battle_log *b, long long from, long long 
 
 static unsigned battle_work(const struct battle_log *b, const struct battle_present *p)
 {
-    return battle_us(b, p->waited > b->from && p->waited < p->entered ? p->waited : b->from, p->entered);
+    return battle_us(b, p->waited > b->from && p->waited < p->ready ? p->waited : b->from, p->ready);
 }
 
 /** Counts a frame. Returns its length in microseconds when it is a stall to log, else 0. Frames in a pause or a scene,

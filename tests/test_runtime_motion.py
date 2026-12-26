@@ -296,6 +296,26 @@ static void key_case(int i, struct key *seen)
 
 enum { POSES = 4000, ROOTS = 200000, KEYS = 200000, WALKS = 2000, TURNS = 1000 };
 static struct face faces[2][3];
+static float constants[2][4][16 + 12 * BONES + 4];
+
+static void skin_case(int ours)
+{
+    void (__attribute__((thiscall)) *store)(void *, int, const float *) = (void *)0x5B7FB0;
+    void *shader[18] = {0};
+    float rows[20];
+    seed = 29;
+    for (int offset = 0; offset < 4; offset++) {
+        float *out = constants[ours][offset];
+        memset(out, 0xa5, sizeof constants[ours][offset]);
+        shader[17] = out + offset;
+        for (int i = 0; i < BONES; i++) {
+            for (int j = 0; j < 20; j++)
+                rows[j] = within(-50000, 50000);
+            store(shader, i, rows + (i & 3));
+        }
+    }
+}
+
 int main(void)
 {
     struct seen(*poses)[POSES] = calloc(2, sizeof *poses);
@@ -325,9 +345,11 @@ int main(void)
             walk_case(i, &walks[ours][i]);
         for (int i = 0; i < TURNS; i++)
             change_case(i, &turns[ours][i]);
+        skin_case(ours);
         if (!ours)
             install();
     }
+    printf("skin %d\n", !!memcmp(constants[0], constants[1], sizeof constants[0]));
     int differ[4] = {0};
     for (int i = 0; i < POSES; i++)
         differ[0] += !!memcmp(&poses[0][i], &poses[1][i], sizeof **poses);
@@ -359,6 +381,10 @@ int main(void)
     *(u8 *)0x638c27 = 0xcc;
     key_case(128 << 2, &keys[1][0]);
     printf("saved 1\n");
+    fflush(stdout);
+    *(u8 *)0x50B830 = 0xcc;
+    skin_case(1);
+    printf("direct 1\n");
     fflush(stdout);
     make_model(&model, BONES, 0);
     make_motion(&motion, 0, 0, TRACKS, 6, 0, 1);
@@ -502,6 +528,12 @@ def test_a_sprite_has_the_place_the_game_gives_it(beside_stock):
 def test_only_a_model_with_a_face_moves_its_lips(beside_stock):
     """Bugs: a model of just 80 bones loses its lips; the count of bones is lost, so scales are left as they were."""
     assert (beside_stock["faces"], beside_stock["lips"]) == (0, 0)
+
+
+def test_skinning_writes_the_same_three_shader_constants_per_bone_without_the_full_transpose(beside_stock):
+    """A wrong stride or shuffle moves the model or overwrites the next bone. The full transpose costs two copies."""
+    assert beside_stock["skin"] == 0
+    assert beside_stock.get("direct") == 1
 
 
 def test_a_pose_a_root_and_a_man_without_a_face_leave_the_slow_stock_code_alone(beside_stock):

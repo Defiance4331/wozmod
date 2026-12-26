@@ -13,11 +13,6 @@ static long long battle_counter(void)
     return now.QuadPart;
 }
 
-static long long battle_time_now(void)
-{
-    return battle.open ? battle_counter() : 0;
-}
-
 static u32 battle_up_seconds(void)
 {
     ULARGE_INTEGER now = {{0}}, made = {{0}};
@@ -79,7 +74,7 @@ static void battle_begin(void)
     p = asked ? battle_count(p, asked, 1) : battle_put(p, "MONITOR");
     p = battle_count(battle_put(p, " runs at "), tr.rate, 1);
     p = battle_put(battle_put(battle_put(p, ", VSYNC "), on[vsync]), ", ");
-    p = battle_count(battle_put(battle_count(p, SCREEN_W, 1), "x"), SCREEN_H, 1);
+    p = battle_count(battle_put(battle_count(p, out_w, 1), "x"), out_h, 1);
     battle_put(p, !present_windowed ? " full screen" : display_mode == BORDERLESS ? " borderless" : " window");
     note_text(line);
     /* Rising levels lower the picture, so 0 is HIGH or ON: the presets at 0x79E410, and 0x56D660, whose level 2 of the
@@ -105,22 +100,38 @@ static void battle_pass(void)
         battle_begin();
 }
 
-/** Call after each Present with battle_time_now from before and after it. */
-static void battle_presented(long long entered, long long returned)
+/** Marks the end of work and the start of Present. 0x5CA347 calls Present before the wait at 0x5CA3D0. */
+static void battle_ready(struct battle_present *p)
 {
-    struct battle_present p = {LIMITER_WAITED, entered, returned, tr.rate, tr.ticks, distant_enabled ? distant_men : 0,
-                               SCENE == 2 && !(BATTLE_FLAGS & EVENT_SCENE_ON)};
+    p->ready = 0;
+    if (!battle.open)
+        return;
+    p->waited = LIMITER_WAITED;
+    p->ready = p->entered = battle_counter();
+    long long due = tr_submit_at(tr.rate, smooth_pacing, vsync, battle.hz, p->waited, p->ready);
+    while (p->entered < due) {
+        Sleep(0);
+        p->entered = battle_counter();
+    }
+}
+
+/** Call after the Present that follows battle_ready. */
+static void battle_presented(struct battle_present *p)
+{
     char line[200];
     u32 length;
-    if (!battle.open || !entered)
+    if (!battle.open || !p->ready)
         return;
-    length = battle_frame(&battle, &p);
+    p->returned = battle_counter();
+    p->rate = tr.rate, p->ticks = tr.ticks, p->men = distant_enabled ? distant_men : 0;
+    p->playing = SCENE == 2 && !(BATTLE_FLAGS & EVENT_SCENE_ON);
+    length = battle_frame(&battle, p);
     if (!length)
         return;
 #ifdef WOZMOD_INCIDENT_H
     EVENT(STALL, battle.stage, length);
 #endif
-    battle_stall(&battle, &p, length, line);
+    battle_stall(&battle, p, length, line);
     note_text(line);
 }
 
@@ -168,7 +179,7 @@ static void incident_pass(void)
     last_tick = now;
     SNAP(STATE, scene, mode, stage, tr.ticks, pad_last ? pad_last_family : 0, BGM_OPTION, SE_OPTION,
          history_count, free_space_least, free_space_block);
-    SNAP(DISPLAY, SCREEN_W, SCREEN_H, display_mode, fps_rates[fps_choice], tr.rate, vsync, GRAPHICS_QUALITY,
+    SNAP(DISPLAY, out_w, out_h, display_mode, fps_rates[fps_choice], tr.rate, vsync, GRAPHICS_QUALITY,
          distant_enabled, FOG_LEVEL, CHARACTER_LEVEL);
     if (battle.open) {
         u32 squads = 0;

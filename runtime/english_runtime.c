@@ -4213,7 +4213,7 @@ static void camera_follow(const struct frame *f)
 static const u32 fps_rates[] = {60, 120, 144, 165, 240, 0};
 #define FPS_CHOICES (sizeof fps_rates / sizeof *fps_rates)
 #define FPS_MAX 360
-static u32 fps_choice, vsync = 1, monitor_hz = 60;
+static u32 fps_choice, vsync = 1, monitor_hz = 60, smooth_pacing;
 /** tools/frame_tie_oracle.py finds this by its magic, and its members by their names here. */
 static struct { char magic[16]; u32 unused[3], presents; } hfr_stats = {"ENRT-HFR-STATS"};
 static const char *const fps_label[2] = {"FRAME RATE", "\x83\x74\x83\x8c\x81\x5b\x83\x80\x83\x8c\x81\x5b\x83\x67"};
@@ -4370,7 +4370,7 @@ static void tr_apply(u32 rate)
     tr_set_rate(&tr, rate);
     tr_touch_clear(&tr_touched);
     tr_press_clear(&tr_pressed);
-    /* The stock limiter (0x5CA330) waits before each present: at the refresh's own rate, on top of VSYNC's wait, it
+    /* The stock limiter (0x5CA330) waits after each present: at the refresh's own rate, on top of VSYNC's wait, it
        would now and then miss a refresh. */
     if (rate != 60 && VSYNC_PACES(rate))
         tr.limit = TR_LIMIT_OFF;
@@ -4758,8 +4758,8 @@ static void monitor_mode(u32 *w, u32 *h)
    be one: it reads back each of its back buffers (0x5C980C). DXVK takes the rectangle on any swap chain in a window:
    https://github.com/doitsujin/dxvk/blob/master/src/d3d9/d3d9_swapchain.cpp */
 #define D3DERR_INVALIDCALL ((long)0x8876086C)
-static long long battle_time_now(void);
-static void battle_presented(long long entered, long long returned);
+static void battle_ready(struct battle_present *p);
+static void battle_presented(struct battle_present *p);
 
 static HWND bars_window, picture_window;
 static int rect_refused;
@@ -4820,7 +4820,7 @@ static long __stdcall present(void *device, const void *from, const void *to, vo
         state_dump(device, "after reset: states");
 #endif
     long result;
-    long long entered;
+    struct battle_present frame;
     grip_frame(device, 0);
     distant_drawn = 0;
     hires_sweep(device);
@@ -4845,7 +4845,7 @@ static long __stdcall present(void *device, const void *from, const void *to, vo
         }
     }
 #endif
-    entered = battle_time_now();
+    battle_ready(&frame);
     SNAP(FRAMES, hfr_stats.presents, 0);
     result = REAL(present_fn, device, DEVICE_PRESENT)(device, from, to, window, dirty);
 #ifdef ENRT_TEST
@@ -4864,7 +4864,7 @@ static long __stdcall present(void *device, const void *from, const void *to, vo
         previous_result = result;
     }
     SNAP(FRAMES, hfr_stats.presents, 1, result);
-    battle_presented(entered, battle_time_now());
+    battle_presented(&frame);
 #ifdef ENRT_BOOTLOG
     {
         static long failed = 1;
@@ -7021,7 +7021,8 @@ static int replace_function(u32 stock, const void *ours)
 static int motion_install(void)
 {
     static const u8 no_rest[5] = {0x0f, 0x1f, 0x44, 0x00, 0x00};
-    if (!replace_function(0x621580, pose_in_motion) || !replace_function(0x6202D0, pose_at_rest))
+    if (!replace_function(0x621580, pose_in_motion) || !replace_function(0x6202D0, pose_at_rest)
+        || !replace_function(0x5B7FB0, skin_constants))
         return 0;
     if (!write_at(0x41CBD6, no_rest, 5))
         return note_value("failed: could not write", 0x41CBD6), 0;
@@ -7319,6 +7320,7 @@ static void install(HINSTANCE self)
             break;
     GetPrivateProfileStringW(L"display", L"vsync", L"on", value, 16, name);
     vsync = !!lstrcmpiW(value, L"off");
+    smooth_pacing = GetPrivateProfileIntW(L"display", L"smooth_pacing", 0, name) == 1;
 #ifdef ENRT_MOVING_FIX
     GetPrivateProfileStringW(L"camera", L"moving_fix", L"on", value, 16, name);
     moving_fix = !!lstrcmpiW(value, L"off");

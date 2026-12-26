@@ -175,6 +175,13 @@ Open **Options**, then **Game Settings**. wozmod adds:
 The original **FRAME SKIP** row is removed: frame skip is always on, so a slow
 frame never slows down the game itself.
 
+At 240 FPS or higher with **VSYNC** off, you can trade a little input
+responsiveness for more even frame spacing. With the game closed, add
+`smooth_pacing=1` under `[display]` in `wozmod/settings.ini`. This uses part
+of the frame limiter's wait before showing each finished frame. It cannot
+speed up a frame that already takes too long. Remove the line to restore
+the default timing.
+
 In **Options**, then **Graphics**, wozmod changes:
 
 | Setting | What it does |

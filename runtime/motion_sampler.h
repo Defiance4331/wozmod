@@ -7,6 +7,19 @@
 #define SSE_VECTORS __attribute__((target("sse2")))
 #define CALLED_BY_GAME __attribute__((thiscall, force_align_arg_pointer))
 
+/** Writes the three shader constants for bone i. 0x5B7FB0 takes the first three rows of the transpose made by
+    0x50B830, starting at register 4. */
+SSE_VECTORS CALLED_BY_GAME static void skin_constants(const u8 *shader, u32 i, const float *matrix)
+{
+    float *out = (float *)RP(shader, 0x44) + 16 + 12 * i;
+    __m128 x = _mm_loadu_ps(matrix), y = _mm_loadu_ps(matrix + 4),
+           z = _mm_loadu_ps(matrix + 8), w = _mm_loadu_ps(matrix + 12);
+    _MM_TRANSPOSE4_PS(x, y, z, w);
+    _mm_storeu_ps(out, x);
+    _mm_storeu_ps(out + 4, y);
+    _mm_storeu_ps(out + 8, z);
+}
+
 /** Where a bone's matrix goes, and the size, turn (a quaternion) and place it is made from. */
 struct bone_parts {
     float *matrix;

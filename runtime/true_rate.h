@@ -54,6 +54,16 @@ static void tr_set_rate(struct tr_clock *c, tr_u32 rate)
     c->step = (float)c->step_d;
 }
 
+/** Earliest submission on the limiter's clock. Reserve the final eighth of the period for Present and the
+    game's remaining wait. A stale stamp or a frame already past that point needs no wait. */
+static inline long long tr_submit_at(unsigned rate, int smooth, int vsync, long long hz, long long waited, long long ready)
+{
+    if (!smooth || vsync || rate < 240 || waited <= 0 || waited > ready)
+        return ready;
+    long long due = waited + hz * 7 / (8 * rate);
+    return due > ready ? due : ready;
+}
+
 static void tr_tick(struct tr_clock *c)
 {
     c->phase += 60;

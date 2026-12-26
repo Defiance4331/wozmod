@@ -33,9 +33,10 @@ static struct battle_log b;
 static char out[1000], stalled[200], *at;
 static void line(const char *text) { at = battle_put(battle_put(at, text), "\n"); }
 void open_at(long long now) { battle_open(&b, 135, 60, now, 10000000); }
-unsigned frame(long long waited, long long entered, long long returned, unsigned ticks, unsigned men, int playing)
+unsigned frame(long long waited, long long ready, long long entered, long long returned, unsigned ticks,
+               unsigned men, int playing)
 {
-    struct battle_present p = {waited, entered, returned, playing ? 240 : 60, ticks, men, playing};
+    struct battle_present p = {waited, ready, entered, returned, playing ? 240 : 60, ticks, men, playing};
     unsigned length = battle_frame(&b, &p);
     if (length)
         battle_stall(&b, &p, length, stalled);
@@ -57,7 +58,7 @@ const char *summary(long long now)
 ''')
     library.summary.restype = library.stall_line.restype = ctypes.c_char_p
     library.summary.argtypes = library.open_at.argtypes = [ctypes.c_longlong]
-    library.frame.argtypes = [ctypes.c_longlong] * 3 + [ctypes.c_uint] * 2 + [ctypes.c_int]
+    library.frame.argtypes = [ctypes.c_longlong] * 4 + [ctypes.c_uint] * 2 + [ctypes.c_int]
     return library
 
 
@@ -87,13 +88,14 @@ class Play:
         log.open_at(self.now)
 
     def frames(self, count: int, wait: float, work: float, present: float, *, ticks: int = 1, men: int = 0,
-               playing: bool = True) -> None:
+               playing: bool = True, before_present: float = 0) -> None:
         for _ in range(count):
             waited = self.now + round(wait * HZ / 1000)
-            entered = waited + round(work * HZ / 1000)
+            ready = waited + round(work * HZ / 1000)
+            entered = ready + round(before_present * HZ / 1000)
             self.now = entered + round(present * HZ / 1000)
             self.ticks += ticks
-            if length := self.log.frame(waited, entered, self.now, self.ticks, men, playing):
+            if length := self.log.frame(waited, ready, entered, self.now, self.ticks, men, playing):
                 self.stalls.append(length)
 
     def lines(self) -> list[str]:
@@ -106,7 +108,7 @@ def test_only_play_is_counted_and_the_limiters_wait_is_not_work(log) -> None:
     play = Play(log)
     second_at_100_fps = 100, 0, 9, 1
     play.frames(*second_at_100_fps)
-    play.frames(1000, 1, 2.5, 0.5, men=296)
+    play.frames(1000, 0.25, 2.5, 0.5, men=296, before_present=0.75)
     play.frames(20, 1, 5, 0)
     play.frames(3, 0, 700, 1, men=999, playing=False)
     play.frames(*second_at_100_fps, men=999)
@@ -190,15 +192,17 @@ static void note_line(const char *s, const u32 *value)
 #define FOG_LEVEL (*(u8 *)0x801527)
 #define SCREEN_W 1920
 #define SCREEN_H 1080
+#define out_w 3840
+#define out_h 2160
 enum { FULLSCREEN, WINDOWED, BORDERLESS };
 static u32 fps_rates[] = {60, 144, 0}, fps_choice = 1, vsync, present_windowed = 1, display_mode = BORDERLESS;
-static int distant_enabled = 1, long_distance, distant_men;
+static int distant_enabled = 1, long_distance, distant_men, smooth_pacing;
 static struct tr_clock tr;
 #include "battle_watch.h"
 static u8 game[0x480000];
 static void pass(u32 scene, u32 wait, u32 ms)
 {
-    long long entered;
+    struct battle_present frame;
     LARGE_INTEGER now;
     SCENE = scene;
     battle_pass();
@@ -206,9 +210,9 @@ static void pass(u32 scene, u32 wait, u32 ms)
     QueryPerformanceCounter(&now);
     *(long long *)0x7A4710 = now.QuadPart;
     Sleep(ms);
-    entered = battle_time_now();
+    battle_ready(&frame);
     tr_tick(&tr), distant_men = 296;
-    battle_presented(entered, battle_time_now());
+    battle_presented(&frame);
 }
 static LONG WINAPI quit(EXCEPTION_POINTERS *e) { (void)e; ExitProcess(3); }
 int main(int argc, char **argv)
@@ -240,9 +244,8 @@ int main(int argc, char **argv)
 
 @pytest.mark.skipif(os.environ.get("WOZMOD_RUNTIME_COMPILE") != "1", reason="set WOZMOD_RUNTIME_COMPILE=1")
 def test_a_battle_is_logged_when_it_starts_ends_crashes_and_is_left(tmp_path: Path, wine_prefix) -> None:
-    """Bugs: a pause or an event scene ends the battle, the next one keeps the last one's figures or distant men, a
-    crash in a battle leaves no figures, a battle starts after the crash, or the limiter's stamp is read from the wrong
-    place (work then reads the whole frame)."""
+    """Bugs: a 4K battle logs the 1080p layout size, a pause or event scene ends the battle, figures carry into the
+    next one, a crash loses the figures or starts a new battle, or a wrong limiter stamp counts the wait as work."""
     for tool in ("i686-w64-mingw32-gcc", "wine"):
         if not shutil.which(tool):
             pytest.skip(f"{tool} absent")
@@ -259,6 +262,7 @@ def test_a_battle_is_logged_when_it_starts_ends_crashes_and_is_left(tmp_path: Pa
                               capture_output=True, timeout=60)
         lines = [l for l in done.stdout.decode().splitlines() if l.startswith(("battle:", "stall:", "no place", "crash: ex"))]
         print("\n".join(lines))
+        assert any("3840x2160 borderless" in line for line in lines)
         stalls.append([int(n) for n in re.findall(r"\d+", next(l for l in reversed(lines) if l.startswith("stall:")))])
         return [re.sub(r"\d+(\.\d+)?", "#", l) for l in lines]
 
