@@ -424,13 +424,13 @@ def test_release_zips_use_fixed_timestamps() -> None:
 
 
 def _compiler_metadata(release: Path) -> list[str]:
-    """Own compiled release binaries (d3d9.dll, wozmod-setup.exe, wozmod_native*) still carrying GCC ident or DWARF
-    debug sections."""
+    """Own compiled release binaries still carrying GCC ident or DWARF debug sections."""
     found = []
     with zipfile.ZipFile(release) as archive:
         for name, data in _members(archive):
             base = Path(name).name.lower()
-            if base in ("d3d9.dll", "wozmod-setup.exe") or base.startswith("wozmod_native"):
+            if (base in ("d3d9.dll", "wozmod-setup.exe", "ffmpeg", "ffmpeg.exe")
+                    or base.startswith(("wozmod_native", "wozmod_voice", "libwozmod_voice"))):
                 if b"GCC:" in data or b".debug_" in data:
                     found.append(name)
     return found

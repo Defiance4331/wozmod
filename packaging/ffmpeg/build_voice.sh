@@ -32,7 +32,7 @@ REMAP="-ffile-prefix-map=$WORK=/wozmod -ffile-prefix-map=$ROOT=/wozmod"
 
 case $TARGET in
   linux)
-    VERSION=8.1.3-wozmod2
+    VERSION=8.1.3-wozmod3
     CC=$(python3 "$ROOT/packaging/linux_sdk.py")
     export CC PATH="$(dirname "$CC"):$PATH"
     HOST=x86_64-pc-linux-gnu CROSS= PROGRAM=libwozmod_voice-$VERSION-linux.so
@@ -44,7 +44,7 @@ case $TARGET in
     SHLIB_LDFLAGS=(-shared -static-libgcc -Wl,--exclude-libs,ALL -Wl,-z,relro,-z,now -pthread -lm)
     STRIP_FLAGS=(--strip-unneeded -R .comment) ;;
   windows)
-    VERSION=8.1.3-wozmod1
+    VERSION=8.1.3-wozmod2
     if command -v x86_64-w64-mingw32ucrt-gcc >/dev/null 2>&1; then
       HOST=x86_64-w64-mingw32ucrt
     else

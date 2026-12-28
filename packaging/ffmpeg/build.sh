@@ -18,7 +18,7 @@ TARGET=${1:?usage: packaging/ffmpeg/build.sh linux|windows OUT_DIR}
 OUT=$(mkdir -p "${2:?usage: packaging/ffmpeg/build.sh linux|windows OUT_DIR}" && cd "$2" && pwd)
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 HERE=$ROOT/packaging/ffmpeg
-VERSION=8.1.3-wozmod2  # FFmpeg's version, then our build of it: raise the number for any change to this script
+VERSION=8.1.3-wozmod3  # FFmpeg's version, then our build of it: raise the number for any change to this script
 
 FFMPEG_COMMIT=29e619e767cde9045a75c29bc9a8278ae7b3a98b  # n8.1.3-9-g29e619e767
 FFMPEG_URL=https://github.com/FFmpeg/FFmpeg/archive/$FFMPEG_COMMIT.tar.gz
@@ -54,7 +54,7 @@ case $TARGET in
     TARGET_FLAGS=(--arch=x86_64 --target-os=mingw32 --cross-prefix="$CROSS" --enable-w32threads)
     CMAKE_TARGET=(-DCMAKE_SYSTEM_NAME=Windows -DCMAKE_SYSTEM_PROCESSOR=x86_64 -DCMAKE_C_COMPILER="${CROSS}gcc"
                   -DCMAKE_RC_COMPILER="${CROSS}windres")
-    EXE_LDFLAGS="-static -Wl,-T,$WORK/no-ident.ld,--no-insert-timestamp"  # no link time or ident strings in the PE image
+    EXE_LDFLAGS="-static -Wl,-T,../../no-ident.ld,--no-insert-timestamp"  # no link time or ident strings in the PE image
     STRIP_FLAGS=() ;;
   *) echo "usage: packaging/ffmpeg/build.sh linux|windows OUT_DIR" >&2; exit 2 ;;
 esac
