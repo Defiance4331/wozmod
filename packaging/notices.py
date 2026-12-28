@@ -36,6 +36,7 @@ import re
 import shutil
 import subprocess
 import sys
+import sysconfig
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -47,6 +48,7 @@ RUNTIME = "PYTHON-RUNTIME-NOTICE.txt"
 TARGETS = {"linux": "x86_64-unknown-linux-gnu", "windows": "x86_64-pc-windows-gnu"}
 LICENCE_FILE = re.compile(r"(?i)^(licen[cs]e|copying|notice)")
 PYTHON_LICENCES = ROOT / "packaging/python/linux"
+MINGW_LICENCE = ROOT / "packaging/mingw/COPYING.MinGW-w64-runtime.txt"
 OURS = {"wozmod", "wozmod-native"}
 RULE = "=" * 100
 
@@ -165,14 +167,28 @@ def toolchain_parts(system: str) -> list[Part]:
         if name.replace("-", "_") in libraries:
             parts.append(_std_crate(sysroot, name, version))
     if system == "windows":
-        runtime = _run(["x86_64-w64-mingw32-gcc", "-print-file-name=libmingwex.a"], NATIVE).strip()
-        parts.append(system_package(Path(runtime).resolve()))
+        parts.append(mingw_runtime_part())
     return parts
+
+
+def mingw_runtime_part(compiler: str = "x86_64-w64-mingw32-gcc") -> Part:
+    """The MinGW-w64 C runtime linked into the Windows Rust module: its version from <_mingw_mac.h>, paired with
+    MinGW-w64's upstream runtime licence text (packaging/mingw/COPYING.MinGW-w64-runtime.txt)."""
+    if not MINGW_LICENCE.is_file():
+        raise SystemExit(f"{MINGW_LICENCE} is missing")
+    raw = subprocess.run([compiler, "-E", "-P", "-x", "c", "-"],
+                         input="#include <_mingw_mac.h>\n__MINGW64_VERSION_STR\n",
+                         check=True, capture_output=True, text=True, encoding="utf-8").stdout
+    lines = [line.strip() for line in raw.splitlines() if line.strip()]
+    version = "".join(re.findall(r'"([^"]+)"', lines[-1])) if lines else ""
+    if not version:
+        raise SystemExit(f"{compiler} did not report __MINGW64_VERSION_STR from <_mingw_mac.h>")
+    return Part("MinGW-w64 runtime", version, "ZPL-2.1 and as COPYING.MinGW-w64-runtime.txt says", [MINGW_LICENCE])
 
 
 def _std_vendored(sysroot: Path) -> list[tuple[str, str]]:
     """The crates.io crates the toolchain's std links (not those only libtest or proc_macro use): from the lock file
-    of rustup's rust-src, or the list Fedora's rust-std-static package keeps, which does not say which part uses
+    of rustup's rust-src, or a distro rust-std-static cargo-vendor.txt list, which does not say which part uses
     which, so getopts (libtest's) and rustc-literal-escaper (proc_macro's) are named here."""
     lock = sysroot / "lib/rustlib/src/rust/library/Cargo.lock"
     if lock.is_file():
@@ -186,10 +202,10 @@ def _std_vendored(sysroot: Path) -> list[tuple[str, str]]:
                     seen.add(name)
                     todo.append(name)
         return sorted((by_name[name]["name"], by_name[name]["version"]) for name in seen if "source" in by_name[name])
-    fedora = sysroot / "share/licenses/rust-std-static/cargo-vendor.txt"
-    if fedora.is_file():
+    vendor_list = sysroot / "share/licenses/rust-std-static/cargo-vendor.txt"
+    if vendor_list.is_file():
         return sorted((line.split()[0], line.split()[1].removeprefix("v"))
-                      for line in fedora.read_text(encoding="utf-8").splitlines()
+                      for line in vendor_list.read_text(encoding="utf-8").splitlines()
                       if line.strip() and line.split()[0] not in ("getopts", "rustc-literal-escaper"))
     raise SystemExit(f"the toolchain at {sysroot} does not say which crates its standard library is built from "
                      "(rustup component add rust-src gives its lock file)")
@@ -289,64 +305,6 @@ def _distribution_licence(dist: importlib.metadata.Distribution) -> str:
     return "; ".join(classifiers) or "see its licence file"
 
 
-def _query(*args: str) -> str:
-    result = subprocess.run(args, capture_output=True, text=True, encoding="utf-8",
-                            env=dict(os.environ, LC_ALL="C"))
-    return result.stdout.strip() if not result.returncode else ""
-
-
-def system_package(path: Path) -> Part:
-    """Only a database that claims this exact file can supply its notice."""
-    if shutil.which("rpm") and (part := _rpm(path)):
-        return part
-    if shutil.which("pacman") and (owner := _query("pacman", "-Qqo", str(path))):
-        info = _query("pacman", "-Qi", owner)
-        fields = {key.strip(): value.strip() for line in info.splitlines()
-                  for key, sep, value in [line.partition(":")] if sep}
-        licence = fields["Licenses"]
-        files = [Path(line) for line in _query("pacman", "-Qql", owner).splitlines()
-                 if "/share/licenses/" in Path(line).as_posix() and Path(line).is_file()]
-        for label in re.findall(r"[A-Za-z0-9][A-Za-z0-9.+-]*", licence):
-            shared = Path("/usr/share/licenses/spdx") / f"{label}.txt"
-            if shared.is_file() and shared not in files:
-                files.append(shared)
-        if not files:
-            raise SystemExit(f"missing licence text for {owner}: {licence}")
-        return Part(owner, fields["Version"], licence, files)
-    if shutil.which("dpkg-query") and (result := _query("dpkg-query", "-S", str(path))):
-        owners = [line.rpartition(": ")[0] for line in result.splitlines() if line.endswith(f": {path}")]
-        if len(owners) == 1:
-            owner = owners[0]
-            version = _query("dpkg-query", "-W", "-f=${Version}", owner)
-            copyright_file = Path("/usr/share/doc") / owner.split(":")[0] / "copyright"
-            if version and copyright_file.is_file():
-                texts = [copyright_file]
-                for name in sorted(set(re.findall(r"/usr/share/common-licenses/([A-Za-z0-9.+-]+)",
-                                                   _text(copyright_file)))):
-                    texts.append(Path("/usr/share/common-licenses") / name.rstrip("."))
-                return Part(owner, version, "See Debian copyright file", texts)
-    raise SystemExit(f"cannot establish package ownership and licence for {path}")
-
-
-def _rpm(path: Path) -> Part | None:
-    """The Fedora package a system library came from, with its licence files, or those of the packages built from the
-    same source (zlib-ng-compat's are in zlib-ng)."""
-    query = subprocess.run(["rpm", "-qf", "--qf", "%{NAME}\t%{VERSION}-%{RELEASE}\t%{LICENSE}\t%{SOURCERPM}\n",
-                            str(path)], capture_output=True, text=True, encoding="utf-8")
-    if query.returncode:
-        return None
-    name, version, licence, source = query.stdout.splitlines()[0].split("\t")
-    siblings = subprocess.run(["rpm", "-qa", "--qf", "%{NAME}\t%{SOURCERPM}\n"], capture_output=True, text=True,
-                              encoding="utf-8", check=True).stdout.splitlines()
-    files = set()
-    for package in [name, *sorted({line.split("\t")[0] for line in siblings if line.endswith(f"\t{source}")})]:
-        listed = subprocess.run(["rpm", "-qL", package], capture_output=True, text=True, encoding="utf-8").stdout.split()
-        files |= {Path(file) for file in listed if Path(file).is_file()}
-        if files:
-            break
-    return Part(name, version, licence, sorted(files))
-
-
 def _python_parts(collected: set[Path], system: str) -> list[Part]:
     """The Python runtime. On Windows python.org's LICENSE.txt covers it and the libraries in its build (OpenSSL,
     Tcl/Tk, ...). On Linux, python-build-standalone's licence texts (packaging/python/linux/) for the core and for each
@@ -388,7 +346,8 @@ def runtime_parts(entries: list[tuple[str, str | None, str]], system: str) -> li
         if dist := owners.get(path):
             if dist.metadata["Name"].lower().replace("_", "-") not in OURS:
                 dists[dist.metadata["Name"]] = dist
-        elif kind in ("PYMODULE", "PYSOURCE") and name.split(".")[0] in sys.stdlib_module_names:
+        elif kind in ("PYMODULE", "PYSOURCE") and (name.split(".")[0] in sys.stdlib_module_names
+                                                   or name == sysconfig._get_sysconfigdata_name()):
             python.add(path)
         elif kind == "PYMODULE" and name.startswith("pyimod"):
             dists["pyinstaller"] = importlib.metadata.distribution("pyinstaller")

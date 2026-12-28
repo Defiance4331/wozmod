@@ -1,6 +1,6 @@
 """The d3d9.dll and lettering.zip pins are what this tree builds: `tools/verify.py release` runs this, nothing before
-it (installer decision 55: the release build writes the pins, and only a release checks them). ffmpeg is not built
-again: its pin changes only with its recipe (decision 56), and packaging checks the proven program against it."""
+it (the release build writes the pins, and only a release checks them). ffmpeg is not built
+again: its pin changes only with its recipe, and packaging checks the proven program against it."""
 
 from __future__ import annotations
 

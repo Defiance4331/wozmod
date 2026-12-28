@@ -36,12 +36,13 @@ case $TARGET in
     CC=$(python3 "$ROOT/packaging/linux_sdk.py")
     export CC PATH="$(dirname "$CC"):$PATH"
     HOST=x86_64-pc-linux-gnu CROSS= PROGRAM=libwozmod_voice-$VERSION-linux.so
-    CFLAGS="-static-libgcc -O2 -march=x86-64 -pipe -fPIC -DPIC -D_FORTIFY_SOURCE=2 -fstack-protector-strong -fstack-clash-protection -pthread $REMAP"
-    VORBIS_CFLAGS="-static-libgcc -O3 -march=x86-64 -pipe -fPIC -DPIC -D_FORTIFY_SOURCE=2 -fstack-protector-strong -fstack-clash-protection -pthread $REMAP"
+    CFLAGS="-static-libgcc -O2 -fno-ident -march=x86-64 -pipe -fPIC -DPIC -D_FORTIFY_SOURCE=2 -fstack-protector-strong -fstack-clash-protection -pthread $REMAP"
+    VORBIS_CFLAGS="-static-libgcc -O3 -fno-ident -march=x86-64 -pipe -fPIC -DPIC -D_FORTIFY_SOURCE=2 -fstack-protector-strong -fstack-clash-protection -pthread $REMAP"
     STAGE_CFLAGS="-fvisibility=hidden -fno-semantic-interposition"
     LDFLAGS="-static-libgcc -O2 -pipe -fstack-protector-strong -fstack-clash-protection -Wl,-z,relro,-z,now -pthread -lm"
     TARGET_FLAGS=(--arch=x86_64 --target-os=linux --enable-pthreads --enable-pic)
-    SHLIB_LDFLAGS=(-shared -static-libgcc -Wl,--exclude-libs,ALL -Wl,-z,relro,-z,now -pthread -lm) ;;
+    SHLIB_LDFLAGS=(-shared -static-libgcc -Wl,--exclude-libs,ALL -Wl,-z,relro,-z,now -pthread -lm)
+    STRIP_FLAGS=(--strip-unneeded -R .comment) ;;
   windows)
     VERSION=8.1.3-wozmod1
     if command -v x86_64-w64-mingw32ucrt-gcc >/dev/null 2>&1; then
@@ -50,12 +51,13 @@ case $TARGET in
       HOST=x86_64-w64-mingw32
     fi
     CROSS=$HOST- PROGRAM=wozmod_voice-$VERSION-windows.dll
-    CFLAGS="-static-libgcc -O2 -march=x86-64 -pipe -D_FORTIFY_SOURCE=2 -fstack-protector-strong $REMAP"
-    VORBIS_CFLAGS="-static-libgcc -O3 -march=x86-64 -pipe -D_FORTIFY_SOURCE=2 -fstack-protector-strong $REMAP"
+    CFLAGS="-static-libgcc -O2 -fno-ident -march=x86-64 -pipe -D_FORTIFY_SOURCE=2 -fstack-protector-strong $REMAP"
+    VORBIS_CFLAGS="-static-libgcc -O3 -fno-ident -march=x86-64 -pipe -D_FORTIFY_SOURCE=2 -fstack-protector-strong $REMAP"
     STAGE_CFLAGS="-fno-semantic-interposition"
     LDFLAGS="-static-libgcc -O2 -pipe -fstack-protector-strong"
     TARGET_FLAGS=(--arch=x86_64 --target-os=mingw32 --cross-prefix="$CROSS" --enable-w32threads)
-    SHLIB_LDFLAGS=(-shared -static-libgcc -Wl,--exclude-libs,ALL -Wl,--no-insert-timestamp -Wl,-Bstatic -lpthread -Wl,-Bdynamic -lbcrypt -lm) ;;
+    SHLIB_LDFLAGS=(-shared -static-libgcc -Wl,--exclude-libs,ALL -Wl,-T,"$WORK/no-ident.ld",--no-insert-timestamp -Wl,-Bstatic -lpthread -Wl,-Bdynamic -lbcrypt -lm)
+    STRIP_FLAGS=(--strip-unneeded) ;;
   *) echo "usage: packaging/ffmpeg/build_voice.sh linux|windows OUT_DIR" >&2; exit 2 ;;
 esac
 
@@ -66,6 +68,7 @@ done
 export LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=1790713770
 export PKG_CONFIG_LIBDIR=$PREFIX/lib/pkgconfig PKG_CONFIG_PATH=
 rm -rf "$WORK" && mkdir -p "$WORK/src" "$ROOT/work/ffmpeg-build/dl"
+printf 'SECTIONS { /DISCARD/ : { *(.rdata$zzz) } } INSERT BEFORE .rdata;\n' > "$WORK/no-ident.ld"
 
 fetch() {
   local file=$ROOT/work/ffmpeg-build/dl/${1##*/}
@@ -106,6 +109,7 @@ echo "$VERSION" > VERSION
   --extra-ldflags="-L../../prefix/lib" \
   --extra-libs=-lm \
   > "$WORK/configure.log"
+sed -i 's/^#define CC_IDENT .*/#define CC_IDENT "gcc"/' config.h
 make -j"$(nproc)" libavformat/libavformat.a libavcodec/libavcodec.a libswresample/libswresample.a libavutil/libavutil.a >/dev/null
 
 "${CROSS}gcc" $CFLAGS $STAGE_CFLAGS -Wall -Wextra -Werror \
@@ -123,7 +127,7 @@ make -j"$(nproc)" libavformat/libavformat.a libavcodec/libavcodec.a libswresampl
   "${SHLIB_LDFLAGS[@]}" \
   -o "$WORK/$PROGRAM"
 
-"${CROSS}strip" --strip-unneeded -o "$OUT/$PROGRAM" "$WORK/$PROGRAM"
+"${CROSS}strip" "${STRIP_FLAGS[@]}" -o "$OUT/$PROGRAM" "$WORK/$PROGRAM"
 
 if grep -q -a -F "$ROOT" "$OUT/$PROGRAM"; then
   echo "$OUT/$PROGRAM holds the path $ROOT" >&2

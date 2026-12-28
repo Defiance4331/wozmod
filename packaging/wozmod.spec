@@ -35,6 +35,19 @@ program = Analysis(
 if linux:
     # The target provides both. Host copies could raise the minimum CPU or glibc version.
     program.binaries = [entry for entry in program.binaries if entry[0] not in {"libz.so.1", "libgcc_s.so.1"}]
+    # Restore python-build-standalone's relocatable /install prefix in _sysconfigdata so frozen builds stay host-independent.
+    prefixes = sorted({sys.base_prefix, str(Path(sys.base_prefix).resolve())}, key=len, reverse=True)
+    cleaned = []
+    for name, src, kind in program.pure:
+        if kind == "PYMODULE" and name.startswith("_sysconfigdata_") and src and Path(src).is_file():
+            text = Path(src).read_text(encoding="utf-8")
+            for prefix in prefixes:
+                text = text.replace(prefix, "/install")
+            staged = Path(workpath) / f"{name}.py"
+            staged.write_text(text, encoding="utf-8")
+            src = str(staged)
+        cleaned.append((name, src, kind))
+    program.pure = cleaned
 # The bootloader starts Python isolated, so it ignores PYTHONUTF8 and PYTHONHASHSEED, which install/steps.FIXED sets
 # for each step worker: pin them here. UTF-8 mode: Windows would read files with cp1252. Hash seed 0: a step's set
 # order, and so what it writes, is the same in every worker. PyInstaller 6.22 on Python 3.14 happens to give seed 0

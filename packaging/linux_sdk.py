@@ -60,13 +60,14 @@ def build_native(sdk: Path) -> Path:
     target = sdk / "target"
     env = dict(os.environ, CARGO_TARGET_DIR=str(target), CARGO_BUILD_BUILD_DIR=str(sdk / "cargo"),
                PYO3_PYTHON=sys.executable, CC_x86_64_unknown_linux_gnu=compiler,
-               CFLAGS_x86_64_unknown_linux_gnu="-march=x86-64",
+               CFLAGS_x86_64_unknown_linux_gnu="-march=x86-64 -fno-ident",
                CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=compiler,
                CARGO_ENCODED_RUSTFLAGS="-Ctarget-cpu=x86-64", RUSTC_WRAPPER=str(ROOT / "native/.cargo/remap-paths.sh"))
     subprocess.run(["cargo", "build", "--locked", "--release", "--target", TARGET], cwd=ROOT / "native",
                    env=env, check=True)
     module = sdk.parent / "wozmod_native.so"
     shutil.copy2(target / TARGET / "release/libwozmod_native.so", module)
+    subprocess.run(["objcopy", "--remove-section=.comment", str(module)], check=True)
     return module
 
 

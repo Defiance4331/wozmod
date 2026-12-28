@@ -165,15 +165,30 @@ def test_a_std_crate_rust_src_vendors_gets_its_licence_without_the_cargo_registr
     assert (part.version, part.licence, part.files) == ("0.34.0", "MIT OR Apache-2.0", [crate / "LICENSE-MIT"])
 
 
-def test_foreign_rpm_database_cannot_hide_the_actual_pacman_owner(tmp_path, monkeypatch):
-    file = tmp_path / "share/licenses/tool/COPYING"
-    file.parent.mkdir(parents=True)
-    file.write_text("terms", encoding="utf-8")
-    monkeypatch.setattr(notices.shutil, "which", lambda name: name)
-    answers = {"-Qqo": "tool", "-Qi": "Version : 2:1-1\nLicenses : MIT", "-Qql": str(file)}
+def test_mingw_runtime_part_reads_version_from_compiler_headers(tmp_path, monkeypatch):
+    """Bug: the Windows runtime notice drops or misparses MinGW-w64's concatenated __MINGW64_VERSION_STR macro, or
+    accepts an empty header expansion."""
+    licence = tmp_path / "COPYING.MinGW-w64-runtime.txt"
+    licence.write_text("MinGW-w64 runtime terms\n", encoding="utf-8")
+    monkeypatch.setattr(notices, "MINGW_LICENCE", licence)
+    outputs = iter(['\n  "14" "." "0" "." "0"\n', "\n"])
+    monkeypatch.setattr(notices.subprocess, "run",
+                        lambda args, **kwargs: notices.subprocess.CompletedProcess(args, 0, next(outputs), ""))
+    part = notices.mingw_runtime_part()
+    assert part == notices.Part("MinGW-w64 runtime", "14.0.0",
+                                "ZPL-2.1 and as COPYING.MinGW-w64-runtime.txt says", [licence])
+    with pytest.raises(SystemExit, match="__MINGW64_VERSION_STR"):
+        notices.mingw_runtime_part()
 
-    def run(args, **kwargs):
-        return notices.subprocess.CompletedProcess(args, int(args[0] == "rpm"), answers.get(args[1], ""))
 
-    monkeypatch.setattr(notices.subprocess, "run", run)
-    assert notices.system_package(tmp_path / "tool") == notices.Part("tool", "2:1-1", "MIT", [file])
+def test_staged_sysconfigdata_module_counts_as_python_runtime(tmp_path, monkeypatch):
+    """Bug: a rewritten _sysconfigdata module staged in PyInstaller's work folder sits outside sys.base_prefix and
+    aborts runtime notice generation as an unknown file."""
+    import sysconfig
+
+    monkeypatch.setattr(notices, "_python_parts", lambda collected, system: [])
+    staged = tmp_path / f"{sysconfig._get_sysconfigdata_name()}.py"
+    staged.write_text("build_time_vars = {}\n", encoding="utf-8")
+    workpath = _workpath(tmp_path, collect=[], pkg=[],
+                         pyz=[(sysconfig._get_sysconfigdata_name(), str(staged), "PYMODULE")])
+    assert notices.runtime_parts(notices.frozen(workpath), "linux") == []

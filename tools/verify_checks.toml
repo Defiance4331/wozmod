@@ -28,7 +28,7 @@ run = ["tests/test_runtime_build.py", "tests/test_runtime_guards.py", "tests/tes
 from = """#11 (88e0639), #12 (e4fed46) and #18 (bf81034) changed runtime/ and src/wozmod/runtime/guards.py; #20 (4bbb7f9)
 changed data/true_rate/, which the DLL build reads (src/wozmod/runtime/true_rate.py). e348400: the crash-log tests
 timed out in the release run. The DLL pin is no longer checked here: the release build writes it and verify release
-compares it with a fresh build (installer decision 55; it changed in 18 commits from 11-05 to 11-19)."""
+compares it with a fresh build (the pin otherwise churned on every runtime commit)."""
 
 [[row]]
 name = "the install end to end"

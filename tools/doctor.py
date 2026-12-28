@@ -23,8 +23,7 @@ import notices
 
 
 def owner():
-    library = subprocess.check_output(["x86_64-w64-mingw32-gcc", "-print-file-name=libmingwex.a"], text=True, encoding="utf-8")
-    part = notices.system_package(Path(library.strip()).resolve(strict=True))
+    part = notices.mingw_runtime_part()
     notices.render([], [part])
     return f"{part.name} {part.version}"
 

@@ -175,7 +175,7 @@ def lettering_file(root: Path | None = None) -> Path:
 
 
 def _lettering(lettering: Path) -> str:
-    """The bytes of the lettering.zip the install gives the step: a checkout's need not be the release's (decision 55),
+    """The bytes of the lettering.zip the install gives the step: a checkout's need not be the release's,
     so its pin would keep the art built from another one."""
     try:
         return _file_digest(lettering)

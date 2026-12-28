@@ -6,7 +6,7 @@
 Scratch requires --only scratch. Other top-level experiments stay private. Without --delete it
 deletes nothing and prints each candidate with its apparent size (reflinks and compression make the space freed
 smaller), its file count, its age and why it is one. --delete removes them one at a time, a few thousand entries at a
-time, and waits while the disk is busy or btrfs is stalled in a commit, so a large delete does not freeze the desktop.
+time, and waits while the disk is busy or btrfs is stalled in a commit, so a large delete does not stall interactive I/O.
 
 Kinds:
   runs             game test runs in work/runtime-tests/ older than --keep-days, except the newest --keep-runs
@@ -145,8 +145,8 @@ def busy(disks: set[str], seconds: float = 2.0) -> float:
 
 
 def stalled() -> bool:
-    """Whether any task waits in a btrfs transaction stall. /proc/pressure/io is no signal on this desktop: idle
-    terminal io_uring waits read as nearly 100% pressure."""
+    """Whether any task waits in a btrfs transaction stall. /proc/pressure/io is unreliable here: idle
+    io_uring waits can read as nearly 100% pressure."""
     for wchan in Path("/proc").glob("[0-9]*/wchan"):
         try:
             if wchan.read_text(encoding="utf-8").strip() in STALLS:

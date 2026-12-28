@@ -26,10 +26,10 @@ def test_one_session_excludes_private_text_and_torn_events(tmp_path):
     put(18, 4, 17, 3, 42)
     put(19, 8, 18, 999)
     data[19 * 64 + 60] = 0
-    data[-32:] = b"PRIVATE!".ljust(32)
+    data[-32:] = b"UNTRUSTED_TEXT!".ljust(32)
     (game / "session.bin").write_bytes(data)
-    (game / "runtime.log").write_text("PRIVATE", encoding="ascii")
-    (game / "previous.bin").write_bytes(b"PRIVATE")
+    (game / "runtime.log").write_text("UNTRUSTED_TEXT", encoding="ascii")
+    (game / "previous.bin").write_bytes(b"UNTRUSTED_TEXT")
     output = tmp_path / "out.txt"
     assert main(["report", "--game", str(tmp_path), "--output", str(output)]) == 0
     text = output.read_text(encoding="ascii")
@@ -41,7 +41,7 @@ def test_one_session_excludes_private_text_and_torn_events(tmp_path):
     assert details.index("row=42") < details.index("transition from=1")
     assert "1920" not in reports.read(tmp_path, "session", hardware=False)
     assert "character ID" not in reports.read(tmp_path, "session", gameplay=False)
-    assert "PRIVATE" not in text and "999" not in text
+    assert "UNTRUSTED_TEXT" not in text and "999" not in text
     assert "vendor=1234" in text
     short = reports.read(tmp_path, "session", hardware=False, gameplay=False)
     assert "1234" not in short and "107" not in short and "row=" not in short
@@ -57,20 +57,20 @@ def test_one_session_excludes_private_text_and_torn_events(tmp_path):
 
 def test_failure_never_exports_exception_or_paths(tmp_path, monkeypatch):
     monkeypatch.setattr(reports.remembered, "settings_path", lambda: tmp_path / "setup.json")
-    reports.failure("install", ["check"], PermissionError("PRIVATE"))
+    reports.failure("install", ["check"], PermissionError("UNTRUSTED_TEXT"))
     text = reports.read(None, "setup")
-    assert "check" in text and "permission" in text and "PRIVATE" not in text
-    reports.failure("install", ["check"], InstallError(f"{INPUTS['game'].label}: PRIVATE movie200: another mod changed"))
+    assert "check" in text and "permission" in text and "UNTRUSTED_TEXT" not in text
+    reports.failure("install", ["check"], InstallError(f"{INPUTS['game'].label}: UNTRUSTED_TEXT movie200: another mod changed"))
     text = reports.read(None, "setup")
-    assert "input=game" in text and "changed-movie200" in text and "PRIVATE" not in text
-    (tmp_path / "failure.txt").write_text("install check PRIVATE", encoding="ascii")
+    assert "input=game" in text and "changed-movie200" in text and "UNTRUSTED_TEXT" not in text
+    (tmp_path / "failure.txt").write_text("install check UNTRUSTED_TEXT", encoding="ascii")
     assert not reports.read(None, "setup")
 
 
 def test_setup_result_cannot_impersonate_an_earlier_failure(tmp_path, monkeypatch):
     monkeypatch.setattr(reports.remembered, "settings_path", lambda: tmp_path / "setup.json")
     with pytest.raises(FileNotFoundError), reports.track("install", None):
-        raise FileNotFoundError("PRIVATE")
+        raise FileNotFoundError("UNTRUSTED_TEXT")
     with reports.track("install", None):
         pass
     assert "missing" in reports.read(None, "setup")
@@ -83,7 +83,7 @@ def test_private_request_can_be_cancelled_without_reading_a_dump(tmp_path, monke
     marker = folder / "request.once"
     assert marker.is_file()
     dump = folder / "private.dmp"
-    dump.write_bytes(b"PRIVATE")
+    dump.write_bytes(b"UNTRUSTED_TEXT")
     assert not reports.read(tmp_path, "private")
     assert main(["private-dump", "--cancel"]) == 0
-    assert not marker.exists() and dump.read_bytes() == b"PRIVATE"
+    assert not marker.exists() and dump.read_bytes() == b"UNTRUSTED_TEXT"

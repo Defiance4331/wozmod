@@ -36,8 +36,8 @@ development files (1.0.5 or later), FFmpeg with libx264, ffprobe and mkvmerge.
 
 Use MinGW-w64 i686 for the proxy and x86_64 for the Windows installer. Put the
 cross tools and rustup on PATH. Install rust-src and rust-docs for the active
-toolchain. The Windows build reads the MinGW runtime licence from
-RPM, pacman or dpkg. Linux builds reject host libraries. A missing owner or licence stops packaging. Use
+toolchain. The Windows build reads the MinGW-w64 runtime version from the cross-compiler
+headers. Linux builds reject host libraries. A missing owner or licence stops packaging. Use
 `WOZMOD_FONT_PYTHON` to select Python with FontForge, Cairo, Pillow and NumPy.
 
 Focused tests run in one process. Verification shares available CPUs and limits

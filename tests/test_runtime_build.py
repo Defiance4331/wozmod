@@ -308,6 +308,14 @@ def test_repeated_dll_builds_do_not_add_wall_clock_timestamps(compiled, tmp_path
     assert (tmp_path / "again.dll").read_bytes() == compiled(TEST)
 
 
+@compiles
+def test_compiled_dll_strips_compiler_ident_and_debug_sections(compiled) -> None:
+    """Bug: the linked DLL keeps .rdata$zzz compiler banners or DWARF debug sections from static runtime libraries,
+    making the binary larger and dependent on host toolchain packaging."""
+    dll = compiled(RELEASE)
+    assert b"GCC:" not in dll and b".debug_" not in dll
+
+
 def test_dll_cache_reuses_identical_inputs_and_invalidates_on_header_or_define_change(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Bug: the DLL cache ignores header or define changes and serves a stale DLL, or never hits on identical inputs."""

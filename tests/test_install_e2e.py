@@ -67,10 +67,10 @@ def release_files(tmp_path_factory) -> dict[str, Path]:
 @pytest.fixture(scope="module")
 def release_ffmpeg(tmp_path_factory) -> Path:
     """A folder whose ffmpeg is the one the release carries: the proven program in work/release-assets/, checked
-    against packaging/pins.json (installer decision 56). Bug: the install runs this machine's ffmpeg, so its time
-    is not a player's (Fedora's, with 287 shared libraries loaded at every start, made the full install 410 s instead
-    of 280). Bug: it rebuilt the pinned program, so after a compiler update every fresh worktree's timed install failed
-    on bytes the recipe did not change."""
+    against packaging/pins.json. Bug: the install runs this machine's ffmpeg, so its time is not a player's
+    (a dynamically linked system ffmpeg loading hundreds of shared libraries at every start made the full install 410 s
+    instead of 280). Bug: it rebuilt the pinned program, so after a compiler update every fresh worktree's timed install
+    failed on bytes the recipe did not change."""
     spec = importlib.util.spec_from_file_location("pins", REPO / "packaging/pins.py")
     pins = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(pins)

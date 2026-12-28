@@ -139,8 +139,10 @@ cat > "$LAUNCHER/launcher.manifest" <<'MANIFEST'
 MANIFEST
 printf 'LANGUAGE 0, 0\n1 ICON "%s"\n1 24 "%s"\n' "$WORK/prefix/drive_c/wozmod-python/Lib/site-packages/PyInstaller/bootloader/images/icon-windowed.ico" \
   "$LAUNCHER/launcher.manifest" > "$LAUNCHER/launcher.rc"
+printf 'SECTIONS { /DISCARD/ : { *(.rdata$zzz) } } INSERT BEFORE .rdata;\n' > "$LAUNCHER/no-ident.ld"
 x86_64-w64-mingw32-windres "$LAUNCHER/launcher.rc" -O coff -o "$LAUNCHER/launcher.res"
-x86_64-w64-mingw32-gcc -Os -s -municode -mwindows -Wall -Wextra -Werror -Wl,--no-insert-timestamp \
+x86_64-w64-mingw32-gcc -Os -s -fno-ident -municode -mwindows -Wall -Wextra -Werror \
+  -Wl,-T,"$LAUNCHER/no-ident.ld",--no-insert-timestamp \
   -o "$LAUNCHER/wozmod-setup.exe" "$ROOT/packaging/setup_launcher.c" "$LAUNCHER/launcher.res"
 
 # 5. Our Windows ffmpeg and in-process voice encoder library: the proven binaries in the main checkout's

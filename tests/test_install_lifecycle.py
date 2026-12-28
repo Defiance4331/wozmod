@@ -97,8 +97,7 @@ def test_a_wrong_download_is_named_before_the_game_folder_is_hashed(game, tmp_pa
 
 def test_an_install_takes_a_dll_and_lettering_that_no_pin_names(tmp_path):
     """Bug: an install from a checkout refuses the checkout's own d3d9.dll or lettering.zip because a runtime or
-    lettering change moved it off the release pin, which only the release build writes (decision 55: the DLL pin
-    changed in 18 commits in two weeks for that alone)."""
+    lettering change moved it off the release pin, which only the release build writes."""
     own = tmp_path / "own"
     own.write_bytes(b"this checkout's build")
     assert [installer.check_input(name, own) for name in ("dll", "lettering")] == [None, None]

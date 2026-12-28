@@ -12,7 +12,7 @@ and packaging/build_windows.sh, which take all three from work/release-assets/:
 --build renders both files (32-bit MinGW-w64, for the DLL, the pinned renderer for the lettering, which
 reads the menu words from the donors); --dll and --lettering take files made before.
 Either way both land in work/release-assets/ and their pins in packaging/pins.json (packaging/pins.py), which the
-release commit carries: a release pins what it ships (installer decision 55). A changed DLL pin needs a play-test of
+release commit carries: a release pins what it ships. A changed DLL pin needs a play-test of
 that DLL before the release.
 """
 

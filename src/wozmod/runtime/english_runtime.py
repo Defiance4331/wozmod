@@ -29,6 +29,7 @@ from .text_room import ROOMS, WIDE
 
 COMPILER = "i686-w64-mingw32-gcc"
 DLL_BASE = 0x68000000
+NO_IDENT_LD = "SECTIONS { /DISCARD/ : { *(.rdata$zzz) } } INSERT BEFORE .rdata;\n"
 WIDTH_POINTER = 0x79BAC0
 ENGLISH, ONE_ROW, TWO_ROWS = 0, 1, 2
 
@@ -439,9 +440,9 @@ def _dll_cache_entry(compiler_path: str, flags: list[str], shader: str, header: 
 
 def compile_dll(output: Path, header: str, defines: tuple[str, ...] = (), *, cache: bool = True) -> None:
     """Compile with MinGW (i686-w64-mingw32-gcc; the release build pins what it builds, packaging/pins.py)."""
-    flags = ["-DREPORT_VERSION=" + __version__.replace(".", ","), "-std=c11", "-O2", "-Wall", "-Werror", "-shared", "-static-libgcc",
+    flags = ["-DREPORT_VERSION=" + __version__.replace(".", ","), "-std=c11", "-O2", "-s", "-fno-ident", "-Wall", "-Werror", "-shared", "-static-libgcc",
              "-fno-asynchronous-unwind-tables", *(f"-D{d}" for d in defines),
-             f"-Wl,--no-insert-timestamp,--kill-at,--disable-dynamicbase,--image-base,{DLL_BASE:#x}",
+             f"-Wl,-T,no-ident.ld,--no-insert-timestamp,--kill-at,--disable-dynamicbase,--image-base,{DLL_BASE:#x}",
              "-o", "d3d9.dll", "english_runtime.c", "-lgdi32", "-lole32", "-lkernel32", "-lsynchronization"]
     compiler_path = shutil.which(COMPILER)
     if compiler_path is None:
@@ -460,6 +461,7 @@ def compile_dll(output: Path, header: str, defines: tuple[str, ...] = (), *, cac
             shutil.copyfile(header_file, Path(tmp, header_file.name))
         Path(tmp, "soldier_shader.h").write_text(shader, encoding="ascii")
         Path(tmp, "enrt_data.h").write_text(header, encoding="utf-8")
+        Path(tmp, "no-ident.ld").write_text(NO_IDENT_LD, encoding="ascii")
         subprocess.run([COMPILER, *flags, "-fopt-info-ipa-optimized=ipa.txt"], cwd=tmp, check=True)
         unreachable = [line for line in Path(tmp, "ipa.txt").read_text(encoding="utf-8").splitlines()
                        if "__builtin_unreachable" in line]

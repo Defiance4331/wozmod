@@ -5,8 +5,8 @@
 #
 # OUT_DIR gets the program (ffmpeg-<VERSION>-linux or ffmpeg-<VERSION>-windows.exe), its SHA-256 and size for
 # packaging/pins.json, and the four source archives it was built from (packaging/FFMPEG-NOTICE.txt). The work happens in
-# work/ffmpeg-build/<target>/, rebuilt from scratch on every run. Needs, on Fedora: gcc, glibc-static, nasm, make,
-# pkg-config, autoconf, automake, libtool, curl, and for Windows ucrt64-gcc, ucrt64-winpthreads-static and wine.
+# work/ffmpeg-build/<target>/, rebuilt from scratch on every run. Needs: gcc, static glibc, nasm, make,
+# pkg-config, autoconf, automake, libtool, curl, and for Windows a UCRT MinGW x86_64 compiler, static winpthreads and wine.
 #
 # The sources are the ones the BtbN autobuild wozmod shipped before (autobuild-2026-09-30-13-08) was built from, and
 # the flags are its flags, so the voices come out byte for byte the same: FFmpeg's release/8.1 at n8.1.3-9, and the
@@ -33,35 +33,39 @@ SOXR_COMMIT=945b592b70470e29f917f4de89b4281fbbd540c0  # libsoxr 0.1.3 (the Sourc
 SOXR_URL=https://github.com/chirlu/soxr/archive/$SOXR_COMMIT.tar.gz
 SOXR_SHA256=ae970b44833c7dd2b088d5928b27c7f1796198ff5bc5386b90393aaf33e53d51
 
+WORK=$ROOT/work/ffmpeg-build/$TARGET
+PREFIX=$WORK/prefix
+
 case $TARGET in
   linux)
     HOST=x86_64-pc-linux-gnu CROSS= EXE= PROGRAM=ffmpeg-$VERSION-linux
-    CFLAGS="-static-libgcc -static-libstdc++ -O2 -pipe -fPIC -DPIC -D_FORTIFY_SOURCE=2 -fstack-protector-strong -fstack-clash-protection -pthread"
+    CFLAGS="-static-libgcc -static-libstdc++ -O2 -fno-ident -pipe -fPIC -DPIC -D_FORTIFY_SOURCE=2 -fstack-protector-strong -fstack-clash-protection -pthread"
     STAGE_CFLAGS="-fvisibility=hidden -fno-semantic-interposition"
     LDFLAGS="-static-libgcc -static-libstdc++ -O2 -pipe -fstack-protector-strong -fstack-clash-protection -Wl,-z,relro,-z,now -pthread -lm"
     TARGET_FLAGS=(--arch=x86_64 --target-os=linux --enable-pthreads)
     CMAKE_TARGET=()
-    EXE_LDFLAGS="-static" ;;
+    EXE_LDFLAGS="-static"
+    STRIP_FLAGS=(-R .comment) ;;
   windows)
     HOST=x86_64-w64-mingw32ucrt CROSS=$HOST- EXE=.exe PROGRAM=ffmpeg-$VERSION-windows.exe
-    CFLAGS="-static-libgcc -static-libstdc++ -O2 -pipe -D_FORTIFY_SOURCE=2 -fstack-protector-strong"
+    CFLAGS="-static-libgcc -static-libstdc++ -O2 -fno-ident -pipe -D_FORTIFY_SOURCE=2 -fstack-protector-strong"
     STAGE_CFLAGS="-fno-semantic-interposition"
     LDFLAGS="-static-libgcc -static-libstdc++ -O2 -pipe -fstack-protector-strong"
     TARGET_FLAGS=(--arch=x86_64 --target-os=mingw32 --cross-prefix="$CROSS" --enable-w32threads)
     CMAKE_TARGET=(-DCMAKE_SYSTEM_NAME=Windows -DCMAKE_SYSTEM_PROCESSOR=x86_64 -DCMAKE_C_COMPILER="${CROSS}gcc"
                   -DCMAKE_RC_COMPILER="${CROSS}windres")
-    EXE_LDFLAGS="-static -Wl,--no-insert-timestamp" ;;  # no link time in the PE header: the same bytes every build
+    EXE_LDFLAGS="-static -Wl,-T,$WORK/no-ident.ld,--no-insert-timestamp"  # no link time or ident strings in the PE image
+    STRIP_FLAGS=() ;;
   *) echo "usage: packaging/ffmpeg/build.sh linux|windows OUT_DIR" >&2; exit 2 ;;
 esac
 for tool in "${CROSS}gcc" nasm make cmake pkg-config autoreconf libtoolize curl sha256sum python3; do
   command -v "$tool" >/dev/null || { echo "missing $tool (see the header of this script)" >&2; exit 1; }
 done
 
-WORK=$ROOT/work/ffmpeg-build/$TARGET
-PREFIX=$WORK/prefix
 export LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=1790713770  # FFmpeg's commit time: no build date leaks into the program
 export PKG_CONFIG_LIBDIR=$PREFIX/lib/pkgconfig PKG_CONFIG_PATH=
 rm -rf "$WORK" && mkdir -p "$WORK/src" "$ROOT/work/ffmpeg-build/dl"
+printf 'SECTIONS { /DISCARD/ : { *(.rdata$zzz) } } INSERT BEFORE .rdata;\n' > "$WORK/no-ident.ld"
 
 fetch() {  # fetch URL SHA256: the archive, checked, under work/ffmpeg-build/dl/ (kept between runs)
   local file=$ROOT/work/ffmpeg-build/dl/${1##*/}
@@ -111,8 +115,9 @@ echo "$VERSION" > VERSION  # FFmpeg reads its version from here when the source 
   "${ENABLE[@]}" --extra-cflags=-I../../prefix/include --extra-ldflags=-L../../prefix/lib --extra-ldexeflags="$EXE_LDFLAGS" \
   --extra-libs=-lm \
   > "$WORK/configure.log"
+sed -i 's/^#define CC_IDENT .*/#define CC_IDENT "gcc"/' config.h
 make -j"$(nproc)" "ffmpeg$EXE" >/dev/null
-"${CROSS}strip" -o "$OUT/$PROGRAM" "ffmpeg$EXE"
+"${CROSS}strip" "${STRIP_FLAGS[@]}" -o "$OUT/$PROGRAM" "ffmpeg$EXE"
 # No path of this machine in the program: the same build on another machine gives the same bytes
 if grep -q -a -F "$ROOT" "$OUT/$PROGRAM"; then echo "$OUT/$PROGRAM holds the path $ROOT" >&2; exit 1; fi
 # Every component the install uses answers by its name (configure skips a wrong name without a word)

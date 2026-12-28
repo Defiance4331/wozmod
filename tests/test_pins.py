@@ -63,7 +63,7 @@ def test_a_binary_that_differs_from_the_pin_is_not_used(tmp_path, monkeypatch):
 
 def test_packaging_takes_the_proven_ffmpeg_and_never_builds_one(tmp_path, monkeypatch):
     """Bug: packaging rebuilds ffmpeg although its recipe did not change, so a compiler update ships unproven bytes
-    (decision 56: only a recipe change is rebuilt, by the README procedure)."""
+    (only a recipe change is rebuilt, by the README procedure)."""
     build = _load("build")
     monkeypatch.setattr(build, "WINDOWS", False)
     monkeypatch.setattr(build, "PLATFORM", "linux")

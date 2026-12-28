@@ -62,9 +62,8 @@ shows up there as a codec the trusted run did not list.
 ## A new build
 
 Only for a change to the recipe: the FFmpeg version, `components.json`, or the source of a library it bundles
-(libvorbis, libogg, libsoxr), with `build.sh` that names them. A compiler update is no reason: the 2026-11-19 rebuild
-with Fedora 45's compilers gave other bytes but the same outputs on every one of an install's 2,775 ffmpeg runs, on
-both systems.
+(libvorbis, libogg, libsoxr), with `build.sh` that names them. A compiler update is no reason: a rebuild with newer
+compilers gave other bytes but the same outputs on every one of an install's 2,775 ffmpeg runs, on both systems.
 
 1. Raise the build number in `VERSION` in `build.sh` (`8.1.3-wozmod1` → `8.1.3-wozmod2`) for any change to it or to
    `components.json`.

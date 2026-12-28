@@ -584,7 +584,7 @@ def test_report_saves_only_the_reviewed_session(shown, tmp_path, monkeypatch):
     from wozmod.install import reports
     from tkinter import filedialog
     win, root = shown
-    reports.failure("install", ["check"], PermissionError("PRIVATE"))
+    reports.failure("install", ["check"], PermissionError("UNTRUSTED_TEXT"))
     win.show_reports()
     root.update()
 
@@ -599,8 +599,8 @@ def test_report_saves_only_the_reviewed_session(shown, tmp_path, monkeypatch):
     button = next(w for w in widgets(dialog) if w.winfo_class() == "TButton" and w.cget("text") == "Save report…")
     path = tmp_path / "report.txt"
     monkeypatch.setattr(filedialog, "asksaveasfilename", lambda **kwargs: str(path))
-    reports.failure("install", ["art"], FileNotFoundError("PRIVATE"))
+    reports.failure("install", ["art"], FileNotFoundError("UNTRUSTED_TEXT"))
     button.invoke()
     exported = path.read_text(encoding="ascii")
     assert exported == preview
-    assert "permission" in exported and "PRIVATE" not in exported and "missing" not in exported
+    assert "permission" in exported and "UNTRUSTED_TEXT" not in exported and "missing" not in exported

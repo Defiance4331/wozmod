@@ -2,11 +2,11 @@
 beside its program, of each ffmpeg it carries, with ffmpeg's file name, and of the Dream voice separator's runtime
 (ONNX Runtime and its GPU plugin, with the wheels they come from) and the checkpoint its model is made from.
 
-Between releases nothing checks them: an install from a checkout takes the checkout's own files (installer decision
-55). packaging/release_assets.py writes the DLL and lettering pins from the files it builds, and the release commit
+Between releases nothing checks them: an install from a checkout takes the checkout's own files.
+packaging/release_assets.py writes the DLL and lettering pins from the files it builds, and the release commit
 carries them; `tools/verify.py release` builds both again and compares (tests/test_release_pins.py). ffmpeg changes
 only with its recipe, the FFmpeg version, packaging/ffmpeg/components.json or a bundled library's source, not with a
-compiler update (decision 56): the proven programs stay in the main checkout's work/release-assets/, and packaging
+compiler update: the proven programs stay in the main checkout's work/release-assets/, and packaging
 and the timed install test take them from there, checked against the pin, instead of building one. The voice
 fingerprint covers the staged programs and libraries (packaging/voice_program.py).
 """

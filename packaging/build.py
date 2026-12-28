@@ -39,6 +39,7 @@ PLATFORM = "windows" if WINDOWS else "linux"
 EXE = "wozmod.exe" if WINDOWS else "wozmod"
 SETUP = "wozmod-setup.exe" if WINDOWS else "wozmod-setup"
 BUILD = OUT / PLATFORM
+ZIP_TIMESTAMP = (1980, 1, 1, 0, 0, 0)
 
 
 def sha256(path: Path) -> str:
@@ -49,7 +50,7 @@ def sha256(path: Path) -> str:
 def prepare_ffmpeg() -> Path:
     """Our own static ffmpeg (packaging/ffmpeg/), the proven program packaging/pins.json pins: on Linux from the
     main checkout's work/release-assets/, for Windows as packaging/build_windows.sh staged it from there (Wine cannot
-    reach the main checkout's work/ by its path). Built only when its recipe changes (installer decision 56)."""
+    reach the main checkout's work/ by its path). Built only when its recipe changes."""
     if not WINDOWS:
         return pins.release_ffmpeg(PLATFORM)
     program = OUT / "ffmpeg" / PLATFORM / pins.ffmpeg_pin(PLATFORM)["file"]
@@ -203,6 +204,21 @@ def write_step_keys(stage: Path) -> None:
             raise SystemExit(f"the packaged {step} key does not match the files just built")
 
 
+def write_release_zip(stage: Path, zip_path: Path) -> None:
+    """Pack stage into zip_path with a fixed DOS timestamp so release archive metadata is deterministic."""
+    with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as bundle:
+        for path in sorted(stage.rglob("*")):
+            info = zipfile.ZipInfo.from_file(path, path.relative_to(stage.parent))
+            info.date_time = ZIP_TIMESTAMP
+            if info.is_dir():
+                info.compress_type = zipfile.ZIP_STORED
+                bundle.writestr(info, b"")
+            else:
+                info.compress_type = zipfile.ZIP_DEFLATED
+                with path.open("rb") as source, bundle.open(info, "w") as target:
+                    shutil.copyfileobj(source, target)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--assets", type=Path, required=True, help="folder with d3d9.dll and lettering.zip")
@@ -270,9 +286,7 @@ def main() -> int:
 
     write_step_keys(stage)
     zip_path = OUT / f"{name}.zip"
-    with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as bundle:
-        for path in sorted(stage.rglob("*")):
-            bundle.write(path, path.relative_to(stage.parent))
+    write_release_zip(stage, zip_path)
     if WINDOWS and (wrong := windows_imports.missing(zip_path) | windows_imports.differing(zip_path)):
         zip_path.unlink()
         raise SystemExit("the zip's libraries would not all load with its own DLLs (a DLL one imports is not where "

@@ -9,13 +9,18 @@ from __future__ import annotations
 
 import ast
 import hashlib
+import importlib.util
 import io
 import json
+import marshal
 import os
 import re
+import stat
+import struct
 import subprocess
 import tempfile
 import zipfile
+import zlib
 from pathlib import Path
 
 import check_comments
@@ -235,8 +240,42 @@ def test_no_data_points_into_the_warriors_orochi_pc_disc() -> None:
     assert found == []
 
 
+PYINSTALLER_MAGIC = b"MEI\x0c\x0b\x0a\x0b\x0e"
+PYINSTALLER_COOKIE = struct.Struct(">8siiii64s")
+PYINSTALLER_ENTRY = struct.Struct(">iIIIBc")
+FIXED_ZIP_TIME = (1980, 1, 1, 0, 0, 0)
+
+
+def _pyinstaller_members(data: bytes, prefix: str):
+    """(name, bytes) of every entry in a PyInstaller CArchive and its embedded PYZ archive."""
+    cookie = data.rfind(PYINSTALLER_MAGIC)
+    if cookie < 0 or len(data) - cookie < PYINSTALLER_COOKIE.size:
+        return
+    _, pkg_len, toc_pos, toc_len, _, _ = PYINSTALLER_COOKIE.unpack_from(data, cookie)
+    pkg_start = cookie + PYINSTALLER_COOKIE.size - pkg_len
+    if pkg_start < 0 or toc_pos < 0 or pkg_start + toc_pos + toc_len > len(data):
+        return
+    pos, end = pkg_start + toc_pos, pkg_start + toc_pos + toc_len
+    while pos < end:
+        entry_len, dpos, dlen, _, flag, typ = PYINSTALLER_ENTRY.unpack_from(data, pos)
+        if entry_len <= PYINSTALLER_ENTRY.size or pos + entry_len > end:
+            break
+        name = data[pos + PYINSTALLER_ENTRY.size:pos + entry_len].rstrip(b"\x00").decode("utf-8", "replace")
+        pos += entry_len
+        raw = data[pkg_start + dpos:pkg_start + dpos + dlen]
+        if flag == 1:
+            raw = zlib.decompress(raw)
+        yield f"{prefix}{name}", raw
+        if typ == b"z" and raw.startswith(b"PYZ\x00"):
+            toc_offset = struct.unpack_from("!i", raw, 8)[0]
+            toc = marshal.loads(raw[toc_offset:])
+            items = toc.items() if isinstance(toc, dict) else toc
+            for mod_name, (_, mpos, mlen) in items:
+                yield f"{prefix}{name}!{mod_name}", zlib.decompress(raw[mpos:mpos + mlen])
+
+
 def _members(archive: zipfile.ZipFile, prefix: str = ""):
-    """(name, bytes) of every member, nested zips opened in place."""
+    """(name, bytes) of every member, nested zips and PyInstaller archives opened in place."""
     for name in archive.namelist():
         data = archive.read(name)
         if name.lower().endswith(".zip"):
@@ -244,6 +283,8 @@ def _members(archive: zipfile.ZipFile, prefix: str = ""):
                 yield from _members(inner, f"{prefix}{name}!")
         else:
             yield prefix + name, data
+            if PYINSTALLER_MAGIC in data:
+                yield from _pyinstaller_members(data, f"{prefix}{name}!")
 
 
 def _pinned_speech_file(name: str, data: bytes) -> bool:
@@ -288,30 +329,130 @@ def _build_machine_paths(release: Path) -> list[str]:
         return [name for name, data in _members(archive) if found.search(data)]
 
 
+def _synthetic_pyinstaller(modules: dict[str, bytes]) -> bytes:
+    """Minimal executable carrying a PyInstaller CArchive with a compressed PYZ.pyz holding modules."""
+    body, toc = bytearray(b"PYZ\x00\x00\x00\x00\x00\x00\x00\x00\x00"), {}
+    for name, payload in modules.items():
+        compressed = zlib.compress(payload)
+        toc[name] = (0, len(body), len(compressed))
+        body.extend(compressed)
+    struct.pack_into("!i", body, 8, len(body))
+    body.extend(marshal.dumps(toc))
+    pyz = bytes(body)
+    entry_name = b"PYZ.pyz\x00"
+    entry_len = PYINSTALLER_ENTRY.size + len(entry_name)
+    entry = PYINSTALLER_ENTRY.pack(entry_len, 0, len(pyz), len(pyz), 0, b"z") + entry_name
+    pkg_len = len(pyz) + len(entry) + PYINSTALLER_COOKIE.size
+    cookie = PYINSTALLER_COOKIE.pack(PYINSTALLER_MAGIC, pkg_len, len(pyz), len(entry), 314, b"libpython")
+    return b"\x7fELFstub" + pyz + entry + cookie
+
+
 def test_the_machine_path_scan_reads_nested_zips_utf16_and_symbol_names(tmp_path) -> None:
-    """Bug: the release scan reads only the zip's own members, only UTF-8, or only paths with their slashes, so a path
-    in base_library.zip, one a Windows library keeps as UTF-16, or one a linker spelled with underscores ships."""
+    """Bug: the release scan reads only the zip's own members, skips PyInstaller's compressed PYZ modules, checks only
+    UTF-8, or checks only paths with their slashes, so a path in base_library.zip, a frozen _sysconfigdata module, one
+    a Windows library keeps as UTF-16, or one a linker spelled with underscores ships."""
     machine = Path.home().as_posix()
     inner = io.BytesIO()
     with zipfile.ZipFile(inner, "w") as nested:
         nested.writestr("lib.pyd", b"MZ" + f"{machine}/src/lib.rs".encode("utf-16-le"))
         nested.writestr("clean.txt", b"no path here")
+    frozen = _synthetic_pyinstaller({"_sysconfigdata_test": f"BINDIR={machine}/.local/python".encode(),
+                                     "clean_mod": b"no path here"})
     release = tmp_path / "release.zip"
     with zipfile.ZipFile(release, "w") as archive:
+        archive.writestr("wozmod/wozmod", frozen)
         archive.writestr("wozmod/_internal/base_library.zip", inner.getvalue())
         archive.writestr("wozmod/_internal/lib.so", b"\x7fELF" + f"{machine}/.cargo/registry".encode())
         archive.writestr("wozmod/_internal/other.pyd", b"MZ_head_" + f"{machine}/build/x.lib".replace("/", "_").encode())
         archive.writestr("wozmod/LICENSE", b"GPL")
-    assert _build_machine_paths(release) == ["wozmod/_internal/base_library.zip!lib.pyd", "wozmod/_internal/lib.so",
-                                             "wozmod/_internal/other.pyd"]
+    assert _build_machine_paths(release) == [
+        "wozmod/wozmod!PYZ.pyz!_sysconfigdata_test",
+        "wozmod/_internal/base_library.zip!lib.pyd",
+        "wozmod/_internal/lib.so",
+        "wozmod/_internal/other.pyd",
+    ]
 
 
 @pytest.mark.skipif(not os.environ.get("WOZMOD_RELEASE"), reason="set WOZMOD_RELEASE to release zips (os.pathsep list)")
 def test_release_zips_carry_no_build_machine_paths() -> None:
-    """Bug: a library in the release keeps the absolute source paths its compiler saw (rustc's panic messages, C's
-    __FILE__, the linker's symbol names), so it depends on where it was built; native/.cargo/config.toml maps them."""
+    """Bug: a library or frozen module in the release keeps absolute paths from the build machine (rustc's panic
+    messages, C's __FILE__, linker symbol names, or Python's _sysconfigdata), so it depends on where it was built."""
     found = [f"{release}!{name}" for release in os.environ["WOZMOD_RELEASE"].split(os.pathsep)
              for name in _build_machine_paths(Path(release))]
+    assert found == []
+
+
+def _non_fixed_zip_times(release: Path) -> list[str]:
+    """Release zip members whose DOS timestamp is not pinned to FIXED_ZIP_TIME."""
+    with zipfile.ZipFile(release) as archive:
+        return [f"{info.filename} ({info.date_time})" for info in archive.infolist() if info.date_time != FIXED_ZIP_TIME]
+
+
+def test_release_zip_packer_pins_timestamps_and_keeps_executable_bits(tmp_path) -> None:
+    """Bug: packaging/build.py packs release zips with local file modification times or drops executable mode bits,
+    making archives vary across builds or breaking scripts on Linux."""
+    spec = importlib.util.spec_from_file_location("packaging_build", REPO / "packaging/build.py")
+    build = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(build)
+    stage = tmp_path / "wozmod-test"
+    (stage / "sub").mkdir(parents=True)
+    launcher = stage / "wozmod-setup"
+    launcher.write_text("#!/bin/sh\n", encoding="utf-8")
+    launcher.chmod(0o755)
+    data = stage / "sub/info.txt"
+    data.write_text("hello", encoding="utf-8")
+    data.chmod(0o644)
+    os.utime(launcher, (1_700_000_000, 1_700_000_000))
+    os.utime(data, (1_700_000_000, 1_700_000_000))
+    archive_path = tmp_path / "out.zip"
+    build.write_release_zip(stage, archive_path)
+    assert _non_fixed_zip_times(archive_path) == []
+    with zipfile.ZipFile(archive_path) as archive:
+        assert archive.read("wozmod-test/sub/info.txt") == b"hello"
+        if os.name == "posix":
+            mode = stat.S_IMODE(archive.getinfo("wozmod-test/wozmod-setup").external_attr >> 16)
+            assert mode & 0o111 == 0o111
+
+
+@pytest.mark.skipif(not os.environ.get("WOZMOD_RELEASE"), reason="set WOZMOD_RELEASE to release zips (os.pathsep list)")
+def test_release_zips_use_fixed_timestamps() -> None:
+    """Bug: a release zip stores local modification times instead of FIXED_ZIP_TIME, so identical inputs pack to
+    different archive bytes depending on when and where the build ran."""
+    found = [f"{release}!{entry}" for release in os.environ["WOZMOD_RELEASE"].split(os.pathsep)
+             for entry in _non_fixed_zip_times(Path(release))]
+    assert found == []
+
+
+def _compiler_metadata(release: Path) -> list[str]:
+    """Own compiled release binaries (d3d9.dll, wozmod-setup.exe, wozmod_native*) still carrying GCC ident or DWARF
+    debug sections."""
+    found = []
+    with zipfile.ZipFile(release) as archive:
+        for name, data in _members(archive):
+            base = Path(name).name.lower()
+            if base in ("d3d9.dll", "wozmod-setup.exe") or base.startswith("wozmod_native"):
+                if b"GCC:" in data or b".debug_" in data:
+                    found.append(name)
+    return found
+
+
+def test_compiler_metadata_scan_catches_ident_and_debug_in_own_binaries_only(tmp_path) -> None:
+    """Bug: the scan misses GCC ident banners or DWARF sections in our own compiled binaries, or flags third-party
+    libraries we do not compile."""
+    release = tmp_path / "release.zip"
+    with zipfile.ZipFile(release, "w") as archive:
+        archive.writestr("wozmod/_internal/d3d9.dll", b"MZ" + b"GCC: (GNU) 16.0")
+        archive.writestr("wozmod/wozmod-setup.exe", b"MZ" + b".debug_info")
+        archive.writestr("wozmod/_internal/wozmod_native.so", b"\x7fELFclean")
+        archive.writestr("wozmod/_internal/libpython3.14.so.1.0", b"\x7fELFGCC: (GNU) 15.2.0")
+    assert _compiler_metadata(release) == ["wozmod/_internal/d3d9.dll", "wozmod/wozmod-setup.exe"]
+
+
+@pytest.mark.skipif(not os.environ.get("WOZMOD_RELEASE"), reason="set WOZMOD_RELEASE to release zips (os.pathsep list)")
+def test_release_binaries_strip_compiler_metadata() -> None:
+    """Bug: our own compiled release binaries keep host compiler ident strings or DWARF debug sections."""
+    found = [f"{release}!{name}" for release in os.environ["WOZMOD_RELEASE"].split(os.pathsep)
+             for name in _compiler_metadata(Path(release))]
     assert found == []
 
 def _donor_strings(root: Path) -> set[str]:
