@@ -280,3 +280,21 @@ def test_removed_or_repeated_parameters_cannot_be_covered_by_another_case(tmp_pa
             verify.complete(tmp_path, selection, required)
     (slow / "nodes.json").write_text('["tests/test_a.py::test_value[2]"]', encoding="utf-8")
     verify.complete(tmp_path, selection, required)
+
+
+def test_explicitly_retired_cases_must_match_the_actual_removals(tmp_path):
+    """Bug: --allow-removed lets a stale or unknown nodeid pass silently, or lets an unlisted missing case slip by."""
+    fast = tmp_path / "fast"
+    fast.mkdir()
+    selection = {"fast": ["tests"], "slow": [], "windows": False}
+    (fast / "nodes.json").write_text('["tests/test_a.py::test_keep"]', encoding="utf-8")
+    required = {"tests/test_a.py::test_keep", "tests/test_a.py::test_retired"}
+    verify.complete(tmp_path, selection, required, allow_removed=["tests/test_a.py::test_retired"])
+    with pytest.raises(SystemExit, match="retired cases not in baseline"):
+        verify.complete(tmp_path, selection, required,
+                        allow_removed=["tests/test_a.py::test_retired", "tests/test_a.py::test_unknown"])
+    with pytest.raises(SystemExit, match="retired cases still present"):
+        verify.complete(tmp_path, selection, required,
+                        allow_removed=["tests/test_a.py::test_retired", "tests/test_a.py::test_keep"])
+    with pytest.raises(SystemExit, match="required cases missing"):
+        verify.complete(tmp_path, selection, required, allow_removed=[])

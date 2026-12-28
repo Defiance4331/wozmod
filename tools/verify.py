@@ -562,7 +562,7 @@ def baseline(repo, base, temp):
     return set(json.loads(cache.read_bytes()))
 
 
-def complete(out, selection, expected):
+def complete(out, selection, expected, allow_removed=()):
     targets = set(selection["fast"] + selection["slow"])
     required = {node for node in expected if "tests" in targets or node.split("::")[0] in targets
                 or node in targets or node.partition("[")[0] in targets}
@@ -573,7 +573,12 @@ def complete(out, selection, expected):
             if seen.intersection(nodes) or len(set(nodes)) != len(nodes):
                 raise SystemExit(f"verify: duplicate cases in {phase}")
             seen.update(nodes)
-    if missing := sorted(required - seen):
+    allowed = set(allow_removed)
+    if unknown := sorted(allowed - required):
+        raise SystemExit(f"verify: retired cases not in baseline: {unknown[:10]}")
+    if present := sorted(allowed & seen):
+        raise SystemExit(f"verify: retired cases still present in candidate: {present[:10]}")
+    if missing := sorted(required - seen - allowed):
         raise SystemExit(f"verify: required cases missing from candidate: {missing[:10]}")
     if selection["windows"]:
         windows_nodes = set(json.loads((out / "windows/nodes.json").read_bytes()))
@@ -581,7 +586,7 @@ def complete(out, selection, expected):
             raise SystemExit("verify: Windows and Linux collected different cases")
 
 
-def execute(repo, tree, selection, *, replay=False, base=None):
+def execute(repo, tree, selection, *, replay=False, base=None, allow_removed=()):
     if selection["unknown"]:
         raise SystemExit(f"verify: classify these paths first: {selection['unknown']}")
     if missing := [name for name, (_, stamp) in input_identity(repo, selection).items() if stamp is None]:
@@ -636,7 +641,7 @@ def execute(repo, tree, selection, *, replay=False, base=None):
             results["windows"] = windows(repo, folder, out / "windows")
             print("windows", results["windows"]["summary"], flush=True)
         if results and all(r["verdict"] == "pass" for r in results.values()):
-            complete(out, selection, expected)
+            complete(out, selection, expected, allow_removed)
     if not results:
         raise SystemExit("verify: no tests selected")
     return results
@@ -732,7 +737,7 @@ def receipt(repo, base, tree, selection):
     return work(repo) / "verify/passed" / hashlib.sha256(payload.encode()).hexdigest(), payload
 
 
-def verify_commit(repo, base, tree, selection, rerun):
+def verify_commit(repo, base, tree, selection, rerun, allow_removed=()):
     path, payload = receipt(repo, base, tree, selection)
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.with_suffix(".lock").open("a") as lock:
@@ -741,7 +746,8 @@ def verify_commit(repo, base, tree, selection, rerun):
             print("Already verified", tree)
             return 0
         path.unlink(missing_ok=True)
-        if any(r["verdict"] != "pass" for r in execute(repo, tree, selection, base=base).values()):
+        if any(r["verdict"] != "pass" for r in execute(repo, tree, selection, base=base,
+                                                       allow_removed=allow_removed).values()):
             return 1
         if git(repo, "rev-parse", MAIN) != base:
             raise SystemExit("verify: main moved, rebase and verify again")
@@ -805,12 +811,16 @@ def main(argv):
                         "receipt main needs to move to it; without it, a run tests the working tree and cannot authorize a landing")
     parser.add_argument("--plan", action="store_true", help="print the checks and missing inputs, and run nothing")
     parser.add_argument("--rerun", action="store_true", help="with --commit: run again despite a current receipt")
+    parser.add_argument("--allow-removed", action="append", default=[], metavar="NODEID",
+                        help="name a baseline test nodeid intentionally removed in this candidate (repeatable)")
     parser.add_argument("mode", nargs="?", choices=["ref", "release"], help="ref: build the named steps and run the tests "
                         "that read them; release: the full suite, only at docs/building.md's release step")
     parser.add_argument("steps", nargs="*", help="with ref: text, voices or art (default: all three)")
     args = parser.parse_args(argv)
     if (args.mode and args.commit) or (args.rerun and not args.commit):
         parser.error("use --rerun with --commit, and ref or release separately")
+    if args.allow_removed and args.mode:
+        parser.error("use --allow-removed without ref or release")
     if args.steps and (args.mode != "ref" or set(args.steps) - set(STEPS)):
         parser.error("ref accepts text, voices and art")
     if args.mode == "release":
@@ -829,8 +839,9 @@ def main(argv):
                 print(f"Missing required input {name}")
         return int(bool(selection["unknown"]))
     if args.commit:
-        return verify_commit(repo, base, tree, selection, args.rerun)
-    return int(any(r["verdict"] != "pass" for r in execute(repo, tree, selection).values()))
+        return verify_commit(repo, base, tree, selection, args.rerun, args.allow_removed)
+    return int(any(r["verdict"] != "pass" for r in execute(repo, tree, selection,
+                                                           allow_removed=args.allow_removed).values()))
 
 
 if __name__ == "__main__":
