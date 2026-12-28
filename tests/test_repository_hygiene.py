@@ -424,26 +424,28 @@ def test_release_zips_use_fixed_timestamps() -> None:
 
 
 def _compiler_metadata(release: Path) -> list[str]:
-    """Own compiled release binaries still carrying GCC ident or DWARF debug sections."""
+    """Own compiled release binaries still carrying GCC ident strings or C DWARF debug sections."""
     found = []
     with zipfile.ZipFile(release) as archive:
         for name, data in _members(archive):
             base = Path(name).name.lower()
-            if (base in ("d3d9.dll", "wozmod-setup.exe", "ffmpeg", "ffmpeg.exe")
-                    or base.startswith(("wozmod_native", "wozmod_voice", "libwozmod_voice"))):
+            if base in ("d3d9.dll", "wozmod-setup.exe"):
                 if b"GCC:" in data or b".debug_" in data:
+                    found.append(name)
+            elif base in ("ffmpeg", "ffmpeg.exe") or base.startswith(("wozmod_native", "wozmod_voice", "libwozmod_voice")):
+                if b"GCC:" in data:
                     found.append(name)
     return found
 
 
 def test_compiler_metadata_scan_catches_ident_and_debug_in_own_binaries_only(tmp_path) -> None:
-    """Bug: the scan misses GCC ident banners or DWARF sections in our own compiled binaries, or flags third-party
-    libraries we do not compile."""
+    """Bug: the scan misses GCC ident banners or C DWARF sections in our own compiled binaries, false-positives on
+    Rust std's .debug_abbrev string constants in wozmod_native, or flags third-party libraries we do not compile."""
     release = tmp_path / "release.zip"
     with zipfile.ZipFile(release, "w") as archive:
         archive.writestr("wozmod/_internal/d3d9.dll", b"MZ" + b"GCC: (GNU) 16.0")
         archive.writestr("wozmod/wozmod-setup.exe", b"MZ" + b".debug_info")
-        archive.writestr("wozmod/_internal/wozmod_native.so", b"\x7fELFclean")
+        archive.writestr("wozmod/_internal/wozmod_native.so", b"\x7fELF.debug_abbrev")
         archive.writestr("wozmod/_internal/libpython3.14.so.1.0", b"\x7fELFGCC: (GNU) 15.2.0")
     assert _compiler_metadata(release) == ["wozmod/_internal/d3d9.dll", "wozmod/wozmod-setup.exe"]
 
