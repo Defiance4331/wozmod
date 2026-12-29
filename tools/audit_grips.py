@@ -265,13 +265,14 @@ def action_scan(sc, bank, act, clip, rate, out):
                         if not np.isfinite(d[:, 0]).all() or np.isfinite(d[:, 1]).any():
                             record("plate", 1, t, h, s)
                     if (
-                        sc.w == 32
-                        or (sc.w, sc.t, h) == (33, 3, 41)
+                        sc.w in (10, 13, 20, 32, 33, 37, 38, 40, 57, 59, 77, 90, 91)
                         or (sc.w, h) in ((42, 41), (46, 40), (65, 41))
                         or (sc.w, act, h) == (64, 216, 40)
                     ):
                         points = sc.hand(h, local).reshape(-1, 3)
-                        if not surrounds_shaft(points, cross_handle=sc.w == 32):
+                        if not surrounds_shaft(points, cross_handle=sc.w == 32) or (
+                            sc.w == 13 and not surrounds_shaft(points, cross_handle=True)
+                        ):
                             record("wrap", 1, t, h, s)
                     if sc.w == 93:
                         cov = coverage(sc.hand(h, local))
