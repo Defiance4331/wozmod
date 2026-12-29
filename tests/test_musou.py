@@ -144,4 +144,21 @@ def test_installed_grips_extend_only_the_animation_directory(tmp_path, built):
         for pos in (8, 12, 16):
             assert bank[musou.word(bank, pos) :] == original[musou.word(original, pos) :]
         for i in range(first, count):
-            assert musou.tracks(musou.clip_data(bank, i)), (slot, i)
+            fitted = musou.tracks(musou.clip_data(bank, i))
+            assert fitted, (slot, i)
+            if slot == 42:
+                source = musou.word(original, 16) + 18 + 36 * action
+                stock_clip = struct.unpack_from("<H", original, source)[0]
+                assert_cao_pi_blades(musou.tracks(musou.clip_data(original, stock_clip))[39], fitted[39])
+
+
+def assert_cao_pi_blades(stock, fitted):
+    """The second sword is relative to the first. Keep the hilt join until the split and the entire turn."""
+    assert fitted[:4] == stock[:4]
+    for axis, (values, ends) in enumerate(fitted[4:], 4):
+        start = 0
+        for coefficients, end in zip(values, ends, strict=True):
+            if start >= 2 / 60:
+                break
+            assert coefficients == pytest.approx(musou.basis(stock[axis], 0, start, end), abs=1e-5)
+            start = end
