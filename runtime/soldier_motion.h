@@ -1,8 +1,10 @@
-/** The game's motion tables: 36-byte entries by set and motion, and the animation clip an entry names. */
+/** The game's motion tables: 36-byte entries by set and motion, and the animation clip an entry names. NULL past the end
+    of a set, whose head has the count at +8 (0x4089FE). */
 static const u8 *pe_entry_of(unsigned set, unsigned motion)
 {
-    const u8 *table = set < 256 ? RP(0x8f3048 + set * 0x14d8, 8) : NULL;
-    return table && motion < 1024 ? table + 36 * motion : NULL;
+    const u8 *head = set < 256 ? RP(0x8f3048 + set * 0x14d8, 4) : NULL;
+    const u8 *table = head ? RP(0x8f3048 + set * 0x14d8, 8) : NULL;
+    return table && motion < RWORD(head, 8) ? table + 36 * motion : NULL;
 }
 /** The number of an entry without a clip. 0x41C0B0 reads past its table with it. */
 #define NO_CLIP 0xFFFF

@@ -135,6 +135,7 @@ ALWAYS_HOOKS = [
     _hook(0x46AD69, "8a83ed0e0000", 183, 0, "ATTACHMENT_OPACITY", resume=NEXT),
     _hook(0x577C6D, "6a006890000000", 184, None, "BAR_SHELL"),
     _hook(0x5B6430, "5356578bf1", 185, None, "MODEL_SUBMIT"),
+    _hook(0x5B2A70, "6aff684ab26b00", 208, None, "FADED_CHARACTERS"),
     _hook(0x4406DF, "8d54242c52", 186, None, "FORMATION_APPLIED"),
     _hook(0x440658, "f686bc00000060", 187, 0, "SPAWN_ANCHOR", resume=0x440673),
     _hook(0x440626, "83c420f686bc0000000c", 188, None, "IDLE_INITIALIZED"),

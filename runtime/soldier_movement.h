@@ -121,7 +121,7 @@ static int cell_open(const float *map)
 /** Where a member is and what it plays. A mounted one plays motion at mframe, on a horse that plays gait at gait_frame.
     flags are the unit flags 0x44C210 reads. stood: y already is its height. sx, sz is the game's own spot, before
     refused_spot. frame_off is added to the idle clock. motion and mframe hold while running or busy, and mframe of
-    motion 5 is unwrapped. blend is the change he is in. */
+    motion 5 is unwrapped. blend is the change he is in. drawn: motion is one of a drawn fight. */
 struct spot {
     float x, y, z;
     u32 flags;
@@ -134,7 +134,7 @@ struct spot {
     float frame_off;
     float sx, sz;
     u16 motion;
-    u8 busy;
+    u8 busy, drawn;
     float mframe;
     u16 gait;
     float gait_frame;
@@ -280,6 +280,25 @@ static void formation_upto(unsigned i, unsigned last, struct spot *out)
         out[j] = member_spot(i, j, out);
 }
 
+/** A man's part in a drawn fight. foe: which man of squad target he fights, from 1, or 0. fights: the game's rules lead
+    him (soldier_stand_in.h). struck: a blow has met him. landed: his own has met his foe. */
+struct bout {
+    unsigned opponent;
+    u16 target;
+    u8 foe, fights, struck, landed;
+};
+/** A squad's fight: whom it has as its target, which its men fight, and for how many steps it has fought. on: it is drawn
+    closer. held: for how many more steps it stays where it is, as something was in its way. yaw: how its line stands. */
+struct fight {
+    unsigned target, steady, held;
+    int on;
+    float yaw;
+};
+/** A circle round the men of a squad, as of step clock. */
+struct spread {
+    u32 clock;
+    float x, z, reach;
+};
 /** A member of a squad off the field. slot is its formation slot, which a swap changes, not its index. Positions are
     world units, but requested, wpx and wpz are map x, z. state is 0 standing, 1 in a run start, 2 running. L holds the
     last frame of motions 1 to 5, or -1. pivot is the posed body from the root. frame_off is added to the idle clock.
@@ -287,7 +306,8 @@ static void formation_upto(unsigned i, unsigned last, struct spot *out)
     along: follow_squad has it going to its place in the squad. found: how (enum way), as of step looked. It waits while
     WAY_SHUT and its place is at way. blocked: something was in its way. held: for how many steps that has stopped it,
     less a quarter of those since. marches: the squad's march carries the leader. astray: he left its line for something
-    in the way, and walks back to it. in_step: a follower goes the way and at the pace of the squad's march. */
+    in the way, and walks back to it. in_step: a follower goes the way and at the pace of the squad's march. moved_root:
+    a motion of his fight began or ended in this step, and his root went to where his body was. */
 struct kept_member {
     unsigned identity;
     float x, y, z, yaw, frame_off;
@@ -317,11 +337,14 @@ struct kept_member {
     float steps_frame;
 
     struct pe_busy busy;
+    struct bout bout;
+    u8 moved_root;
 };
 /** A squad off the field; tick is 0 when it has no record. ax, az is squad+0x30 at the despawn in map x, z, wx, wz the
     same in world units, and pax, paz where the body last saw it. bx, by, bz is where the leader stood, place where the
     squad position has him now, and pox, poz how far pushes and walls hold him from there, at most his arrival radius
-    unless he is astray. march is how far it goes in a step in world x and z, over the last steps. */
+    unless he is astray. march is how far it goes in a step in world x and z, over the last steps. drawn is how far from its
+    record the squad is drawn in map x, z (soldier_fight.h), and ahead how far that took it in this step, if it drifts. */
 struct kept {
     u32 tick, leader, troop, n;
     float ax, az, yaw;
@@ -331,6 +354,10 @@ struct kept {
     float pax, paz;
     u32 body_seen;
     float place[3], march[2], pox, poz;
+    float drawn[2], ahead[2];
+    int drifts;
+    struct fight fight;
+    struct spread spread;
     struct kept_member m[13];
 };
 
@@ -374,6 +401,7 @@ static void clear_owners(void);
 static void forget_targets(void);
 static void forget_squad(unsigned i);
 static void show_squad(unsigned i);
+static void forget_fallen(void);
 static void note_field(unsigned i, unsigned j, const u8 *a);
 static void forget_kept(void)
 {
@@ -385,7 +413,7 @@ static void forget_kept(void)
     memset(&step, 0, sizeof step);
     for (unsigned i = 0; i < SQUADS; i++)
         forget_squad(i);
-    forget_targets();
+    forget_targets(), forget_fallen();
 }
 
 /** unit+0x90 as the spawn sets it (0x4400DC), in world units per 60 Hz period. */
@@ -398,6 +426,15 @@ static float walk_speed(const u8 *record, u32 flags)
     else
         v = (double)s16 * *(const double *)0x6ce890;
     return unit_speed(v);
+}
+
+/** unit+0x94, the speed a jump begins with, as the spawn sets it (0x4400DC). */
+static float jump_speed(const u8 *record, u32 flags)
+{
+    short s16 = *(const short *)(record + 0x16);
+    float v = (float)((flags & 0x208000 ? s16 : s16 / 3 + 0x50) * *(const double *)0x6ce890);
+    const float most = *(const float *)0x6ce85c;
+    return v > most ? most : v < 1 ? 1 : v;
 }
 
 /** The square of the distance at which a unit has arrived (0x44BB20). */
@@ -765,21 +802,34 @@ static void stand_after(unsigned i, unsigned j, struct kept_member *m, unsigned 
         start_blend(&m->blend, set, motion, frame, 0, 0), frame = 0;
     m->frame_off = idle_offset(frame, &m->blend, now + 1, i, j);
 }
-static struct spot walker_spot(const struct kept *k, unsigned j)
+/** The height m is at: in the air, or on his ground. */
+static float height_of(const struct kept_member *m)
+{
+    return m->busy.active && m->busy.airborne ? m->busy.y : m->y;
+}
+static struct spot spot_of(const struct kept_member *m)
 {
     struct spot r = {0};
-    const struct kept_member *m = k->m + j;
-    r.x = m->x, r.y = m->y, r.z = m->z, r.yaw = m->yaw;
+    r.x = m->x, r.y = height_of(m), r.z = m->z, r.yaw = m->yaw;
     r.mounted = m->mounted;
     r.stood = 1, r.frame_off = m->frame_off;
     r.motion = steps_of(m), r.running = r.motion != 0, r.blend = m->blend;
     r.mframe = m->state == 1 ? m->start_frame : m->run_frame;
     if (m->mounted)
-        r.running = 0, r.motion = m->ride.seat, r.mframe = m->ride.seat_frame, r.gait = m->ride.gait,
-        r.gait_frame = m->ride.gait_frame;
+        r.running = 0, r.motion = m->ride.seat, r.drawn = m->ride.drawn,
+        r.mframe = m->ride.seat_frame, r.gait = m->ride.gait, r.gait_frame = m->ride.gait_frame;
     if (m->busy.active)
-        r.busy = 1, r.running = 0, r.motion = m->busy.motion, r.mframe = m->busy.frame;
+        r.busy = 1, r.drawn = m->busy.drawn, r.running = 0, r.motion = m->busy.motion, r.mframe = m->busy.frame;
     return r;
+}
+static struct spot walker_spot(const struct kept *k, unsigned j)
+{
+    return spot_of(k->m + j);
+}
+/** Whether m left the field in the air, and falls to the ground that was under him there. */
+static int thrown(const struct kept_member *m)
+{
+    return m->busy.active && m->busy.airborne && !m->busy.plays_on;
 }
 
 /** How far up a man steps in one tick of the game's own walk (0x6CE508). Up is towards smaller y. */
@@ -1082,14 +1132,14 @@ static void step_member(struct walk_scratch *scratch, struct kept_member *m, flo
     }
 }
 
-/** Where the leader's root is now, world units: moved from where it stood by as much as the squad position moved. */
+/** Where the leader's root is now, world units: moved from where it stood by as much as the squad's drawn position
+    moved. */
 static void body_position(unsigned i, const struct kept *k, float *out)
 {
     const u8 *s = SQUAD(i);
-    float ax = *(const float *)(s + 0x30), az = *(const float *)(s + 0x34);
+    float ax = *(const float *)(s + 0x30) + k->drawn[0], az = *(const float *)(s + 0x34) + k->drawn[1];
     if (k->seeded) {
-        float anchor[2], pos[4];
-        spawn_anchor(s, anchor, anchor + 1);
+        float anchor[2] = {ax, az}, pos[4];
         to_world(pos, anchor);
         out[0] = pos[0], out[1] = pos[1], out[2] = pos[2];
         return;
@@ -1108,7 +1158,7 @@ static inline void restart_route_at(struct kept_member *m, const float *p)
 }
 /** For how many steps something that his way does not allow for holds a man up before he goes through it. */
 #define HELD_UP 60.f
-/** Keeps member m of k with his squad: he stands within his arrival radius of his spot t, and past it goes there, round
+/** Keeps member m of k with his squad: he stands within his arrival radius of his spot t, and past it goes there round
     what is in the way. */
 static void follow_squad(const struct kept *k, struct kept_member *m, const struct spot *t, unsigned now)
 {
@@ -1170,7 +1220,7 @@ static void step_body(unsigned i, struct kept *k, struct kept_member *m, unsigne
 {
     const u8 *s = SQUAD(i);
     float ax = *(const float *)(s + 0x30), az = *(const float *)(s + 0x34), moved[2] = {0, 0};
-    if (!k->body_seen || ax != k->pax || az != k->paz) {
+    if (!k->body_seen || ax != k->pax || az != k->paz || k->drifts) {
         float p[3];
         body_position(i, k, p);
         if (m->mounted)
@@ -1181,7 +1231,7 @@ static void step_body(unsigned i, struct kept *k, struct kept_member *m, unsigne
         memcpy(k->place, p, sizeof p);
         p[0] += k->pox, p[2] += k->poz;
         if (!m->astray) {
-            if (p[0] != m->x || p[2] != m->z) {
+            if (__builtin_fabsf(p[0] - m->x) > .01f || __builtin_fabsf(p[2] - m->z) > .01f) {
                 float w[4] = {p[0], p[1], p[2], 1}, mp[2];
                 to_map(mp, w);
                 restart_route_at(m, mp);

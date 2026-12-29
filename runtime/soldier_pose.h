@@ -642,13 +642,15 @@ static int pe_body_point(struct walk_scratch *scratch, unsigned model, unsigned 
 }
 /** The motion a soldier was busy in at the despawn, played on without its actor: the pose and the height move, x and z
     hold. It ends where the game would decide or roll the next motion, and never rolls. queued is a motion + 1, or 0, and
-    dt how many 60 Hz periods a step takes him on. */
+    dt how many 60 Hz periods a step takes him on. plays_on: something else decides for him, so he plays each motion to
+    its last frame, and feet is how far below his root he reaches in a dive. drawn: a motion of a drawn
+    fight, which no real character may go on with, as his blow would hit. */
 struct pe_busy {
-    u8 active, end, airborne, pad;
+    u8 active, end, airborne, plays_on, drawn;
     u16 model, set, motion, queued;
     u32 loops;
     float frame, rate, dt;
-    float y, v, ground, thrown;
+    float y, v, ground, thrown, feet;
 };
 enum { PE_BUSY_IDLE = 1, PE_BUSY_DECISION, PE_BUSY_HOLD, PE_BUSY_BODYLAND, PE_BUSY_REFUSED, PE_BUSY_WALK };
 
@@ -662,14 +664,28 @@ static int pe_generic_set(unsigned set)
 {
     return set < 0x30 || set == 0x4e || set == 0x5e || set - 0x60 < 0xc || set - 0x4f < 4;
 }
+/** Whether a set has the motion of entry e, and has it loaded (0x4089E0). */
+static int pe_has_motion(unsigned set, const u8 *e)
+{
+    return e && *(const short *)(e + 2) != -1 &&
+           (!(RWORD(e, 0x20) & 0x80000000) || (RWORD(0x8f3074 + set * 0x14d8, 0) & 1));
+}
 /** Starts a motion as 0x4089E0 does, with the change to it in blend. Returns 0 when the set lacks it. */
 static int pe_busy_start(struct pe_busy *b, struct pose_blend *blend, unsigned motion)
 {
-    const u8 *e = pe_entry_of(b->set, motion), *r;
-    if (!e || *(const short *)(e + 2) == -1)
+    const u8 *e = pe_entry_of(b->set, motion), *from = pe_entry_of(b->set, b->motion), *r;
+    if (!pe_has_motion(b->set, e))
         return 0;
     start_blend(blend, b->set, b->motion, b->frame, motion, b->v);
     r = RP(e, 0x18);
+    /* A man thrown to the ground bounces: motions 0x34 to 0x37 leave it again (0x408D66). */
+    if (motion - 0x34 < 4) {
+        int hard = motion >= 0x36;
+        b->airborne = 1, b->v = hard ? 7 : 5, b->thrown *= hard ? .75f : .5f;
+    }
+    /* A blow struck in the air stops his rise or halves it (0x405C00). */
+    if (r && from && (RWORD(from, 0x1c) & 0x20) && (RWORD(r, 0x30) & 0x81))
+        b->v = (RWORD(r, 0x30) & 1) || b->v <= 0 ? 0 : b->v * .5f;
     b->motion = (u16)motion, b->frame = r && (RWORD(r, 0x30) & 0x800000) ? (float)r[5] : 0, b->rate = 1, b->loops = 0;
     return 1;
 }
@@ -691,13 +707,11 @@ static int pe_busy_capture(const u8 *a, struct pe_busy *b)
     unsigned motion = motion_index(a);
     if (motion <= 5)
         return 0;
-    const u8 *e = RP(a, 0x18cc), *q = RP(a, 0x18d4);
+    const u8 *q = RP(a, 0x18d4);
     b->model = (u16)RWORD(a, 0xea0), b->set = RP(a, 0xe98)[0x1c], b->motion = (u16)motion;
     b->queued = q ? (u16)((q - RP(RP(a, 0xe98), 8)) / 36 + 1) : 0;
     b->frame = *(const float *)(a + 0x18d8), b->rate = *(const float *)(a + 0x18f0), b->loops = RWORD(a, 0x18dc);
-    /* An actor with neither a model nor root motion steps one tick in six, by six times the dt (0x506E28). */
-    int distant = !RP(a, 0xea4) && !(RWORD(e, 0x1c) & 0x40020);
-    b->dt = *(const float *)(a + 0x1914) / (distant ? 6.f : 1.f) / tr.step;
+    b->dt = 1;
     b->airborne = !!(RWORD(a, 0x1938) & 2);
     b->y = *(const float *)(a + 0x44), b->v = *(const float *)(a + 0x18e0), b->ground = *(const float *)(a + 0x130);
     b->thrown = *(const float *)(a + 0x18e8);
@@ -719,15 +733,15 @@ static void pe_busy_step(struct pe_busy *b, struct pose_blend *blend)
     unsigned m = b->motion;
     r = RP(e, 0x18);
     if (r && *(const short *)(r + 0x26) > 0) {
-        if (b->frame >= *(const short *)(r + 0x26)) {
+        if (!b->plays_on && b->frame >= *(const short *)(r + 0x26)) {
             pe_busy_finish(b, PE_BUSY_DECISION);
             return;
         }
-    } else if ((m >= 1 && m <= 10) || (m >= 0x8d && m <= 0x8f) || m == 0x6d) {
+    } else if (!b->plays_on && ((m >= 1 && m <= 10) || (m >= 0x8d && m <= 0x8f) || m == 0x6d)) {
         pe_busy_finish(b, PE_BUSY_IDLE);
         return;
-    } else if (m == 0xb || (m >= 0x48 && m <= 0x4c) || (m == 0x24 && b->loops > 3) ||
-               ((m == 0x38 || m == 0x39) && b->loops >= 6)) {
+    } else if (!b->plays_on && (m == 0xb || (m >= 0x48 && m <= 0x4c) || (m == 0x24 && b->loops > 3) ||
+                                ((m == 0x38 || m == 0x39) && b->loops >= 6))) {
         if (!pe_busy_start(b, blend, m == 0xb ? 0xc : m == 0x24 ? 0x3e : m == 0x38 ? 0x6f : m == 0x39 ? 0x71 : 0x4d))
             pe_busy_finish(b, PE_BUSY_REFUSED);
         return;
@@ -762,40 +776,43 @@ static void pe_busy_step(struct pe_busy *b, struct pose_blend *blend)
     }
     if (b->airborne) {
         e = pe_entry_of(b->set, b->motion);
-        if (!e || (RWORD(e, 0x20) & 0x800)) {
+        int floats = e && (RWORD(e, 0x20) & 0x800);
+        if (!e || (floats && !b->plays_on)) {
             pe_busy_finish(b, PE_BUSY_BODYLAND);
             return;
         }
-        float g = *(const float *)(e + 0x14), dt = b->dt;
+        float g = floats ? 0 : *(const float *)(e + 0x14), dt = b->dt;
         b->y = b->y - dt * b->v;
         b->v = b->v - g * dt;
-        int fast = 0;
+        int fast = floats;
         if (b->v < -25.0) {
             if (b->v <= -30.0)
                 b->v = -30.0f;
             fast = 1;
         }
-        if (b->v < -9.99999975e-6f && b->ground + 1e-5 < b->y) {
+        /* In a dive his body comes down and not his root (0x40FA73). */
+        if (floats ? b->y + b->feet > b->ground : b->v < -9.99999975e-6f && b->ground + 1e-5 < b->y) {
             float v = b->v;
             b->y = b->ground, b->airborne = 0, b->v = 0;
             if (!(RWORD(e, 0x1c) & 0x40)) {
                 unsigned mm = b->motion, land;
-                int generic = pe_generic_set(b->set);
+                int generic = pe_generic_set(b->set), stays = 0;
                 if (RWORD(e, 0x1c) & 0x800)
-                    land = mm == 0x76 || mm == 0x77         ? mm
-                           : b->thrown < 14.0 && v > -20.0f ? (mm == 0x34   ? 0x38
-                                                               : mm == 0x35 ? 0x39
-                                                                            : 0x34 | ((RWORD(e, 0x1c) >> 24) & 1))
-                                                            : 0x36 | ((RWORD(e, 0x1c) >> 24) & 1);
+                    stays = mm == 0x76 || mm == 0x77,
+                    land = b->thrown < 14.0 && v > -20.0f ? (mm == 0x34   ? 0x38
+                                                             : mm == 0x35 ? 0x39
+                                                                          : 0x34 | ((RWORD(e, 0x1c) >> 24) & 1))
+                                                          : 0x36 | ((RWORD(e, 0x1c) >> 24) & 1);
                 else
                     land = mm == 0x84                               ? 0x85
                            : generic && (mm == 0xa6 || mm == 0xa7)  ? 0xa8
                            : generic && mm == 0xd2                  ? 0xd3
+                           : fast && b->model == 8 && mm == 0xd1    ? 0xd3
                            : !generic && (mm == 0xaf || mm == 0xb0) ? 0xb1
                            : mm == 0xb3                             ? 0xb4
                            : fast                                   ? 0xf
                                                                     : 0xe;
-                if (land != mm && !pe_busy_start(b, blend, land))
+                if (!stays && !pe_busy_start(b, blend, land))
                     pe_busy_finish(b, PE_BUSY_REFUSED);
             }
         }

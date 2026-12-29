@@ -701,7 +701,9 @@ def test_grounded_walk_slides_along_a_wall_and_stops_at_a_second_contact(soldier
 @pytest.mark.skipif(os.environ.get("WOZMOD_RUNTIME_COMPILE") != "1", reason="set WOZMOD_RUNTIME_COMPILE=1")
 def test_walkers_finish_each_batch_once_with_the_game_rounding_mode(tmp_path, wine_prefix):
     """Bugs: a job is left out or done twice, a thread rounds as the system set it up to, the game goes on before the last
-    job is done or waits for good, or each step leaves a thread behind until the game's address space is full."""
+    job is done or waits for good, the helpers sleep through a batch that comes soon after another (one in eleven when a
+    batch is told of before its jobs are there), or each step leaves a thread behind until the game's address space is
+    full."""
     if not (shutil.which("i686-w64-mingw32-gcc") and shutil.which("wine")):
         pytest.skip("i686-w64-mingw32-gcc or wine absent")
     source = tmp_path / "walk.c"
@@ -714,7 +716,7 @@ struct walk_batch { struct walk_job jobs[388]; unsigned count, todo; };
 static struct walk_scratch { int lane; } walkers[WALK_LANES];
 static LONG failed, helpers;
 static DWORD main_thread;
-static int pooled;
+static int pooled, takes_time;
 
 static void walk_men(const struct walk_batch *batch, const struct walk_job *job, struct walk_scratch *scratch)
 {
@@ -730,6 +732,8 @@ static void walk_men(const struct walk_batch *batch, const struct walk_job *job,
     } else
         for (int n = 0; pooled && !helpers && n < 1000; n++)
             Sleep(1);
+    for (volatile int n = 0; takes_time && n < 1000; n++)
+        ;
     InterlockedIncrement(&((struct walk_job *)job)->done);
 }
 #include "soldier_workers.h"
@@ -762,12 +766,17 @@ int main(void)
         if (!!helpers != pooled)
             return 2;
     }
-    pooled = 0;
-    for (unsigned pass = 0; pass < 500; pass++) {
+    pooled = 0, takes_time = 1;
+    int alone = 0;
+    for (unsigned pass = 0; pass < 4000; pass++) {
         static struct walk_batch batch;
         batch = (struct walk_batch){.count = SHARED_LEAST};
+        helpers = 0;
         walk_parallel(&batch);
+        alone += !helpers;
     }
+    if (alone > 160)
+        return 5;
     if (threads() > WALK_LANES + 1)
         return 4;
     return failed ? 3 : 0;
@@ -795,11 +804,13 @@ def battle(tmp_path_factory, wine_prefix):
     (folder / "battle.c").write_text("\n".join([
         "#include <windows.h>", "#include <stdio.h>",
         "typedef unsigned int u32; typedef unsigned short u16; typedef unsigned char u8;",
-        "static u8 game[0x1020000];", '#include "true_rate.h"', '#include "crowd.h"',
+        "static u8 game[0x1050000];", '#include "true_rate.h"', '#include "crowd.h"',
         *(f"#define HOOK_{hook.name} {hook.id}" for hook in HOOKS),
         *re.findall(rf"^#define (?:{names})\b.*$|^typedef long\(__stdcall \*com\d.*$", source, re.M),
         re.search(r"^struct frame \{.*?^\};$", source, re.M | re.S)[0],
         "static struct tr_clock tr = {.rate = 60, .tick60 = 1, .step = 1};",
+        "#define TR_SLOTS 1", "static union { double d; float f; } tr_slot[2], tr_stock_slot[2] = {{.f = 1}};",
+        re.search(r"^static void tr_stock_tick\(int begins\)\n\{.*?^\}$", source, re.M | re.S)[0],
         "static int distant_drawn, all_characters = 1, full_plus_row_plus_1 = 1;",
         "static struct { char text[96]; u32 value; } told[64]; static u32 told_count;",
         "static void note_value(const char *s, u32 value)",
@@ -942,18 +953,28 @@ static int kept_after_a_move_of(float distance)
 static int frames_of(u32 clip) { return 31; }
 static float no_turn(float a, float b) { return 0; }
 static void straight_on(float angle, float *sine, float *cosine) { *sine = 0, *cosine = 1; }
+/* Between 4900 and 5050 a wall 300 high stands on the ground. */
+static void walled_world(float *world, const float *map)
+{
+    world[0] = map[0], world[1] = map[0] > 4900 && map[0] < 5050 ? -300 : 0, world[2] = map[1];
+}
+static int walls_stand;
+static int open_ground(const float *map) { return 1; }
+/* The head of a set of 0x60 motions. */
+static u32 set_head[3] = {[2] = 0x60};
 /* Squad 8 leaves the field. It is one man, unit 20, at a frame of a motion of set 9, in a change to it or none. Only a
    change to motion 0 has frames, 8 of them, and motion 0x20 leads there. */
 static struct kept_member *leaves(unsigned motion, float frame, struct pose_blend change)
 {
-    static u8 motions[0x21][36], set[32], slot[0x200], cast[0x24] = {[7] = 9};
-    static u32 clips[0x21][4];
+    static u8 motions[0x78][36], set[32], slot[0x200], cast[0x24] = {[7] = 9};
+    static u32 clips[0x60][4];
     u8 *s = SQUAD(8), *u = UNIT(20), *a = (u8 *)0x9DE420 + 11 * 0x2200;
-    stand_in(0x4ac400, flat_map), stand_in(0x4ac3c0, flat_world);
+    stand_in(0x4ac400, flat_map), stand_in(0x4ac3c0, walls_stand ? walled_world : flat_world);
     stand_in(0x4be400, frames_of), stand_in(0x402850, no_turn), stand_in(0x407230, map_of);
     stand_in(0x412cb0, straight_on);
+    RP(0x8f3048 + 9 * 0x14d8, 4) = (u8 *)set_head;
     RP(0x8f3048 + 9 * 0x14d8, 8) = motions[0], RWORD(0x8f3058, 9 * 0x14d8) = 1;
-    for (unsigned i = 0; i < 0x21; i++) {
+    for (unsigned i = 0; i < 0x60; i++) {
         clips[i][3] = 1, RWORD(0x8f30d8, 4 * (9 * 0x536 + i)) = (u32)clips[i];
         *(u16 *)motions[i] = *(u16 *)(motions[i] + 2) = i, motions[i][0x10] = 0xff;
     }
@@ -963,7 +984,7 @@ static struct kept_member *leaves(unsigned motion, float frame, struct pose_blen
     RP(u, 0x14) = a, RP(u, 0x10) = s;
     RP(set, 8) = motions[0], set[0x1c] = 9;
     RP(a, 0xe98) = set, RP(a, 0xea4) = slot, RP(a, 0x18cc) = motions[motion];
-    *(float *)(a + 0x18d8) = frame, *(float *)(a + 0x18f0) = *(float *)(a + 0x1914) = 1;
+    *(float *)(a + 0x18d8) = frame, *(float *)(a + 0x18f0) = 1, *(float *)(a + 0x1914) = 6;
     RWORD(slot, 0x190) = change.motion, *(float *)(slot + 0x18c) = change.frame;
     *(float *)(slot + 0x17c) = change.left, *(float *)(slot + 0x180) = change.total;
     u32 stack[2] = {0, (u32)s};
@@ -1087,6 +1108,103 @@ static void comes_back_in_a_change(void)
     hand_over_horses(SQUAD(8), 20);
     steps(a, model[0]), steps(horse, model[1]), ends_tick();
     printf("rider %d\n", changes_on(a, 7, 4) && changes_on(horse, 2, 4));
+
+    a = comes_back(0);
+    horse = a + 0x2200, memcpy(horse, a, 0x2200);
+    RP(a, 0x1944) = horse, RP(horse, 0x1948) = a;
+    kept[8].m[0].mounted = 1, kept[8].m[0].ride = (struct ride){.gait = 2, .seat = 7, .seat_frame = 3, .drawn = 1};
+    hand_over_horses(SQUAD(8), 20);
+    printf("own_rider %d\n", motion_index(a) == SEAT_IDLE && *(float *)(a + 0x18d8) == 0);
+}
+/* Squad 8's man is drawn in a blow, motion 0x20, when he comes back to the field: also at 240 Hz, when the step that has
+   yet to be shown has him out of it. */
+static void comes_back_in_a_drawn_blow(void)
+{
+    u8 *u = UNIT(20), *a = (u8 *)0x9DE420 + 11 * 0x2200;
+    int own = 1;
+    for (int behind = 0; behind < 2; behind++) {
+        struct kept_member *m = leaves(0, 0, (struct pose_blend){0});
+        m->busy = (struct pe_busy){.active = 1, .plays_on = 1, .drawn = 1, .set = 9, .motion = 0x20, .frame = 3,
+                                   .dt = 1};
+        if (behind)
+            show_squad(8), m->busy.active = 0;
+        RP(u, 0x14) = a, RP(a, 0xea4) = NULL, sets_motion(a, 0, 0), initializing = 8;
+        distant_hook(HOOK_IDLE_INITIALIZED, &(struct frame){.edi = (u32)a, .ebp = (u32)SQUAD(8), .esi = (u32)u});
+        own &= motion_index(a) == 0 && change_of(a).motion == 0x20;
+        bindings[20] = (struct binding){8, 0, m->identity};
+        gives_model(a, model[0]);
+        hand_over_changes();
+        float from = change_of(a).frame;
+        battle_tick++;
+        hand_over_changes();
+        own &= motion_index(a) == 0 && change_of(a).frame > from;
+        RP(a, 0xea4) = NULL;
+        RP(u, 0x14) = NULL, initializing = ~0u, shown_men[8] = 0;
+    }
+    struct kept_member *man = leaves(0, 0, (struct pose_blend){0});
+    man->busy = (struct pe_busy){.active = 1, .drawn = 1, .set = 9, .motion = 9, .frame = 7, .queued = 33};
+    man->raw_x = 1, show_squad(8), man->raw_x = -1;
+    initializing = 8, leader_as_stock = 0, bindings[20] = (struct binding){8, 0, man->identity};
+    RP(u, 0x14) = a;
+    handover(&(struct frame){.edi = (u32)a, .esi = (u32)u});
+    printf("side_continues %d\n", motion_index(a) == 9 && *(float *)(a + 0x18d8) == 7 && !RP(a, 0x18d4) &&
+           *(float *)(a + 0x188c) == 1);
+    *(u16 *)(RP(RP(a, 0xe98), 8) + 36 * 116) = 116;
+    sets_motion(a, 116, 0), gives_model(a, model[0]), battle_tick++, hand_over_changes();
+    printf("side_to_idle %d\n", motion_index(a) == 116 && change_of(a).motion == 9 && change_of(a).frame > 7);
+    RP(a, 0xea4) = NULL;
+    handover(&(struct frame){.edi = (u32)a, .esi = (u32)u});
+    sets_motion(a, 32, 0), battle_tick++, hand_over_changes();
+    printf("side_interrupted %d\n", motion_index(a) == 32 && !change_of(a).left);
+    shown_men[8] = 0;
+    RP(u, 0x14) = NULL, initializing = ~0u;
+    printf("own_blow %d\n", own);
+}
+/* The leader of squad 8, whose record is at 4990, is drawn at from when he comes back to the field: in a blow, as he
+   runs or as he stands, his body pivot from his root. The game itself puts him at 4988, on a wall that stands there. The
+   stage script goes by where his body is then. */
+static int body_comes_to(float at, float from, unsigned motion, float pivot, float pivot_of_the_step_under_way)
+{
+    u8 *s = SQUAD(8), *u = UNIT(20), *a = (u8 *)0x9DE420 + 11 * 0x2200;
+    float stack[16] = {[0x2c / 4] = 4988, [0x30 / 4] = -300};
+    struct kept_member *m = leaves(0, 0, (struct pose_blend){0});
+    if (motion == 5)
+        m->state = 2, m->marches = 1;
+    else if (motion)
+        m->busy = (struct pe_busy){.active = 1, .plays_on = 1, .drawn = 1, .set = 9, .motion = motion, .dt = 1};
+    *(float *)(s + 0x30) = 4990, m->x = from, kept[8].drawn[0] = from - 4990, m->pivot_x = pivot;
+    show_squad(8), m->pivot_x = pivot_of_the_step_under_way;
+    initializing = 8, u[0x7f] = 0, a[0xeee] = 0xff;
+    struct frame f = {.esp = (u32)stack, .ebp = (u32)s, .esi = (u32)u, .edi = (u32)a};
+    note_spawn(&f);
+    *(float *)(a + 0x40) = *(float *)(a + 0xc0) = stack[0x2c / 4];
+    handover(&f);
+    initializing = ~0u, shown_men[8] = 0;
+    forget_kept();
+    int as_stock = at == 4988;
+    return *(float *)(a + 0xc0) == at && (stack[0x30 / 4] == -300) == as_stock && (motion_index(a) == 5) ==
+           (motion == 5 && !as_stock);
+}
+static void comes_back_over_an_edge(void)
+{
+    static u32 script[16] = {1, 0, 0, 16, 0x100}, count = 4;
+    static u8 places[4 * 32];
+    printf("edge_in_a_blow %d\n", body_comes_to(4999, 5100, 0x20, 12, 12) && body_comes_to(4999, 5100, 0x20, -12, -12));
+    printf("edge_on_the_run %d\n", body_comes_to(4999, 5100, 5, 12, 12) && body_comes_to(4987, 5100, 5, -12, -12));
+    printf("edge_on_his_feet %d\n", body_comes_to(4999, 5003, 0, -12, -12));
+    printf("edge_close_by %d\n", body_comes_to(4999, 4995, 5, 12, 12));
+    printf("edge_as_seen %d\n", body_comes_to(4999, 5100, 5, 12, -12));
+    ((u8 *)script)[16 + 4] = 1, ((u8 *)script)[16 + 5] = 0, ((u8 *)script)[16 + 6] = CHECK_DISTANCE;
+    *(u16 *)(places + 0x18) = 8;
+    RP(0x9c9194, 0) = (u8 *)&count, RP(0x9c9198, 0) = places, RP(0x9c919c, 0) = (u8 *)script;
+    printf("edge_tracked %d\n", body_comes_to(4988, 5100, 5, 12, 12) && body_comes_to(4988, 4995, 0, -12, -12));
+    RP(0x9c9194, 0) = RP(0x9c9198, 0) = RP(0x9c919c, 0) = NULL, update_checks();
+    leaves(0, 0, (struct pose_blend){0});
+    stand_in(0x4ae3a0, open_ground), stand_in(0x51f790, sweeps), clear = 1;
+    walls_stand = 1;
+    printf("edge_out_of_a_wall %d\n", body_comes_to(4988, 5100, 5, 12, 12));
+    walls_stand = 0;
+    leaves(0, 0, (struct pose_blend){0}), forget_kept();
 }
 static const void *refused_shader;
 static long __stdcall makes(void *dev, const void *what, const void **out)
@@ -1162,6 +1280,7 @@ static void asks_for_poses(void)
                       *mesh[17] = {[12] = group, [16] = joints};
     static u8 cells[800];
     leaves(0, 0, (struct pose_blend){0});
+    RP(0x8f3048 + HORSE_SET * 0x14d8, 4) = (u8 *)set_head;
     RP(0x8f3048 + HORSE_SET * 0x14d8, 8) = RP(0x8f3048 + 9 * 0x14d8, 8), RWORD(0x8f3058, HORSE_SET * 0x14d8) = 1;
     memcpy((void *)(0x8f30d8 + 4 * HORSE_SET * 0x536), (void *)(0x8f30d8 + 4 * 9 * 0x536), 4 * 0x21);
     for (unsigned k = 0; k < PE_BODIES; k += HORSE_MODEL) {
@@ -1608,6 +1727,12 @@ static void rests_and_wakes(void)
     wakes &= woke("a_gate") & rested("a_gate");
     *(u32 *)0x9b3780 = 0, rested("all");
 
+    u32 decide = RWORD(0x140a388, 0);
+    kept[8].m[0].bout.struck = 1, wakes &= woke("a_blow");
+    int flinches = in_bout(kept[8].m) && kept[8].m[0].busy.motion - STRUCK < 2;
+    RWORD(0x140a388, 0) = 255, wakes &= rested("a_blow"), RWORD(0x140a388, 0) = decide;
+    printf("wakes_and_flinches %d\n", flinches);
+
     u8 *near_by = (u8 *)0x9DE420 + 30 * 0x2200;
     static u8 entry[36];
     RWORD(near_by, 0x17e8) = 2, RP(near_by, 0x18cc) = entry, RP(near_by, 0xe9c) = body_type;
@@ -1624,6 +1749,7 @@ static void rests_and_wakes(void)
     stand_in(0x44c210, map_of);
     memcpy(motions, RP(0x8f3048 + 9 * 0x14d8, 8), sizeof motions);
     memcpy((void *)(0x8f30d8 + 4 * 10 * 0x536), (void *)(0x8f30d8 + 4 * 9 * 0x536), 4 * 0x21);
+    RP(0x8f3048 + 10 * 0x14d8, 4) = (u8 *)set_head;
     RP(0x8f3048 + 10 * 0x14d8, 8) = motions[0], RWORD(0x8f3058, 10 * 0x14d8) = 1, motions[0][0x10] = 20;
     memcpy(beside, s, 0x88), RP(beside, 8) = cast, *(float *)(beside + 0x30) += 83, *(float *)(beside + 0x28) += 83;
     tick(1, 900), kept[10].m[0] = kept[8].m[0], kept[10].m[0].x += 83;
@@ -1824,6 +1950,7 @@ static void in_between(void)
     next.run_frame = 0;
     printf("between_strides %d\n", half_way(m, &next).mframe == 20.5f);
 
+    RP(0x8f3048 + HORSE_SET * 0x14d8, 4) = (u8 *)set_head;
     RP(0x8f3048 + HORSE_SET * 0x14d8, 8) = RP(0x8f3048 + 9 * 0x14d8, 8), RWORD(0x8f3058, HORSE_SET * 0x14d8) = 1;
     memcpy((void *)(0x8f30d8 + 4 * HORSE_SET * 0x536), (void *)(0x8f30d8 + 4 * 9 * 0x536), 4 * 0x21);
     m = leaves(0, 0, (struct pose_blend){0}), m->mounted = 1, m->ride = (struct ride){.gait = 5, .gait_frame = 30};
@@ -1921,6 +2048,294 @@ static void fights(void)
     s[0x78] = 0, RP(s, 0x18) = NULL, push_ai_eee = 0xff;
     printf("fights %d\n", awake);
 }
+/* Squad 8's man fights squad 9's, by rules that use up a random number, count who is in the way and have him strike with
+   motion 0x20, which has its mark at frame 5. An attack that is still asked for in it goes on to motion 0x1f. */
+static const u32 *nodes_seen[3];
+static u32 in_the_way, flags_seen, wants, wants_at_once, odd_ticks;
+static float seen_at;
+static void rule_thinks(void)
+{
+    u8 *unit;
+    __asm__("mov %%ebx, %0" : "=r"(unit));
+    RWORD(0x140a38c, 0) = 77, in_the_way = 0;
+    for (unsigned n = 0; n < 4; n++)
+        EFFECT(n) = 0x31;
+    EFFECT_START = 0, odd_ticks += GAUGE(UNIT(0)) != EMPTY_GAUGE;
+    SQUAD_FLAGS(RP(unit, 0x10)) |= 0x80000;
+    const u32 *node = (const u32 *)RWORD(0x9d5cdc, 0);
+    for (; node[11]; node = (const u32 *)node[11], in_the_way++)
+        seen_at = *(const float *)(node[5] + 0x40), flags_seen = RWORD(node[5], 0x17e8);
+    nodes_seen[0] = node;
+    RWORD(RP(unit, 0x14), 0xedc) = 1, unit[0x7d] = 2;
+}
+static u32 rule_chooses(u8 *a, u32 *at_once, u32 no_command)
+{
+    unsigned now = motion_index(a);
+    *at_once |= wants_at_once;
+    return wants ? wants : (RWORD(a, 0xedc) & 1) && !no_command ? now ? 0x1f : 0x20 : now;
+}
+static void rule_waits(void) { odd_ticks += !tr.tick60 || tr.step != 1 || tr_slot[0].f != 1; }
+static void rules_lead(void)
+{
+    static u32 last_node[12];
+    static u8 hit[0x40];
+    stand_in(0x460a50, type_of), stand_in(0x446360, map_of), stand_in(0x44b3a0, map_of), stand_in(0x4486d0, rule_waits);
+    stand_in(0x447c10, rule_thinks), stand_in(0x41a790, rule_chooses);
+    struct kept_member *m = leaves(0, 0, (struct pose_blend){0});
+    u8 *struck = RP(0x8f3048 + 9 * 0x14d8, 8) + 36 * 0x20;
+    *(short *)(hit + 0x26) = 5, RWORD(hit, 0x30) = 0x100, RP(struck, 0x18) = hit;
+    memcpy(SQUAD(9), SQUAD(8), 0x88), kept[9] = kept[8], kept[9].m[0].x = m->x + 200;
+    stepped[8] = stepped[9] = step.clock;
+    RWORD(0x140a38c, 0) = 1234, RWORD(0x9d5cdc, 0) = (u32)last_node;
+    for (unsigned n = 0; n < 4; n++)
+        EFFECT(n) = 5 + n;
+    u32 flags = SQUAD_FLAGS(SQUAD(8));
+    tr_set_rate(&tr, 240), tr_tick(&tr), tr_slot[0].f = .25f, EFFECT_START = 9, GAUGE(UNIT(0)) = 0x640064;
+    fight_on(8, 0, m, 9, 0, NULL, 1);
+    printf("rules_stock_tick %d\n", !odd_ticks && !tr.tick60 && tr.step == .25f && tr_slot[0].f == .25f);
+    tr_set_rate(&tr, 60);
+    printf("rules_battle %d\n", RWORD(0x140a38c, 0) == 1234 && RWORD(0x9d5cdc, 0) == (u32)last_node);
+    int given_back = SQUAD_FLAGS(SQUAD(8)) == flags && EFFECT_START == 9 && GAUGE(UNIT(0)) == 0x640064;
+    for (unsigned n = 0; n < 4; n++)
+        given_back &= EFFECT(n) == 5 + n;
+    printf("rules_loan %d\n", given_back);
+    printf("rules_crowd %d\n", in_the_way == 1 && seen_at == kept[9].m[0].x && (flags_seen & 2)
+                               && nodes_seen[0] == last_node);
+    int swings = m->busy.active && m->busy.motion == 0x20, alone = 1, steps = 0;
+    for (; m->busy.active && steps < 100; steps++)
+        step.clock++, fight_on(8, 0, m, 9, 0, NULL, 0), alone &= !m->busy.active || m->busy.motion == 0x20;
+    printf("rules_once %d\n", swings && alone);
+    printf("rules_to_the_end %d\n", swings && steps == (int)pe_last_frame(9, 0x20) + 1);
+    int lacks = 1;
+    *(u16 *)(struck - 36 + 2) = 0xffff, steps = 0, begin_motion(8, 0, m, 0x20), wants = 0x1f;
+    for (; m->busy.active && steps < 100; steps++)
+        step.clock++, fight_on(8, 0, m, 9, 0, NULL, 0), lacks &= !m->busy.active || m->busy.motion == 0x20;
+    printf("rules_lacks_a_blow %d\n", lacks && steps == (int)pe_last_frame(9, 0x20) + 1);
+    *(u16 *)(struck - 36 + 2) = 0x1f, wants = 0;
+    unsigned begins[2];
+    u16 waits[2] = {0};
+    for (unsigned n = 0; n < 2; n++) {
+        step.clock++, begin_motion(8, 0, m, 0x20), wants = 0x1f, wants_at_once = n;
+        begins[n] = fight_step(8, 0, m, 9, 0, NULL, 0, &waits[n]);
+        wants = wants_at_once = 0;
+    }
+    printf("rules_at_once %d\n", begins[0] == 0x20 && waits[0] == 0x20 && begins[1] == 0x1f && !waits[1]);
+    m->busy.active = 0;
+
+    hit[5] = 3, hit[6] = 5, *(u16 *)(hit + 18) = 1;
+    struct kept_member by = *m, at = *m;
+    by.mounted = 1, at.z += 100;
+    struct pe_busy steps_aside = {.active = 1, .drawn = 1, .motion = 6},
+                   strikes = {.active = 1, .drawn = 1, .motion = 0x20};
+    unsigned met[4] = {0};
+    for (unsigned n = 0; n < 4; n++) {
+        by.bout.landed = 0, at.busy = n == 1 ? steps_aside : n == 2 ? strikes : (struct pe_busy){0};
+        for (unsigned frame = n == 3 ? 6 : 4; frame < 8; frame++)
+            at.bout.struck = 0, lands_on(&by, 9, 0x20, frame, &at), met[n] += at.bout.struck;
+    }
+    printf("rules_meet %d\n", met[0] == 1 && met[1] == 1 && !met[2] && !met[3]);
+    hit[5] = 0, by.bout.landed = 0, at.busy = (struct pe_busy){0}, at.bout.struck = 0;
+    lands_on(&by, 9, 0x20, 0, &at);
+    printf("rules_meet_at_once %d\n", at.bout.struck);
+    by.bout.landed = at.bout.struck = 0, by.busy = (struct pe_busy){.active = 1, .airborne = 1, .y = by.y - 300};
+    lands_on(&by, 9, 0x20, 0, &at);
+    printf("rules_jumps_over %d\n", !at.bout.struck);
+
+    static u8 far_away[0x24] = {[0x19] = 8};
+    float *on_foot = (float *)(0x6cff98 + 12 * 8), *mounted = (float *)0x6d0070, was[2] = {on_foot[2], mounted[2]};
+    const struct foe one = {0};
+    struct kept_member rider = {.bout = {.target = 9, .foe = 1}};
+    double more = *(double *)0x6ce9b0;
+    on_foot[2] = 3500, mounted[2] = 4000, *(double *)0x6ce9b0 = 300;
+    unsigned fights = 0;
+    for (unsigned n = 0; n < 4; n++) {
+        rider.mounted = n & 1, kept[9].m[0].mounted = n >> 1, kept[9].m[0].x = (float[]){3600, 3900, 3700, 4200}[n];
+        kept[9].m[0].y = kept[9].m[0].z = 0;
+        fights |= (unsigned)engage(&rider, SQUAD(8), far_away, 9, &one, 1) << n;
+    }
+    on_foot[2] = was[0], mounted[2] = was[1], *(double *)0x6ce9b0 = more;
+    printf("rules_range %d\n", fights == 0xe);
+    RP(struck, 0x18) = NULL, RWORD(0x9d5cdc, 0) = 0, push_ai_eee = 0xff;
+
+    SQUAD(9)[0x77] = SQUAD(8)[0x77], stepped[8] = stepped[9] = step.clock;
+    float way[2][2];
+    const float *place = (const float *)(SQUAD(8) + 0x30);
+    *(float *)(SQUAD(9) + 0x30) = place[0] + 100, *(float *)(SQUAD(9) + 0x34) = place[1];
+    *(float *)(SQUAD(10) + 0x30) = place[0], *(float *)(SQUAD(10) + 0x34) = place[1] + 450;
+    kept[9].fight.on = 1;
+    struct fight against = {.target = 10};
+    float here[2];
+    for (unsigned gone = 0; gone < 2; gone++) {
+        kept[9].tick = !gone;
+        drawn_place(8, here), way_to_foe(8, &against, here, way[gone]);
+    }
+    printf("rules_gone_friend %d\n", way[0][0] < 0 && !way[1][0]);
+    forget_kept(), memset(SQUAD(9), 0, 0x88), memset(SQUAD(10), 0, 0x88);
+}
+/* Motion 0x0b, off the ground, leads to 0x0c, and landing to 0x0e. Without a fight the walkers
+   would cut 0x0b short. */
+static void jumps(void)
+{
+    struct kept_member *m = leaves(0, 0, (struct pose_blend){0});
+    u8 *motions = RP(0x8f3048 + 9 * 0x14d8, 8), kept_motions[4][36];
+    for (unsigned n = 0; n < 4; n++)
+        memcpy(kept_motions[n], motions + 36 * (11 + n), 36);
+    RWORD(motions + 36 * 11, 0x1c) = 0x20, *(float *)(motions + 36 * 11 + 0x14) = 0, *(u16 *)(motions + 36 * 11 + 4) = 12;
+    RWORD(motions + 36 * 12, 0x1c) = 0x20, *(float *)(motions + 36 * 12 + 0x14) = 1, *(u16 *)(motions + 36 * 12 + 4) = 12;
+    m->busy.airborne = 1, m->busy.y = m->y, m->busy.v = 2;
+    begin_motion(8, 0, m, 11);
+    float top = 0;
+    int landed = 0, on_ground = 0, crouches = 0;
+    for (int now = 0; now < 120 && !on_ground; now++) {
+        play_bout(8, 0, m);
+        crouches += m->busy.active && m->busy.motion == 11;
+        float y = walker_spot(kept + 8, 0).y;
+        top = y < top ? y : top;
+        landed |= m->busy.active && m->busy.motion == 14;
+        on_ground = landed && y == m->y;
+    }
+    printf("rules_jump %d\n", crouches == 30 && top < -30 && on_ground && !m->busy.airborne);
+    for (unsigned n = 0; n < 4; n++)
+        memcpy(motions + 36 * (11 + n), kept_motions[n], 36);
+    forget_kept();
+}
+/* Motion 0x36 is a hard fall on the ground, which a man thrown less than 14 units a step ends in 0x34 and then lying
+   in 0x38. 0x20 is a dive, 0x1f a blow that starts in the air: 0x30 of its record says what becomes of his rise. */
+static void falls_and_dives(void)
+{
+    static u8 kept_motions[0x60][36], blow[0x40];
+    leaves(0, 0, (struct pose_blend){0});
+    u8 *motions = RP(0x8f3048 + 9 * 0x14d8, 8);
+    memcpy(kept_motions, motions, sizeof kept_motions);
+    for (unsigned n = 0x34; n < 0x3a; n++)
+        RWORD(motions + 36 * n, 0x1c) = 0x820, *(float *)(motions + 36 * n + 0x14) = 1, *(u16 *)(motions + 36 * n + 4) = n;
+    struct pe_busy b = {.active = 1, .set = 9, .motion = 0x20, .dt = 1, .thrown = 16};
+    struct pose_blend blend = {0};
+    float top[2] = {0};
+    pe_busy_start(&b, &blend, 0x36);
+    for (int now = 0; now < 100 && b.motion != 0x38; now++) {
+        unsigned soft = b.motion == 0x34;
+        top[soft] = b.y < top[soft] ? b.y : top[soft];
+        pe_busy_step(&b, &blend);
+    }
+    printf("rules_bounce %d\n", b.motion == 0x38 && !b.airborne && b.y == 0 && b.thrown == 6 && top[0] == -28 && top[1] == -15);
+    int lies = 1;
+    for (unsigned back = 0; back < 2; back++) {
+        for (unsigned n = 0x34; n < 0x38; n++)
+            RWORD(motions + 36 * n, 0x1c) = 0x820 | back << 24;
+        b = (struct pe_busy){.active = 1, .set = 9, .motion = 0x20, .dt = 1, .thrown = 20};
+        pe_busy_start(&b, &blend, 0x36 | back);
+        for (int now = 0; now < 200 && b.motion != (0x38 | back); now++)
+            pe_busy_step(&b, &blend);
+        lies &= b.motion == (0x38 | back) && !b.airborne;
+    }
+    printf("rules_bounce_twice %d\n", lies);
+
+    RWORD(motions + 36 * 0x20, 0x1c) = 0x20, RWORD(motions + 36 * 0x20, 0x20) = 0x800;
+    *(u16 *)(motions + 36 * 0x20 + 4) = 0x20, *(float *)(motions + 36 * 0x20 + 0x14) = 1;
+    b = (struct pe_busy){.active = 1, .plays_on = 1, .airborne = 1, .set = 9, .motion = 0x20, .dt = 1};
+    b.y = -100, b.v = -10, b.feet = 45;
+    int steps = 0;
+    for (; b.airborne && steps < 100; steps++)
+        pe_busy_step(&b, &blend);
+    printf("rules_dive %d\n", steps == 6 && b.motion == 0xf && b.y == 0);
+
+    float speeds[4];
+    for (unsigned n = 0; n < 4; n++) {
+        RP(motions + 36 * 0x1f, 0x18) = blow, RWORD(blow, 0x30) = (u32[]){1, 0x80, 0x80, 0}[n];
+        b = (struct pe_busy){.active = 1, .airborne = 1, .set = 9, .motion = 0x20, .dt = 1, .v = n == 2 ? -4 : 8};
+        pe_busy_start(&b, &blend, 0x1f), speeds[n] = b.v;
+    }
+    printf("rules_air_blow %d\n", speeds[0] == 0 && speeds[1] == 4 && speeds[2] == 0 && speeds[3] == 8);
+    memcpy(motions, kept_motions, sizeof kept_motions);
+    forget_kept();
+}
+/* Squad 8, a captain and three men, fights squad 9. Of the men 2 has the nearest foe, but the captain a nearer one. */
+static void loses_men(void)
+{
+    static const u16 falls[4] = {0x20, 0x20, 0x20, 0x20};
+    leaves(0, 0, (struct pose_blend){0});
+    u8 *s = SQUAD(8), *down = RP(0x8f3048 + 9 * 0x14d8, 8) + 36 * 0x20;
+    memcpy((void *)0x78e25c, falls, sizeof falls);
+    s[0x74] = 3, RP(s, 12) = RP(s, 8), kept[8].troop = kept[8].leader, kept[8].n = 4, push_ai_eee = 0;
+    memcpy(SQUAD(9), s, 0x88), kept[9] = kept[8], kept[8].fight.target = 9, kept[9].fight.target = 8;
+    for (unsigned j = 0; j < 4; j++) {
+        kept[8].m[j] = kept[9].m[j] = kept[8].m[0];
+        kept[8].m[j].body = !j, kept[8].m[j].slot = j, kept[8].m[j].identity = 100 + j;
+        kept[8].m[j].x = 100 * j, kept[9].m[j].x = 100 * j, kept[9].m[j].z = !j ? 40 : j == 2 ? 80 : 300;
+        kept[8].m[j].bout.fights = 1, kept[8].m[j].bout.foe = kept[9].m[j].bout.foe = j + 1;
+    }
+    show_squad(8);
+    lose_men(8, 3);
+    struct fallen *f = fallen + (fallen_next - 1) % FALLEN_MOST;
+    printf("loses_in_the_fight %d\n", f->left == LIES && f->m.identity == 102 && f->m.x == 200);
+    printf("loses_alone %d\n", kept[8].n == 3 && kept[8].m[0].x == 0 && kept[8].m[1].x == 100 && kept[8].m[2].x == 300 &&
+                                shown[8][2].at.x == 300 && kept[8].m[2].slot == 2);
+    printf("loses_foes %d\n", !kept[9].m[2].bout.foe && kept[9].m[3].bout.foe == 3 && kept[9].m[1].bout.foe == 2);
+    int stands = 0, lies = 0;
+    float dim = 1;
+    for (int now = 0; now < 200 && f->left; now++) {
+        RWORD(down, 0x1c) = now < 40 ? 0xc00 : 0x40;
+        *(u16 *)(down + 4) = 0x20;
+        step_fallen();
+        stands += f->left && f->m.busy.motion != 0x20, lies += now >= 40;
+        dim = f->left == LIES / 4 ? opacity_of(f, 0) : dim;
+    }
+    printf("loses_and_fades %d\n", !stands && lies == LIES && dim == .5f);
+    unsigned before = fallen_next;
+    stepped[8] = 1, SQUAD_FLAGS(s) = 0;
+    lose_squad(8);
+    int taken = fallen_next == before;
+    s[0x74] = 0, *(short *)(s + 0x4e) = 0, kept[8].n = 1;
+    lose_squad(8);
+    printf("loses_with_the_squad %d\n", taken && fallen_next == before + 1);
+    RWORD(down, 0x1c) = 0, *(u16 *)(down + 4) = 0, push_ai_eee = 0xff;
+    memset(SQUAD(9), 0, 0x88);
+    forget_kept();
+}
+/* Squad 8, of two men, fights squad 9, which then stops to fight back, and then squad 10. */
+static void fights_on_and_on(int retreat)
+{
+    u8 *s = SQUAD(8);
+    leaves(0, 0, (struct pose_blend){0});
+    s[0x74] = 1, RP(s, 12) = RP(s, 8), s[0x78] = 2;
+    for (unsigned i = 9; i < 11; i++)
+        memcpy(SQUAD(i), s, 0x88), SQUAD(i)[0x77] = 1, *(float *)(SQUAD(i) + 0x30) += 300;
+    int led = 1;
+    stand_in(0x4ae3a0, open_ground), push_ai_eee = 0, *(float *)0x6cffa0 = 3500;
+    for (int now = 0; now < 120; now++) {
+        unsigned target = now < 80 ? 9 : 10;
+        RP(s, 0x18) = SQUAD(target), SQUAD(9)[0x78] = now < 40 ? 2 : 1;
+        tick(1, 900);
+        led &= !now || (fighters[8][1].clock == step.clock && kept[8].m[1].bout.target == target);
+    }
+    u8 *other = SQUAD(10), *u = UNIT(41), *a = (u8 *)0x9de420 + 41 * 0x2200;
+    SQUAD_FLAGS(other) |= SQUAD_ON_FIELD;
+    RWORD(other, 0x14) = 41, RP(u, 0x14) = a, RP(u, 0x68) = RP(other, 8), RP(u, 0x10) = other;
+    RWORD(u, 0xbc) = 1, bindings[41] = (struct binding){10, 0, kept[10].m[0].identity};
+    *(float *)(a + 0x40) = kept[8].m[1].x + 180, *(float *)(a + 0x48) = kept[8].m[1].z;
+    for (int n = 0; n < 2; n++) {
+        s[0x78] = 2 - n;
+        tick(1, 900);
+        printf("continues_%d %d\n", n, fighters[8][1].clock == step.clock &&
+               *(float *)(foe_stand_in.actor + 0x40) == *(float *)(a + 0x40));
+        *(float *)(a + 0x40) += 20;
+    }
+    if (retreat == 2)
+        RP(s, 0x18) = NULL;
+    else if (retreat) {
+        kept[8].drawn[0] = 500;
+        *(float *)(s + 0x30) = kept[8].pax - 10;
+    } else
+        *(float *)(a + 0x40) += 8000;
+    tick(1, 900);
+    printf("lost_contact_%d %d\n", retreat, !kept[8].fight.on && !kept[8].m[1].bout.fights);
+    RP(s, 0x18) = NULL;
+    RP(u, 0x14) = RP(u, 0x68) = RP(u, 0x10) = NULL, RWORD(u, 0xbc) = 0;
+    printf("rules_from_one_foe_to_the_next %d\n", led);
+    SQUAD_FLAGS(SQUAD(9)) = SQUAD_FLAGS(SQUAD(10)) = 0, push_ai_eee = 0xff;
+    forget_kept();
+}
 int main(void)
 {
     if (game > (u8 *)0x402850)
@@ -1954,6 +2369,8 @@ int main(void)
     strays();
     changes();
     comes_back_in_a_change();
+    comes_back_in_a_drawn_blow();
+    comes_back_over_an_edge();
     printf("refused %d\n", draws_with(rvs_blend, NULL, 1) && draws_with(rvs, rvs_blend, 0));
     crowds();
     glides();
@@ -1967,6 +2384,13 @@ int main(void)
     comes_back_from_a_hold();
     fills_up_as_it_leaves();
     fights();
+    rules_lead();
+    fights_on_and_on(0);
+    fights_on_and_on(1);
+    fights_on_and_on(2);
+    jumps();
+    falls_and_dives();
+    loses_men();
     keeps_awake();
     follows();
     leaves_in_mid_step();
@@ -1978,7 +2402,7 @@ int main(void)
     return 0;
 }
 """]), encoding="utf-8")
-    subprocess.run(["i686-w64-mingw32-gcc", "-std=gnu11", "-O0", "-w", "-Wl,--image-base,0x3d0000",
+    subprocess.run(["i686-w64-mingw32-gcc", "-std=gnu11", "-O0", "-w", "-Wl,--image-base,0x3a0000",
                     "-Wl,--disable-dynamicbase", "-I.", "-I", str(layout.C_SOURCE.parent), "battle.c",
                     "-o", "battle.exe", "-lsynchronization"], cwd=folder, check=True)
     env = wine_prefix("winedbg.exe=d;mscoree,mshtml=")
@@ -2338,6 +2762,36 @@ def test_a_squad_in_battle_does_not_rest(battle):
 
 @pytest.mark.linux_only("runs the runtime's hooks through MinGW and Wine")
 @pytest.mark.skipif(os.environ.get("WOZMOD_RUNTIME_COMPILE") != "1", reason="set WOZMOD_RUNTIME_COMPILE=1")
+def test_a_distant_fight_runs_on_the_games_rules_and_leaves_the_battle_alone(battle):
+    """Bugs, by name: the men use up the battle's random numbers or stay in its list of characters; they do not see each
+    other in the way; one order to strike becomes a string of blows; a blow is cut off at its mark; they run back to their
+    formation whenever their squad turns to another one, or that one does not fight back; the battle's effects end or its
+    squad's flags change; one who jumps
+    never leaves the ground, or never comes down; a man thrown to the ground lies there for good; an officer in a dive
+    hangs in the air; an officer who strikes in a jump keeps rising; one whose set lacks his next blow freezes; at 240 Hz
+    the rules' waits stand still in most ticks; a blow misses a man who steps aside, or one who comes into its reach late, or meets him
+    twice; a squad that left goes on pushing its neighbour; a man thrown hard stays down after his second bounce; a blow
+    that strikes from its first frame meets nobody; one struck high in the air meets a man on the ground; a rider gives up
+    a foe whom he could still reach; a motion that the rules begin at once waits for the mark of the one
+    before, or comes twice."""
+    names = {name for name in battle if name.startswith("rules_")}
+    assert battle["continues_0"] and battle["continues_1"]
+    assert battle["lost_contact_0"] and battle["lost_contact_1"] and battle["lost_contact_2"]
+    assert len(names) == 19 and not [name for name in names if not battle[name]]
+
+
+@pytest.mark.linux_only("runs the runtime's hooks through MinGW and Wine")
+@pytest.mark.skipif(os.environ.get("WOZMOD_RUNTIME_COMPILE") != "1", reason="set WOZMOD_RUNTIME_COMPILE=1")
+def test_a_man_whom_a_distant_squad_loses_falls_and_nobody_else_moves(battle):
+    """Bugs, by name: the last man vanishes from behind the line and not the one who is struck; another one leaps as the
+    men are numbered anew; a foe goes for a man who is gone, or leaves his own for the wrong one; the body gets up, or
+    lies for good; the last man vanishes with his squad, or one falls whose squad the script takes away."""
+    names = {name for name in battle if name.startswith("loses_")}
+    assert len(names) == 5 and not [name for name in names if not battle[name]]
+
+
+@pytest.mark.linux_only("runs the runtime's hooks through MinGW and Wine")
+@pytest.mark.skipif(os.environ.get("WOZMOD_RUNTIME_COMPILE") != "1", reason="set WOZMOD_RUNTIME_COMPILE=1")
 def test_a_man_who_does_more_than_breathe_does_not_rest(battle):
     """Bugs, by name: his squad comes to rest while he turns, changes his motion, is pushed, is about to be, or strikes,
     and he freezes in it."""
@@ -2365,6 +2819,26 @@ def test_a_squad_that_leaves_the_field_in_mid_step_takes_the_step(battle):
 def test_men_go_on_from_where_they_are_when_the_frame_rate_changes(battle):
     """Bug: places kept from before the player went to 60 FPS come back with the higher rate, and every man leaps."""
     assert battle["rate"]
+
+
+@pytest.mark.linux_only("runs the runtime's hooks through MinGW and Wine")
+@pytest.mark.skipif(os.environ.get("WOZMOD_RUNTIME_COMPILE") != "1", reason="set WOZMOD_RUNTIME_COMPILE=1")
+def test_no_real_soldier_goes_on_with_a_drawn_blow(battle):
+    """Bugs, by name: a rider, or a man whose blow the last frame still showed, comes to life in it and hits for real."""
+    assert battle["side_continues"] and battle["side_to_idle"] and battle["side_interrupted"]
+    names = {name for name in battle if name.startswith("own_")}
+    assert len(names) == 2 and not [name for name in names if not battle[name]]
+
+
+@pytest.mark.linux_only("runs the runtime's hooks through MinGW and Wine")
+@pytest.mark.skipif(os.environ.get("WOZMOD_RUNTIME_COMPILE") != "1", reason="set WOZMOD_RUNTIME_COMPILE=1")
+def test_a_leader_comes_to_life_where_the_stage_script_expects_him(battle):
+    """Bugs, by name: his feet stay on his record's side of an edge that the script checks and his body, which it goes by,
+    does not; the body is laid where the step under way has it; one whom the script tracks comes to life where he was
+    drawn; the way out of a wall leads over the edge; one who stands has his feet, where his body comes to life, across
+    it; one with no place on his side is not left to the game."""
+    names = {name for name in battle if name.startswith("edge_")}
+    assert len(names) == 7 and not [name for name in names if not battle[name]]
 
 
 @pytest.mark.linux_only("runs the runtime's hooks through MinGW and Wine")
@@ -2779,7 +3253,8 @@ def test_windows_can_create_the_soldier_vertex_layout(soldiers):
 
 
 def test_a_motion_without_a_clip_has_none(c_library):
-    """Bug: a soldier in a motion his set has no clip for takes whatever lies behind the game's clip table for one."""
+    """Bug: a soldier in a motion his set has no clip for takes whatever lies behind the game's clip table for one,
+    and one whose number is past the end of the set whatever lies behind that."""
     lib = c_library("motions", r'''
 #include <stddef.h>
 #include <stdint.h>
@@ -2787,20 +3262,95 @@ typedef unsigned char u8;
 typedef unsigned short u16;
 typedef unsigned u32;
 enum { TABLES = 0x8f3048, CLIPS = 0x8f30d8, TABLES_END = 0x9f0000 };
-static u8 tables[TABLES_END - TABLES];
-static void *in_game(uintptr_t at) { return at >= TABLES && at < TABLES_END ? tables + (at - TABLES) : (void *)at; }
+/* Twice as far apart as in the game, where a pointer has four bytes and here eight. */
+static u8 tables[2 * (TABLES_END - TABLES)];
+static void *in_game(uintptr_t at) { return at >= TABLES && at < TABLES_END ? tables + 2 * (at - TABLES) : (void *)at; }
 #define RWORD(x, n) (*(u32 *)in_game((uintptr_t)(x) + (n)))
 #define RP(x, n) (*(u8 **)in_game((uintptr_t)(x) + (n)))
 #include "soldier_motion.h"
 u32 clip(unsigned set, unsigned number) {
-    static u32 entries[2][9];
+    static u32 entries[3][9], head[3] = {0, 0, 2};
     entries[1][0] = number << 16;
-    RP(TABLES + set * 0x14d8, 8) = (u8 *)entries;
+    RP(TABLES + set * 0x14d8, 4) = (u8 *)head, RP(TABLES + set * 0x14d8, 8) = (u8 *)entries;
     for (u32 at = CLIPS; at < TABLES_END; at += 4)
         if (at < TABLES + set * 0x14d8 || at >= TABLES + set * 0x14d8 + 16)
             RWORD(at, 0) = at;
     return pe_clip_of(set, pe_entry_of(set, 1));
 }
+int has(unsigned set, unsigned motion) { return pe_entry_of(set, motion) != NULL; }
 ''')
     assert lib.clip(126, 5) == 0x8F30D8 + 4 * (126 * 0x536 + 5)
     assert lib.clip(126, 0xFFFF) == 0
+    assert [lib.has(126, motion) for motion in range(4)] == [1, 1, 0, 0], "a motion past the end of a set was read"
+
+
+@pytest.fixture(scope="module")
+def stage_checks(c_library):
+    """checked(script, placements, count): the squads that the finer checks of a stage script name. Squad n leads army
+    n - 2, whose second squad is n + 100. kept_in(record, at, to): where a squad that is drawn at at may go."""
+    lib = c_library("stage_checks", r'''
+#include <stdint.h>
+#include <string.h>
+typedef unsigned char u8;
+typedef unsigned short u16;
+typedef unsigned u32;
+#define SQUADS 388
+static u8 squads[SQUADS * 0x88];
+#define SQUAD(i) (squads + (i) * 0x88)
+#define RWORD(x, n) (*(u32 *)((u8 *)(x) + (n)))
+static __attribute__((noinline)) u8 *pointer(uintptr_t at, unsigned n) {
+    unsigned of = (unsigned)(at - 0x7dacf0) / 0x6c;
+    return n == 0 ? SQUAD(of + 2) : n == 4 ? SQUAD(of + 102) : (u8 *)1;
+}
+#define RP(x, n) pointer((uintptr_t)(x), n)
+#include "soldier_checks.h"
+int checked(const u8 *script, const u8 *places, unsigned count, int *out) {
+    int n = 0;
+    for (unsigned i = 0; i < SQUADS; i++)
+        RWORD(SQUAD(i), 0x10) = i >= 2 && i < 50 ? i - 2 : 0x70;
+    read_checks(script, places, count);
+    for (unsigned i = 1; i < SQUADS; i++)
+        if (checked_squads[i])
+            out[n++] = i;
+    return n;
+}
+void kept_in(const float *record, const float *at, float *to) { keep_in_checks(record, at, to); }
+void in_game(void) { update_checks(); }
+''')
+
+    def checked(conditions, commands=(), places=((0x184,) * 8)):
+        body = b"".join(struct.pack("<BB8H", op, 0, *words) for op, *words in conditions)
+        body += b"".join(struct.pack("<8H", *words) for words in commands)
+        script = struct.pack("<4I4xBB", 1, 0, 0, 16, len(conditions), len(commands)) + body
+        rows = b"".join(bytes(0x18) + struct.pack("<H6x", squad) for squad in places)
+        out = (ctypes.c_int * 388)()
+        return set(out[:lib.checked(script, rows, len(places), out)])
+
+    def kept_in(record, at, to):
+        to = (ctypes.c_float * 2)(*to)
+        lib.kept_in((ctypes.c_float * 2)(*record), (ctypes.c_float * 2)(*at), to)
+        return tuple(to)
+    return checked, kept_in
+
+
+def test_a_squad_that_a_fine_check_names_is_known(stage_checks):
+    """Bug: a squad whose exact place the stage script reads is drawn elsewhere, comes to life there and sets off an event:
+    the check is read a word off, a placement's own squad is not looked up, or an army's other squads are left out."""
+    checked, _ = stage_checks
+    area = (1, 1, 1, 9, 9, 1, 0)
+    assert checked([(20, 1, 2, *area[1:]), (22, 0, 3, 1, 1, 9, 1, 0, 0)]) == set()
+    assert checked([(20, 1, 2, *area[1:]), (24, 3, 4, 25, 1, 1, 0, 0, 0)]) == {3, 4}
+    assert checked([(23, 1, 5, *area[1:])]) == {5}
+    assert checked([(23, 0, 5, *area[1:])]) == {5, 105}
+    assert checked([(24, 3, 7, 25, 1, 1, 0, 0, 0)], places=(0x184,) * 3 + (200,) + (0x184,) * 4) == {200}
+
+
+def test_a_drawn_squad_stays_where_no_area_check_tells_it_from_its_record(stage_checks):
+    """Bug: a squad that is drawn towards its foe crosses the edge of an area, and comes to life on the far side."""
+    checked, kept_in = stage_checks
+    checked([], [(31, 12, 11, 13, 14, 0, 0, 0)])
+    assert kept_in((14000, 7000), (14900, 7000), (15200, 7100)) == (14999, 7100)
+    assert kept_in((14000, 7000), (10010, 5010), (9990, 4990)) == (10001, 5001)
+    assert kept_in((11000, 12000), (11995, 12000), (12005, 12000)) == (11995, 12000)
+    assert kept_in((13000, 12000), (13500, 12000), (13510, 12000)) == (13510, 12000)
+    assert kept_in((13000, 12000), (11990, 12000), (11980, 12000)) == (11990, 12000)

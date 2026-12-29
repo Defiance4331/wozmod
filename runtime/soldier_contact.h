@@ -50,19 +50,25 @@ static unsigned foes_of(const u8 *s, struct foe foes[13])
 {
     const u8 *target = RP(s, 0x18);
     unsigned offset = (unsigned)(target - SQUAD(0)), i = offset / 0x88, n = 0;
-    if (s[0x78] != 2 || offset % 0x88 || i >= SQUADS || !(SQUAD_FLAGS(target) & 1) ||
+    if ((s[0x78] != 2 && !(s[0x78] == 1 && kept[(s - SQUAD(0)) / 0x88].fight.target == i)) ||
+        offset % 0x88 || i >= SQUADS || !(SQUAD_FLAGS(target) & 1) ||
         (target[0x77] == 1) == (s[0x77] == 1))
         return 0;
     if (SQUAD_FLAGS(target) & SQUAD_ON_FIELD) {
         unsigned first = RWORD(target, 0x14);
-        for (const u8 *u = first < 222 ? UNIT(first) : NULL; u && n < 13; u = RP(u, 4))
-            if (!(RWORD(u, 0xbc) & 2) && RP(u, 0x14))
+        unsigned visited = 0;
+        for (const u8 *u = first < 222 ? UNIT(first) : NULL; u && visited++ < 13; u = RP(u, 4)) {
+            unsigned off = (unsigned)(u - UNIT(0)), index = off / 0xd0;
+            if (index >= 222 || off % 0xd0)
+                break;
+            if (!(RWORD(u, 0xbc) & 2) && RP(u, 0x14) && RP(u, 0x68) && RP(u, 0x10) == target)
                 foes[n++] = (struct foe){*(const float *)(RP(u, 0x14) + 0x40), *(const float *)(RP(u, 0x14) + 0x48),
-                                         u[0x7f]};
+                                         u[0x7f], u, bindings[index].squad == i ? bindings[index].identity : 0};
+        }
     } else if (drawn_off_field(target)) {
         const struct kept *k = kept_for(i, kept + i);
         for (; k && n < k->n; n++)
-            foes[n] = (struct foe){k->m[n].before[0], k->m[n].before[2], k->m[n].slot};
+            foes[n] = (struct foe){k->m[n].before[0], k->m[n].before[2], k->m[n].slot, NULL, k->m[n].identity};
     }
     return n;
 }
@@ -71,12 +77,17 @@ static u8 push_class(const u8 *s, const struct kept_member *m)
 {
     return (m->uflags & 0x200) ? (s[0x7a] < 4 ? s[0x7a] : 3) : 7;
 }
+/** The one of the n foes of his squad that m of squad s fights, or NULL. */
+static const struct foe *opponent_of(const u8 *s, const struct kept_member *m, const struct foe *foes, unsigned n)
+{
+    int seeks_leader = n && ((SQUAD_FLAGS(RP(s, 0x18)) & 0x30) || (m->uflags & 0x180) || (SQUAD_FLAGS(s) & 0x180));
+    return chosen_foe(foes, n, m->slot, seeks_leader, m->x, m->z);
+}
 /** Which way m of squad s faces his opponent among the n foes of his squad. Returns 0 when he has none. */
 static int facing_opponent(const u8 *s, const struct kept_member *m, const struct foe *foes, unsigned n,
                            struct facing *out)
 {
-    int seeks_leader = n && ((SQUAD_FLAGS(RP(s, 0x18)) & 0x30) || (m->uflags & 0x180) || (SQUAD_FLAGS(s) & 0x180));
-    const struct foe *foe = chosen_foe(foes, n, m->slot, seeks_leader, m->x, m->z);
+    const struct foe *foe = opponent_of(s, m, foes, n);
     if (!foe)
         return 0;
     *out = facing_of(atan2_x87(foe->x - m->x, foe->z - m->z));
@@ -117,6 +128,20 @@ static float step_frame(const struct spot *p, struct moment now, unsigned i, uns
     float clock = __builtin_floorf(idle_at_length(now.tick, i, j, length) - now.late + 1 / 1024.f);
     return p->blend.left > 0 ? 0 : frame_in(clock + p->frame_off, length);
 }
+/** Poses m of a model and set in a motion, with his root where it is. Puts the middle of his body into world body, its way
+    from the root into his pivot, and returns the motion's entry, or NULL when the set lacks it. */
+static const u8 *lay_out(struct walk_scratch *scratch, struct kept_member *m, unsigned model, unsigned set,
+                         unsigned motion, float frame, float body[4])
+{
+    float base[4] = {m->x, m->y, m->z, 1}, angles[4] = {0, m->yaw, 0, 0};
+    const u8 *e = pe_entry_of(set, motion);
+    memcpy(body, base, sizeof base);
+    if (e)
+        pe_body_point(scratch, model, set, motion, frame, angles, base, body);
+    m->pivot_x = body[0] - m->x, m->pivot_y = body[1] - m->y, m->pivot_z = body[2] - m->z;
+    m->motion_flags = e ? RWORD(e, 0x1c) : 0;
+    return e;
+}
 /** Steps the men of a job, and lays their bodies out in pushers. The threads of soldier_workers.h run it too, so it
     writes only its own squad and slots, and must not query the stage: the query workspace is shared. */
 static void walk_men(const struct walk_batch *batch, const struct walk_job *job, struct walk_scratch *scratch)
@@ -128,7 +153,6 @@ static void walk_men(const struct walk_batch *batch, const struct walk_job *job,
     unsigned foe_count = foes_of(s, foes);
     float rr2[2] = {0, 0}, hh2[2] = {0, 0};
     u8 lv2[2] = {0, 0}, have[2] = {0, 0};
-    const u8 *pc2[2] = {NULL, NULL};
     unsigned idle_length[2] = {1, 1};
     unsigned pm2[2] = {0, 0}, ps2[2] = {0, 0};
     for (unsigned j = 0; j < k->n; j++) {
@@ -144,7 +168,6 @@ static void walk_men(const struct walk_batch *batch, const struct walk_job *job,
             rr2[w] = *(const float *)(tr + 0x88),
             hh2[w] = *(const float *)(tr + 0x84) * (float)*(const double *)0x6ce260;
             lv2[w] = unit_level(s, record), have[w] = 1;
-            pc2[w] = record;
             if (record) {
                 pe_resolve(record, &pm2[w], &ps2[w]);
                 idle_length[w] = pe_idle_length(i, j);
@@ -152,17 +175,13 @@ static void walk_men(const struct walk_batch *batch, const struct walk_job *job,
         }
         struct pusher *q = pushers + 13 * i + j;
         int pushed = q->npush > 0;
-        q->m = m, q->k = k, q->body = m->body, q->runs = m->along, q->npush = 0;
+        q->m = m, q->k = k, q->body = m->body && !m->bout.fights, q->runs = m->along, q->npush = 0;
         {
-            float c[4] = {m->x, m->y, m->z, 1}, base[4] = {m->x, m->y, m->z, 1}, angles[4] = {0, m->yaw, 0, 0};
+            float c[4];
             struct spot at = walker_spot(k, j);
             unsigned motion = at.busy || at.running ? at.motion : 0;
-            const u8 *e = pc2[w] ? pe_entry_of(ps2[w], motion) : NULL;
             float frame = motion ? at.mframe : step_frame(&at, job->now, i, j, idle_length[w]);
-            if (e)
-                pe_body_point(scratch, pm2[w], ps2[w], motion, frame, angles, base, c);
-            m->pivot_x = c[0] - m->x, m->pivot_y = c[1] - m->y, m->pivot_z = c[2] - m->z;
-            m->motion_flags = e ? RWORD(e, 0x1c) : 0;
+            const u8 *e = lay_out(scratch, m, pm2[w], ps2[w], motion, frame, c);
             q->horse = 0, q->live = 0, q->keeps = 0, q->rests = 0, q->drifts = 0;
             q->breath = (u16)idle_length[w];
             q->moves = pushed || !stands(i, j);
@@ -237,7 +256,7 @@ static void leash_leader(struct kept *k, struct kept_member *m, float x, float z
         return;
     }
     m->x = x + k->pox, m->z = z + k->poz;
-    if (!(m->busy.active && m->busy.airborne))
+    if (!thrown(m))
         m->y = level_at(SQUAD(k - kept), m, m->x, m->z);
 }
 
@@ -290,7 +309,7 @@ static void gather_bodies(void)
                 horse_type = type_record(HORSE_MODEL, push_ai_eee);
             struct pusher *q = pushers + next;
             horse_contact(q, m->x, m->y, m->z, m->yaw, *(const float *)(horse_type + 0x84) * .5f);
-            q->m = m, q->k = kept + i, q->body = m->body, q->r = *(const float *)(horse_type + 0x88);
+            q->m = m, q->k = kept + i, q->body = m->body && !m->bout.fights, q->r = *(const float *)(horse_type + 0x88);
             q->cls = push_class(SQUAD(i), m), q->live = 0, q->hold = 1, q->keeps = q->runs = m->along;
             q->moves = !stays(i, j);
             list_body(next++, comes(i, j));
@@ -359,7 +378,7 @@ static void settle_bodies(void)
             continue;
         const u8 *s = SQUAD(p->k - kept);
         int hit = 0;
-        if (!(m->busy.active && m->busy.airborne)) {
+        if (!thrown(m)) {
             hit = go_round(s, m, p->x - p->ox, p->z - p->oz, p->r);
             if (p->npush && !p->body)
                 keep_off_edge(s, m, p->x0 - p->ox, p->z0 - p->oz);

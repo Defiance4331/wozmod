@@ -1,9 +1,11 @@
 /** What a horse and its rider play, by the motion numbers of their sets. turn is the most the horse turns in a 60 Hz
-    period. change is the horse's change of gait: it holds the frame, but the game does not blend a horse (0x41D050). */
+    period. change is the horse's change of gait: it holds the frame, but the game does not blend a horse (0x41D050).
+    drawn: the seat is a blow of a drawn fight, which no real rider may go on with. */
 struct ride {
     u16 gait, seat;
     float gait_frame, seat_frame, turn;
     struct pose_blend change;
+    u8 drawn;
 };
 enum { GAIT_START = 3, GAIT_STOP = 8, ANY_IDLE = 0xffff, SEAT_IDLE = 0x57 };
 
@@ -84,15 +86,17 @@ static void step_seat(struct ride *r, struct pose_blend *blend, unsigned set)
         return;
     float last = pe_last_frame(set, r->seat);
     int after = *(const short *)(entry + 4);
+    const u8 *follows = after < 0 ? NULL : pe_entry_of(set, after);
     r->seat_frame++;
     if (!ended(r->seat_frame, last))
         return;
-    if (after < 0)
+    if (!follows)
         r->seat_frame = last < 0 ? 0 : last;
     else if (after == r->seat)
         r->seat_frame = last >= 1 ? r->seat_frame - (last + 1) : 0;
     else {
         start_blend(blend, set, r->seat, last, after, 0);
         r->seat_frame = 0, r->seat = after;
+        r->drawn = r->drawn && RP(follows, 0x18);
     }
 }

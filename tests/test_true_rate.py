@@ -25,6 +25,7 @@ unsigned int frame(double seconds) { tr_frame(&c, seconds); return c.frame60; }
 unsigned int skipped(void) { tr_skipped(&c); return c.frame60; }
 float frame_dt(void) { return c.frame_dt; }
 void repeat(void) { tr_repeat(&c); }
+unsigned int whole_tick(void) { tr_whole_tick(&c); return c.tick60; }
 float step(void) { return c.step; }
 double transform(int kind, double x, double s) { return tr_transform(kind, x, s); }
 unsigned int gate(unsigned char *out, unsigned int at, const unsigned char *code, const unsigned char *alt,
@@ -94,6 +95,13 @@ def test_sixty_periods_a_second_spread_evenly(clock, rate):
     for start in range(0, rate * 2, 7):
         for k in (1, 2, 5, rate // 3):
             assert abs(sum(marks[start:start + k]) - k * 60 / rate) < 1.0 + 1e-9
+
+
+def test_distant_fights_take_a_whole_stock_step_even_at_240_hz(clock):
+    clock.set_rate(240)
+    assert clock.step() == 0.25
+    assert clock.whole_tick() == 1
+    assert clock.step() == 1.0
 
 
 @pytest.mark.parametrize("rate", RATES)

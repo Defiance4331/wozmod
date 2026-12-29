@@ -2,6 +2,8 @@
 struct foe {
     float x, z;
     u8 slot;
+    const u8 *unit;
+    unsigned identity;
 };
 /** The one of foes, a leader first, that a man of slot who stands at x, z fights (0x44B730): the leader for one who
     seeks him, else the man of the paired slot, else the nearest, where a man of a slot above 3 passes over the leader.

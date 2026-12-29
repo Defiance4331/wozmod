@@ -68,6 +68,14 @@ static void tr_tick(struct tr_clock *c)
     c->frame_dt = (float)c->frame_ticks / c->rate;
 }
 
+/** Has this tick be one of the stock game's: a whole 60 Hz period. */
+static void tr_whole_tick(struct tr_clock *c)
+{
+    c->tick60 = c->n = c->once = 1;
+    c->nf = c->lod = c->step = 1.0f;
+    c->step_d = 1.0;
+}
+
 /** Starts the next frame's time. Call once a present. */
 static void tr_present(struct tr_clock *c)
 {

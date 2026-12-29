@@ -61,7 +61,10 @@ static int rests_on(unsigned i)
     struct rest *r = rests + i;
     if (r->resting) {
         struct heed heed = heed_of(i);
-        if (memcmp(&heed, &r->heed, sizeof heed))
+        int struck = 0;
+        for (unsigned j = 0; j < kept[i].n; j++)
+            struck |= kept[i].m[j].bout.struck;
+        if (struck || memcmp(&heed, &r->heed, sizeof heed))
             r->calm = r->resting = 0;
     }
     return r->resting;
@@ -93,7 +96,7 @@ static void note_rest(unsigned i)
 {
     struct rest *r = rests + i;
     const struct kept *k = kept + i;
-    int calm = SQUAD(i)[0x78] != 2 && push_ai_eee != 0xff;
+    int calm = SQUAD(i)[0x78] != 2 && push_ai_eee != 0xff && !k->drawn[0] && !k->drawn[1];
     for (unsigned j = 0; j < k->n; j++) {
         calm = calm && stands(i, j) && !pushers[13 * i + j].npush && !pushers[13 * i + j].drifts;
         r->yaw[j] = k->m[j].yaw, r->slot[j] = k->m[j].slot;

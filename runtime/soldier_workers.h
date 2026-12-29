@@ -1,6 +1,6 @@
 /** What the worker threads share for one parallel batch. left counts the jobs nobody has taken yet, unfinished those
     not done: the batch context stays live until unfinished is 0. A thread with nothing to do spins briefly and then
-    sleeps on batches, which counts the batches shared so far. */
+    sleeps on batches, which counts the batches shared so far, each once its jobs can be taken. */
 typedef void (*work_item_fn)(unsigned index, unsigned lane, void *ctx);
 
 static struct {
@@ -15,7 +15,7 @@ static struct {
 enum { WORKER_SPIN = 200, SHORT_WAIT = 400, SHARED_LEAST = 48 };
 
 /** Takes jobs of the active batch, one at a time, until all are taken. */
-static void work_lane(unsigned lane, LONG *last_batch)
+static void work_lane(unsigned lane)
 {
     LONG left;
     while ((left = work_share.left) > 0) {
@@ -23,14 +23,9 @@ static void work_lane(unsigned lane, LONG *last_batch)
             continue;
         /* The x87 and SSE rounding and precision belong to each thread. Direct3D 9 sets the game thread's x87 to single
            precision: https://learn.microsoft.com/en-us/windows/win32/direct3d9/d3dcreate */
-        if (lane) {
-            LONG batch = work_share.batches;
-            if (*last_batch != batch) {
-                __asm__ volatile("fnclex; fldcw %0; ldmxcsr %1"
-                                 : : "m"(work_share.control), "m"(work_share.mxcsr) : "memory");
-                *last_batch = batch;
-            }
-        }
+        if (lane)
+            __asm__ volatile("fnclex; fldcw %0; ldmxcsr %1"
+                             : : "m"(work_share.control), "m"(work_share.mxcsr) : "memory");
         work_share.fn(work_share.count - (unsigned)left, lane, work_share.ctx);
         if (!InterlockedDecrement(&work_share.unfinished) && lane)
             WakeByAddressSingle((void *)&work_share.unfinished);
@@ -39,10 +34,9 @@ static void work_lane(unsigned lane, LONG *last_batch)
 /** One of our threads, for as long as the game runs. The system ends it with the process, asleep or not. */
 static DWORD WINAPI __attribute__((force_align_arg_pointer)) walk_worker(void *lane)
 {
-    LONG last_batch = -1;
     for (;;) {
         LONG seen = work_share.batches;
-        work_lane((unsigned)lane, &last_batch);
+        work_lane((unsigned)lane);
         for (unsigned spin = 0; spin < WORKER_SPIN && work_share.batches == seen; spin++)
             YieldProcessor();
         if (work_share.batches == seen)
@@ -139,8 +133,8 @@ static int work_begin(work_item_fn fn, void *ctx, unsigned count, unsigned least
     work_share.count = count;
     work_share.unfinished = (LONG)count;
     __asm__ volatile("fnstcw %0; stmxcsr %1" : "=m"(work_share.control), "=m"(work_share.mxcsr));
-    InterlockedIncrement(&work_share.batches);
     InterlockedExchange(&work_share.left, (LONG)count);
+    InterlockedIncrement(&work_share.batches);
     call_workers();
     return 1;
 }
@@ -148,10 +142,9 @@ static int work_begin(work_item_fn fn, void *ctx, unsigned count, unsigned least
 /** Helps finish a batch started by work_begin and waits until all items are done. */
 static void work_join(void)
 {
-    LONG unused = 0;
-    work_lane(0, &unused);
+    work_lane(0);
     LONG unfinished;
-    for (unsigned looks = 0; (unfinished = work_share.unfinished); looks++)
+    for (unsigned looks = 0; (unfinished = __atomic_load_n(&work_share.unfinished, __ATOMIC_ACQUIRE)); looks++)
         if (looks < SHORT_WAIT)
             YieldProcessor();
         else

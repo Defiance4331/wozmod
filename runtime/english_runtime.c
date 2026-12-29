@@ -4296,7 +4296,28 @@ static void __cdecl tr_press_skip(void)
     tr_press_keep(&tr_pressed, *(volatile u32 *)0xC87F70, *(volatile u32 *)(0xC87F70 + 0xF0));
 }
 static void (__cdecl *const tr_press_keep_at)(void) = tr_press_skip;
-static union { double d; float f; } tr_slot[TR_SLOTS + 1];
+/** The slots at the rate that is on, and at 60. */
+static union { double d; float f; } tr_slot[TR_SLOTS + 1], tr_stock_slot[TR_SLOTS + 1];
+/** Has the catalogue's sites take a call as one of the stock game's ticks, with 1 before it and 0 after it: for
+    code that runs once a 60 Hz period, on whichever tick. */
+static void tr_stock_tick(int begins)
+{
+    static struct {
+        struct tr_clock clock;
+        double slots[TR_SLOTS + 1];
+    } kept;
+    if (tr.rate == 60)
+        return;
+    if (!begins) {
+        tr = kept.clock;
+        memcpy(tr_slot, kept.slots, sizeof tr_slot);
+        return;
+    }
+    kept.clock = tr;
+    memcpy(kept.slots, tr_slot, sizeof tr_slot);
+    tr_whole_tick(&tr);
+    memcpy(tr_slot, tr_stock_slot, sizeof tr_slot);
+}
 static u32 tr_sym[TR_SYM_SLOT + TR_SLOTS], tr_thunk[TR_SITES + 1], tr_wanted = 60, tr_sites_on = 1;
 #ifdef ENRT_TEST
 static int test_fast_menu;
@@ -4383,9 +4404,9 @@ static void tr_apply(u32 rate)
         double x = tr_slots[i].f64 ? *(const double *)tr_slots[i].va : *(const float *)tr_slots[i].va;
         double y = tr_transform(tr_slots[i].transform, x, tr.step_d);
         if (tr_slots[i].f64)
-            tr_slot[i].d = y;
+            tr_slot[i].d = y, tr_stock_slot[i].d = x;
         else
-            tr_slot[i].f = (float)y;
+            tr_slot[i].f = (float)y, tr_stock_slot[i].f = (float)x;
     }
     for (i = 0; i < TR_SITES; i++) {
         const struct tr_site *s = &tr_sites[i];
@@ -4460,8 +4481,7 @@ static void tr_pump(void)
         tr_present(&tr);
     was = now;
 #ifdef ENRT_TEST
-    if (SCENE != 2 && SCENE != 6)
-        tr.limit = test_fast_menu && !test_input_held() ? TR_LIMIT_OFF : 60;
+    tr.limit = SCENE != 2 && SCENE != 6 && test_fast_menu && !test_input_held() ? TR_LIMIT_OFF : tr.rate;
     true_rate.applied = tr.rate, true_rate.ticks = tr.ticks, true_rate.periods = tr.periods;
     if (true_rate.monitor == 1)
         true_rate.monitor = monitor_refresh();
@@ -5832,6 +5852,10 @@ static int always(u32 id, struct frame *f, u32 *replace)
         *replace = ground_extended && ground_draw(f);
         if (*replace && distant_enabled && !(BATTLE_FLAGS & EVENT_SCENE_ON))
             formations(ground_device);
+        return 1;
+    case HOOK_FADED_CHARACTERS:
+        if (distant_enabled && !(BATTLE_FLAGS & EVENT_SCENE_ON))
+            draw_fallen(ground_device);
         return 1;
     case HOOK_GROUND_LAYER_BUILD:
         if (ground_extended && ground_layers(f))

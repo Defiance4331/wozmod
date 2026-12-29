@@ -143,6 +143,8 @@ static void drop_gpu(void **p);
 #include "soldier_contact.h"
 #include "soldier_shown.h"
 #include "soldier_rest.h"
+#include "soldier_fight.h"
+#include "soldier_fallen.h"
 #include "soldier_walk.h"
 #include "soldier_transfer.h"
 #include "soldier_device.h"
@@ -570,6 +572,87 @@ static int draw_batch(void *dev, float *m)
         note_once("distant soldiers: the game's drawing states did not come back", result);
     return !err;
 }
+/** The opacity of a man at view depth w, by the haze and by how far men are drawn, or 0. */
+__attribute__((target("sse2,fpmath=sse")))
+static float opacity_at(float w, const float fog[4])
+{
+    float alpha = w > 40000 ? (45000 - w) * (1.f / 5000.f) : 1, haze = fog[0] * w + fog[1];
+    return haze >= 1 || alpha <= 0 ? 0 : haze > 0 ? alpha * (1 - haze) : alpha;
+}
+/** Adds the weapon of the last figure, who shows the last pose, as 0x461760 attaches it: each rigid part of the grip row on
+    its own bone, row 1 while the motion has 0x2000000. Bit 21 + part of the motion hides a part (0x46ACB0). It is the
+    actor's, or without one the cast's, for which 0x187 stands in when the set is not resident (0x461BC0). */
+__attribute__((target("sse2,fpmath=sse")))
+static void add_weapon(const u8 *cast, const u8 *actor, unsigned pm, unsigned ps, unsigned motion)
+{
+    unsigned weapon = actor                           ? *(const u16 *)(actor + 0xef8)
+                      : pe_set_of(cast[7]) != cast[7] ? 0x187
+                                                      : *(const u16 *)(cast + 10);
+    const u8 *me = pe_entry_of(pe_set_of(ps), motion), *skel = pe_skeleton(RP(0x8b6b3c, 188 * pm));
+    if (weapon < 414 && RP(0x7fb5e8, 0) && me && skel) {
+        u8 *desc = RP(0x7fb5e8, 0) + 48 * weapon;
+        u32 mf = RWORD(me, 0x20), grip = !!(mf & 0x2000000), animated = desc[0x25 + grip];
+        for (unsigned part = 0; part < 4; part++) {
+            short id = *(short *)(desc + 2 + 16 * grip + 4 * part);
+            int wb = pe_weapon_slot(desc[4 + 16 * grip + 4 * part]);
+            if (id < 0 || id >= WEAPON_MODELS || !RP(0x8ac960, id * 44) || wb < 0 ||
+                (mf & (1u << (21 + part))) ||
+                (part < 2 && (animated == 3 || animated == part + 1)) ||
+                pe_local(skel, pe_wbone[wb]) < 0)
+                continue;
+            u32 key = weapon_key(id, wb);
+            keys[figures] = key;
+            totals[key]++;
+            items[figures] = items[figures - 1];
+            figure_pose[figures] = pose_count - 1;
+            figures++;
+        }
+    }
+}
+/** The camera and fog that formations drew this frame's men by. */
+static struct view {
+    float m[16], fog[4], sides[4][4], near_clip, pixel;
+    int fresh;
+} drawn_view;
+/** Draws the men who fall (soldier_fallen.h). Call it where the game draws its own faded characters (0x5B2A70): what
+    shows through them has to be there first, and formations comes before the rest of the ground. */
+__attribute__((target("sse2,fpmath=sse"), force_align_arg_pointer))
+static void draw_fallen(void *dev)
+{
+    struct view *v = &drawn_view;
+    if (!v->fresh || !dev)
+        return;
+    v->fresh = 0;
+    memset(totals, 0, next_key * sizeof *totals);
+    figures = pose_count = 0;
+    for (const struct fallen *f = fallen; f < fallen + FALLEN_MOST; f++) {
+        if (!f->left)
+            continue;
+        struct spot at = part_way(&f->seen, step.left);
+        float w = at.x * v->m[12] + at.y * v->m[13] + at.z * v->m[14] + v->m[15], sn, cs;
+        float alpha = opacity_at(w, v->fog) * opacity_of(f, step.left);
+        if (!(w >= v->near_clip && w < 45000) || !figure_in_view(v->sides, at.x, at.y, at.z) || alpha <= 0)
+            continue;
+        if (pose_count + 1 > draw_limit()) {
+            if (!draw_batch(dev, v->m))
+                return;
+            figures = pose_count = 0;
+            memset(totals, 0, next_key * sizeof *totals);
+        }
+        unsigned pm, ps;
+        pe_resolve(f->cast, &pm, &ps);
+        if (!queue_pose(pm, ps, at.motion, at.mframe, &at.blend, 0, w * v->pixel))
+            continue;
+        sin_cos(at.yaw, &sn, &cs);
+        u32 key = body_key(pm, soldier_texture_variant((u32)f->cast, RWORD(0x9c8fd0, 0), f->side));
+        figure_pose[figures] = pose_count - 1;
+        keys[figures] = key;
+        totals[key]++;
+        items[figures++] = (struct figure){at.x, at.y, at.z, sn, cs, alpha};
+        add_weapon(f->cast, NULL, pm, ps, at.motion);
+    }
+    draw_batch(dev, v->m);
+}
 __attribute__((target("sse2,fpmath=sse"), force_align_arg_pointer))
 static void formations(void *dev)
 {
@@ -682,15 +765,7 @@ static void formations(void *dev)
                 /* The game drops a character nearer than this too (0x5056E0). */
                 if (!(w >= near_clip && w < 45000) || !figure_in_view(sides, x, y, z))
                     continue;
-                float alpha = 1;
-                if (w > 40000)
-                    alpha *= (45000 - w) * (1.f / 5000.f);
-                float haze = fog[0] * w + fog[1];
-                if (haze >= 1)
-                    continue;
-                if (haze > 0) {
-                    alpha *= 1 - haze;
-                }
+                float alpha = opacity_at(w, fog);
                 if (alpha <= 0)
                     continue;
                 u8 *cast = member_cast(s, j);
@@ -803,38 +878,14 @@ static void formations(void *dev)
                 items[figures++] = (struct figure){x, y, z, sn, cs, alpha};
                 if (!live)
                     owners[i].kind[j] = k;
-                /* The weapon as 0x461760 attaches it: each rigid part of the grip row on its own bone, row 1 while the
-                   motion has 0x2000000. Bit 21 + part of the motion hides a part (0x46ACB0), and 0x187 stands in when
-                   the set is not resident (0x461BC0). */
-                {
-                    unsigned weapon = actor                           ? *(u16 *)(actor + 0xef8)
-                                      : pe_set_of(cast[7]) != cast[7] ? 0x187
-                                                                      : *(u16 *)(cast + 10);
-                    const u8 *me = pe_entry_of(pe_set_of(ps), motion), *skel = pe_skeleton(RP(0x8b6b3c, 188 * pm));
-                    if (weapon < 414 && RP(0x7fb5e8, 0) && me && skel) {
-                        u8 *desc = RP(0x7fb5e8, 0) + 48 * weapon;
-                        u32 mf = RWORD(me, 0x20), grip = !!(mf & 0x2000000), animated = desc[0x25 + grip];
-                        for (unsigned part = 0; part < 4; part++) {
-                            short id = *(short *)(desc + 2 + 16 * grip + 4 * part);
-                            int wb = pe_weapon_slot(desc[4 + 16 * grip + 4 * part]);
-                            if (id < 0 || id >= WEAPON_MODELS || !RP(0x8ac960, id * 44) || wb < 0 ||
-                                (mf & (1u << (21 + part))) ||
-                                (part < 2 && (animated == 3 || animated == part + 1)) ||
-                                pe_local(skel, pe_wbone[wb]) < 0)
-                                continue;
-                            key = weapon_key(id, wb);
-                            keys[figures] = key;
-                            totals[key]++;
-                            items[figures] = items[figures - 1];
-                            figure_pose[figures] = pose_count - 1;
-                            figures++;
-                        }
-                    }
-                }
+                add_weapon(cast, actor, pm, ps, motion);
             }
         }
     }
     draw_batch(dev, m);
+    drawn_view = (struct view){.near_clip = near_clip, .pixel = blends ? pixel : 0, .fresh = 1};
+    memcpy(drawn_view.m, m, sizeof m), memcpy(drawn_view.fog, fog, sizeof fog);
+    memcpy(drawn_view.sides, sides, sizeof sides);
 }
 
 static int distant_hook(unsigned id, struct frame *f)

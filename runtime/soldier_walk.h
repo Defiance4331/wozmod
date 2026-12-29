@@ -20,11 +20,23 @@ static void rise(unsigned i)
     struct walk_job last = {.squad = i, .now = step.was};
     walk_men(&batch, &last, walkers);
 }
+/** Takes the rider m, man j of the squad k of a job, one step on, and round what is in his way. */
+static void ride_on(const struct walk_job *job, struct kept *k, struct kept_member *m, unsigned j)
+{
+    advance_walker(&walkers[0], job, j, NULL, 0);
+    if (m->x == m->before[0] && m->z == m->before[2])
+        return;
+    float x = m->x, z = m->z, r = *(const float *)(type_record(HORSE_MODEL, push_ai_eee) + 0x88);
+    int hit = go_round(SQUAD(job->squad), m, x, z, r);
+    if (m->body)
+        leash_leader(k, m, x, z, hit);
+}
 /** Steps squad i up to what its men do on their own, which its new job is. */
 static void walk_squad(unsigned i)
 {
     const u8 *s = SQUAD(i);
     struct kept *k = kept + i;
+    lose_squad(i);
     if (k->tick && (!(SQUAD_FLAGS(s) & 1) || placed_elsewhere(s, k)))
         retire_squad(s, WALK_REPLACED);
     if (!drawn_off_field(s)) {
@@ -45,8 +57,7 @@ static void walk_squad(unsigned i)
         rise(i);
     unsigned last = s[0x74] < 12 ? s[0x74] : 12;
     float lead_yaw = *(const float *)(s + 0x20);
-    if (k->n > last + 1)
-        k->n = last + 1;
+    lose_men(i, last + 1);
     if (k->n <= last) {
         int changed;
         const struct spot *tg = squad_targets(i, &changed);
@@ -61,6 +72,28 @@ static void walk_squad(unsigned i)
     const struct kept_member *leader = k->m;
     float root[3] = {leader->x, leader->y, leader->z}, goal[3] = {leader->tx, 0, leader->tz};
     int lead_away = leader->body && !reached(root, goal, leader->radius2);
+    struct fight *fight = update_fight(i);
+    struct foe foes[13];
+    unsigned foe_count = fight->target ? foes_of(s, foes) : 0;
+    unsigned engaged = 0;
+    int mixed = fight->target && (SQUAD_FLAGS(SQUAD(fight->target)) & SQUAD_ON_FIELD);
+    if (mixed) {
+        float dx = *(const float *)(s + 0x30) - k->pax, dz = *(const float *)(s + 0x34) - k->paz;
+        if (dx * k->drawn[0] + dz * k->drawn[1] < 0)
+            foe_count = 0;
+    }
+    for (unsigned j = 0; foe_count && j <= last; j++) {
+        struct kept_member *m = k->m + j;
+        if ((!mixed || m->bout.fights) && (!m->busy.active || in_bout(m)) && takes_part(i, j, m) &&
+            engage(m, s, member_cast(s, j), fight->target, foes, foe_count))
+            engaged |= 1u << j;
+    }
+    if (mixed && !engaged)
+        *fight = (struct fight){0};
+    draw_closer(i, k, fight);
+    if (fight->on || k->drawn[0] || k->drawn[1])
+        lead_away = k->drifts && !fight->on;
+    lead_yaw = line_yaw(i, fight, lead_yaw);
     plan_followers(&tgt_cache[i].follow, s, k->m, lead_yaw, stage_generation());
     if (s[0x79] == 3 || s[0x79] == 4)
         guard = facing_of(*(const float *)(s + 0x20));
@@ -68,8 +101,42 @@ static void walk_squad(unsigned i)
     job->guard = guard;
     for (unsigned j = 0; j <= last; j++) {
         struct kept_member *m = k->m + j;
+        if (m->body && m->bout.fights)
+            hold_in_checks(i, m);
         m->before[0] = m->x, m->before[1] = m->y, m->before[2] = m->z;
-        if (m->busy.active) {
+        m->moved_root = 0;
+        int free = !m->busy.active || in_bout(m);
+        if (engaged & (1u << j)) {
+            if (m->body)
+                stay_behind(i, m);
+            fight_on(i, j, m, fight->target, m->bout.foe - 1u, foes[m->bout.foe - 1u].unit, decides(i, j));
+            if (m->mounted)
+                ride_on(job, k, m, j);
+            else if (!m->busy.active)
+                step_blend(&m->blend, 1), job->moving |= 1u << j;
+            continue;
+        }
+        leave_fight(m);
+        int struck = m->bout.struck && free && !m->mounted && takes_part(i, j, m);
+        m->bout.struck = 0;
+        if (struck && begin_motion(i, j, m, STRUCK + (step.clock & 1))) {
+            if (m->body)
+                stay_behind(i, m);
+            continue;
+        }
+        if (in_bout(m)) {
+            const u8 *e = pe_entry_of(m->busy.set, m->busy.motion);
+            m->busy.plays_on = e && RP(e, 0x18);
+            if (holds_on(m->busy.motion))
+                end_motion(i, j, m);
+            else
+                play_bout(i, j, m);
+            if (m->busy.active) {
+                if (m->body)
+                    stay_behind(i, m);
+                continue;
+            }
+        } else if (m->busy.active) {
             pe_busy_step(&m->busy, &m->blend);
             m->y = m->busy.y;
             if (m->busy.active && !pe_idle_motion(m->busy.motion))
@@ -95,6 +162,8 @@ static void walk_squad(unsigned i)
                 const float *aim = follow_target(&tgt_cache[i].follow, s, m->slot);
                 t.x = aim[0], t.z = aim[1];
                 follow_squad(k, m, &t, step.clock);
+            } else if (!astray && m->body && k->drifts) {
+                head_for(m, m->x + k->ahead[0], m->z + k->ahead[1]);
             } else if (!astray && m->body && leader_goal(s, m, at) && !area_stop(s, m)) {
                 float body[4];
                 to_world(at, (float[]){at[0], at[1]});
@@ -105,15 +174,9 @@ static void walk_squad(unsigned i)
                 /* Every stand clears unit+0x7D: 0x447DA0 with nothing to engage, and 0x447E30's exit at 0x447F24. */
                 m->input = 0, m->path = 0;
         }
-        if (m->mounted) {
-            advance_walker(&walkers[0], job, j, NULL, 0);
-            if (m->x != m->before[0] || m->z != m->before[2]) {
-                float x = m->x, z = m->z;
-                int hit = go_round(s, m, x, z, *(const float *)(type_record(HORSE_MODEL, push_ai_eee) + 0x88));
-                if (m->body)
-                    leash_leader(k, m, x, z, hit);
-            }
-        } else
+        if (m->mounted)
+            ride_on(job, k, m, j);
+        else
             job->moving |= 1u << j;
     }
 }
@@ -139,6 +202,8 @@ static void begin_step(void)
             batch.pl[batch.np++] = (const float *)(0x9de420 + 0x2200 * r + 0x40);
     search_left = SEARCH_MOST;
     update_stage_generation();
+    if (step.clock % 60 == 1)
+        update_checks();
 }
 /** Walks the next squads of the step, until as many are awake in it as due. */
 static void walk_some(unsigned due)
@@ -166,6 +231,7 @@ static void end_step(void)
         push_apart();
         settle_bodies();
     }
+    step_fallen();
     u16 awake[SQUADS];
     unsigned nawake = 0;
     for (unsigned i = 2; i < SQUADS; i++)
