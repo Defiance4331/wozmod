@@ -29,7 +29,7 @@ static void place_in_reach(const u8 *s, const struct kept *k, unsigned j, float 
 static int come_in_checks(unsigned i, struct offset pivot, float at[3])
 {
     const struct offset points[2] = {{0}, pivot};
-    float record[2], map[2];
+    float record[2], map[2], seen[3] = {at[0], at[1], at[2]};
     update_checks();
     spawn_anchor(SQUAD(i), record, record + 1);
     for (unsigned n = 0; n < 2; n++) {
@@ -40,7 +40,11 @@ static int come_in_checks(unsigned i, struct offset pivot, float at[3])
     place_in_reach(SQUAD(i), kept + i, 0, at);
     int apart = checked_squads[i];
     for (unsigned n = 0; n < 2; n++) {
-        to_map(map, (float[]){at[0] + points[n].x, at[1], at[2] + points[n].z, 1});
+        float from[3] = {seen[0] + points[n].x, seen[1], seen[2] + points[n].z};
+        float to[4] = {at[0] + points[n].x, at[1], at[2] + points[n].z, 1};
+        to_map(map, to);
+        if ((from[0] != to[0] || from[2] != to[2]) && !walks_straight(from, to))
+            return 0;
         apart |= told_apart(record, map);
     }
     return !apart;

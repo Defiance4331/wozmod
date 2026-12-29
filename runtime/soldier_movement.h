@@ -312,7 +312,7 @@ struct kept_member {
     unsigned identity;
     float x, y, z, yaw, frame_off;
     u8 body, state, motion, marches, input, bit2, bit8, along, blocked, found, astray, in_step;
-    u32 looked;
+    u32 looked, way_generation;
     float held, way[2];
     float L[6];
     float start_frame, speed, radius2, mvx, mvz, tx, tz;
@@ -1156,7 +1156,7 @@ static inline void restart_route_at(struct kept_member *m, const float *p)
 {
     m->wpx = p[0], m->wpz = p[1], m->bit2 = 0, m->bit8 = 0;
 }
-/** For how many steps something that his way does not allow for holds a man up before he goes through it. */
+/** For how many steps something that his way does not allow for holds a man up before he waits for a change. */
 #define HELD_UP 60.f
 /** Keeps member m of k with his squad: he stands within his arrival radius of his spot t, and past it goes there round
     what is in the way. */
@@ -1178,33 +1178,54 @@ static void follow_squad(const struct kept *k, struct kept_member *m, const stru
     if (m->found == WAY_STRAIGHT)
         look = m->blocked;
     else if (m->found == WAY_SHUT)
-        look = x * x + z * z > 200.f * 200.f;
+        look = m->way_generation != stage_generation() || x * x + z * z > 200.f * 200.f;
     else
-        look = m->found == WAY_UNSURE ||
-               now - m->looked >= (x * x + z * z < AT_WAY * AT_WAY || m->found == WAY_INSIDE ? 4 : 32);
+        look = m->found == WAY_UNSURE || now - m->looked >= (x * x + z * z < AT_WAY * AT_WAY ? 4 : 32);
     if (m->held > HELD_UP) {
-        if (m->found < WAY_ROUND)
-            m->way[0] = t->x, m->way[1] = t->z;
-        m->found = WAY_THROUGH, m->held = 0;
+        m->way[0] = t->x, m->way[1] = t->z;
+        m->found = WAY_SHUT, m->held = 0, m->way_generation = stage_generation();
     } else if (look) {
         spot[1] = ground_at(t->x, t->z);
         m->found = look_for_way(at, spot, m->way), m->looked = now, m->blocked = 0;
+        m->way_generation = stage_generation();
     }
-    m->along = m->in_step || (!arrived && m->found != WAY_SHUT);
+    m->along = m->in_step || (!arrived && (m->found == WAY_STRAIGHT || m->found == WAY_ROUND));
     m->input = m->path = m->refresh = m->along;
     if (m->in_step)
         head_for(m, m->x + k->march[0], m->z + k->march[1]);
-    else if (m->along && m->found < WAY_ROUND)
+    else if (m->along && m->found == WAY_STRAIGHT)
         head_for(m, t->x, t->z);
     else if (m->along)
         head_for(m, m->way[0], m->way[1]);
+}
+/** If the march is crossing a closed cell, aim for the next open ground within one script sector (0x4EA6B0).
+    The route to it still has to pass the ground sweeps. */
+static int ahead_of_squad(const struct kept *k, struct spot *place)
+{
+    float dx = k->march[0], dz = k->march[1], speed = __builtin_sqrtf(dx * dx + dz * dz);
+    float map[2], point[4] = {place->x, place->y, place->z, 1};
+    if (speed <= 1)
+        return 0;
+    to_map(map, point);
+    if (cell_open(map))
+        return 0;
+    for (float ahead = WAY_STEP; ahead <= 5000.f; ahead += WAY_STEP) {
+        point[0] = place->x + dx * (ahead / speed), point[2] = place->z + dz * (ahead / speed);
+        to_map(map, point);
+        if (cell_open(map)) {
+            place->x = point[0], place->z = point[2];
+            return 1;
+        }
+    }
+    return 0;
 }
 /** Walks an astray leader back to the squad position. Returns 0 when he is there. */
 static int rejoin_squad(struct kept *k, struct kept_member *m, unsigned now)
 {
     struct spot place = {.x = k->place[0], .y = m->y, .z = k->place[2]};
+    int ahead = ahead_of_squad(k, &place);
     follow_squad(k, m, &place, now);
-    if (m->along || m->found == WAY_SHUT)
+    if (ahead || m->along || m->found != WAY_STRAIGHT)
         return 1;
     m->astray = 0, k->pox = m->x - place.x, k->poz = m->z - place.z;
     return 0;

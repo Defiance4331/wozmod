@@ -33,12 +33,31 @@ static float level_at(const u8 *s, const struct kept_member *m, float x, float z
     return wall_top(s, x, m->before[1], z, ground) ? m->before[1] : ground;
 }
 
-/** Puts pushed member m back at world x, z, his own step, when the push took him over a drop. */
-static void keep_off_edge(const u8 *s, struct kept_member *m, float x, float z)
+/** A foot soldier's path sweeps a sphere of this radius. */
+#define WALK_RADIUS 45.f
+/** Checks the ground at most a footprint apart. On a descent in a closed map cell the ground must also be within one
+    step across the footprint, even when the man is moving nearly parallel to the bank. */
+static int supported_walk(const float from[3], const float to[3])
 {
-    float y = level_at(s, m, x, z);
-    if (m->y > y + STEP_UP)
-        m->x = x, m->y = y, m->z = z;
+    float dx = to[0] - from[0], dz = to[2] - from[2], y = from[1];
+    float span = __builtin_sqrtf(dx * dx + dz * dz);
+    unsigned parts = 1 + (unsigned)(span / (2 * WALK_RADIUS));
+    for (unsigned n = 1; n <= parts; n++) {
+        float x = from[0] + dx * n / parts, z = from[2] + dz * n / parts;
+        float ground = n == parts ? to[1] : ground_at(x, z);
+        if (__builtin_fabsf(ground - y) > STEP_UP)
+            return 0;
+        if (ground > y) {
+            float map[2];
+            to_map(map, (float[]){x, ground, z, 1});
+            if (!cell_open(map) &&
+                (__builtin_fabsf(ground_at(x + WALK_RADIUS, z) - ground_at(x - WALK_RADIUS, z)) > STEP_UP ||
+                 __builtin_fabsf(ground_at(x, z + WALK_RADIUS) - ground_at(x, z - WALK_RADIUS)) > STEP_UP))
+                return 0;
+        }
+        y = ground;
+    }
+    return 1;
 }
 
 /** Takes a man at world out of a wall, where the ground is more than STEP_UP above his feet: to the nearest open ground

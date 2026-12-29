@@ -14,10 +14,15 @@ enum ground { GROUND_UNKNOWN, GROUND_CLEAR, GROUND_WALL, GROUND_OBJECT };
 /** Whether a man walks straight from one world position to another, both at his feet. He steps over what is lower than
     STEP_UP. Nothing stops him on his way out of an object: a face stops only what comes towards it (0x520DD0). It
     writes the query workspace. */
+static int sweep_walk(const float from[3], const float to[3])
+{
+    float rise = STEP_UP + WALK_RADIUS;
+    return sweep_clear((float[]){from[0], from[1] - rise, from[2], 1}, (float[]){to[0], to[1] - rise, to[2], 1},
+                       WALK_RADIUS);
+}
 static int walks_straight(const float from[3], const float to[3])
 {
-    float rise = STEP_UP + 45.f;
-    return sweep_clear((float[]){from[0], from[1] - rise, from[2], 1}, (float[]){to[0], to[1] - rise, to[2], 1}, 45.f);
+    return sweep_walk(from, to) && supported_walk(from, to);
 }
 
 /** How near a man comes to the way he goes by first before he looks for the next. A rider turns in a circle this
@@ -43,9 +48,10 @@ static int reaches_place(const float from[3], const int place[2])
 /** What is between two world positions, both ways. */
 static enum ground ground_from(const float from[3], const float to[3])
 {
-    if (walks_straight(from, to) && walks_straight(to, from))
-        return GROUND_CLEAR;
-    return object_hit() ? GROUND_OBJECT : GROUND_WALL;
+    if (!sweep_walk(from, to) || !sweep_walk(to, from))
+        return object_hit() ? GROUND_OBJECT : GROUND_WALL;
+    int supported = from[1] < to[1] ? supported_walk(from, to) : supported_walk(to, from);
+    return supported ? GROUND_CLEAR : GROUND_WALL;
 }
 /** What is between place x, z and the next along turn, as far as it is known, after noting it. */
 static enum ground ground_along(int x, int z, unsigned turn, enum ground note)
@@ -60,13 +66,10 @@ static enum ground ground_along(int x, int z, unsigned turn, enum ground note)
     return *ways >> (turn & 3) * 2 & 3;
 }
 
-/** The search: costs are in fifths of WAY_STEP, so 40 are 2,000 units. A diagonal is 7. It covers WAY_SIDE places each
-    way, and ways that cost up to WAY_LATE more than straight. way_tolls is what going through something costs, so a man
-    goes round what is in his way unless the way round is that much longer. */
+/** A cardinal step costs 5, a diagonal 7. Search WAY_SIDE places each way, up to WAY_LATE more than straight. */
 #define WAY_SIDE 64
 #define WAY_LATE 200
 #define WAY_OPEN 8192
-static const u8 way_tolls[4] = {[GROUND_WALL] = 40, [GROUND_OBJECT] = 60};
 static struct {
     u16 cost[WAY_SIDE * WAY_SIDE], place[WAY_OPEN], next[WAY_OPEN], first[WAY_LATE + 1];
     u8 turn[WAY_SIDE * WAY_SIDE], done[WAY_SIDE * WAY_SIDE];
@@ -107,8 +110,9 @@ static unsigned least_way(const int a[2], const int b[2], int path[][2], unsigne
         search.done[at] = 1, search_left--;
         for (unsigned turn = 0; turn < 8; turn++) {
             int nx = x + way_turns[turn][0], nz = z + way_turns[turn][1], to = nz * WAY_SIDE + nx;
-            unsigned cost = search.cost[at] + (turn & 1 ? 7u : 5u) +
-                            way_tolls[ground_along(x + x0, z + z0, turn, GROUND_UNKNOWN)];
+            if (ground_along(x + x0, z + z0, turn, GROUND_UNKNOWN) > GROUND_CLEAR)
+                continue;
+            unsigned cost = search.cost[at] + (turn & 1 ? 7u : 5u);
             unsigned later = cost + way_least(b[0] - x0 - nx, b[1] - z0 - nz) - straight;
             if ((unsigned)nx >= WAY_SIDE || (unsigned)nz >= WAY_SIDE || later > WAY_LATE || used == WAY_OPEN ||
                 cost >= search.cost[to])
@@ -159,19 +163,18 @@ enum trial { TRIAL_HOLDS, TRIAL_LEARNED, TRIAL_ENDS_SHUT };
     inside an object or closed on all sides. outside becomes the first place on path that is outside such an end. */
 static enum trial try_way(int path[][2], unsigned n, int outside[2])
 {
-    for (unsigned i = n - 1, left = 0; i; i--) {
-        float last[3], next[3];
-        way_middle(path[i], last), way_middle(path[i - 1], next);
+    for (unsigned i = n - 1; i; i--) {
         enum ground known = ground_between(path[i], path[i - 1], GROUND_UNKNOWN);
         enum ground ground = known ? known : sweep_between(path[i], path[i - 1]);
-        int inside = ground == GROUND_OBJECT && !left && walks_straight(last, next);
-        if (ground != GROUND_CLEAR && !known && !inside)
-            return TRIAL_LEARNED;
-        if (inside || (ground != GROUND_CLEAR && !left && !leads_on(path[i]))) {
+        if (ground == GROUND_CLEAR)
+            continue;
+        float last[3], next[3];
+        way_middle(path[i], last), way_middle(path[i - 1], next);
+        if ((ground == GROUND_OBJECT && walks_straight(last, next)) || !leads_on(path[i])) {
             memcpy(outside, path[i - 1], sizeof path[0]);
             return TRIAL_ENDS_SHUT;
         }
-        left |= ground != GROUND_CLEAR;
+        return TRIAL_LEARNED;
     }
     return TRIAL_HOLDS;
 }
@@ -196,10 +199,8 @@ static int open_place(const float at[3], const float toward[3], int ends, int pl
 /** How near a man waits to the place that is as near as anyone gets. A leader has arrived at this distance
     (0x44BB20). */
 #define WAIT_WITHIN 300.f
-/** How a man gets to where he goes: straight; straight for now, as he has to look again; by way first; not at all, as
-    nobody gets there and he is as near as he can be; through what is between him and way; or straight through what he
-    stands in. */
-enum way { WAY_STRAIGHT, WAY_UNSURE, WAY_ROUND, WAY_SHUT, WAY_THROUGH, WAY_INSIDE };
+/** A man walks straight or by a waypoint. He waits for more search time (UNSURE) or a change of goal or terrain (SHUT). */
+enum way { WAY_STRAIGHT, WAY_UNSURE, WAY_ROUND, WAY_SHUT };
 /** Looks for the way of a man at from to to, both at the feet in world units. way is to unless he goes by it first. It
     writes the query workspace. */
 static enum way look_for_way(const float from[3], const float to[3], float way[2])
@@ -208,35 +209,30 @@ static enum way look_for_way(const float from[3], const float to[3], float way[2
     way[0] = to[0], way[1] = to[2];
     if (walks_straight(from, to))
         return WAY_STRAIGHT;
+    if (search_left <= 0)
+        return WAY_UNSURE;
     int open = open_place(to, from, 1, b);
     if (!open_place(from, to, 0, a))
-        return WAY_INSIDE;
+        return WAY_SHUT;
     for (unsigned tries = 0; tries < 8 && search_left > 0; tries++) {
         float bx = (b[0] + .5f) * WAY_STEP - from[0], bz = (b[1] + .5f) * WAY_STEP - from[2];
         if (!open && bx * bx + bz * bz < WAIT_WITHIN * WAIT_WITHIN)
             return WAY_SHUT;
-        unsigned n = least_way(b, a, path, 4 * WAY_SIDE), clear = 1;
+        unsigned n = least_way(b, a, path, 4 * WAY_SIDE);
         if (!n)
-            return WAY_INSIDE;
+            return WAY_SHUT;
         enum trial trial = try_way(path, n, b);
         if (trial == TRIAL_ENDS_SHUT)
             open = 0;
         if (trial != TRIAL_HOLDS)
             continue;
-        while (clear < n && ground_between(path[clear - 1], path[clear], GROUND_UNKNOWN) == GROUND_CLEAR)
-            clear++;
-        unsigned i = clear - 1;
+        unsigned i = n - 1;
         while (i && !reaches_place(from, path[i]))
             i -= 1 + i / 4;
-        while (i + 1 < clear && reaches_place(from, path[i + 1]))
+        while (i + 1 < n && reaches_place(from, path[i + 1]))
             i++;
-        float dx = (path[i][0] + .5f) * WAY_STEP - from[0], dz = (path[i][1] + .5f) * WAY_STEP - from[2];
-        int through = i + 1 == clear && clear < n && dx * dx + dz * dz < AT_WAY * AT_WAY;
-        if (through)
-            while (++i + 1 < n && ground_between(path[i], path[i + 1], GROUND_UNKNOWN) != GROUND_CLEAR)
-                ;
         way[0] = (path[i][0] + .5f) * WAY_STEP, way[1] = (path[i][1] + .5f) * WAY_STEP;
-        return through ? WAY_THROUGH : WAY_ROUND;
+        return WAY_ROUND;
     }
     return WAY_UNSURE;
 }

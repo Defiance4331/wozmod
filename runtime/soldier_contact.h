@@ -159,8 +159,14 @@ static void walk_men(const struct walk_batch *batch, const struct walk_job *job,
         struct kept_member *m = k->m + j;
         if (job->moving & (1u << j))
             advance_walker(scratch, job, j, foes, foe_count);
-        if (push_ai_eee == 0xff || m->mounted)
+        if (m->mounted)
             continue;
+        struct pusher *q = pushers + 13 * i + j;
+        if (push_ai_eee == 0xff) {
+            *q = (struct pusher){.m = m, .k = k, .body = m->body, .x = m->x, .x0 = m->x,
+                                 .z = m->z, .z0 = m->z, .r = WALK_RADIUS};
+            continue;
+        }
         unsigned w = j != 0;
         if (!have[w]) {
             u32 fl;
@@ -173,7 +179,6 @@ static void walk_men(const struct walk_batch *batch, const struct walk_job *job,
                 idle_length[w] = pe_idle_length(i, j);
             }
         }
-        struct pusher *q = pushers + 13 * i + j;
         int pushed = q->npush > 0;
         q->m = m, q->k = k, q->body = m->body && !m->bout.fights, q->runs = m->along, q->npush = 0;
         {
@@ -221,43 +226,33 @@ static void horse_contact(struct pusher *q, float x, float y, float z, float yaw
                          .cz = push_coord(z)};
 }
 
-/** Steps m of squad s from where it stood to world x, z, along what is in the way, or through it. Returns nonzero when
-    something was. The game sweeps a man 50 above his feet and a horse 100 (0x422F90). One on his way steps over what is
-    lower than STEP_UP, and up a slope. */
-static int go_round(const u8 *s, struct kept_member *m, float x, float z, float radius)
+/** Steps m of squad s from where it stood toward world x, z, along what is in the way. The game sweeps a man 50
+    above his feet and a horse 100 (0x422F90). */
+static void go_round(const u8 *s, struct kept_member *m, float x, float z, float radius)
 {
     float y = m->before[1] - (m->mounted ? 100.f : m->along || m->body ? STEP_UP + radius : STEP_UP);
     float from[4] = {m->before[0], y, m->before[2], 1}, to[4] = {x, y, z, 1};
-    int hit = m->found < WAY_THROUGH && walk_slide(from, to, radius, (const float *)0xc257e8);
+    int hit = walk_slide(from, to, radius, (const float *)0xc257e8);
+    to[1] = level_at(s, m, to[0], to[2]);
+    if (!supported_walk(m->before, to))
+        memcpy(to, m->before, sizeof m->before), hit = 1;
     float asked[2] = {x - from[0], z - from[2]}, got[2] = {to[0] - from[0], to[2] - from[2]};
-    m->x = to[0], m->z = to[2];
-    if (m->along && hit)
+    m->x = to[0], m->y = to[1], m->z = to[2];
+    if (hit && (m->along || m->bout.fights))
         m->blocked = 1;
     if (m->along && hit && got[0] * got[0] + got[1] * got[1] < .25f * (asked[0] * asked[0] + asked[1] * asked[1]))
         m->held++;
     else if (m->held > 0)
         m->held -= .25f;
-    m->y = level_at(s, m, m->x, m->z);
-    return hit;
 }
-/** Keeps leader m within his arrival radius of the squad's place, for a step that would have ended at world x, z. One
-    whom something hit farther from it goes astray. */
-static void leash_leader(struct kept *k, struct kept_member *m, float x, float z, int hit)
+/** Keeps the leader's resolved offset from his march. Beyond his arrival radius he must find a way back. */
+static void leash_leader(struct kept *k, struct kept_member *m, float x, float z)
 {
     if (m->astray)
         return;
-    x -= k->pox, z -= k->poz;
-    k->pox = m->x - x, k->poz = m->z - z;
-    float pox = k->pox, poz = k->poz;
-    if (!hold_within(&k->pox, &k->poz, m->radius2))
-        return;
-    if (hit) {
-        k->pox = pox, k->poz = poz, m->astray = m->blocked = 1, m->found = WAY_STRAIGHT;
-        return;
-    }
-    m->x = x + k->pox, m->z = z + k->poz;
-    if (!thrown(m))
-        m->y = level_at(SQUAD(k - kept), m, m->x, m->z);
+    k->pox += m->x - x, k->poz += m->z - z;
+    if (k->pox * k->pox + k->poz * k->poz > m->radius2)
+        m->astray = m->blocked = 1, m->found = WAY_STRAIGHT;
 }
 
 /** Where each of the game's characters was in the last step that met him. */
@@ -297,6 +292,8 @@ static void gather_bodies(void)
             if (!kept[i].m[j].mounted)
                 list_body(13 * i + j, comes(i, j));
     }
+    if (push_ai_eee == 0xff)
+        return;
     const u8 *horse_type = NULL;
     for (unsigned i = 2; i < SQUADS; i++) {
         if (stepped[i] != step.clock)
@@ -377,14 +374,11 @@ static void settle_bodies(void)
         if (!p->npush && (p->horse || (m->before[0] == m->x && m->before[2] == m->z)))
             continue;
         const u8 *s = SQUAD(p->k - kept);
-        int hit = 0;
-        if (!thrown(m)) {
-            hit = go_round(s, m, p->x - p->ox, p->z - p->oz, p->r);
-            if (p->npush && !p->body)
-                keep_off_edge(s, m, p->x0 - p->ox, p->z0 - p->oz);
-        } else
+        if (!thrown(m))
+            go_round(s, m, p->x - p->ox, p->z - p->oz, p->r);
+        else
             m->x = p->x - p->ox, m->z = p->z - p->oz;
         if (p->body)
-            leash_leader(p->k, m, p->x0 - p->ox, p->z0 - p->oz, hit);
+            leash_leader(p->k, m, p->x0 - p->ox, p->z0 - p->oz);
     }
 }

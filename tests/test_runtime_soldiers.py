@@ -174,7 +174,7 @@ int fights(unsigned slot, int seeks_leader, unsigned gone) {
 #define STEP_UP 50.f
 static void to_map(float *map, const float *world) { map[0] = world[0] + 1000, map[1] = world[2] + 1000; }
 static void to_world(float *world, const float *map) {
-    world[0] = map[0] - 1000, world[1] = map[0] < 800 ? 0 : -300, world[2] = map[1] - 1000, world[3] = 1;
+    world[0] = map[0] - 1000, world[1] = walls || map[0] < 800 ? 0 : -300, world[2] = map[1] - 1000, world[3] = 1;
 }
 static int cell_open(const float *map) { return map[0] < 940 || map[0] > 1000; }
 #include "soldier_ground.h"
@@ -186,53 +186,40 @@ float moved_at_a_raise(float x, float y) {
 float height_at(float x, float y) {
     return -level_at(squad, &(struct kept_member){.before = {0, -y, -500}}, x, -500);
 }
-float pushed_to(float x, float own) {
-    struct kept_member m = {x, -300, -500, {own, -300, -500}};
-    m.y = level_at(squad, &m, x, -500);
-    keep_off_edge(squad, &m, own, -500);
-    return m.x;
+int step_supported(float x, float to) {
+    return supported_walk((float[]){x, ground_at(x, -500), -500}, (float[]){to, ground_at(to, -500), -500});
 }
 static u32 generation;
 static u32 stage_generation(void) { return generation; }
 #include "soldier_way.h"
 /* How far a man walks who turns 100 short of each way he finds from x, z to to_x, to_z among count walls, with the
-   stage objects of stage; or -1 when he waits at stood, as nobody gets there, -2 when he goes through, to crossed, -3
+   stage objects of stage; or -1 when he waits at stood, as nobody gets there, -2 when the search times out, -3
    when a way leads into a wall. */
-float crossed[2], stood[2];
+float stood[2];
 float walk_round(const float (*w)[5], int count, u32 stage, float x, float z, float to_x, float to_z) {
     float at[3] = {x, 0, z}, to[3] = {to_x, 0, to_z}, way[2], walked = 0;
     enum way found = WAY_UNSURE;
     walls = w, wall_count = count, generation = stage;
-    for (int legs = 0; legs < 60 && found != WAY_STRAIGHT && found != WAY_SHUT && found != WAY_THROUGH; legs++) {
+    for (int legs = 0; legs < 60 && found != WAY_STRAIGHT && found != WAY_SHUT; legs++) {
         search_left = SEARCH_MOST;
         found = look_for_way(at, to, way);
         if (found == WAY_ROUND) {
             float next[3] = {way[0], 0, way[1]};
-            if (!walks_straight(at, next))
-                found = WAY_THROUGH, walked = -1;
+            if (!among_walls(at, next, 45)) {
+                walls = NULL;
+                return -3;
+            }
             float leg = __builtin_hypotf(way[0] - at[0], way[1] - at[2]), part = leg > 100 ? 1 - 100 / leg : 1;
             walked += part * leg, at[0] += part * (way[0] - at[0]), at[2] += part * (way[1] - at[2]);
         }
     }
-    walls = NULL, memcpy(crossed, way, sizeof crossed), stood[0] = at[0], stood[1] = at[2];
+    walls = NULL, stood[0] = at[0], stood[1] = at[2];
     walked += __builtin_hypotf(to_x - at[0], to_z - at[2]);
-    return found == WAY_STRAIGHT ? walked : found == WAY_SHUT ? -1 : walked < 0 ? -3 : -2;
+    return found == WAY_STRAIGHT ? walked : found == WAY_SHUT ? -1 : -2;
 }
 int cell(float position) { return push_coord(position); }
 void move_to(float *to) { walk_slide((float[]){0, 0, 0, 1}, to, 2, contact); }
 int step_hits(float x) { return walk_slide((float[]){0, 0, 0, 1}, (float[]){x, 0, 0, 1}, 2, contact); }
-/* A leader whose squad marches step a tick along x, through the wall at x=10. */
-float behind_after(int ticks, float step, float radius) {
-    float at[4] = {0, 0, 0, 1}, off[2] = {0, 0}, place = 0;
-    for (int i = 0; i < ticks; i++) {
-        float to[4] = {(place += step) + off[0], 0, off[1], 1};
-        walk_slide(at, to, 2, contact);
-        off[0] = to[0] - place, off[1] = to[2];
-        hold_within(off, off + 1, radius * radius);
-        at[0] = place + off[0], at[2] = off[1];
-    }
-    return place - at[0];
-}
 int bar_nameless(const u8 *cast) { return soldier_bar_is_nameless(cast); }
 int bar_y(int anchor, unsigned h, int depth) {
     float pos[3] = {0, 0, depth};
@@ -361,11 +348,10 @@ void figure(const float *place, const float *from, const float *to, float part, 
 }
 ''')
     lib.cell.argtypes = [ctypes.c_float]
-    for heights in lib.height_at, lib.pushed_to, lib.moved_at_a_raise:
+    lib.step_supported.argtypes = (ctypes.c_float, ctypes.c_float)
+    for heights in lib.height_at, lib.moved_at_a_raise:
         heights.argtypes = [ctypes.c_float] * 2
         heights.restype = ctypes.c_float
-    lib.behind_after.argtypes = [ctypes.c_int, ctypes.c_float, ctypes.c_float]
-    lib.behind_after.restype = ctypes.c_float
     lib.vertex_layout.restype = ctypes.POINTER(ctypes.c_uint16 * 4)
     lib.pose.argtypes = [ctypes.c_int] * 3 + [ctypes.c_float, ctypes.c_int]
     lib.change.argtypes = [ctypes.c_int] + [ctypes.c_float] * 2
@@ -872,12 +858,54 @@ static void normalize(float *out, const float *v)
     out[0] = v[0] / length, out[1] = 0, out[2] = v[2] / length;
 }
 static void map_of(void) {}
+static void flat_map(float *map, const float *world) { map[0] = world[0], map[1] = world[2]; }
+static void flat_world(float *world, const float *map)
+{
+    world[0] = map[0], world[1] = 0, world[2] = map[1], world[3] = 1;
+}
+static int open_ground(const float *map) { return 1; }
+static int banks(const float *map) { return map[0] < 0 || map[0] >= 2000; }
+static void bank_world(float *world, const float *map)
+{
+    flat_world(world, map);
+    float down = map[0] < 0 ? 0 : map[0] > 1000 ? 2000 - map[0] : map[0];
+    world[1] = map[1] >= 0 ? .2f * map[0] : down;
+}
+static void crossing(void)
+{
+    stand_in(0x4ae3a0, banks), stand_in(0x4ac3c0, bank_world);
+    *(double *)0x6ce508 = 50;
+    struct kept k = {.march = {10, 0}, .place = {1000, 0, 500}};
+    struct kept_member leader = {.body = 1, .astray = 1, .z = 500, .radius2 = 100 * 100};
+    int goes = rejoin_squad(&k, &leader, 1) && leader.tx >= 2000 && leader.mvx == 1;
+    leader.x = leader.tx;
+    printf("ahead %d\n", goes && rejoin_squad(&k, &leader, 2) && !leader.input && leader.astray);
+    float from[3] = {0, 0, -500}, to[3] = {2000, 0, -500};
+    int stops = !walks_straight(from, to);
+    for (int j = 0; j < 2; j++) {
+        struct kept_member m = {.before = {0, 0, -500}, .along = !j, .bout = {.fights = j}};
+        go_round(SQUAD(7), &m, 10, -460, 45);
+        stops &= m.x == 0 && m.z == -500;
+        m.before[2] = 500;
+        go_round(SQUAD(7), &m, 10, 540, 45);
+        stops &= m.x == 10 && m.z == 540;
+    }
+    printf("bank %d\n", stops && walks_straight((float[]){0, 0, 500}, (float[]){2000, 400, 500}));
+    struct kept_member man = {.before = {0, 0, -500}, .x = 10, .z = -500};
+    pushers[0] = (struct pusher){.k = kept + 7, .m = &man, .x = 100, .x0 = 10, .z = -500, .z0 = -500,
+                                 .npush = 1, .r = 45};
+    bodies[0] = 0, body_count = 1;
+    settle_bodies();
+    printf("pushed %d\n", man.x == 0);
+    body_count = 0;
+    stand_in(0x4ae3a0, open_ground), stand_in(0x4ac3c0, flat_world);
+}
 static void marches(void)
 {
     struct kept k = {.march = {0, 9}};
     struct kept_member m = {.radius2 = 300 * 300, .state = 2, .input = 1};
     struct spot place = {.x = 250};
-    stand_in(0x4130a0, normalize), stand_in(0x4ac400, map_of);
+    stand_in(0x4130a0, normalize), stand_in(0x4ac400, flat_map);
     follow_squad(&k, &m, &place, 0);
     int with_squad = m.along && m.mvx == 0 && m.mvz == 1;
     k.march[1] = 0;
@@ -889,9 +917,9 @@ static int sweeps(void) { return clear; }
 static void waits(void)
 {
     struct kept k = {0};
-    struct kept_member m = {.radius2 = 50 * 50, .found = WAY_SHUT, .way = {900}};
+    struct kept_member m = {.radius2 = 50 * 50, .found = WAY_SHUT, .way_generation = stage_gen, .way = {900}};
     struct spot place = {.x = 1000};
-    stand_in(0x51f790, sweeps), stand_in(0x4ac3c0, map_of);
+    stand_in(0x51f790, sweeps), stand_in(0x4ac3c0, flat_world);
     clear = 1;
     follow_squad(&k, &m, &place, 40);
     int stands = !m.along;
@@ -912,18 +940,23 @@ static void waits(void)
     printf("corner %d\n", walks_on);
     clear = 0, m.held = HELD_UP + 1;
     follow_squad(&k, &m, &place, 1);
-    printf("held %d\n", m.along && m.found == WAY_THROUGH);
-}
-static void flat_map(float *map, const float *world) { map[0] = world[0], map[1] = world[2]; }
-static void flat_world(float *world, const float *map)
-{
-    world[0] = map[0], world[1] = 0, world[2] = map[1], world[3] = 1;
+    int stopped = !m.along && !m.input;
+    stage_gen++, clear = 1;
+    follow_squad(&k, &m, &place, 2);
+    printf("held %d\n", stopped && m.along && m.input);
+    m.blocked = 1, clear = 0, search_left = 0;
+    follow_squad(&k, &m, &place, 3);
+    int pending = !m.input;
+    clear = 1, search_left = SEARCH_MOST;
+    follow_squad(&k, &m, &place, 4);
+    printf("pending %d\n", pending && m.input);
 }
 static void strays(void)
 {
     struct kept *k = kept + 7;
     struct kept_member *m = k->m;
     float *squad = (float *)(SQUAD(7) + 0x30);
+    stand_in(0x4ae3a0, open_ground);
     stand_in(0x4ac400, flat_map), stand_in(0x4ac3c0, flat_world);
     clear = 1;
     *k = (struct kept){.tick = 1, .n = 1, .m = {{.body = 1, .radius2 = 50 * 50}}};
@@ -933,7 +966,7 @@ static void strays(void)
         float x = m->x;
         if (now < 20)
             m->x = 0;
-        leash_leader(k, m, x, 0, now < 20);
+        leash_leader(k, m, x, 0);
     }
     int stays = m->astray && m->x == 0 && m->marches && rejoin_squad(k, m, 40) && m->mvx == 1;
     m->x = 380;
@@ -959,7 +992,6 @@ static void walled_world(float *world, const float *map)
     world[0] = map[0], world[1] = map[0] > 4900 && map[0] < 5050 ? -300 : 0, world[2] = map[1];
 }
 static int walls_stand;
-static int open_ground(const float *map) { return 1; }
 /* The head of a set of 0x60 motions. */
 static u32 set_head[3] = {[2] = 0x60};
 /* Squad 8 leaves the field. It is one man, unit 20, at a frame of a motion of set 9, in a change to it or none. Only a
@@ -1194,6 +1226,9 @@ static void comes_back_over_an_edge(void)
     printf("edge_on_his_feet %d\n", body_comes_to(4999, 5003, 0, -12, -12));
     printf("edge_close_by %d\n", body_comes_to(4999, 4995, 5, 12, 12));
     printf("edge_as_seen %d\n", body_comes_to(4999, 5100, 5, 12, -12));
+    clear = 0;
+    printf("edge_blocked %d\n", body_comes_to(4988, 5100, 5, 12, 12));
+    clear = 1;
     ((u8 *)script)[16 + 4] = 1, ((u8 *)script)[16 + 5] = 0, ((u8 *)script)[16 + 6] = CHECK_DISTANCE;
     *(u16 *)(places + 0x18) = 8;
     RP(0x9c9194, 0) = (u8 *)&count, RP(0x9c9198, 0) = places, RP(0x9c919c, 0) = (u8 *)script;
@@ -2153,6 +2188,11 @@ static void rules_lead(void)
         kept[9].m[0].y = kept[9].m[0].z = 0;
         fights |= (unsigned)engage(&rider, SQUAD(8), far_away, 9, &one, 1) << n;
     }
+    clear = 0;
+    int stopped = !engage(&rider, SQUAD(8), far_away, 9, &one, 1);
+    rider.bout.fights = 1, stage_gen++;
+    printf("rules_wall %d\n", stopped && !engage(&rider, SQUAD(8), far_away, 9, &one, 1));
+    clear = 1;
     on_foot[2] = was[0], mounted[2] = was[1], *(double *)0x6ce9b0 = more;
     printf("rules_range %d\n", fights == 0xe);
     RP(struck, 0x18) = NULL, RWORD(0x9d5cdc, 0) = 0, push_ai_eee = 0xff;
@@ -2367,6 +2407,7 @@ int main(void)
     marches();
     waits();
     strays();
+    crossing();
     changes();
     comes_back_in_a_change();
     comes_back_in_a_drawn_blow();
@@ -2535,9 +2576,33 @@ def test_a_leader_who_leaves_his_line_at_a_wall_walks_back_to_it(battle):
 
 @pytest.mark.linux_only("runs the runtime's hooks through MinGW and Wine")
 @pytest.mark.skipif(os.environ.get("WOZMOD_RUNTIME_COMPILE") != "1", reason="set WOZMOD_RUNTIME_COMPILE=1")
-def test_a_man_held_up_by_what_he_cannot_see_gets_past_it(battle):
-    """Bug: something too small for his way to go round holds him for the rest of the battle."""
+def test_a_leader_aims_for_the_far_bank_and_waits_there_for_the_squad(battle):
+    assert battle["ahead"]
+
+
+@pytest.mark.linux_only("runs the runtime's hooks through MinGW and Wine")
+@pytest.mark.skipif(os.environ.get("WOZMOD_RUNTIME_COMPILE") != "1", reason="set WOZMOD_RUNTIME_COMPILE=1")
+def test_marching_and_fighting_men_can_descend_a_ramp_but_not_edge_down_a_steep_bank(battle):
+    assert battle["bank"]
+
+
+@pytest.mark.linux_only("runs the runtime's hooks through MinGW and Wine")
+@pytest.mark.skipif(os.environ.get("WOZMOD_RUNTIME_COMPILE") != "1", reason="set WOZMOD_RUNTIME_COMPILE=1")
+def test_a_push_over_a_drop_only_returns_a_man_to_ground_he_already_reached(battle):
+    assert battle["pushed"]
+
+
+@pytest.mark.linux_only("runs the runtime's hooks through MinGW and Wine")
+@pytest.mark.skipif(os.environ.get("WOZMOD_RUNTIME_COMPILE") != "1", reason="set WOZMOD_RUNTIME_COMPILE=1")
+def test_a_blocked_man_waits_until_the_gate_opens(battle):
+    """Bug: a timeout lets him walk through a gate, or he keeps waiting after it opens."""
     assert battle["held"]
+
+
+@pytest.mark.linux_only("runs the runtime's hooks through MinGW and Wine")
+@pytest.mark.skipif(os.environ.get("WOZMOD_RUNTIME_COMPILE") != "1", reason="set WOZMOD_RUNTIME_COMPILE=1")
+def test_a_man_stops_until_he_can_finish_looking_for_a_route(battle):
+    assert battle["pending"]
 
 
 @pytest.mark.linux_only("runs the runtime's hooks through MinGW and Wine")
@@ -2777,7 +2842,7 @@ def test_a_distant_fight_runs_on_the_games_rules_and_leaves_the_battle_alone(bat
     names = {name for name in battle if name.startswith("rules_")}
     assert battle["continues_0"] and battle["continues_1"]
     assert battle["lost_contact_0"] and battle["lost_contact_1"] and battle["lost_contact_2"]
-    assert len(names) == 19 and not [name for name in names if not battle[name]]
+    assert len(names) == 20 and not [name for name in names if not battle[name]]
 
 
 @pytest.mark.linux_only("runs the runtime's hooks through MinGW and Wine")
@@ -2838,7 +2903,7 @@ def test_a_leader_comes_to_life_where_the_stage_script_expects_him(battle):
     drawn; the way out of a wall leads over the edge; one who stands has his feet, where his body comes to life, across
     it; one with no place on his side is not left to the game."""
     names = {name for name in battle if name.startswith("edge_")}
-    assert len(names) == 7 and not [name for name in names if not battle[name]]
+    assert len(names) == 8 and not [name for name in names if not battle[name]]
 
 
 @pytest.mark.linux_only("runs the runtime's hooks through MinGW and Wine")
@@ -2981,13 +3046,6 @@ def test_each_man_in_battle_faces_the_opponent_the_game_gives_him(soldiers):
     assert (soldiers.fights(3, 0, 4), soldiers.fights(4, 0, 3)) == (0, 1)
 
 
-def test_a_wall_holds_a_leader_only_within_his_arrival_radius(soldiers):
-    """Bug: a wall his squad marches through stops the leader for good, and the game spawns the squad where he stands."""
-    assert soldiers.behind_after(4, 1, 5) == 0
-    assert soldiers.behind_after(12, 1, 5) == pytest.approx(4, abs=.1)
-    assert soldiers.behind_after(300, 1, 5) == pytest.approx(5)
-
-
 def test_only_a_step_into_something_counts_as_blocked(soldiers):
     """Bug: a leader on open ground leaves his squad's line, or one at a wall never looks for a way round it."""
     soldiers.step_hits.argtypes = (ctypes.c_float,)
@@ -3043,28 +3101,24 @@ def test_a_man_whose_place_nobody_gets_to_waits_beside_it(walk_round, soldiers):
     assert math.hypot(stood[0] - 50, stood[1]) < 450
 
 
-def test_a_man_whose_place_is_close_behind_a_building_goes_to_that_side(walk_round):
-    """Bug: he waits before a gatehouse his squad marched through, as nobody can stand right at its back."""
+def test_a_man_waits_on_his_side_of_an_impassable_gatehouse(walk_round):
+    """Bug: a target against the far face of a gatehouse draws a soldier through it."""
     gatehouse = [(-9000, 0, -500, 0), (500, 0, 9000, 0), *building(-500, -500, 500, 500)]
-    assert walk_round(11, gatehouse, (100, 900), (100, -510)) == -2
+    assert walk_round(11, gatehouse, (100, 900), (100, -510)) == -1
     assert walk_round(11, gatehouse, (100, -1500), (100, -510)) == -1
 
 
-def test_a_man_does_not_walk_for_minutes_round_what_his_squad_marched_through(walk_round):
-    """Bug: he takes a way round however long it is."""
-    assert walk_round(5, [(0, -9000, 0, 9000)], (-900, 0), (900, 0)) == -2
+def test_a_man_uses_a_distant_opening_instead_of_crossing_a_wall(walk_round):
+    walls = [(0, -12000, 0, 2200), (0, 2600, 0, 12000)]
+    assert walk_round(12, walls, (-900, 0), (900, 0)) == pytest.approx(2 * math.hypot(900, 2245), rel=.15)
 
 
-def test_a_man_with_no_way_round_goes_through_a_cliff_and_not_a_building(walk_round, soldiers):
-    """Bug: he goes the straightest way, through the houses that stand at the cliff, or once he has to go through
-    something, also through the wall beside the door on his way there."""
-    crossed = (ctypes.c_float * 2).in_dll(soldiers, "crossed")
-    cliffs, houses = [(0, -9000, 0, -600), (0, 600, 0, 9000)], building(-50, -600, 50, 600)
-    assert walk_round(9, [*cliffs, *houses], (-1500, 0), (1500, 0)) == -2
-    assert abs(crossed[1]) > 600
-    door = [(0, -9000, 0, 40), (0, 210, 0, 9000)]
-    assert walk_round(10, [*door, (1000, -9000, 1000, 9000)], (-125, 2000), (1500, 125)) == -2
-    assert crossed[0] > 1000
+def test_a_man_with_no_way_round_stays_on_his_side(walk_round, soldiers):
+    stood = (ctypes.c_float * 2).in_dll(soldiers, "stood")
+    cliffs = [(0, -9000, 0, -600), (0, 600, 0, 9000)]
+    for stage, walls in enumerate([[(0, -9000, 0, 9000)], [*cliffs, *building(-50, -600, 50, 600)]], 9):
+        assert walk_round(stage, walls, (-1500, 0), (1500, 0)) == -1
+        assert stood[0] < 0
 
 
 def test_what_a_man_learns_of_a_place_does_not_count_elsewhere(walk_round):
@@ -3076,14 +3130,14 @@ def test_what_a_man_learns_of_a_place_does_not_count_elsewhere(walk_round):
 def test_a_gate_that_opens_is_a_way_from_then_on(walk_round):
     """Bug: men keep to what they learned while it was shut, or go through it before it opens."""
     walls = [(0, -4000, 0, -150), (0, 150, 0, 4000), (0, -150, 0, 150)]
-    assert walk_round(6, walls, (-900, 1200), (900, 1200)) == -2
-    assert walk_round(7, walls[:2], (-900, 1200), (900, 1200)) > 0
+    assert walk_round(6, walls, (-900, 1200), (900, 1200)) > 2 * math.hypot(900, 2800)
+    assert walk_round(7, walls[:2], (-900, 1200), (900, 1200)) == pytest.approx(2 * math.hypot(900, 1095), rel=.15)
 
 
 def test_the_men_around_a_soldier_cannot_push_him_over_a_drop(soldiers):
     """Bug: a push moves him off the edge of high ground, and he drops to the foot of it in one tick."""
-    assert soldiers.pushed_to(-150, -160) == -150
-    assert soldiers.pushed_to(-250, -160) == -160
+    assert soldiers.step_supported(-160, -150)
+    assert not soldiers.step_supported(-160, -250)
 
 
 def test_a_man_in_a_wall_comes_out_at_the_nearest_open_ground_his_leader_reaches(soldiers):

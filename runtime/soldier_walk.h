@@ -27,9 +27,9 @@ static void ride_on(const struct walk_job *job, struct kept *k, struct kept_memb
     if (m->x == m->before[0] && m->z == m->before[2])
         return;
     float x = m->x, z = m->z, r = *(const float *)(type_record(HORSE_MODEL, push_ai_eee) + 0x88);
-    int hit = go_round(SQUAD(job->squad), m, x, z, r);
+    go_round(SQUAD(job->squad), m, x, z, r);
     if (m->body)
-        leash_leader(k, m, x, z, hit);
+        leash_leader(k, m, x, z);
 }
 /** Steps squad i up to what its men do on their own, which its new job is. */
 static void walk_squad(unsigned i)
@@ -101,9 +101,10 @@ static void walk_squad(unsigned i)
     job->guard = guard;
     for (unsigned j = 0; j <= last; j++) {
         struct kept_member *m = k->m + j;
+        float start[3] = {m->x, m->y, m->z};
         if (m->body && m->bout.fights)
             hold_in_checks(i, m);
-        m->before[0] = m->x, m->before[1] = m->y, m->before[2] = m->z;
+        memcpy(m->before, start, sizeof start);
         m->moved_root = 0;
         int free = !m->busy.active || in_bout(m);
         if (engaged & (1u << j)) {
@@ -226,11 +227,10 @@ static void end_step(void)
         if (stepped[i] != step.clock)
             walk_squad(i);
     walk_jobs();
-    if (push_ai_eee != 0xff) {
-        gather_bodies();
+    gather_bodies();
+    if (push_ai_eee != 0xff)
         push_apart();
-        settle_bodies();
-    }
+    settle_bodies();
     step_fallen();
     u16 awake[SQUADS];
     unsigned nawake = 0;

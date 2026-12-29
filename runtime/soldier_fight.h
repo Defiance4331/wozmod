@@ -214,7 +214,7 @@ static void lands_on(struct kept_member *m, unsigned set, unsigned motion, float
         (foe->busy.active && !(in_bout(foe) && holds_on(foe->busy.motion))) || x * x + y * y + z * z >= 265.f * 265.f)
         return;
     sin_cos(m->yaw, &sn, &cs);
-    if (sn * x + cs * z > 0)
+    if (sn * x + cs * z > 0 && walks_straight((float[]){m->x, m->y, m->z}, (float[]){foe->x, foe->y, foe->z}))
         m->bout.landed = foe->bout.struck = 1;
 }
 /** How far below his body a model reaches as he lands in a dive, by its height (0x40FA73). */
@@ -306,8 +306,8 @@ static float fights_within(const u8 *cast, int mounted, int foe_mounted)
     const float *row = (const float *)(mounted ? 0x6d0070 : 0x6cff98 + 12 * cast[0x19]);
     return row[2] + (foe_mounted ? (float)*(const double *)0x6ce9b0 : 0);
 }
-/** Whether m of squad s has a man to fight among the n foes of squad target, who is near enough. He stays with one for as
-    long as that is the target. */
+/** Whether m of squad s can engage one of the n foes of squad target. Check the approach again on contact, a
+    change of opponent or a change of stage objects. */
 static int engage(struct kept_member *m, const u8 *s, const u8 *cast, unsigned target, const struct foe *foes,
                   unsigned n)
 {
@@ -324,17 +324,30 @@ static int engage(struct kept_member *m, const u8 *s, const u8 *cast, unsigned t
             return 0;
     }
     const struct foe *chosen = foes + m->bout.foe - 1;
+    int same = m->bout.fights && m->bout.opponent == chosen->identity;
     m->bout.opponent = chosen->identity;
     const struct kept_member *foe = kept[target].m + m->bout.foe - 1;
-    if (chosen->unit) {
-        const u8 *a = RP(chosen->unit, 0x14);
-        float x = chosen->x - m->x, y = *(const float *)(a + 0x44) - height_of(m), z = chosen->z - m->z;
-        float reach = fights_within(cast, m->mounted, linked_horse(a) != NULL);
-        return x * x + y * y + z * z < reach * reach;
+    const u8 *live = chosen->unit ? RP(chosen->unit, 0x14) : NULL;
+    float from[3] = {m->x, m->y, m->z}, to[3] = {foe->x, foe->y, foe->z};
+    if (live)
+        to[0] = chosen->x, to[1] = *(const float *)(live + 0x44), to[2] = chosen->z;
+    float x = to[0] - m->x, y = (live ? to[1] : height_of(foe)) - height_of(m), z = to[2] - m->z;
+    float reach = fights_within(cast, m->mounted, live ? linked_horse(live) != NULL : foe->mounted);
+    if (x * x + y * y + z * z >= reach * reach)
+        return 0;
+    if (same && !m->blocked && m->way_generation == stage_generation())
+        return 1;
+    if (m->body && m->astray && !same) {
+        float at[2], record[2];
+        to_map(at, from);
+        spawn_anchor(s, record, record + 1);
+        if (told_apart(record, at) || !walks_straight(from, kept[(s - SQUAD(0)) / 0x88].place))
+            return 0;
     }
-    float x = foe->x - m->x, y = height_of(foe) - height_of(m), z = foe->z - m->z;
-    float far_off = fights_within(cast, m->mounted, foe->mounted);
-    return x * x + y * y + z * z < far_off * far_off;
+    m->way_generation = stage_generation(), m->blocked = 0;
+    if (!m->mounted && cast[0x19] == 1)
+        return sweep_walk(from, to);
+    return ground_from(from, to) == GROUND_CLEAR;
 }
 /** One step of the rider j of squad i, who fights man f of squad other: which blow he strikes, and where his horse goes. */
 static void fight_mounted(unsigned i, unsigned j, struct kept_member *m, unsigned other, unsigned f, const u8 *live,

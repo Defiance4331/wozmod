@@ -17,22 +17,15 @@ static int walk_slide(const float *from, float *to, float radius, const float *h
         return 0;
     const float *n = hit + 4;
     float length2 = n[0] * n[0] + n[1] * n[1] + n[2] * n[2];
+    if (!(length2 > 0)) {
+        memcpy(to, from, 3 * sizeof(float));
+        return 1;
+    }
     float distance = (hit[0] - to[0]) * n[0] + (hit[1] - to[1]) * n[1] + (hit[2] - to[2]) * n[2];
     float slide = distance * 1.05f / length2;
     for (int i = 0; i < 3; i++)
         to[i] += slide * n[i];
     if (!sweep_clear(from, to, radius))
         memcpy(to, hit, 3 * sizeof(float));
-    return 1;
-}
-
-/** Shortens the offset *x, *z to a radius, given squared. Returns nonzero when it was longer. */
-static int hold_within(float *x, float *z, float radius2)
-{
-    float length2 = *x * *x + *z * *z;
-    if (length2 <= radius2)
-        return 0;
-    float part = __builtin_sqrtf(radius2 / length2);
-    *x *= part, *z *= part;
     return 1;
 }
