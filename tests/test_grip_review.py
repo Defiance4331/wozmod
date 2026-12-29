@@ -36,3 +36,10 @@ def test_fingers_touching_one_side_of_the_shaft_do_not_make_a_grip():
     assert not surrounds_shaft(points + [(5, 0, 0)])
     assert not surrounds_shaft([(1, 0, -1), (1, 1, 0), (1, 0, 1)])
     assert surrounds_shaft(points + [(5, -1, 0)])
+
+
+def test_tonfa_requires_fingers_on_both_sides_of_the_cross_handle():
+    beside = [(1, -1, -1), (1, 1, -1), (1, 1, 1), (1, -1, 1)]
+    assert surrounds_shaft(beside)
+    assert not surrounds_shaft(beside, cross_handle=True)
+    assert surrounds_shaft(beside + [(-1, 0, 0)], cross_handle=True)

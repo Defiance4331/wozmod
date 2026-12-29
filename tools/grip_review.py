@@ -3,8 +3,10 @@
 import math
 
 
-def surrounds_shaft(points):
-    """A grip surrounds the socket X axis when no half-plane through it contains the entire hand."""
+def surrounds_shaft(points, *, cross_handle=False):
+    """Test both sides of the socket X axis or the tonfa handle along Z."""
+    if cross_handle:
+        points = ((z, x, y) for x, y, z in points)
     angles = sorted(math.atan2(z, y) for x, y, z in points if y or z)
     if len(angles) < 3:
         return False
