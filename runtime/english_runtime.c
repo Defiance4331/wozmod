@@ -4629,7 +4629,9 @@ static u32 musou_pose(const u8 *actor, u32 action)
     if (who >= 96)
         return 0;
     const struct grip_officer *officer = grip_roster + who;
-    u32 clip = grip_clip(officer, action, actor + 0x1990);
+    /* 0x50D020 reads the close-up actor at view + 0x28. Mode zero at 0x50FEB0 owns the True Musou view. */
+    int closeup = action == officer->follow && !*(const u32 *)0xbfd430 && *(const u8 **)0xbfd458 == actor;
+    u32 clip = grip_clip(officer, action, actor + 0x1990, closeup);
     if (!clip || !served(officer->key))
         return 0;
     const u8 *motion = *(const u8 **)(actor + 0xe98);
@@ -5809,7 +5811,7 @@ static int always(u32 id, struct frame *f, u32 *replace)
             pending_pose[player] = (struct pose_sample){f->eax, *(const u32 *)(f->ecx + 0xea0),
                                                        !!*(const u32 *)(f->ecx + 0xe98), 1};
         }
-        if ((f->eax == 173 || f->eax == 199) && (slot = musou_pose((const u8 *)f->ecx, f->eax)))
+        if ((f->eax == 173 || f->eax == 199 || f->eax == 216) && (slot = musou_pose((const u8 *)f->ecx, f->eax)))
             f->eax = slot, *replace = 1;
         return 1;
     case HOOK_BAR_OPACITY:

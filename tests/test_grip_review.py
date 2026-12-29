@@ -2,7 +2,7 @@
 
 import pytest
 
-from grip_review import GripReview
+from grip_review import GripReview, surrounds_shaft
 
 
 def test_a_larger_windup_collision_cannot_hide_a_smaller_closeup_collision():
@@ -29,3 +29,10 @@ def test_other_or_incomplete_camera_windows_keep_the_whole_action(action, cut, e
     review = GripReview(action, cut, end / 60)
     review.record("other", 1, 0, 41, 37)
     assert review.focus == review.full and review.focus
+
+def test_fingers_touching_one_side_of_the_shaft_do_not_make_a_grip():
+    points = [(2, 1, -2), (4, 1, 0), (6, 1, 2)]
+    assert not surrounds_shaft(points)
+    assert not surrounds_shaft(points + [(5, 0, 0)])
+    assert not surrounds_shaft([(1, 0, -1), (1, 1, 0), (1, 0, 1)])
+    assert surrounds_shaft(points + [(5, -1, 0)])

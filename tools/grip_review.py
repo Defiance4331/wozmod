@@ -3,6 +3,14 @@
 import math
 
 
+def surrounds_shaft(points):
+    """A grip surrounds the socket X axis when no half-plane through it contains the entire hand."""
+    angles = sorted(math.atan2(z, y) for x, y, z in points if y or z)
+    if len(angles) < 3:
+        return False
+    return all(b - a < math.pi for a, b in zip(angles, angles[1:] + [angles[0] + math.tau], strict=True))
+
+
 class GripReview:
     """Collect independent maxima per metric. Times are local seconds."""
 

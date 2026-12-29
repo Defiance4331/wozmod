@@ -8,7 +8,7 @@ struct grip_fit {
     unsigned int parts[4];
 };
 struct grip_officer {
-    unsigned short key, action, count;
+    unsigned short key, action, count, follow, stride;
     struct grip_fit fits[4];
 };
 static const struct grip_officer grip_roster[96] = { MUSOU_INDEX };
@@ -24,10 +24,11 @@ static int grip_entry(unsigned int key)
 /** The clip to play for action with the attachments in parts (four records of 192 bytes), or 0 for the stock clip. Play
     it for this actor only: other actors share the action table. */
 static unsigned int grip_clip(const struct grip_officer *officer, unsigned int action,
-                              const unsigned char *parts)
+                              const unsigned char *parts, int closeup)
 {
     unsigned int worn[4], n = 0;
-    if (!officer->key || action != officer->action)
+    int follow = closeup && officer->follow && action == officer->follow;
+    if (!officer->key || (action != officer->action && !follow))
         return 0;
     for (unsigned int i = 0; i < 4; i++, parts += 192)
         if (*(const unsigned int *)parts)
@@ -42,7 +43,7 @@ static unsigned int grip_clip(const struct grip_officer *officer, unsigned int a
         while (j < n && fit->parts[j] == worn[j])
             j++;
         if (j == n)
-            return fit->clip;
+            return fit->clip + (follow ? officer->stride : 0);
     }
     return 0;
 }

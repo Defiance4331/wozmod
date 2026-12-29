@@ -3,7 +3,8 @@
     uv run python tools/musou_recipe.py GAME PREVIEWS SLOT >work/recipe.json
 
 PREVIEWS holds one disposable bank named SLOT-TIER.bin per fitted tier, with
-the authored clip appended at the first free index. Review the result against
+the authored opening appended at the first free index and any fitted follow-up
+at the next index. Review the result against
 data/art/musou/NN.json. The index assigns each distinct fit a private clip number.
 If two tiers start or stop sharing a fit, change the index before re-exporting.
 Only export our own grip edits. Never commit the previews or source tracks.
@@ -59,10 +60,20 @@ def recipe(game, previews, slot):
     index = json.loads((musou.RECIPES / "index.json").read_text(encoding="utf-8"))
     name = f"{slot:02}.json"
     _, key, action, first, choices = index[name]
-    model = json.loads((musou.RECIPES / name).read_text(encoding="utf-8"))["model"]
+    current = json.loads((musou.RECIPES / name).read_text(encoding="utf-8"))
+    model = current["model"]
     stock = archive(game / "LINKDATA1")
     bank = stock[key]
     rest = musou.bind_pose(stock[model])
+    opening = action_fits(bank, rest, previews, slot, choices, action, first, first)
+    result = dict(bank=key, model=model, action=action, source=opening["source"], first=first,
+                  grids=opening["grids"], fits=opening["fits"])
+    if follow := current.get("follow"):
+        result["follow"] = action_fits(bank, rest, previews, slot, choices, follow["action"], first, first + 1)
+    return result
+
+
+def action_fits(bank, rest, previews, slot, choices, action, first, preview_index):
     source = struct.unpack_from("<H", bank, musou.word(bank, 16) + 18 + action * 36)[0]
     clip = musou.clip_data(bank, source)
     duration = struct.unpack_from("<f", clip, 16)[0]
@@ -70,7 +81,7 @@ def recipe(game, previews, slot):
     grids, fits = [], []
     for tier, target, attachments in choices:
         preview = (previews / f"{slot}-{tier}.bin").read_bytes()
-        fitted = musou.tracks(musou.clip_data(preview, first))
+        fitted = musou.tracks(musou.clip_data(preview, preview_index))
         for socket in (37, 39):
             if socket in original and not any(s == socket for _, s in attachments):
                 fitted[socket] = original[socket]
@@ -79,7 +90,7 @@ def recipe(game, previews, slot):
             fits.append(fit)
         if first + fits.index(fit) != target:
             raise ValueError(f"Check the clip index for slot {slot}, tier {tier}")
-    return dict(bank=key, model=model, action=action, source=source, first=first, grids=grids, fits=fits)
+    return dict(action=action, source=source, grids=grids, fits=fits)
 
 
 if __name__ == "__main__":

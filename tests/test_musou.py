@@ -67,15 +67,29 @@ def test_installer_preserves_aliases_and_actions_and_resamples_in_local_time():
         musou.rebuild(bank, model, dict(recipe, source=0))
 
 
+def test_follow_up_uses_its_own_source_and_preserves_shared_actions():
+    bank, model, clip = sample()
+    follow = dict(action=197, source=1, grids=[], fits=[{}])
+    recipe = dict(follow, action=199, first=2, follow=follow)
+    result = musou.rebuild(bank, model, recipe)
+    assert musou.word(result, 32) == 4
+    assert musou.tracks(musou.clip_data(result, 3)) == musou.tracks(clip)
+    assert result[musou.word(result, 16):] == bank[musou.word(bank, 16):]
+    with pytest.raises(ValueError, match="opening fits"):
+        musou.rebuild(bank, model, dict(recipe, fits=[{}, {}]))
+    with pytest.raises(ValueError, match="source"):
+        musou.rebuild(bank, model, dict(recipe, follow=dict(follow, source=0)))
+
+
 def test_equipment_dispatch_matches_every_recipe_and_no_other_action(c_library):
     dll = c_library(
         "musou",
         grip_index()
         + """
 #include "musou.h"
-unsigned int select_clip(unsigned int who, unsigned int act, unsigned char *parts) {
+unsigned int select_clip(unsigned int who, unsigned int act, unsigned char *parts, int closeup) {
     if (!grip_entry(grip_roster[who].key)) return 0;
-    return grip_clip(&grip_roster[who],act,parts);
+    return grip_clip(&grip_roster[who], act, parts, closeup);
 }
 """,
     )
@@ -96,10 +110,13 @@ unsigned int select_clip(unsigned int who, unsigned int act, unsigned char *part
             parts = ctypes.create_string_buffer(192 * 4)
             for j, (model, socket) in enumerate(attachments):
                 struct.pack_into("<IH3xB", parts, j * 192, 1, model, socket)
-            assert dll.select_clip(w, action, parts) == clip
-            assert not dll.select_clip(w, action - 2, parts)
+            assert dll.select_clip(w, action, parts, 0) == clip
+            assert not dll.select_clip(w, action - 2, parts, 1)
+            assert not dll.select_clip(w, 216, parts, 0)
+            assert dll.select_clip(w, 216, parts, 1) == (clip + 4 if w == 64 else 0)
             parts[9] = 255
-            assert not dll.select_clip(w, action, parts)
+            assert not dll.select_clip(w, 216, parts, 1)
+            assert not dll.select_clip(w, action, parts, 0)
             seen.add((w, tier))
     assert len(seen) == 350
 
@@ -119,7 +136,7 @@ def test_installed_grips_extend_only_the_animation_directory(tmp_path, built):
         base = musou.word(original, 4)
         count = musou.word(bank, base)
         assert first == musou.word(original, base)
-        assert count == max(clip for _, clip, _ in choices) + 1
+        assert count == max(clip for _, clip, _ in choices) + 1 + (4 if slot == 64 else 0)
         for pos in range(base + 4, base + 4 + 4 * first, 4):
             assert musou.word(bank, pos) == musou.word(original, pos) + 4 * (count - first)
         end = base + musou.word(bank, base + 4 + 4 * first)

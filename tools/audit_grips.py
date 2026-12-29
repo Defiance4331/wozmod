@@ -13,7 +13,7 @@ import os
 import re
 import sys
 from html import escape
-from grip_review import GripReview
+from grip_review import GripReview, surrounds_shaft
 from PIL import Image, ImageDraw
 from pathlib import Path
 from concurrent.futures import ProcessPoolExecutor
@@ -119,6 +119,10 @@ def club(k, tier):
 
 def holds(sc, end):
     w = sc.w
+    if (w, sc.t) == (33, 3) or w in (42, 46):
+        return {(40, 37): (0, end), (41, 37 if w == 33 else 39): (0, end)}
+    if w == 65:
+        return {(40, 37): (0, end), (41, 37): (27 / 60, end)}
     if w in tracks:
         return {
             (h, s): (a / 60, b / 60 if b is not None else end)
@@ -260,6 +264,14 @@ def action_scan(sc, bank, act, clip, rate, out):
                         d = surface(z, h, s, parts[s, k](t))[1]
                         if not np.isfinite(d[:, 0]).all() or np.isfinite(d[:, 1]).any():
                             record("plate", 1, t, h, s)
+                    if (
+                        (sc.w, sc.t, h) == (33, 3, 41)
+                        or (sc.w, h) in ((42, 41), (46, 40), (65, 41))
+                        or (sc.w, act, h) == (64, 216, 40)
+                    ):
+                        points = sc.hand(h, local).reshape(-1, 3)
+                        if not surrounds_shaft(points):
+                            record("wrap", 1, t, h, s)
                     if sc.w == 93:
                         cov = coverage(sc.hand(h, local))
                         if cov[8] != 64 or (cov > 32).sum() < 12:
@@ -367,6 +379,9 @@ def scan(task):
             if tier == t:
                 assert list(map(tuple, parts)) == equipped(w, t - 1)
                 actions[act] = clip
+                recipe = json.loads((RECIPES / f"{w:02}.json").read_text(encoding="utf-8"))
+                if follow := recipe.get("follow"):
+                    actions[follow["action"]] = clip + len(recipe["fits"])
                 fitted = True
     if w == 93 and t in (2, 4):
         part = next(iter(sc.parts))

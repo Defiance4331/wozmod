@@ -171,9 +171,9 @@ def append_clips(bank: bytes, clips: list[bytes]) -> bytes:
     return bytes(result)
 
 
-def rebuild(bank: bytes, model: bytes, recipe: dict) -> bytes:
+def fitted_clips(bank: bytes, model: bytes, recipe: dict) -> list[bytes]:
     action = word(bank, 16) + 16 + 36 * recipe["action"]
-    if word(bank, word(bank, 4)) != recipe["first"] or struct.unpack_from(
+    if struct.unpack_from(
         "<HH", bank, action
     ) != (recipe["action"], recipe["source"]):
         raise ValueError("True Musou action does not match its source")
@@ -193,10 +193,18 @@ def rebuild(bank: bytes, model: bytes, recipe: dict) -> bytes:
         )
         for grid in recipe["grids"]
     ]
-    return append_clips(
-        bank,
-        [fit(source, old, rest, grids, correction) for correction in recipe["fits"]],
-    )
+    return [fit(source, old, rest, grids, correction) for correction in recipe["fits"]]
+
+
+def rebuild(bank: bytes, model: bytes, recipe: dict) -> bytes:
+    if word(bank, word(bank, 4)) != recipe["first"]:
+        raise ValueError("True Musou directory does not match its source")
+    clips = fitted_clips(bank, model, recipe)
+    if follow := recipe.get("follow"):
+        if len(follow["fits"]) != len(clips):
+            raise ValueError("True Musou follow-up must match the opening fits")
+        clips.extend(fitted_clips(bank, model, follow))
+    return append_clips(bank, clips)
 
 
 def build(game: Path, entries: Path) -> None:
