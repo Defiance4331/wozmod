@@ -113,7 +113,7 @@ unsigned int select_clip(unsigned int who, unsigned int act, unsigned char *part
             assert dll.select_clip(w, action, parts, 0) == clip
             assert not dll.select_clip(w, action - 2, parts, 1)
             assert not dll.select_clip(w, 216, parts, 0)
-            assert dll.select_clip(w, 216, parts, 1) == (clip + 4 if w == 64 else 0)
+            assert dll.select_clip(w, 216, parts, 1) == (clip + 4 if w in (52, 56, 64) else 0)
             parts[9] = 255
             assert not dll.select_clip(w, 216, parts, 1)
             assert not dll.select_clip(w, action, parts, 0)
@@ -136,7 +136,7 @@ def test_installed_grips_extend_only_the_animation_directory(tmp_path, built):
         base = musou.word(original, 4)
         count = musou.word(bank, base)
         assert first == musou.word(original, base)
-        assert count == max(clip for _, clip, _ in choices) + 1 + (4 if slot == 64 else 0)
+        assert count == max(clip for _, clip, _ in choices) + 1 + (4 if slot in (52, 56, 64) else 0)
         for pos in range(base + 4, base + 4 + 4 * first, 4):
             assert musou.word(bank, pos) == musou.word(original, pos) + 4 * (count - first)
         end = base + musou.word(bank, base + 4 + 4 * first)

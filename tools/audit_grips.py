@@ -264,7 +264,7 @@ def action_scan(sc, bank, act, clip, rate, out):
                         if not np.isfinite(d[:, 0]).all() or np.isfinite(d[:, 1]).any():
                             record("plate", 1, t, h, s)
                     if (
-                        sc.w in (10, 13, 20, 32, 33, 37, 38, 40, 57, 59, 77, 90, 91)
+                        sc.w in (10, 13, 20, 32, 33, 37, 38, 40, 52, 56, 57, 59, 77, 90, 91)
                         or (sc.w, h) in ((42, 41), (46, 40), (65, 41))
                         or (sc.w, act, h) == (64, 216, 40)
                     ):
