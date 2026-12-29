@@ -13,6 +13,7 @@ import os
 import re
 import sys
 from html import escape
+from grip_review import GripReview
 from PIL import Image, ImageDraw
 from pathlib import Path
 from concurrent.futures import ProcessPoolExecutor
@@ -192,15 +193,11 @@ def action_scan(sc, bank, act, clip, rate, out):
     assert all(h in sc.groups and any(p == s for p, k in parts) for h, s in expected)
     assert expected or sc.w in special
     arms = {h: arm_model(sc, h) for h, s in expected if sc.w in (35, 39, 93)}
-    peaks = {}
+    review = GripReview(act, profile(sc.w)["cut"], end)
+    peaks = review.full
+    record = review.record
     previous = {}
     counts = {}
-
-    def record(metric, value, t, h, s):
-        if not np.isfinite(value):
-            raise ValueError((sc.w, sc.t, metric, h, s))
-        if metric not in peaks or peaks[metric][0] < value:
-            peaks[metric] = [float(value), float(t), h, s]
 
     def pose(t):
         return world(sc.bs, sc.bend(decode(sc.w, sc.bs, tr, t)))
@@ -276,7 +273,7 @@ def action_scan(sc, bank, act, clip, rate, out):
         frame(t, True)
     assert set(counts) == set(expected)
 
-    def flags():
+    def flags(peaks=peaks):
         return [
             k
             for k in (
@@ -300,7 +297,9 @@ def action_scan(sc, bank, act, clip, rate, out):
         for j in range(-7, 8)
         if j
     }
-    extra = {t for t in extra if 0 < t < end}
+    if review.fixed_window:
+        extra.update(np.linspace(27 / 60, 30 / 60, round(rate * 8 * 3 / 60) + 1))
+    extra = {float(t) for t in extra if 0 < t < end} - set(times)
     for t in sorted(extra):
         frame(t, False)
     if "jump" in flags():
@@ -322,7 +321,19 @@ def action_scan(sc, bank, act, clip, rate, out):
         _, t, h, _ = peaks[flags()[0]]
         image = f"{sc.w}-{sc.t}-{act}.png"
         render(out / image, *meshes(pose(t), t), h)
+    focus_flags = flags(review.focus)
+    focus_image = ""
+    if focus_flags:
+        first = focus_flags[0]
+        focus_image = image
+        if first != flags()[0] or review.focus[first] != peaks[first]:
+            _, t, h, _ = review.focus[first]
+            focus_image = f"{sc.w}-{sc.t}-{act}-review.png"
+            render(out / focus_image, *meshes(pose(t), t), h)
     return dict(
+        review_flags=focus_flags,
+        review_image=focus_image,
+        review_peaks=review.focus,
         image=image,
         action=act,
         clip=clip,
@@ -378,6 +389,7 @@ def report(rows, out, rate):
     """Export one CSV row per action and a visual review grouped by finding."""
     metrics = "separation gap jump refined_jump clip arm other self plate wrap travel proximity".split()
     cards = []
+    windup = []
     total = 0
     with (out / "audit.csv").open("w", newline="", encoding="utf-8") as stream:
         writer = csv.writer(stream)
@@ -399,6 +411,9 @@ def report(rows, out, rate):
                 "image",
                 *metrics,
                 "bank_sha256",
+                "review_flags",
+                "review_image",
+                "review_seconds",
             ]
         )
         for row in rows:
@@ -409,6 +424,8 @@ def report(rows, out, rate):
                 peak = a["peaks"]
                 first = a["flags"][0] if flags else None
                 x, t, h, s = peak.get(first, [""] * 4)
+                focus = a["review_flags"]
+                shown = a["review_peaks"]
                 writer.writerow(
                     [
                         row["slot"],
@@ -427,29 +444,45 @@ def report(rows, out, rate):
                         a["image"],
                         *[peak.get(k, [""])[0] for k in metrics],
                         row["sha256"],
+                        " ".join(focus),
+                        a["review_image"],
+                        shown[focus[0]][1] if focus else "",
                     ]
                 )
                 if flags:
+                    image = a["image"]
+                    listed = a["flags"]
+                    if focus:
+                        x, t, h, s = shown[focus[0]]
+                        image, listed, peak, first = (
+                            a["review_image"],
+                            focus,
+                            shown,
+                            focus[0],
+                        )
                     label = f"{escape(row['name'])} · T{row['tier']} · {source} {a['action']}"
-                    values = " · ".join(f"{k} {peak[k][0]:.4f}" for k in a["flags"])
-                    cards.append(
+                    values = " · ".join(f"{k} {peak[k][0]:.4f}" for k in listed)
+                    (cards if focus else windup).append(
                         (
                             metrics.index(first),
                             -x,
                             f"""<article><b>{label}</b><p>{values}</p>
-                    <img loading=lazy src="{a["image"]}" alt="{label}"><p>{first} peak at {t:.4f} s · hand {h} · socket {s}</p></article>""",
+                    <img loading=lazy src="{image}" alt="{label}"><p>{first} peak at {t:.4f} s · hand {h} · socket {s}</p></article>""",
                         )
                     )
     (out / "contact-sheet.html").write_text(
         f"""<!doctype html><meta charset=utf-8><title>True Musou grip audit</title>
     <style>body{{background:#0b1420;color:#f1f6ff;font:16px system-ui;margin:4%}}main{{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,490px),1fr));gap:16px}}article{{background:#202e40;padding:16px}}img{{width:100%}}a{{color:#85dcff}}</style>
     <h1>True Musou grip audit</h1><p>{len(rows)} combinations · {total:,} samples · {rate} Hz with local refinement · <a href="audit.csv">All actions</a></p>
+    <p>For action 199 close-ups on frames 27–30, the main review sets aside free-hand, secondary equipment and finger intersections confined to the windup. These can still appear during gameplay. Required grips and other action types retain full coverage. The CSV keeps full findings alongside review flags.</p>
     <p>Amber shows the hand and blue shows equipment. Each pair of views shows the first listed metric at its peak. Other peaks can occur at different times. Distances use model units.</p>
     <p>Separation measures the nearest surface of the entire hand. Gap measures the worst required contact. Jump measures wrist deviation from the midpoint of adjacent samples in weapon space. These flag above {limit}. Refined jump repeats the peak neighborhood at eight times the rate. Travel is descriptive.</p>
     <p>Clip and arm indicate intersections with held equipment. Other includes the free hand, releases and secondary props. Self indicates intersecting fingers. Plate and wrap check special grips. Blank cells indicate no recorded event or no applicable test. Special equipment without a held interval has no grip verdict.</p>
     <h2>{len(cards)} actions for review</h2><main>"""
         + "".join(card for _, _, card in sorted(cards))
-        + "</main>",
+        + f"</main><details><summary>{len(windup)} actions with windup findings only</summary><main>"
+        + "".join(card for _, _, card in sorted(windup))
+        + "</main></details>",
         encoding="utf-8",
     )
 
@@ -476,7 +509,7 @@ if __name__ == "__main__":
             print(
                 row["slot"],
                 row["tier"],
-                [r["flags"] for r in row["actions"]],
+                [r["review_flags"] for r in row["actions"]],
                 flush=True,
             )
             (args.out / f"{row['slot']}-{row['tier']}.json").write_text(
