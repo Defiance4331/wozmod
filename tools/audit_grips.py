@@ -13,7 +13,7 @@ import os
 import re
 import sys
 from html import escape
-from grip_review import GripReview, surrounds_shaft
+from grip_review import GripReview, surrounds_shaft, world_pose
 from PIL import Image, ImageDraw
 from pathlib import Path
 from concurrent.futures import ProcessPoolExecutor
@@ -41,7 +41,6 @@ from special import (
     num,
     profile,
     equipped,
-    world,
 )
 from plates import arm_model, arm_tri
 from rigid_grip import coverage
@@ -119,7 +118,7 @@ def club(k, tier):
 
 def holds(sc, end):
     w = sc.w
-    if (w, sc.t) == (33, 3) or w in (42, 46):
+    if (w, sc.t) == (33, 3) or w in (40, 42, 46):
         return {(40, 37): (0, end), (41, 37 if w == 33 else 39): (0, end)}
     if w == 65:
         return {(40, 37): (0, end), (41, 37): (27 / 60, end)}
@@ -204,7 +203,7 @@ def action_scan(sc, bank, act, clip, rate, out):
     counts = {}
 
     def pose(t):
-        return world(sc.bs, sc.bend(decode(sc.w, sc.bs, tr, t)))
+        return world_pose(sc.bs, sc.bend(decode(sc.w, sc.bs, tr, t)))
 
     def meshes(z, t):
         hands = {h: sc.hand(h, z) for h in sc.groups}
@@ -281,6 +280,8 @@ def action_scan(sc, bank, act, clip, rate, out):
                     if sc.w in (35, 39, 93):
                         record("arm", -nearest(arm_tri(arms[h], z), p), t, h, s)
 
+    if sc.w == 40 and act == 173:
+        rate = max(rate, 3840)
     times = np.linspace(0, end, round(end * rate) + 1)
     interval = times[1]
     for t in times:

@@ -33,3 +33,21 @@ class GripReview:
             return
         if metric not in self.focus or value > self.focus[metric][0]:
             self.focus[metric] = sample
+
+
+def world_pose(bones, local):
+    """Compose row-vector transforms even when a parent follows its child."""
+    pose = local.copy()
+    resolved = set()
+
+    def resolve(i):
+        if i not in resolved:
+            parent = bones[i][3]
+            if parent >= 0:
+                pose[i] = local[i] @ resolve(parent)
+            resolved.add(i)
+        return pose[i]
+
+    for i in range(len(bones)):
+        resolve(i)
+    return pose

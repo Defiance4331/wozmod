@@ -2,7 +2,7 @@
 
 import pytest
 
-from grip_review import GripReview, surrounds_shaft
+from grip_review import GripReview, surrounds_shaft, world_pose
 
 
 def test_a_larger_windup_collision_cannot_hide_a_smaller_closeup_collision():
@@ -43,3 +43,13 @@ def test_tonfa_requires_fingers_on_both_sides_of_the_cross_handle():
     assert surrounds_shaft(beside)
     assert not surrounds_shaft(beside, cross_handle=True)
     assert surrounds_shaft(beside + [(-1, 0, 0)], cross_handle=True)
+
+
+def test_sword_inherits_sheath_and_body_when_the_sheath_is_listed_last():
+    class Transform(str):
+        def __matmul__(self, parent):
+            return Transform(self + "/" + parent)
+
+    bones = [(0, 0, 0, -1), (0, 0, 0, 2), (0, 0, 0, 0)]
+    local = list(map(Transform, ["body", "sword", "sheath"]))
+    assert world_pose(bones, local) == ["body", "sword/sheath/body", "sheath/body"]
