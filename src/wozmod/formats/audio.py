@@ -3,7 +3,6 @@ clips with ffmpeg, and the English voice bank (Voice.bin) with its gains."""
 
 from __future__ import annotations
 
-import hashlib
 import mmap
 import os
 import struct
@@ -366,7 +365,7 @@ def donor_voice_choice(maps: Mapping[str, dict[int, int]], banks: Mapping[str, B
     for source in (donor for donor in _DONORS_BY_PRIORITY if donor in banks):
         records, bank = banks[source]
         with bank.open("rb") as stream:
-            digests = [hashlib.sha256(_read_at(stream, *record)).digest() for record in records]
+            digests = [native.sha256_digest(_read_at(stream, *record)) for record in records]
         copies = Counter(digests)
         for moz_id, clip in maps[source].items():
             if moz_id not in chosen and copies[digests[clip]] <= 2:

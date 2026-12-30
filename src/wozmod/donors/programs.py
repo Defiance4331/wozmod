@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import os
 import stat
 import subprocess
@@ -11,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from wozmod import platform
+from wozmod import native, platform
 
 
 class ProgramError(ValueError):
@@ -70,7 +69,7 @@ def trim_program(data: bytes, identity: ProgramIdentity) -> bytes | None:
     if not identity.size <= len(data) <= identity.size + MAX_EXTRA_BYTES:
         return None
     program = data[:identity.size]
-    return program if hashlib.sha256(program).hexdigest() == identity.sha256 else None
+    return program if native.sha256_bytes(program) == identity.sha256 else None
 
 
 def read_pinned(path: str | os.PathLike[str], identity: ProgramIdentity) -> bytes | None:

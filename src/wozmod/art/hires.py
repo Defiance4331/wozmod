@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-import hashlib
 import struct
 import zlib
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, BinaryIO
 
+from wozmod import native
 from wozmod.formats.textures import encode_dxt5
 from wozmod.runtime.shared import DEFINES
 
@@ -315,7 +315,7 @@ def hires_bank(rows: list[HiresRow], out: BinaryIO) -> None:
             want = [(size[0] >> k) * (size[1] >> k) for k in range(levels)]
             got = [len(b) for b in row.blocks[bank]]
             _require(got == want, f"{name}: levels of {got} bytes, not {want}")
-            digest = hashlib.sha256(b"".join(row.blocks[bank])).digest()
+            digest = native.sha256_digest(b"".join(row.blocks[bank]))
             dedup_key = (group, size, digest)
             uid = seen.get(dedup_key)
             if uid is None:

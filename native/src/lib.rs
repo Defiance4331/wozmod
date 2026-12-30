@@ -592,44 +592,101 @@ fn hex_digest(bytes: &[u8]) -> String {
     out
 }
 
-#[pyfunction]
-fn sha256_bytes(py: Python<'_>, data: &[u8]) -> String {
+fn sha256_buffer(py: Python<'_>, data: &Bound<'_, PyAny>) -> PyResult<[u8; 32]> {
+    use pyo3::buffer::PyBuffer;
     use sha2::{Digest, Sha256};
-    let digest = if data.len() >= 65_536 {
-        py.detach(|| Sha256::digest(data))
+
+    let buffer = PyBuffer::<u8>::get(data)?;
+    let len = buffer.len_bytes();
+    if len == 0 {
+        return Ok(Sha256::digest([]).into());
+    }
+    if buffer.is_c_contiguous() {
+        let bytes = unsafe { std::slice::from_raw_parts(buffer.buf_ptr() as *const u8, len) };
+        let digest = if len >= 65_536 {
+            py.detach(|| Sha256::digest(bytes))
+        } else {
+            Sha256::digest(bytes)
+        };
+        return Ok(digest.into());
+    }
+    let owned = buffer.to_vec(py)?;
+    let digest = if owned.len() >= 65_536 {
+        py.detach(|| Sha256::digest(&owned))
     } else {
-        Sha256::digest(data)
+        Sha256::digest(&owned)
     };
-    hex_digest(&digest)
+    Ok(digest.into())
 }
 
 #[pyfunction]
-fn sha256_file(py: Python<'_>, path: &str) -> PyResult<String> {
-    use sha2::{Digest, Sha256};
-    use std::io::Read;
-    let path = path.to_owned();
-    let digest = py
-        .detach(|| -> std::io::Result<[u8; 32]> {
-            let mut file = std::fs::File::open(&path)?;
-            let mut hasher = Sha256::new();
-            let mut buf = vec![0u8; 262_144];
-            loop {
-                let n = file.read(&mut buf)?;
-                if n == 0 {
-                    break;
-                }
-                hasher.update(&buf[..n]);
+fn sha256_bytes(py: Python<'_>, data: &Bound<'_, PyAny>) -> PyResult<String> {
+    Ok(hex_digest(&sha256_buffer(py, data)?))
+}
+
+#[pyfunction]
+fn sha256_digest<'py>(py: Python<'py>, data: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyBytes>> {
+    Ok(PyBytes::new(py, &sha256_buffer(py, data)?))
+}
+
+#[pyclass]
+struct Sha256 {
+    inner: sha2::Sha256,
+}
+
+#[pymethods]
+impl Sha256 {
+    #[new]
+    fn new() -> Self {
+        use sha2::Digest;
+        Self { inner: sha2::Sha256::new() }
+    }
+
+    fn update(&mut self, py: Python<'_>, data: &Bound<'_, PyAny>) -> PyResult<()> {
+        use pyo3::buffer::PyBuffer;
+        use sha2::Digest;
+
+        let buffer = PyBuffer::<u8>::get(data)?;
+        let len = buffer.len_bytes();
+        if len == 0 {
+            return Ok(());
+        }
+        if buffer.is_c_contiguous() {
+            let bytes = unsafe { std::slice::from_raw_parts(buffer.buf_ptr() as *const u8, len) };
+            if len >= 65_536 {
+                py.detach(|| self.inner.update(bytes));
+            } else {
+                self.inner.update(bytes);
             }
-            Ok(hasher.finalize().into())
-        })
-        .map_err(PyErr::from)?;
-    Ok(hex_digest(&digest))
+        } else {
+            let owned = buffer.to_vec(py)?;
+            if owned.len() >= 65_536 {
+                py.detach(|| self.inner.update(&owned));
+            } else {
+                self.inner.update(&owned);
+            }
+        }
+        Ok(())
+    }
+
+    fn hexdigest(&self) -> String {
+        use sha2::Digest;
+        let digest: [u8; 32] = self.inner.clone().finalize().into();
+        hex_digest(&digest)
+    }
+
+    fn digest<'py>(&self, py: Python<'py>) -> Bound<'py, PyBytes> {
+        use sha2::Digest;
+        let digest: [u8; 32] = self.inner.clone().finalize().into();
+        PyBytes::new(py, &digest)
+    }
 }
 
 #[pymodule]
 fn wozmod_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    module.add_class::<Sha256>()?;
     module.add_function(wrap_pyfunction!(sha256_bytes, module)?)?;
-    module.add_function(wrap_pyfunction!(sha256_file, module)?)?;
+    module.add_function(wrap_pyfunction!(sha256_digest, module)?)?;
     module.add_function(wrap_pyfunction!(lzp2_encode_stream, module)?)?;
     module.add_function(wrap_pyfunction!(lzp2_decode_stream, module)?)?;
     module.add_function(wrap_pyfunction!(dxt5_encode, module)?)?;

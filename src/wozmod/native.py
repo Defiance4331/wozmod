@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import hashlib
 import os
-import sys
 from pathlib import Path
 
 try:
@@ -31,11 +30,21 @@ def sha256_bytes(data: bytes | bytearray | memoryview) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def sha256_file(path: str | os.PathLike[str]) -> str:
-    """Lowercase hex SHA-256 of a file, using the native streaming SHA-256 when loaded."""
+def sha256_digest(data: bytes | bytearray | memoryview) -> bytes:
+    """Raw 32-byte SHA-256 of data, using the native SHA-256 when loaded."""
     if module is not None:
-        fspath = os.fspath(path)
-        sys.audit("open", fspath, "rb", 0)
-        return module.sha256_file(fspath)
+        return module.sha256_digest(data)
+    return hashlib.sha256(data).digest()
+
+
+def sha256_file(path: str | os.PathLike[str]) -> str:
+    """Lowercase hex SHA-256 of a file, preserving Python open() errors and audit hooks."""
     with Path(path).open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
+        if module is None:
+            return hashlib.file_digest(stream, "sha256").hexdigest()
+        hasher = module.Sha256()
+        buf = bytearray(262_144)
+        view = memoryview(buf)
+        while n := stream.readinto(buf):
+            hasher.update(view[:n])
+        return hasher.hexdigest()

@@ -2,9 +2,10 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 from pathlib import Path
+
+from wozmod import native
 
 from . import build, lettering, musou
 from .bundle import read_bundle
@@ -22,7 +23,7 @@ def compose(stock, donors, bundle, output_dir, squish=True, jobs=None) -> Path:
     recipe = json.loads(recipe_bytes)
     if recipe.get("format_version") != RECIPE_VERSION or not isinstance(recipe.get("requests"), dict):
         raise ValueError("unsupported lettering recipe")
-    layers, outlines = read_bundle(Path(bundle), hashlib.sha256(recipe_bytes).hexdigest())
+    layers, outlines = read_bundle(Path(bundle), native.sha256_bytes(recipe_bytes))
     if set(layers) != set(recipe["requests"]):
         raise ValueError("lettering bundle dropped or added a recipe layer")
     with lettering.using(layers, outlines):
