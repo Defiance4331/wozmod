@@ -459,7 +459,9 @@ def test_linux_build_bwrap_command_hides_home_and_pins_utc(tmp_path, monkeypatch
     args = argparse.Namespace(assets=tmp_path / "assets", speech=tmp_path / "speech",
                               separator=tmp_path / "separator", tag="v0.4.0")
     cmd = build._bwrap_command(args)
-    assert cmd[:4] == ["bwrap", "--bind", "/", "/"]
+    assert cmd[:5] == ["bwrap", "--clearenv", "--bind", "/", "/"]
+    assert "--dev" in cmd and cmd[cmd.index("--dev") + 1] == "/dev"
+    assert "--proc" in cmd and cmd[cmd.index("--proc") + 1] == "/proc"
     assert "--tmpfs" in cmd and cmd[cmd.index("--tmpfs") + 1] == "/home"
     env_pairs = {cmd[i + 1]: cmd[i + 2] for i, token in enumerate(cmd) if token == "--setenv"}
     assert env_pairs["HOME"] == "/tmp/wozmod-build/user"

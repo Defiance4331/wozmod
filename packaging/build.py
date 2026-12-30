@@ -284,8 +284,8 @@ def _bwrap_command(args: argparse.Namespace) -> list[str]:
     site_dirs = sorted({Path(sysconfig.get_path(k)).resolve() for k in ("purelib", "platlib")})
 
     cmd = [
-        "bwrap", "--bind", "/", "/", "--tmpfs", "/home",
-        "--dir", mount, "--dir", f"{mount}/user",
+        "bwrap", "--clearenv", "--bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/home",
+        "--dir", mount, "--dir", f"{mount}/user", "--dir", f"{mount}/user/.cargo",
         "--bind", str(ROOT.resolve()), f"{mount}/src",
         "--ro-bind", str(assets), f"{mount}/assets",
         "--ro-bind", str(speech), f"{mount}/speech",
@@ -294,8 +294,10 @@ def _bwrap_command(args: argparse.Namespace) -> list[str]:
         "--ro-bind", str(donors), f"{mount}/donors",
         "--ro-bind", str(release_assets), f"{mount}/release-assets",
     ]
-    if cargo_home.is_dir():
-        cmd += ["--bind", str(cargo_home), f"{mount}/user/.cargo"]
+    if (cargo_home / "registry").is_dir():
+        cmd += ["--bind", str(cargo_home / "registry"), f"{mount}/user/.cargo/registry"]
+    if (cargo_home / "bin").is_dir():
+        cmd += ["--ro-bind", str(cargo_home / "bin"), f"{mount}/user/.cargo/bin"]
     if rustup_home.is_dir():
         cmd += ["--ro-bind", str(rustup_home), f"{mount}/user/.rustup"]
 
@@ -317,6 +319,8 @@ def _bwrap_command(args: argparse.Namespace) -> list[str]:
         "--setenv", "HOME", f"{mount}/user",
         "--setenv", "USER", "builder",
         "--setenv", "LOGNAME", "builder",
+        "--setenv", "LANG", "C.UTF-8",
+        "--setenv", "LC_ALL", "C.UTF-8",
         "--setenv", "TZ", "UTC",
         "--setenv", "PATH", path_env,
         "--setenv", "CARGO_HOME", f"{mount}/user/.cargo",
@@ -330,10 +334,10 @@ def _bwrap_command(args: argparse.Namespace) -> list[str]:
         "--setenv", "WOZMOD_HARNESS_CONFIG", "/dev/null",
         "--chdir", f"{mount}/src",
     ]
+    if toolchain := os.environ.get("RUSTUP_TOOLCHAIN"):
+        cmd += ["--setenv", "RUSTUP_TOOLCHAIN", toolchain]
     if pythonpath:
         cmd += ["--setenv", "PYTHONPATH", os.pathsep.join(pythonpath)]
-    else:
-        cmd += ["--unsetenv", "PYTHONPATH"]
 
     cmd += [
         "--", python_exe, f"{mount}/src/packaging/build.py",
