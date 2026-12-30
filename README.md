@@ -206,18 +206,14 @@ normal `Full` setting so it still loads without the mod.
   **More info**, then **Run anyway**.
 - **The game is still in Japanese and the new settings are missing.** Make
   sure `d3d9.dll` is in the same folder as `OROCHI_Z.exe`. On Linux, add the
-  variables from [Extra steps on Linux](#extra-steps-on-linux). Close the game and open
-  `wozmod/reports/latest.txt`. Check the UTC start time and the startup
-  message near the top. The game can close normally even when wozmod
-  could not start.
-  - For an unsupported version, restore the original version 1.00 game
-    from disc without the update.
-  - If game code differs, restore the original `OROCHI_Z.exe` and check
-    for other mods that change the listed features.
-  - If installed files are missing or damaged, run setup again.
-  - If the report is missing, old, or says patching failed, follow
-    [How to report a bug](docs/reporting-bugs.md). You can file an issue
-    without an attachment.
+  variables from [Extra steps on Linux](#extra-steps-on-linux). If it still
+  happens, close the game and open `wozmod/reports/latest.txt`:
+  - **Unsupported game version:** restore the original version 1.00 game from
+    disc without the 1.01 update.
+  - **Game code differs:** restore the original `OROCHI_Z.exe`, and check for
+    other mods that change the features listed in the report.
+  - **Missing or damaged files:** run setup again.
+  - Otherwise, follow [How to report a bug](docs/reporting-bugs.md).
 - **Black screen on startup (Linux).** The game needs to start in its own
   folder. If you added it to Steam as a non-Steam game, set **Start In** to
   the game folder.
@@ -225,28 +221,12 @@ normal `Full` setting so it still loads without the mod.
   turning your controller into an Xbox controller. Turn Steam Input off for
   this game to see the matching icons, or leave it on if you prefer Steam's
   settings.
-- **Reporting a bug or crash.** Close the game, or restart it once after
-  a crash or forced exit. Open `wozmod\reports` in the game folder.
-  Review the relevant text file and attach it to a
-  [bug report](https://github.com/Defiance4331/wozmod/issues/new/choose).
-  [How to report a bug](docs/reporting-bugs.md) shows which file to use,
-  including when setup fails. Nothing uploads automatically.
-
-To preview from the terminal, run `wozmod report --game GAME_FOLDER`.
-Choose `--session previous`, `--session fault`, or `--session unfinished`
-for an earlier run. Use `wozmod report --session setup` for setup failures.
-Add `--no-hardware` or `--no-gameplay` to omit details. Add
-`--output wozmod-report.txt` to save to a new file.
-
-**Private debugging on Windows.** Only when investigating a repeatable
-crash privately, run `wozmod private-dump`. The next launch asks you to
-confirm once when graphics start. Choose No or run
-`wozmod private-dump --cancel` before launch to cancel. If the game catches
-an exception after confirmation it tries to write
-`%LOCALAPPDATA%\wozmod\private.dmp`. This file can contain personal
-information and game data. Never post it publicly. The report tool
-cannot read it. Delete it manually after use. An existing dump blocks
-new captures.
+- **Reporting a bug or crash.** Reports are saved automatically in
+  `wozmod/reports` inside your game folder (after a crash or force quit, open
+  the game once more so it finishes saving). See
+  [How to report a bug](docs/reporting-bugs.md) for which file to attach when
+  opening a [bug report](https://github.com/Defiance4331/wozmod/issues/new/choose).
+  Nothing is uploaded automatically.
 
 ## Use the terminal instead
 
@@ -274,6 +254,10 @@ wozmod install --game "<Musou Orochi Z folder>" \
 - **Uninstall:** run `wozmod uninstall --game "<Musou Orochi Z folder>"`. Add
   `--remove-settings` to also delete your settings and log, or
   `--keep-settings` to keep them without asking.
+- **Preview or export a report:** `wozmod report --game "<Musou Orochi Z folder>"`.
+  Add `--session previous`, `--session fault`, `--session unfinished`, or
+  `--session setup` for another report; `--no-hardware` or `--no-gameplay` to
+  leave those out; and `--output wozmod-report.txt` to save a copy.
 - **Fewer CPU cores:** set `WOZMOD_JOBS`, for example `WOZMOD_JOBS=2`.
 - **Version:** `wozmod --version`.
 

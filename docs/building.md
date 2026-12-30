@@ -126,3 +126,12 @@ Normal launches leave these files alone, so they may be old. Delete them
 after debugging. Uninstalling with settings removal also deletes them.
 Copy any reports you need before downgrading. Older versions cannot read
 the new binary recording.
+
+### Private crash dumps (Windows)
+
+Only when investigating a repeatable crash privately, run `wozmod private-dump`.
+The next launch asks you to confirm once when graphics start. Choose No or run
+`wozmod private-dump --cancel` before launch to cancel. If the game catches an
+exception after confirmation, it tries to write `%LOCALAPPDATA%\wozmod\private.dmp`.
+This file can contain personal information and game data. Never post it publicly,
+and delete it manually after use. An existing dump blocks new captures.

@@ -1,47 +1,48 @@
 name: Bug report
-description: Report a crash, setup problem or unexpected behaviour.
+description: Report a crash, setup problem, or unexpected behaviour.
 body:
   - type: markdown
     attributes:
       value: |
-        Thanks for reporting a bug! Please [search existing issues](https://github.com/Defiance4331/wozmod/issues) and check the [latest release](https://github.com/Defiance4331/wozmod/releases/latest) first. File one bug per issue.
+        Thanks for taking the time to report this! Please check [existing issues](https://github.com/Defiance4331/wozmod/issues) and the [latest release](https://github.com/Defiance4331/wozmod/releases/latest) first. One bug per issue helps us track fixes.
 
-        [How to find and attach your report](https://github.com/Defiance4331/wozmod/blob/main/docs/reporting-bugs.md)
+        [How to find your report file](https://github.com/Defiance4331/wozmod/blob/main/docs/reporting-bugs.md)
   - type: input
     id: version
     attributes:
-      label: Which wozmod version and operating system are you using?
-      placeholder: e.g. v0.4.0 on Windows 11, or Fedora with Wine
+      label: wozmod version and OS
+      placeholder: e.g. v0.4.0 on Windows 11, or SteamOS with Proton
     validations:
       required: true
   - type: textarea
     id: observed
     attributes:
       label: What happened?
-      description: Screenshots or a short video help with visual problems. Check them for personal information first.
+      description: Screenshots or a short clip help for visual bugs.
     validations:
       required: true
   - type: textarea
     id: expected
     attributes:
       label: What did you expect?
+      description: Skip this if it is obvious (for example, a crash).
     validations:
-      required: true
+      required: false
   - type: input
     id: location
     attributes:
       label: Where did it happen?
-      description: Give the setup step, menu, movie or battle location. Include the approximate time into the session if known.
-      placeholder: About two minutes in, while changing display settings
+      description: Menu, movie, battle, or setup step, plus roughly how far into the session if you remember.
+      placeholder: e.g. Display settings, about two minutes after launch
     validations:
-      required: true
+      required: false
   - type: textarea
     id: steps
     attributes:
-      label: How can we reproduce it?
-      description: List what you did in order. If you are unsure, describe the last things you remember doing.
+      label: What were you doing right before?
+      description: List the steps if you can reproduce it. If it only happened once, a rough idea is fine.
     validations:
-      required: true
+      required: false
   - type: dropdown
     id: frequency
     attributes:
@@ -52,13 +53,13 @@ body:
         - Only once
         - Unsure
     validations:
-      required: true
+      required: false
   - type: textarea
     id: report
     attributes:
-      label: Reviewed text report
+      label: Bug report file
       description: |
-        Drag the relevant .txt file here or explain why it is unavailable. [Find the right report](https://github.com/Defiance4331/wozmod/blob/main/docs/reporting-bugs.md).
-        Issues are public. Review the file before attaching it. Keep logs, binary files, saves and memory dumps private.
+        Drag your `.txt` report here, or mention briefly if there isn't one. [How to find it](https://github.com/Defiance4331/wozmod/blob/main/docs/reporting-bugs.md).
+        Issues are public, so glance over the file first. Please do not attach saves, game files, or raw logs.
     validations:
       required: true

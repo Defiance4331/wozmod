@@ -4,18 +4,18 @@ body:
   - type: markdown
     attributes:
       value: |
-        Please [search existing issues](https://github.com/Defiance4331/wozmod/issues) before suggesting a feature.
+        Thanks for the suggestion! Check [existing issues](https://github.com/Defiance4331/wozmod/issues) first in case it has already been brought up.
   - type: textarea
     id: problem
     attributes:
-      label: What would you like to do?
-      description: Tell us when this would be useful and what gets in the way today.
+      label: What is the idea or problem?
+      description: Tell us what you would like to do, or what feels rough today.
     validations:
       required: true
   - type: textarea
     id: proposal
     attributes:
       label: How should it work?
-      description: Describe the change you have in mind and any alternatives you have tried.
+      description: Optional, if you already have a solution in mind.
     validations:
-      required: true
+      required: false
