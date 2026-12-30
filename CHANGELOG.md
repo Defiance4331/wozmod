@@ -38,7 +38,7 @@ All notable changes to wozmod are listed here, newest first.
   mapped manually. Each controller is tracked separately when switching button prompts or reconnecting.
 - Menus use sharper artwork without bloating load times or memory.
 - Crowded battles use less memory and take less work to draw, especially with Full+ enabled.
-- Installing is faster, and Linux releases now run on older Linux systems.
+- Release downloads are smaller, installing is much faster, and Linux releases now run on older Linux systems.
 - Updates are faster too: matching text, art, voices and movies are kept in place, and missing or damaged files
   are repaired automatically.
 
@@ -64,6 +64,10 @@ All notable changes to wozmod are listed here, newest first.
 - Nine treasure hints now match Musou Orochi Z, including the ambush at Yang Ping Gate, the enemy defeats at
   Kanegasaki, the gate objectives at Cheng Du and Nagashino, and timing, personal credit and multiple targets in
   five other hints ([#30](https://github.com/Defiance4331/wozmod/issues/30)).
+- In event scenes, facial expressions stay in step with English lines instead of lagging behind when a line's
+  length differs from the Japanese.
+- Weapon upgrade, added skill and fusion prompts use the full width beside the list so they fit cleanly in
+  two lines.
 - Soldiers' overhead HP bars stay above their heads at every distance instead of sliding down onto their necks
   when far away, while named officers keep their bar below their name.
 
