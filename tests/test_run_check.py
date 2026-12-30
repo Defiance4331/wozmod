@@ -516,7 +516,7 @@ def test_a_launch_waiting_behind_a_measuring_run_names_the_machine_lock_and_who_
         f"machine_lock.work = lambda: __import__('pathlib').Path({str(tmp_path / 'work')!r}); "
         "machine_lock.hold('game', 'the game', 0.01); time.sleep(30)")], env={k: v for k, v in os.environ.items() if k != lock.HELD})
     try:
-        wait_for(lambda: lock.waits(launch.pid) is not None)
+        wait_for(lambda: bool(lock.waits(launch.pid)))
         root = tmp_path / "work/runtime-tests/r1"
         root.mkdir(parents=True)
         reads, waits = [], lock.waits
