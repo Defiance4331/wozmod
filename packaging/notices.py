@@ -347,7 +347,7 @@ def runtime_parts(entries: list[tuple[str, str | None, str]], system: str) -> li
             if dist.metadata["Name"].lower().replace("_", "-") not in OURS:
                 dists[dist.metadata["Name"]] = dist
         elif kind in ("PYMODULE", "PYSOURCE") and (name.split(".")[0] in sys.stdlib_module_names
-                                                   or name == sysconfig._get_sysconfigdata_name()):
+                                                   or (system == "linux" and name == sysconfig._get_sysconfigdata_name())):
             python.add(path)
         elif kind == "PYMODULE" and name.startswith("pyimod"):
             dists["pyinstaller"] = importlib.metadata.distribution("pyinstaller")

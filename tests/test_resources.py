@@ -33,7 +33,7 @@ def test_ffmpeg_is_the_bundled_one_else_the_one_on_path_else_none(tmp_path, monk
     fakes = {}
     if bundled:
         fakes["bundled"] = fake_ffmpeg(tmp_path / "bundle/ffmpeg/bin/ffmpeg", "bundled")
-        monkeypatch.setattr(sys, "_MEIPASS", str(tmp_path / "bundle"), raising=False)
+    monkeypatch.setattr(sys, "_MEIPASS", str(tmp_path / "bundle"), raising=False)
     if on_path:
         fakes["path"] = fake_ffmpeg(tmp_path / "path/ffmpeg", "path")
     monkeypatch.setenv("PATH", str(tmp_path / "path"))
@@ -60,7 +60,7 @@ def test_voice_encoder_prefers_the_bundled_library_then_one_beside_ffmpeg(tmp_pa
         (tmp_path / "bundle/ffmpeg/bin").mkdir(parents=True)
         found["bundled"] = tmp_path / "bundle/ffmpeg/bin" / lib_name
         found["bundled"].write_bytes(b"bundled")
-        monkeypatch.setattr(sys, "_MEIPASS", str(tmp_path / "bundle"), raising=False)
+    monkeypatch.setattr(sys, "_MEIPASS", str(tmp_path / "bundle"), raising=False)
     fake_ffmpeg(tmp_path / "path/ffmpeg", "path")
     if beside_path:
         found["path"] = tmp_path / "path" / lib_name

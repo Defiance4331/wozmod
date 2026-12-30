@@ -87,9 +87,10 @@ def test_every_frozen_package_is_in_the_notice_and_our_code_is_not(tmp_path, mon
     workpath = _workpath(tmp_path, collect=[("data/text/x", str(REPO / "data/text/dub_captions.json"), "DATA")],
                          pkg=[("__main__", str(ours), "PYSOURCE"), _module("pluggy")],
                          pyz=[_module("pytest"), ("wozmod.cli", str(ours), "PYMODULE")])
-    parts = notices.runtime_parts(notices.frozen(workpath), "linux")
+    monkeypatch.delattr(sys, "abiflags", raising=False)
+    parts = notices.runtime_parts(notices.frozen(workpath), "windows")
     assert {part.name.lower() for part in parts} == {"pytest", "pluggy"}
-    text = notices.runtime_notice(parts, "linux")
+    text = notices.runtime_notice(parts, "windows")
     for part in parts:
         assert part.files and all(notices._text(path) in text for path in part.files), part.name
 
@@ -181,6 +182,7 @@ def test_mingw_runtime_part_reads_version_from_compiler_headers(tmp_path, monkey
         notices.mingw_runtime_part()
 
 
+@pytest.mark.linux_only("Only Linux stages a relocatable Python configuration module")
 def test_staged_sysconfigdata_module_counts_as_python_runtime(tmp_path, monkeypatch):
     """Bug: a rewritten _sysconfigdata module staged in PyInstaller's work folder sits outside sys.base_prefix and
     aborts runtime notice generation as an unknown file."""

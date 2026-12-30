@@ -303,8 +303,8 @@ def test_uninstall_confirms_first_and_asks_whether_to_keep_the_settings(window, 
 
 @pytest.mark.parametrize("record, label, asks", [
     (None, "Install", False),
-    ({"version": "0.0.1"}, f"Update from 0.0.1 to {__version__}", False),
-    ({}, f"Update from an earlier version to {__version__}", False),
+    pytest.param({"version": "0.0.1"}, f"Update from 0.0.1 to {__version__}", False, id="update-known-version"),
+    pytest.param({}, f"Update from an earlier version to {__version__}", False, id="update-unknown-version"),
     ({"version": __version__}, "Reinstall", True),
     ({"version": "9.0.0"}, "Install", True),
 ])

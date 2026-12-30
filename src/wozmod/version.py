@@ -1,4 +1,4 @@
 """The wozmod version. Only the front ends and the installer import it, so a release that changes nothing else
 keeps every install step's key (wozmod.install.step_keys)."""
 
-__version__ = "0.3.1"
+__version__ = "0.4.0"

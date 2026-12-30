@@ -4,7 +4,7 @@ All notable changes to wozmod are listed here, newest first.
 
 ## [Unreleased]
 
-## [0.4.0] - 2026-12-20
+## [0.4.0] - 2026-12-30
 
 ### Added
 
@@ -15,8 +15,9 @@ All notable changes to wozmod are listed here, newest first.
   - **Characters → Full+** keeps nearby foot soldiers moving and fighting beyond the original display limit, so
     troops do not disappear in crowded fights. More enemies can hit you at once.
   - With both set to **Full+**, distant formations march into view before entering the battle around you.
-    Soldiers outside the active battle area cannot hit you or be hit by your attacks, and loading a saved battle
-    keeps the original placement.
+    Distant soldiers follow bridges and go around walls. They can keep fighting as you approach, but
+    you can only hit each other once they enter the active battle area. Loading a saved battle keeps
+    the original placement.
   - Split screen keeps the original limits. Choices are saved in `wozmod/settings.ini`, while your save file keeps
     the normal `Full` value.
 - Nintendo Switch button prompts (`A`/`B`/`X`/`Y`, `L`/`R`/`ZL`/`ZR`, `+`/`-`, and `L`/`R` stick icons) for
@@ -26,18 +27,29 @@ All notable changes to wozmod are listed here, newest first.
 - Updated officer banners and Dream cards with untouched Warriors Orochi 2 portraits (or PSP renders for
   officers missing from Warriors Orochi 2) and sharp names on top. Mode, VS and kingdom emblem plates keep their
   original art.
+- With English text enabled, finishing a Warriors Orochi 1 or 2 story plays that game's English credits.
+  Orochi's own ending keeps the Musou Orochi Z credits.
+- Automatic [bug reports](docs/reporting-bugs.md) in `wozmod/reports`. After a crash or forced exit,
+  start the game once more to recover the report. Nothing is uploaded automatically.
 
 ### Changed
 
 - Most controllers now work out of the box with the camera on the right stick, and other joysticks can still be
   mapped manually. Each controller is tracked separately when switching button prompts or reconnecting.
 - Menus use sharper artwork without bloating load times or memory.
+- Crowded battles use less memory and take less work to draw, especially with Full+ enabled.
 - Installing is faster, and Linux releases now run on older Linux systems.
 - Updates are faster too: matching text, art, voices and movies are kept in place, and missing or damaged files
   are repaired automatically.
 
 ### Fixed
 
+- Night skies stay dark during the opening flyover with bloom enabled, including at Chi Bi
+  ([#34](https://github.com/Defiance4331/wozmod/issues/34)).
+- Fixed crashes when one projectile triggers another and when the game uses more than 2 GB of memory
+  under Proton.
+- If a group of patches fails to load, wozmod rolls back changes in that group and reports the problem.
+- Hair and cloth keep moving through frame drops. Pausing above 60 FPS fades the screen to black.
 - Removed an extra frame of input delay for controllers and keyboards in both English and Japanese modes.
 - During True Musou close-ups, officers grip their weapon handles cleanly instead of missing the handle or
   clipping their fingers through it, including two of Gyūki's club handles. Every other move keeps its original

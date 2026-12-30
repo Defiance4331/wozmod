@@ -31,6 +31,7 @@ SWITCHES = ("ART_COMPOSE", "ART_WORDS", "ASR", "AUDIO", "CONTEXTS", "EVENT_TIMIN
             "TEXT_ROOM")
 WINDOWS = "WOZMOD_WINDOWS"
 ALONE = ("tests/test_install_e2e.py",
+         "tests/test_runtime_soldiers.py::test_walkers_finish_each_batch_once_with_the_game_rounding_mode",
          "tests/test_frame_tie_play.py::test_a_played_battle_lands_hits_and_keeps_its_clock_at_both_rates")
 PYTEST = ("-o", "addopts=", "-q", "-p", "no:cacheprovider", "-rs")
 
@@ -534,6 +535,12 @@ def windows(repo, folder, out):
     return outcome(out / "junit.xml", code, strict=False)
 
 
+def temporary_tree(repo):
+    trees = work(repo) / "verify/trees"
+    trees.mkdir(exist_ok=True)
+    return tempfile.TemporaryDirectory(dir=trees)
+
+
 def run_dir(repo, tree):
     runs = work(repo) / "verify/runs" / tree
     runs.mkdir(parents=True, exist_ok=True)
@@ -592,8 +599,6 @@ def execute(repo, tree, selection, *, replay=False, base=None, allow_removed=())
     if missing := [name for name, (_, stamp) in input_identity(repo, selection).items() if stamp is None]:
         raise SystemExit(f"verify: missing required inputs {', '.join(missing)}, set them in [tests] of {work(repo) / 'harness.toml'}")
     out = run_dir(repo, tree)
-    trees = work(repo) / "verify/trees"
-    trees.mkdir(exist_ok=True)
     phases = [name for name in ("fast", "slow") if selection[name]]
     capacity = worker_capacity()
     overlap = len(phases) == 2 and capacity >= 3
@@ -620,7 +625,7 @@ def execute(repo, tree, selection, *, replay=False, base=None, allow_removed=())
         return result
 
     results = {}
-    with machine_lock(repo).holding("test", f"verify {tree[:12]}"), tempfile.TemporaryDirectory(dir=trees) as temp:
+    with machine_lock(repo).holding("test", f"verify {tree[:12]}"), temporary_tree(repo) as temp:
         trusted = base or git(repo, "rev-parse", MAIN)
         source = git(repo, "show", f"{trusted}:tools/verify_cases.py", check=False)
         if not source and base:
@@ -692,7 +697,7 @@ def release(repo, tree):
         raise SystemExit("verify: set WOZMOD_RELEASE to the release zips")
     packages = os.pathsep.join(str(Path(path).resolve()) for path in os.environ["WOZMOD_RELEASE"].split(os.pathsep))
     head = git(repo, "rev-parse", "HEAD")
-    with tempfile.TemporaryDirectory(dir=out) as tmp:
+    with temporary_tree(repo) as tmp:
         with lock.holding("build", "release suite"):
             folder = export(repo, tree, Path(tmp) / "release")
             python = venv(repo, tree, folder, native=True)
@@ -706,7 +711,7 @@ def release(repo, tree):
                 return 1
             if os.environ.get(WINDOWS) == "1" and windows(repo, folder, out / "windows")["verdict"] != "pass":
                 return 1
-        with lock.holding("measure", "timed install and battle"):
+        with lock.holding("measure", "timed install, worker scheduling and battle"):
             env[lock.HELD] = lock.ALONE
             result = pytest(folder, out / "alone", ["-n0", *ALONE], env, python)
             print(result["summary"])
