@@ -476,8 +476,8 @@ def test_boot_clock_starts_once_the_run_holds_a_slot_and_the_wait_names_the_hold
     assert tools.run_check.harness.slot_holders() == ["their-run (0 min)"]
     root = tmp_path / "work/runtime-tests/r1"
     (root / "control").mkdir(parents=True)
-    threading.Timer(0.2, lambda: (root / "slot.json").write_text("{}", encoding="utf-8")).start()
     began = time.monotonic()
+    threading.Timer(0.2, lambda: (root / "slot.json").write_text("{}", encoding="utf-8")).start()
     assert tools.run_check.wait_up(root, SimpleNamespace(poll=lambda: None), 0.15) is False
     os.close(held)
     assert time.monotonic() - began >= 0.35
