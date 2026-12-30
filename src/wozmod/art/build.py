@@ -657,7 +657,10 @@ def build_art(game: Path, wo1_x360: Path | None, wo2: Path | None, text_donors: 
         if missing := set(entries) - edits.keys():
             raise ArtError(f"entries without edits: {sorted(missing)}")
         edits = {ordinal: edits[ordinal] for ordinal in entries}
-    donors = wo1_donors(wo1_x360, {e[WO1_X360.name][0] for e in flat if WO1_X360.name in e} | {stages["font"][0], titles[WO1_X360.name]})
+    wo1_needed = {e[WO1_X360.name][0] for e in flat if WO1_X360.name in e} | {stages["font"][0], titles[WO1_X360.name]}
+    if hires and output_dir and not entries_dir:
+        wo1_needed |= hires_wo1_entries(mapping)
+    donors = wo1_donors(wo1_x360, wo1_needed)
     try:
         donors["latin"] = lettering.latin(latin_cells or working / "latin-cells.png", latin_cells is None)
     except ValueError as error:
@@ -689,8 +692,9 @@ def build_art(game: Path, wo1_x360: Path | None, wo2: Path | None, text_donors: 
             donors["psp_dream"] = psp_dream_portraits(psp_path.read_bytes(), dream_items)
     donors["faces"] = faces(mapping, donors, jobs, used_faces(list(edits.values())))
     review_dir = output_dir / "review" if output_dir else preview_dir or entries_dir
-    donors |= prepare_native_labels(mapping, review_dir / "native-menu-labels" if review else None,
-                                    set(edits) if entries else None)
+    native_labels = prepare_native_labels(mapping, review_dir / "native-menu-labels" if review else None,
+                                          set(edits) if entries else None)
+    donors |= native_labels
     if preview_dir:
         preview_dir.mkdir(parents=True, exist_ok=True)
     if review and lettering.ACTIVE is None and not entries:
@@ -717,7 +721,15 @@ def build_art(game: Path, wo1_x360: Path | None, wo2: Path | None, text_donors: 
             (built / f"{ordinal}.bin").write_bytes(data)
         print(f"entry {ordinal}: {len(edits[ordinal])} textures, {work.stored_bytes(ordinal)} -> {len(data)} bytes",
               flush=True)
-    del work, donors
+    hires_prepared = None
+    if hires and output_dir and not entries_dir:
+        wo2_hires = set(X360_PLATE_ENTRIES) | native_reference_entries(mapping)
+        hires_donors = {k: donors[k] for k in hires_wo1_entries(mapping)}
+        hires_donors |= {(WO2_X360.name, k): donors[(WO2_X360.name, k)] for k in wo2_hires}
+        hires_donors |= native_labels
+        hires_donors["squish"] = squeeze
+        hires_prepared = (mapping, hires_donors)
+    del work, donors, native_labels
     if entries_dir:
         print(f"{entries_dir}: {len(order)} entries")
         return
@@ -733,7 +745,7 @@ def build_art(game: Path, wo1_x360: Path | None, wo2: Path | None, text_donors: 
     atlas = b"".join(parse_lzp2(m).decoded for m in linkdata1.members(FONT_ENTRY))
     (output_dir / "wozmod/glyphs.bin").write_bytes(glyphs_bin(atlas, from_json(outlines, field_reports())))
     if hires:
-        write_hires(output_dir, wo1_x360, wo2, squeeze, jobs, review)
+        write_hires(output_dir, wo1_x360, wo2, squeeze, jobs, review, prepared=hires_prepared)
     print(f"{output_dir}: {len(order)} entries")
 
 def main(argv: list[str] | None = None) -> int:
@@ -808,15 +820,18 @@ def write_manifest(directory: Path) -> None:
 
 
 def write_hires(output_dir: Path, wo1_x360: Path | None, wo2: Path | None, squeeze: bool, jobs: int = 1,
-                review: bool = False) -> None:
+                review: bool = False, prepared: tuple[dict, dict] | None = None) -> None:
     """Write output_dir/wozmod/hires.bin from the built entries, which it reads and never changes; review as for
     build_art."""
-    mapping = words.load(MAPPING)
-    donors = wo1_donors(wo1_x360, hires_wo1_entries(mapping))
-    donors |= {(WO2_X360.name, k): members for k, members in x360_entries(
-        wo2, set(X360_PLATE_ENTRIES) | native_reference_entries(mapping)).items()}
-    donors |= prepare_native_labels(mapping)
-    donors["squish"] = squeeze
+    if prepared is None:
+        mapping = words.load(MAPPING)
+        donors = wo1_donors(wo1_x360, hires_wo1_entries(mapping))
+        donors |= {(WO2_X360.name, k): members for k, members in x360_entries(
+            wo2, set(X360_PLATE_ENTRIES) | native_reference_entries(mapping)).items()}
+        donors |= prepare_native_labels(mapping)
+        donors["squish"] = squeeze
+    else:
+        mapping, donors = prepared
     with open(output_dir / "wozmod/hires.bin", "wb") as out:
         hires_bin(output_dir / "wozmod/entries", (mapping, donors), out, squeeze, jobs, output_dir if review else None)
     print(f"{output_dir}: hires.bin")

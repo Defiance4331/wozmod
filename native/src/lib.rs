@@ -18,6 +18,7 @@ mod vulkan;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
+use std::cell::RefCell;
 use std::collections::HashMap;
 
 const MAX_LITERAL: usize = 0x3F;
@@ -229,15 +230,16 @@ fn palette(c0: i32, c1: i32) -> [[i32; 3]; 4] {
     [a, b, mix(2, 1, 3), mix(1, 2, 3)]
 }
 
-fn distance(p: &[i32; 3], c: &[i32; 3]) -> i64 {
-    (0..3).map(|k| i64::from((p[k] - c[k]) * (p[k] - c[k]))).sum()
+fn distance(p: &[i32; 3], c: &[i32; 3]) -> i32 {
+    let (dr, dg, db) = (p[0] - c[0], p[1] - c[1], p[2] - c[2]);
+    dr * dr + dg * dg + db * db
 }
 
 /// The nearest palette colour's index and squared distance, the lowest index on a tie.
-fn nearest(p: &[i32; 3], pal: &[[i32; 3]]) -> (u32, i64) {
-    let mut best = (0, i64::MAX);
-    for (i, c) in pal.iter().enumerate() {
-        let d = distance(p, c);
+fn nearest(p: &[i32; 3], pal: &[[i32; 3]; 4]) -> (u32, i32) {
+    let mut best = (0u32, distance(p, &pal[0]));
+    for i in 1..4 {
+        let d = distance(p, &pal[i]);
         if d < best.1 {
             best = (i as u32, d);
         }
@@ -250,35 +252,35 @@ type Weighted = ([i32; 3], i64);
 
 fn color_error(colors: &[Weighted], c0: i32, c1: i32) -> i64 {
     let pal = palette(c0, c1);
-    colors.iter().map(|(rgb, w)| w * nearest(rgb, &pal).1).sum()
+    colors.iter().map(|(rgb, w)| w * i64::from(nearest(rgb, &pal).1)).sum()
 }
 
-fn rounded_quotient(numerator: i128, denominator: i128) -> i128 {
+fn rounded_quotient(numerator: i64, denominator: i64) -> i64 {
     (2 * numerator + denominator).div_euclid(2 * denominator)
 }
 
 /// Endpoints that best fit the pixels each palette index claims now; None when they cannot move.
 fn least_squares_endpoints(colors: &[Weighted], c0: i32, c1: i32) -> Option<(i32, i32)> {
-    const SHARES: [(i128, i128); 4] = [(3, 0), (0, 3), (2, 1), (1, 2)];
+    const SHARES: [(i64, i64); 4] = [(3, 0), (0, 3), (2, 1), (1, 2)];
     let pal = palette(c0, c1);
-    let (mut aa, mut ab, mut bb) = (0i128, 0i128, 0i128);
-    let (mut xa, mut xb) = ([0i128; 3], [0i128; 3]);
+    let (mut aa, mut ab, mut bb) = (0i64, 0i64, 0i64);
+    let (mut xa, mut xb) = ([0i64; 3], [0i64; 3]);
     for (rgb, w) in colors {
         let (first, second) = SHARES[nearest(rgb, &pal).0 as usize];
-        let w = i128::from(*w);
+        let w = *w;
         aa += w * first * first;
         ab += w * first * second;
         bb += w * second * second;
         for k in 0..3 {
-            xa[k] += w * first * i128::from(rgb[k]);
-            xb[k] += w * second * i128::from(rgb[k]);
+            xa[k] += w * first * i64::from(rgb[k]);
+            xb[k] += w * second * i64::from(rgb[k]);
         }
     }
     let determinant = aa * bb - ab * ab;
     if determinant == 0 {
         return None;
     }
-    let end = |near: &[i128; 3], far: &[i128; 3], own: i128| -> i32 {
+    let end = |near: &[i64; 3], far: &[i64; 3], own: i64| -> i32 {
         to565(std::array::from_fn(|k| {
             rounded_quotient(3 * (near[k] * own - far[k] * ab), determinant).clamp(0, 255) as i32
         }))
@@ -287,8 +289,9 @@ fn least_squares_endpoints(colors: &[Weighted], c0: i32, c1: i32) -> Option<(i32
 }
 
 /// Every endpoint pair one step of one channel away, in a fixed order.
-fn color_neighbours(c0: i32, c1: i32) -> Vec<(i32, i32)> {
-    let mut out = Vec::with_capacity(12);
+fn color_neighbours(c0: i32, c1: i32) -> ([(i32, i32); 12], usize) {
+    let mut out = [(0, 0); 12];
+    let mut len = 0;
     for which in 0..2 {
         let value = if which == 0 { c0 } else { c1 };
         for (shift, limit) in [(11, 31), (5, 63), (0, 31)] {
@@ -296,12 +299,13 @@ fn color_neighbours(c0: i32, c1: i32) -> Vec<(i32, i32)> {
             for delta in [-1, 1] {
                 if (0..=limit).contains(&(field + delta)) {
                     let moved = value + (delta << shift);
-                    out.push(if which == 0 { (moved, c1) } else { (c0, moved) });
+                    out[len] = if which == 0 { (moved, c1) } else { (c0, moved) };
+                    len += 1;
                 }
             }
         }
     }
-    out
+    (out, len)
 }
 
 /// Endpoints with the least weighted error: fit by least squares, then step to better neighbours.
@@ -309,6 +313,9 @@ fn search_color(colors: &[Weighted], starts: &[(i32, i32)]) -> (i32, i32) {
     let mut best: Option<(i64, (i32, i32))> = None;
     for &start in starts {
         let (mut ends, mut error) = (start, color_error(colors, start.0, start.1));
+        if error == 0 {
+            return ends;
+        }
         for _ in 0..64 {
             let mut changed = false;
             if let Some(mut fitted) = least_squares_endpoints(colors, ends.0, ends.1) {
@@ -323,7 +330,8 @@ fn search_color(colors: &[Weighted], starts: &[(i32, i32)]) -> (i32, i32) {
                 }
             }
             let mut step: Option<(i64, (i32, i32))> = None;
-            for n in color_neighbours(ends.0, ends.1) {
+            let (neighbours, count) = color_neighbours(ends.0, ends.1);
+            for &n in &neighbours[..count] {
                 if n.0 > n.1 {
                     let e = color_error(colors, n.0, n.1);
                     if e < error && step.is_none_or(|(b, _)| e < b) {
@@ -337,6 +345,9 @@ fn search_color(colors: &[Weighted], starts: &[(i32, i32)]) -> (i32, i32) {
             if !changed || error == 0 {
                 break;
             }
+        }
+        if error == 0 {
+            return ends;
         }
         if best.is_none_or(|(b, _)| error < b) {
             best = Some((error, ends));
@@ -372,43 +383,145 @@ fn nearest_level(value: i32, levels: &[i32; 8]) -> (usize, i32) {
     best
 }
 
-fn alpha_error(counts: &[(i32, i32)], a0: i32, a1: i32) -> i64 {
+#[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+fn alpha_error(counts: &[(i32, i32)], a0: i32, a1: i32) -> u32 {
+    use std::arch::x86_64::*;
+
+    unsafe {
+        let va0 = _mm_set1_epi16(a0 as i16);
+        let va1 = _mm_set1_epi16(a1 as i16);
+        let levels = if a0 > a1 {
+            let w0 = _mm_setr_epi16(7, 0, 6, 5, 4, 3, 2, 1);
+            let w1 = _mm_setr_epi16(0, 7, 1, 2, 3, 4, 5, 6);
+            let sum = _mm_add_epi16(_mm_mullo_epi16(va0, w0), _mm_mullo_epi16(va1, w1));
+            _mm_mulhi_epu16(sum, _mm_set1_epi16(9363))
+        } else {
+            let w0 = _mm_setr_epi16(5, 0, 4, 3, 2, 1, 0, 0);
+            let w1 = _mm_setr_epi16(0, 5, 1, 2, 3, 4, 0, 0);
+            let sum = _mm_add_epi16(_mm_mullo_epi16(va0, w0), _mm_mullo_epi16(va1, w1));
+            _mm_or_si128(_mm_mulhi_epu16(sum, _mm_set1_epi16(13108)), _mm_setr_epi16(0, 0, 0, 0, 0, 0, 0, 255))
+        };
+        let mut total = 0u32;
+        for &(v, n) in counts {
+            let vv = _mm_set1_epi16(v as i16);
+            let diff = _mm_or_si128(_mm_subs_epu16(vv, levels), _mm_subs_epu16(levels, vv));
+            let m4 = _mm_min_epi16(diff, _mm_shuffle_epi32(diff, 0b01_00_11_10));
+            let m2 = _mm_min_epi16(m4, _mm_shufflelo_epi16(m4, 0b01_00_11_10));
+            let m1 = _mm_min_epi16(m2, _mm_shufflelo_epi16(m2, 0b10_11_00_01));
+            let d = (_mm_cvtsi128_si32(m1) & 0xFFFF) as u32;
+            total += (n as u32) * (d * d);
+        }
+        total
+    }
+}
+
+#[cfg(not(all(target_arch = "x86_64", target_feature = "sse2")))]
+fn alpha_error(counts: &[(i32, i32)], a0: i32, a1: i32) -> u32 {
     let levels = alpha_levels(a0, a1);
     counts
         .iter()
-        .map(|&(v, n)| i64::from(n) * i64::from(nearest_level(v, &levels).1).pow(2))
+        .map(|&(v, n)| {
+            let d = nearest_level(v, &levels).1 as u32;
+            (n as u32) * (d * d)
+        })
         .sum()
 }
 
 const ALPHA_SIZES: [i32; 5] = [16, 8, 4, 2, 1];
 const ALPHA_GRID: [i32; 5] = [0, 64, 128, 192, 255];
+const ALPHA_SCORE_MASK: u64 = (1 << 21) - 1;
+const ALPHA_HAS_SCORE: u64 = 1 << 21;
+const ALPHA_VISITED_SHIFT: u32 = 22;
+const ALPHA_GEN_SHIFT: u32 = 27;
+const ALPHA_MAX_GEN: u64 = (1 << 37) - 1;
+const ALPHA_CACHE_LIMIT: usize = 1 << 15;
+
+/// Reusable per-thread table of generation-stamped alpha scores, visited step bits, and cached block solutions.
+struct AlphaScratch {
+    table: Vec<u64>,
+    gen_id: u64,
+    cache: HashMap<[u16; 16], (i32, i32)>,
+}
+
+impl AlphaScratch {
+    fn new() -> Self {
+        Self { table: vec![0; 1 << 16], gen_id: 0, cache: HashMap::new() }
+    }
+
+    fn next_gen(&mut self) -> (u64, u64) {
+        if self.gen_id >= ALPHA_MAX_GEN {
+            self.table.fill(0);
+            self.gen_id = 0;
+        }
+        self.gen_id += 1;
+        (self.gen_id, self.gen_id << ALPHA_GEN_SHIFT)
+    }
+
+    #[inline(always)]
+    fn eval(&mut self, counts: &[(i32, i32)], ends: (i32, i32), gen_id: u64, gen_tag: u64) -> u32 {
+        let idx = ((ends.0 as usize) << 8) | (ends.1 as usize);
+        let entry = self.table[idx];
+        if (entry >> ALPHA_GEN_SHIFT) == gen_id && (entry & ALPHA_HAS_SCORE) != 0 {
+            return (entry & ALPHA_SCORE_MASK) as u32;
+        }
+        let score = alpha_error(counts, ends.0, ends.1);
+        let base = if (entry >> ALPHA_GEN_SHIFT) == gen_id { entry } else { gen_tag };
+        self.table[idx] = base | ALPHA_HAS_SCORE | u64::from(score);
+        score
+    }
+}
+
+thread_local! {
+    static ALPHA_SCRATCH: RefCell<AlphaScratch> = RefCell::new(AlphaScratch::new());
+}
 
 /// Alpha endpoints with the least squared error. Two or fewer alphas are exact at (max, min). Otherwise each
 /// start (the extremes in either interpolation mode, and a coarse grid of pairs) moves by steps of 16, 8, 4, 2
 /// and 1 to its best neighbour, until none is better.
-fn search_alpha(counts: &[(i32, i32)]) -> (i32, i32) {
+fn search_alpha(counts: &[(i32, i32)], scratch: &mut AlphaScratch) -> (i32, i32) {
     let (low, high) = (counts[0].0, counts[counts.len() - 1].0);
     if counts.len() <= 2 {
         return (high, low);
     }
-    let mut known: HashMap<(i32, i32), i64> = HashMap::new();
-    let mut error = |ends: (i32, i32)| -> i64 {
-        *known.entry(ends).or_insert_with(|| alpha_error(counts, ends.0, ends.1))
-    };
-    let starts = [(high, low), (low, high)]
-        .into_iter()
-        .chain(ALPHA_GRID.iter().flat_map(|&x| ALPHA_GRID.iter().map(move |&y| (x, y))));
-    let mut best: Option<(i64, (i32, i32))> = None;
-    for mut ends in starts {
-        for size in ALPHA_SIZES {
-            let moves = [(-size, 0), (size, 0), (0, -size), (0, size), (-size, -size), (size, size), (-size, size), (size, -size)];
+    let (gen_id, gen_tag) = scratch.next_gen();
+    let mut starts = [(0i32, 0i32); 27];
+    starts[0] = (high, low);
+    starts[1] = (low, high);
+    let mut cursor = 2;
+    for &x in &ALPHA_GRID {
+        for &y in &ALPHA_GRID {
+            starts[cursor] = (x, y);
+            cursor += 1;
+        }
+    }
+    let mut best: Option<(u32, (i32, i32))> = None;
+    'starts: for mut ends in starts {
+        for (size_idx, &size) in ALPHA_SIZES.iter().enumerate() {
+            let moves = [
+                (-size, 0), (size, 0), (0, -size), (0, size),
+                (-size, -size), (size, size), (-size, size), (size, -size),
+            ];
+            let visit_bit = 1u64 << (ALPHA_VISITED_SHIFT + size_idx as u32);
             loop {
-                let here = error(ends);
-                let mut step: Option<(i64, (i32, i32))> = None;
+                let idx = ((ends.0 as usize) << 8) | (ends.1 as usize);
+                let entry = scratch.table[idx];
+                if (entry >> ALPHA_GEN_SHIFT) == gen_id {
+                    if (entry & visit_bit) != 0 {
+                        continue 'starts;
+                    }
+                    scratch.table[idx] = entry | visit_bit;
+                } else {
+                    scratch.table[idx] = gen_tag | visit_bit;
+                }
+                let here = scratch.eval(counts, ends, gen_id, gen_tag);
+                if here == 0 {
+                    return ends;
+                }
+                let mut step: Option<(u32, (i32, i32))> = None;
                 for (d0, d1) in moves {
                     let n = (ends.0 + d0, ends.1 + d1);
-                    if (0..=255).contains(&n.0) && (0..=255).contains(&n.1) {
-                        let e = error(n);
+                    if (n.0 | n.1) >= 0 && n.0 <= 255 && n.1 <= 255 {
+                        let e = scratch.eval(counts, n, gen_id, gen_tag);
                         if e < here && step.is_none_or(|(b, _)| e < b) {
                             step = Some((e, n));
                         }
@@ -420,7 +533,7 @@ fn search_alpha(counts: &[(i32, i32)]) -> (i32, i32) {
                 }
             }
         }
-        let e = error(ends);
+        let e = scratch.eval(counts, ends, gen_id, gen_tag);
         if best.is_none_or(|(b, _)| e < b) {
             best = Some((e, ends));
         }
@@ -428,18 +541,37 @@ fn search_alpha(counts: &[(i32, i32)]) -> (i32, i32) {
     best.unwrap().1
 }
 
-type AlphaCache = HashMap<Vec<(i32, i32)>, (i32, i32)>;
-
-fn encode_block(pixels: &[Pixel; 16], out: &mut Vec<u8>, cache: &mut AlphaCache) {
-    let mut counts: Vec<(i32, i32)> = Vec::with_capacity(16);
+fn encode_block(pixels: &[Pixel; 16], out: &mut Vec<u8>, scratch: &mut AlphaScratch) {
+    let mut counts = [(0i32, 0i32); 16];
+    let mut counts_len = 0usize;
     for p in pixels {
-        match counts.iter_mut().find(|(v, _)| *v == p[3]) {
-            Some(entry) => entry.1 += 1,
-            None => counts.push((p[3], 1)),
+        let a = p[3];
+        if let Some(entry) = counts[..counts_len].iter_mut().find(|(v, _)| *v == a) {
+            entry.1 += 1;
+        } else {
+            counts[counts_len] = (a, 1);
+            counts_len += 1;
         }
     }
-    counts.sort_unstable();
-    let (a0, a1) = *cache.entry(counts.clone()).or_insert_with(|| search_alpha(&counts));
+    counts[..counts_len].sort_unstable();
+    let (a0, a1) = if counts_len <= 2 {
+        (counts[counts_len - 1].0, counts[0].0)
+    } else {
+        let mut key = [0u16; 16];
+        for (slot, &(v, n)) in key.iter_mut().zip(&counts[..counts_len]) {
+            *slot = ((v as u16) << 8) | (n as u16);
+        }
+        if let Some(&cached) = scratch.cache.get(&key) {
+            cached
+        } else {
+            let found = search_alpha(&counts[..counts_len], scratch);
+            if scratch.cache.len() >= ALPHA_CACHE_LIMIT {
+                scratch.cache.clear();
+            }
+            scratch.cache.insert(key, found);
+            found
+        }
+    };
     let levels = alpha_levels(a0, a1);
     let mut alpha_bits: u64 = 0;
     for (n, p) in pixels.iter().enumerate() {
@@ -449,31 +581,37 @@ fn encode_block(pixels: &[Pixel; 16], out: &mut Vec<u8>, cache: &mut AlphaCache)
     out.push(a1 as u8);
     out.extend_from_slice(&alpha_bits.to_le_bytes()[..6]);
 
-    let mut colors: Vec<Weighted> = Vec::with_capacity(16);
+    let mut colors: [Weighted; 16] = [([0; 3], 0); 16];
+    let mut colors_len = 0usize;
     for p in pixels {
         let weight = i64::from(p[3] * p[3]);
         if weight != 0 {
             let rgb = [p[0], p[1], p[2]];
-            match colors.iter_mut().find(|(c, _)| *c == rgb) {
-                Some(entry) => entry.1 += weight,
-                None => colors.push((rgb, weight)),
+            if let Some(entry) = colors[..colors_len].iter_mut().find(|(c, _)| *c == rgb) {
+                entry.1 += weight;
+            } else {
+                colors[colors_len] = (rgb, weight);
+                colors_len += 1;
             }
         }
     }
+    let active = &colors[..colors_len];
     let mut ends = endpoints(pixels, 128);
     let lit = endpoints(pixels, 1);
-    if lit != ends && color_error(&colors, lit.0, lit.1) < color_error(&colors, ends.0, ends.1) {
+    if lit != ends && color_error(active, lit.0, lit.1) < color_error(active, ends.0, ends.1) {
         ends = lit;
     }
-    if !colors.is_empty() {
-        let low: [i32; 3] = std::array::from_fn(|k| colors.iter().map(|(c, _)| c[k]).min().unwrap());
-        let high: [i32; 3] = std::array::from_fn(|k| colors.iter().map(|(c, _)| c[k]).max().unwrap());
+    if !active.is_empty() {
+        let low: [i32; 3] = std::array::from_fn(|k| active.iter().map(|(c, _)| c[k]).min().unwrap());
+        let high: [i32; 3] = std::array::from_fn(|k| active.iter().map(|(c, _)| c[k]).max().unwrap());
         let (a, b) = (to565(low), to565(high));
-        let mut starts = vec![ends];
+        let mut starts = [ends, (0, 0)];
+        let mut starts_len = 1;
         if a != b {
-            starts.push((a.max(b), a.min(b)));
+            starts[1] = (a.max(b), a.min(b));
+            starts_len = 2;
         }
-        ends = search_color(&colors, &starts);
+        ends = search_color(active, &starts[..starts_len]);
     }
     let pal = palette(ends.0, ends.1);
     let mut indices = 0u32;
@@ -497,49 +635,48 @@ fn encode_dxt5_blocks(rgba: &[u8], width: usize, height: usize, base: Option<Bas
     let (bw, bh) = (width.div_ceil(4).max(1), height.div_ceil(4).max(1));
     let mut out = Vec::with_capacity(bw * bh * 16);
     let mut last: Option<([u8; 64], usize)> = None;
-    let mut cache = AlphaCache::new();
-    for by in 0..bh {
-        for bx in 0..bw {
-            let mut raw = [0u8; 64];
-            for ly in 0..4 {
-                let y = (by * 4 + ly).min(height - 1);
-                for lx in 0..4 {
-                    let x = (bx * 4 + lx).min(width - 1);
-                    let at = (y * width + x) * 4;
-                    raw[(ly * 4 + lx) * 4..][..4].copy_from_slice(&rgba[at..at + 4]);
+    ALPHA_SCRATCH.with(|cell| {
+        let mut scratch = cell.borrow_mut();
+        for by in 0..bh {
+            for bx in 0..bw {
+                let mut raw = [0u8; 64];
+                for ly in 0..4 {
+                    let y = (by * 4 + ly).min(height - 1);
+                    for lx in 0..4 {
+                        let x = (bx * 4 + lx).min(width - 1);
+                        let at = (y * width + x) * 4;
+                        raw[(ly * 4 + lx) * 4..][..4].copy_from_slice(&rgba[at..at + 4]);
+                    }
                 }
-            }
-            if let Some(b) = &base {
-                if bx < b.width / 4 && by < b.height / 4 {
-                    let same = (0..4).all(|ly| {
-                        let at = ((by * 4 + ly) * b.width + bx * 4) * 4;
-                        b.decoded[at..at + 16] == raw[ly * 16..ly * 16 + 16]
-                    });
-                    if same {
-                        let at = (by * b.width.div_ceil(4) + bx) * 16;
-                        out.extend_from_slice(&b.payload[at..at + 16]);
+                if let Some(b) = &base {
+                    if bx < b.width / 4 && by < b.height / 4 {
+                        let same = (0..4).all(|ly| {
+                            let at = ((by * 4 + ly) * b.width + bx * 4) * 4;
+                            b.decoded[at..at + 16] == raw[ly * 16..ly * 16 + 16]
+                        });
+                        if same {
+                            let at = (by * b.width.div_ceil(4) + bx) * 16;
+                            out.extend_from_slice(&b.payload[at..at + 16]);
+                            continue;
+                        }
+                    }
+                }
+                if let Some((prev_raw, at)) = &last {
+                    if *prev_raw == raw {
+                        let copy: [u8; 16] = out[*at..*at + 16].try_into().unwrap();
+                        out.extend_from_slice(&copy);
                         continue;
                     }
                 }
+                let pixels: [Pixel; 16] = std::array::from_fn(|i| {
+                    std::array::from_fn(|k| i32::from(raw[i * 4 + k]))
+                });
+                let at = out.len();
+                encode_block(&pixels, &mut out, &mut scratch);
+                last = Some((raw, at));
             }
-            if let Some((prev_raw, at)) = &last {
-                if *prev_raw == raw {
-                    let copy: [u8; 16] = out[*at..*at + 16].try_into().unwrap();
-                    out.extend_from_slice(&copy);
-                    continue;
-                }
-            }
-            let pixels: [Pixel; 16] = std::array::from_fn(|i| {
-                std::array::from_fn(|k| i32::from(raw[i * 4 + k]))
-            });
-            let at = out.len();
-            if cache.len() > 1 << 16 {
-                cache.clear();
-            }
-            encode_block(&pixels, &mut out, &mut cache);
-            last = Some((raw, at));
         }
-    }
+    });
     out
 }
 

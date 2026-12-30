@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, BinaryIO
 from wozmod import native
 from wozmod.formats.textures import encode_dxt5
 from wozmod.runtime.shared import DEFINES
+from wozmod.workers import ordered_map
 
 if TYPE_CHECKING:
     from PIL import Image
@@ -278,12 +279,17 @@ def _pack(sizes: list[tuple[int, int]], wide: int, high: int
     return places, [(u[0], u[1]) for u in used]
 
 
-def hires_bank(rows: list[HiresRow], out: BinaryIO) -> None:
+def _deflate_level(job: tuple[int, int, list[tuple[bytes, int, int, int, int]]]) -> bytes:
+    w, h, images = job
+    return _deflate_raw(_sheet_level(w, h, images))
+
+
+def hires_bank(rows: list[HiresRow], out: BinaryIO, jobs: int = 1) -> None:
     """Write the bank file of rows, in their order, to out. Raises HiresError, before it writes anything, for a row
     whose blocks are not its image at every level of every packing or whose image passes the UV cap, for rows of one
     texture that overlap (the runtime draws only the first), and for a bank past the runtime's limits. The runtime's
-    hires_bank_read reads the same layout. Sheets are encoded and compressed one level at a time so peak memory stays
-    at one sheet level."""
+    hires_bank_read reads the same layout. Sheets are encoded and compressed with bounded in-flight levels so peak
+    memory stays small."""
     _within_limits(len(rows), HIRES_PACKINGS, [])
     fields = []
     regions = {}
@@ -347,20 +353,27 @@ def hires_bank(rows: list[HiresRow], out: BinaryIO) -> None:
     base = -(-(sheet_table_at + HIRES_SHEET.size * len(dims)) // 16) * 16
     pad_len = base - (sheet_table_at + HIRES_SHEET.size * len(dims))
 
+    def level_jobs():
+        for (w, h, levels), (bank, images) in zip(dims, laid, strict=True):
+            for k in range(levels):
+                yield (w >> k, h >> k, [(row.blocks[bank][k], size[0] >> k, size[1] >> k, x >> k, y >> k)
+                                        for row, size, x, y in images])
+
+    workers = min(max(jobs, 1), 8)
+    compressed = (ordered_map(_deflate_level, level_jobs(), workers) if workers > 1
+                  else (_deflate_level(job) for job in level_jobs()))
+
     seekable = hasattr(out, "seekable") and out.seekable()
     if seekable:
         start_pos = out.tell()
         out.write(prefix + bytes(HIRES_SHEET.size * len(dims) + pad_len))
         at = base
         sheet_entries = []
-        for (w, h, levels), (bank, images) in zip(dims, laid, strict=True):
+        for w, h, levels in dims:
             shape = (w.bit_length() - 1) | (h.bit_length() - 1) << 8 | levels << 16
             spans = [0] * (2 * HIRES_LEVELS)
             for k in range(levels):
-                raw_lvl = _sheet_level(w >> k, h >> k, [(row.blocks[bank][k], size[0] >> k, size[1] >> k, x >> k, y >> k)
-                                                        for row, size, x, y in images])
-                payload = _deflate_raw(raw_lvl)
-                del raw_lvl
+                payload = next(compressed)
                 spans[2 * k] = at
                 spans[2 * k + 1] = len(payload)
                 out.write(payload)
@@ -374,14 +387,11 @@ def hires_bank(rows: list[HiresRow], out: BinaryIO) -> None:
         at = base
         sheet_entries = []
         payloads: list[bytes] = []
-        for (w, h, levels), (bank, images) in zip(dims, laid, strict=True):
+        for w, h, levels in dims:
             shape = (w.bit_length() - 1) | (h.bit_length() - 1) << 8 | levels << 16
             spans = [0] * (2 * HIRES_LEVELS)
             for k in range(levels):
-                raw_lvl = _sheet_level(w >> k, h >> k, [(row.blocks[bank][k], size[0] >> k, size[1] >> k, x >> k, y >> k)
-                                                        for row, size, x, y in images])
-                payload = _deflate_raw(raw_lvl)
-                del raw_lvl
+                payload = next(compressed)
                 spans[2 * k] = at
                 spans[2 * k + 1] = len(payload)
                 payloads.append(payload)

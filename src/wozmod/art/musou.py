@@ -107,9 +107,9 @@ def encode(source: bytes, poses: dict[int, list[Curve]]) -> bytes:
     shared = {}
     for at, curves in records:
         for j, (values, ends) in enumerate(curves):
-            raw = b"".join(struct.pack("<4f", *v) for v in values) + struct.pack(
-                f"<{len(ends)}f", *ends
-            )
+            flat = [x for v in values for x in v]
+            flat.extend(ends)
+            raw = struct.pack(f"<{len(flat)}f", *flat)
             if raw not in shared:
                 shared[raw] = len(data)
                 data.extend(raw)
@@ -126,6 +126,7 @@ def fit(source, old, rest, grids, corrections):
     for bone, changes in corrections.items():
         bone = int(bone)
         curves = list(old.get(bone, ()))
+        rest_bone = rest[bone]
         for axis, rule in enumerate(changes):
             if rule is None:
                 continue
@@ -135,17 +136,35 @@ def fit(source, old, rest, grids, corrections):
                 grid, *adjustments = rule
                 ends = grids[grid]
                 stock = curves[axis] if axis < len(curves) else None
+                bind = rest_bone[axis]
                 values = []
+                append = values.append
                 start = 0
-                for stop, offset in zip(ends, adjustments, strict=True):
-                    coefficients = basis(stock, rest[bone][axis], start, stop)
-                    values.append(
-                        tuple(
-                            v + delta / SCALE
-                            for v, delta in zip(coefficients, offset, strict=True)
-                        )
-                    )
-                    start = stop
+                if stock is None:
+                    for stop, (da, db, dc, dd) in zip(ends, adjustments, strict=True):
+                        append((da / SCALE, db / SCALE, dc / SCALE, bind + dd / SCALE))
+                        start = stop
+                else:
+                    s_values, s_ends = stock
+                    s_len = len(s_ends)
+                    s_last = sum(s_values[-1])
+                    for stop, (da, db, dc, dd) in zip(ends, adjustments, strict=True):
+                        i = bisect_right(s_ends, start)
+                        if i == s_len:
+                            append((da / SCALE, db / SCALE, dc / SCALE, s_last + dd / SCALE))
+                        else:
+                            a, b, c, d = s_values[i]
+                            left = s_ends[i - 1] if i else 0
+                            span = s_ends[i] - left
+                            u = (start - left) / span
+                            h = (stop - start) / span
+                            append((
+                                a * h**3 + da / SCALE,
+                                (3 * a * u + b) * h * h + db / SCALE,
+                                ((3 * a * u + 2 * b) * u + c) * h + dc / SCALE,
+                                (((a * u + b) * u + c) * u + d) + dd / SCALE,
+                            ))
+                        start = stop
                 curve = values, ends
             curves[axis : axis + 1] = [curve]
         poses[bone] = curves

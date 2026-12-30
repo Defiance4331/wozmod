@@ -1086,7 +1086,7 @@ def hires_bin(entries: Path, vector: tuple, out: BinaryIO, squeeze: bool = False
         row_specs.append((fields, idx))
     encoded_blocks = list(ordered_map(_encode_blocks, unique_jobs, jobs))
     rows = [HiresRow(**fields, blocks=encoded_blocks[idx]) for fields, idx in row_specs]
-    hires_bank(rows, out)
+    hires_bank(rows, out, jobs=jobs)
 
 
 def _encode_blocks(job: tuple[Image.Image, int, int, int, tuple[int, int, int, int]]) -> tuple[bytes, ...]:

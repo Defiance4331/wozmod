@@ -89,6 +89,36 @@ def test_bank_is_written_a_sheet_at_a_time_not_built_whole_beside_the_blocks():
     assert held < given / 2, (held, given)
 
 
+def test_parallel_hires_bank_matches_single_worker_bytes():
+    """Bug: parallel sheet-level deflation writes levels out of order, miscomputes table offsets, or diverges
+    between seekable and non-seekable streams."""
+    import random
+
+    class NonSeekable(io.RawIOBase):
+        def __init__(self):
+            self.chunks = []
+
+        def write(self, data) -> int:
+            self.chunks.append(bytes(data))
+            return len(data)
+
+    rng = random.Random(20261230)
+    rows = []
+    for n, (w, h, band) in enumerate(((128, 64, 32), (256, 128, 64), (64, 64, 64), (320, 64, 32))):
+        blocks = []
+        for scale, levels in HIRES_PACKINGS:
+            ew, eh = hires.hires_extent(scale, w, h, band, 0, levels)
+            blocks.append([rng.randbytes((ew >> k) * (eh >> k)) for k in range(levels)])
+        rows.append(HiresRow(4060 + n, n, w, h, band, 0, blocks))
+    serial = bank(rows)
+    out = io.BytesIO()
+    hires_bank(rows, out, jobs=4)
+    assert out.getvalue() == serial
+    sink = NonSeekable()
+    hires_bank(rows, sink, jobs=4)
+    assert b"".join(sink.chunks) == serial
+
+
 def test_bank_takes_the_blocks_of_a_row_whose_height_is_not_whole_bands():
     """Bug: the sheet image sized from the whole bands (245 of 256 rows) while the bank expects all 256, so the build
     stops on a stock texture like 4079.43."""

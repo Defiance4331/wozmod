@@ -134,6 +134,30 @@ def test_native_dxt5_encoder_gives_the_python_blocks_on_every_image() -> None:
     assert wrong == []
 
 
+def test_native_dxt5_alpha_cache_and_simd_match_python_across_multiplicities_and_threads() -> None:
+    """Bug: alpha cache key drops pixel counts (colliding two blocks with the same alpha set at different weights),
+    the visited-state bitset prunes a path that reaches a better endpoint, or SSE2 alpha level/min reduction drops a
+    lane or leaks state across calls or threads."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    alpha_sets = [
+        [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 40, 120, 200, 255, 255, 255],
+        [0, 40, 40, 40, 40, 40, 120, 120, 120, 120, 200, 200, 200, 200, 200, 255],
+        [0, 20, 40, 60, 80, 100, 120, 140, 160, 180, 200, 220, 240, 255, 13, 242],
+        [0, 255, 90, 95, 100, 105, 110, 115, 120, 125, 130, 135, 140, 145, 150, 155],
+        [10, 45, 80, 115, 150, 185, 220, 255, 10, 45, 80, 115, 150, 185, 220, 255],
+        [0, 255, 50, 80, 110, 140, 170, 200, 0, 255, 50, 80, 110, 140, 170, 200],
+    ]
+    blocks = [
+        b"".join(bytes((180, 140, 90, a)) for a in alphas)
+        for alphas in alpha_sets
+    ]
+    expected = [textures._encode_dxt_python(8, block, 4, 4, None) for block in blocks]
+    with ThreadPoolExecutor(4) as pool:
+        results = list(pool.map(lambda b: native.dxt5_encode(b, 4, 4), blocks * 6))
+    assert results == expected * 6
+
+
 def texture(width: int, height: int, payload: bytes) -> textures.G1tTexture:
     """A one-mip DXT5 texture of payload, behind its 8-byte header."""
     return textures.G1tTexture(0, 0, 8 + len(payload), 1, textures.PIXEL_FORMAT_DXT5, width, height, 0, bytes(8) + payload)
