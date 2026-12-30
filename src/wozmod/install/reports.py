@@ -3,10 +3,10 @@
 from contextlib import contextmanager
 import errno
 import re
-import struct
 from pathlib import Path
 
 from wozmod import remembered
+from wozmod.runtime import diagnostics
 from wozmod.install import INPUTS, InstallError
 from wozmod.atomic import replacing
 from wozmod.progress import Cancelled, PARALLEL, STEPS, Progress
@@ -46,9 +46,9 @@ _FIELDS = {
 }
 _SCENES = {0: "Menus", 1: "Loading", 2: "Battle", 3: "Leaving battle", 6: "Battle event",
            7: "Pause menu", 10: "Results / post-battle menus"}
-_ROW = struct.Struct("<16I")
+_ROW = diagnostics.ROW
 _LEGACY_SIZE = 272 * _ROW.size
-_SIZE = 400 * _ROW.size
+_SIZE = diagnostics.SIZE
 _REASONS = {
     "permission": "Setup was denied access to a file or folder.",
     "missing": "A required file or folder was missing.",
@@ -224,10 +224,11 @@ def read(game: Path | None, session: str, *, hardware: bool = True, gameplay: bo
         return ""
     if session == "setup":
         return _setup(data) if len(data) <= 256 else ""
-    if len(data) not in (_LEGACY_SIZE, _SIZE):
+    if len(data) not in (_LEGACY_SIZE, diagnostics.TIMELINE_END * _ROW.size, _SIZE):
         return ""
     header, *rows = _ROW.iter_unpack(data)
-    if header[0] != 1 or header[2:4] != (1, 0x574f5a01):
+    magic = diagnostics.MAGIC if len(data) == _SIZE else diagnostics.PREVIOUS
+    if header[0] != 1 or header[2:4] != (1, magic):
         return ""
     if header[-1] != 1:
         return ""
@@ -235,10 +236,18 @@ def read(game: Path | None, session: str, *, hardware: bool = True, gameplay: bo
     lines, events, transitions = [], [], []
     snapshots = {}
     fixed = {13: 29, 14: None, 15: 22}
+    startup = warnings = None
     lost = count = 0
     outcome = "running or exit unconfirmed"
     for slot, (seq, ms, kind, *v, end) in enumerate(rows, 1):
         if not seq and not end:
+            continue
+        if slot == 14 or slot == diagnostics.TIMELINE_END:
+            if magic == diagnostics.MAGIC and seq and seq == end:
+                if slot == 14 and kind == 31:
+                    startup = v
+                if slot == diagnostics.TIMELINE_END and kind == 32:
+                    warnings = v
             continue
         if kind == 30 and (not gameplay or not hardware):
             continue
@@ -261,8 +270,10 @@ def read(game: Path | None, session: str, *, hardware: bool = True, gameplay: bo
         if slot < 16:
             snapshots[kind] = (ms, v)
         (lines if slot < 16 else events).append((seq, f"+{ms}ms {_describe(kind, v)}"))
-    timeline = []
-    if len(data) == _SIZE:
+    timeline = diagnostics.describe(startup, warnings)
+    if not startup:
+        timeline.insert(0, "Startup status unavailable")
+    if len(data) > _LEGACY_SIZE:
         year, month, day, hour, minute, second, millis = header[8:15]
         timeline.append(f"Started {year:04}-{month:02}-{day:02} {hour:02}:{minute:02}:{second:02}.{millis:03} UTC")
     if transitions:

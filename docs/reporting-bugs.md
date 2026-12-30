@@ -7,6 +7,7 @@ If someone has reported the same bug, add any new details there. Check the
 
 ## 1. Find the affected run
 
+Reports are automatic. You can report a bug that happened only once.
 For a problem in a menu, movie or battle, close the game normally.
 After a crash, freeze or forced exit, start the game again once so wozmod
 can recover the report. You can leave it at the menu while you look.
@@ -39,6 +40,11 @@ closed or recovered run. Closing the game again replaces it. The two special
 files survive later normal exits and may refer to older incidents. An
 unconfirmed exit can follow a forced quit or power loss. It doesn't prove
 the game crashed. Files only appear when there is a matching report.
+
+Read the startup message below the start time. “Game closed normally”
+describes how the game ended. “wozmod started” confirms that the mod
+loaded. A warning underneath tells you which feature had trouble. If
+patching failed, include that message even if the game kept running.
 
 The history folder keeps up to eight reports. For example,
 `run-20261205-143010-125.txt` started on 5 December 2026 at 14:30:10.125 UTC.

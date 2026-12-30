@@ -6,7 +6,7 @@
 It starts the machine, puts its copy of the game back to stock, unzips the release, and then does what a player does,
 on the desktop and without administrator rights: installs from the three discs, starts the game, goes from the title to
 a Dream Mode battle, runs forward in it, and closes the window. It passes when the install says it finished, the battle
-clock runs, the player's officer moves, and wozmod's own log ends as a normal close does. The machine is then shut
+clock runs, the player's officer moves, and the fresh player report confirms a normal close. The machine is then shut
 down. --keep leaves it running, for a look by hand (http://127.0.0.1:8007); the next run shuts it down first.
 
 A pass writes a receipt for the zip's SHA-256 (receipt()), which packaging/publish_release.py requires before a release
@@ -83,24 +83,13 @@ def inputs() -> dict[str, Path]:
     return {name: Path(table[name].removeprefix("Z:")).resolve(strict=True) for name in names}
 
 
-def log_problems(log: str) -> list[str]:
-    """What a finished game's runtime.log says went wrong; [] after a healthy run that was closed normally."""
-    lines = [line for line in log.splitlines() if line.strip()]
-    found = [line for line in lines if line.startswith("crash:") or "wozmod is off" in line]
-    if not any(line.startswith("installed: English text") for line in lines):
-        found.append("runtime.log does not say that the English text and the patches went in")
-    if not lines or not lines[-1].startswith("process exit"):
-        found.append(f"runtime.log does not end with a normal close: {lines[-1] if lines else 'it is empty'}")
-    return found
-
-
 def quoted(text: str) -> str:
     """text as a PowerShell literal."""
     return "'" + text.replace("'", "''") + "'"
 
 
 def read_script(path: str) -> str:
-    """PowerShell that base64-encodes path with FileShare.ReadWrite|Delete so open logs (runtime.log) never fail."""
+    """PowerShell that base64-encodes path with FileShare.ReadWrite|Delete so open recordings never fail."""
     lit = quoted(path)
     return (f"if (Test-Path {lit}) {{ "
             f"$fs = [IO.FileStream]::new({lit}, [IO.FileMode]::Open, [IO.FileAccess]::Read, "
@@ -206,10 +195,12 @@ class Machine:
             self.key(self.KEYS.get(letter, letter), hold=0.03)
         self.key("ret")
 
+    def read_bytes(self, path: str) -> bytes:
+        return base64.b64decode(self.run(read_script(path)))
+
     def read(self, path: str) -> str:
         """The text of a file in the guest; "" when there is none."""
-        found = self.run(read_script(path))
-        return base64.b64decode(found).decode("utf-8", errors="replace")
+        return self.read_bytes(path).decode("utf-8", errors="replace")
 
     def screenshot(self, path: Path) -> None:
         inside = "/tmp/wozmod-shot.png"
@@ -379,6 +370,8 @@ echo %errorlevel% > {status}'""")
 
     def play(self) -> None:
         """From the desktop to a Dream Mode battle, with its first scenario and the officers it recommends."""
+        if self.machine.read_bytes(f"{GAME}\\wozmod\\session.bin"):
+            raise RuntimeError("the fresh installation already contains a recording")
         self.machine.open(f"{HOME}\\game.lnk")
         self.machine.run("while (-not (Get-Process OROCHI_Z -ea 0)) { Start-Sleep -Milliseconds 200 }", 60)
         self.game = Game(self.machine)
@@ -410,16 +403,21 @@ echo %errorlevel% > {status}'""")
         """Close the game's window, as its X does, and read what wozmod logged."""
         self.machine.desktop("C:\\Windows\\System32\\taskkill.exe", "/im OROCHI_Z.exe")
         self.machine.run("if (Get-Process OROCHI_Z -ea 0) { Wait-Process OROCHI_Z -Timeout 30 }")
-        if found := log_problems(self.logs()):
+        from wozmod.runtime.diagnostics import release_problems
+        found = release_problems(*self.reports())
+        if self.machine.run(f"Get-ChildItem {GAME}\\wozmod\\runtime*.log | Select-Object -ExpandProperty Name"):
+            found.append("developer logging was enabled by default")
+        if found:
             raise RuntimeError("; ".join(found))
-        self.note("closed, and the log is clean")
+        self.note("closed, English patches active and the player report is current")
 
-    def logs(self) -> str:
-        """Keep the game's logs in OUT; runtime.log's text."""
-        for name in ("runtime.crash.log", "runtime.log"):
-            if text := self.machine.read(f"{GAME}\\wozmod\\{name}"):
-                (self.out / name).write_text(text, encoding="utf-8")
-        return text
+    def reports(self) -> tuple[bytes, str]:
+        folder = f"{GAME}\\wozmod"
+        data = self.machine.read_bytes(folder + "\\session.bin")
+        text = self.machine.read(folder + "\\reports\\latest.txt")
+        if text:
+            (self.out / "latest.txt").write_text(text, encoding="utf-8")
+        return data, text
 
 
 def place(now: dict[str, int]) -> tuple[float, ...]:
@@ -467,7 +465,7 @@ def main() -> int:
                 why = str(error)
                 with contextlib.suppress(RuntimeError, OSError, subprocess.SubprocessError):
                     machine.screenshot(out / "failed.png")
-                    session.logs()
+                    session.reports()
             finally:
                 if session.game:
                     session.game.close()

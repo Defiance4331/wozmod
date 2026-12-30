@@ -6,28 +6,24 @@
 
 #define EXIT_LINE "process exit"
 
-/** Call before the log is opened for writing. Moves a log that does not end with EXIT_LINE and its value to crash,
-    replacing an older one: that run crashed or was ended from outside. */
-static inline void keep_crash_log(const WCHAR *log, const WCHAR *crash)
+/** Preserve the last interrupted log independently of the last confirmed crash. */
+static inline void keep_unfinished_log(const WCHAR *log, const WCHAR *unfinished)
 {
-    static const char mark[] = EXIT_LINE;
-    char tail[64];
-    DWORD size, got = 0, i, j;
-    HANDLE file = CreateFileW(log, GENERIC_READ, FILE_SHARE_READ, 0, OPEN_EXISTING, 0, 0);
+    static const char normal[] = EXIT_LINE " 0x00000002\r\n", unloaded[] = EXIT_LINE " 0x00000001\r\n";
+    char tail[sizeof normal - 1];
+    DWORD size, got = 0;
+    HANDLE file = CreateFileW(log, GENERIC_READ, FILE_SHARE_READ, 0, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, 0);
     if (file == INVALID_HANDLE_VALUE)
         return;
     size = GetFileSize(file, 0);
-    SetFilePointer(file, size > sizeof tail ? size - sizeof tail : 0, 0, FILE_BEGIN);
+    if (size >= sizeof tail)
+        SetFilePointer(file, -(LONG)sizeof tail, 0, FILE_END);
     ReadFile(file, tail, sizeof tail, &got, 0);
     CloseHandle(file);
-    for (i = 0; i + sizeof mark - 1 <= got; i++) {
-        for (j = 0; mark[j] && tail[i + j] == mark[j]; j++)
-            ;
-        if (!mark[j])
-            return;
-    }
+    if (got == sizeof tail && (!memcmp(tail, normal, got) || !memcmp(tail, unloaded, got)))
+        return;
     if (got)
-        MoveFileExW(log, crash, MOVEFILE_REPLACE_EXISTING);
+        MoveFileExW(log, unfinished, MOVEFILE_REPLACE_EXISTING);
 }
 
 /** Writes one log line: text, then *value unless value is null. */
@@ -46,26 +42,29 @@ static void (*crash_battle)(void);
 
 static void crash_value(const char *text, unsigned int value)
 {
-    crash_line(text, &value);
+    if (crash_line)
+        crash_line(text, &value);
 }
 
 /** Logs "<what><module>, offset" and the offset, for an address in a loaded module's code; returns 0 when it is in
     none. A module outside the game's folder is named with its folder, since Windows has a d3d9.dll too. */
-static int crash_where(const char *what, const void *at)
+static int crash_where(const char *what, const void *at, int candidate)
 {
 #ifdef WOZMOD_INCIDENT_H
     DWORD offset = 0;
     unsigned id = incident_address((DWORD)at, &offset);
     if (!id)
         return 0;
+    if (candidate)
+        EVENT(CALLER, id, offset);
+    if (!crash_line)
+        return 1;
     const char *names[] = {"unknown", "game", "proxy", "system-d3d9"};
     char description[96];
     lstrcpyA(description, what);
     lstrcatA(description, names[id]);
     lstrcatA(description, ", offset");
     crash_value(description, offset);
-    if (!lstrcmpA(what, "crash: stack holds "))
-        EVENT(CALLER, id, offset);
     return 1;
 #else
     MEMORY_BASIC_INFORMATION page;
@@ -133,7 +132,7 @@ static void crash_stack(const DWORD *sp)
         for (j = 0; j < hits && seen[j] != sp[i]; j++)
             ;
         if (j == hits && crash_after_call((const unsigned char *)sp[i])
-            && crash_where("crash: stack holds ", (const void *)sp[i]))
+            && crash_where("crash: stack holds ", (const void *)sp[i], 1))
             seen[hits++] = sp[i];
     }
 }
@@ -141,6 +140,8 @@ static void crash_stack(const DWORD *sp)
 /** Logs the free address space, read now as well: a request that failed for want of it is a likely cause of the end. */
 static void crash_space(void)
 {
+    if (!crash_line)
+        return;
     char line[96];
     free_space_walk();
     crash_line(free_space_line(line), 0);
@@ -157,6 +158,8 @@ static void crash_keep_now(void)
     static char buffer[4096];
     DWORD got, wrote;
     HANDLE from, to;
+    if (!crash_line)
+        return;
     if (crash_battle)
         crash_battle();
     if (InterlockedExchange(&busy, 1))
@@ -165,7 +168,7 @@ static void crash_keep_now(void)
         crash_counts();
     from = CreateFileW(crash_log_path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, 0, OPEN_EXISTING, 0, 0);
     if (from != INVALID_HANDLE_VALUE) {
-        to = CreateFileW(crash_copy_path, GENERIC_WRITE, FILE_SHARE_READ, 0, CREATE_ALWAYS, 0, 0);
+        to = CreateFileW(crash_copy_path, GENERIC_WRITE, FILE_SHARE_READ, 0, CREATE_ALWAYS, FILE_FLAG_OPEN_REPARSE_POINT, 0);
         if (to != INVALID_HANDLE_VALUE) {
             while (ReadFile(from, buffer, sizeof buffer, &got, 0) && got && WriteFile(to, buffer, got, &wrote, 0))
                 ;
@@ -192,7 +195,7 @@ static LONG WINAPI crash_filter(EXCEPTION_POINTERS *e)
 #ifndef WOZMOD_INCIDENT_H
         crash_value("crash: address", (unsigned int)r->ExceptionAddress);
 #endif
-        crash_where("crash: in ", r->ExceptionAddress);
+        crash_where("crash: in ", r->ExceptionAddress, 0);
 #ifndef WOZMOD_INCIDENT_H
         if (r->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && r->NumberParameters >= 2)
             crash_value("crash: access (0 read, 1 write, 8 run)", (unsigned int)r->ExceptionInformation[0]),
@@ -222,8 +225,9 @@ static inline LPTOP_LEVEL_EXCEPTION_FILTER WINAPI crash_set_filter(LPTOP_LEVEL_E
 #ifdef WOZMOD_INCIDENT_H
     RECORD(15, RUNTIME_END, 1);
 #endif
-    crash_line("crash: the C runtime is ending the run", 0);
-    crash_where("crash: called from ", __builtin_return_address(0));
+    if (crash_line)
+        crash_line("crash: the C runtime is ending the run", 0);
+    crash_where("crash: called from ", __builtin_return_address(0), 0);
     crash_stack((const DWORD *)__builtin_frame_address(0));
     crash_space();
     crash_keep_now();
@@ -235,8 +239,10 @@ static inline LPTOP_LEVEL_EXCEPTION_FILTER WINAPI crash_set_filter(LPTOP_LEVEL_E
 static inline void crash_watch(crash_line_fn line, const WCHAR *log_path, const WCHAR *crash_path)
 {
     crash_line = line;
-    lstrcpynW(crash_log_path, log_path, MAX_PATH);
-    lstrcpynW(crash_copy_path, crash_path, MAX_PATH);
+    if (line) {
+        lstrcpynW(crash_log_path, log_path, MAX_PATH);
+        lstrcpynW(crash_copy_path, crash_path, MAX_PATH);
+    }
     crash_before = crash_set_real(crash_filter);
 }
 

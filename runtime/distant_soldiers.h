@@ -375,7 +375,7 @@ static int res_init(void *dev)
         if (blends)
             note_once("distant soldiers: Direct3D took the shader that mixes two poses", 0);
         else
-            note_once("distant soldiers: Direct3D refused the shader that mixes two poses", result);
+            soldier_problem("distant soldiers: Direct3D refused the shader that mixes two poses", result);
         if (!blends && RC(dev, 91, 3)(dev, (u32)rvs, (u32)&rv) < 0)
             return 1;
         if (blends && !rv_plain)
@@ -427,7 +427,7 @@ static int render_units(void *dev, float *m)
         if (!res->vb) {
             int fault = pe_mesh(dev, k, res);
             if (fault) {
-                note_once("distant soldiers: a model left out, its mesh failed", fault);
+                soldier_problem("distant soldiers: a model left out, its mesh failed", fault);
                 continue;
             }
         }
@@ -435,7 +435,7 @@ static int render_units(void *dev, float *m)
         unsigned variant = key >= WEAPON_BASE ? key_variant[key] : (unsigned)(key - k);
         void *texture = from.textures ? soldier_texture(from.textures, variant, from.texture_stride) : 0;
         if (!texture) {
-            note_once("distant soldiers: a model left out, it has no texture", 0);
+            soldier_problem("distant soldiers: a model left out, it has no texture", 0);
             continue;
         }
         draw_keys[draw_count++] = (struct draw_key){key, k, texture, off,
@@ -550,13 +550,13 @@ static int draw_batch(void *dev, float *m)
         return 0;
     int err = res_init(dev);
     if (err) {
-        note_once("distant soldiers: draw failed", err);
+        soldier_problem("distant soldiers: draw failed", err);
         return 0;
     }
     struct kept_states before;
     long result = keep_states(dev, &before);
     if (result < 0) {
-        note_once("distant soldiers: not drawn, the game's drawing states were not saved", result);
+        soldier_problem("distant soldiers: not drawn, the game's drawing states were not saved", result);
         return 0;
     }
 #ifdef WOZMOD_EARLY_Z_H
@@ -567,9 +567,9 @@ static int draw_batch(void *dev, float *m)
     ez_in_distant = 0;
 #endif
     if (err)
-        note_once("distant soldiers: draw failed", err);
+        soldier_problem("distant soldiers: draw failed", err);
     if ((result = give_back_states(dev, &before)) < 0)
-        note_once("distant soldiers: the game's drawing states did not come back", result);
+        soldier_problem("distant soldiers: the game's drawing states did not come back", result);
     return !err;
 }
 /** The opacity of a man at view depth w, by the haze and by how far men are drawn, or 0. */
@@ -679,7 +679,7 @@ static void formations(void *dev)
         result = RC(dev, 95, 4)(dev, 18, (u32)fog, 1);
 #endif
     if (result < 0) {
-        note_once("distant soldiers: not drawn, Direct3D did not tell the camera or the fog", result);
+        soldier_problem("distant soldiers: not drawn, Direct3D did not tell the camera or the fog", result);
         return;
     }
     float sides[4][4];
@@ -691,7 +691,7 @@ static void formations(void *dev)
     const float max_x = 500.f * width, max_z = 500.f * height;
     const u8 *base = RP(0xc25910, 0);
     if (!base) {
-        note_once("distant soldiers: not drawn, the stage has no ground", 0);
+        soldier_problem("distant soldiers: not drawn, the stage has no ground", 0);
         return;
     }
     memset(totals, 0, next_key * sizeof *totals);

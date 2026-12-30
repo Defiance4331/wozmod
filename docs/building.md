@@ -81,7 +81,7 @@ Run `uv sync --extra native --group build`, then:
      the test suite, both programs in the zip, and `d3d9.dll` drawing through Direct3D 9 in a stand-in for the game
      (`packaging/windows_check.py`).
    - `uv run python tools/windows_vm.py build/packaging/wozmod-<version>-windows.zip` installs it from the discs in the
-     local Windows 11 virtual machine, plays into a battle, reads the logs and shuts the machine down. It takes about
+     local Windows 11 virtual machine, plays into a battle, checks the player report and shuts the machine down. It takes about
      11 minutes. A failed run names the step and keeps its screenshots in `work/winvm/runs/`.
 6. `uv run python packaging/publish_release.py <version>` publishes the draft. It refuses until this exact zip has
    passed both checks: a zip built again needs both again. Do not use GitHub's Publish button, which checks nothing.
@@ -98,3 +98,31 @@ announces is never left open and none is closed unannounced.
 the Windows zip on Linux, under Wine, with no GitHub workflow. It built the
 published v0.1.0 Windows zip. The header of the script lists what it needs
 (Wine, uv, rustup, curl and MinGW).
+
+## Private runtime diagnostics
+
+Normal releases write local [player reports](reporting-bugs.md) automatically.
+The Windows stand-in must draw through the proxy and report a safe refusal
+because its code differs from the game. The Windows game check requires
+English patches to be active. Both checks require a matching report from
+that run, a normal exit and no private logs.
+
+For private debugging of a release, put this in the game’s `wozmod/settings.ini`
+before starting it.
+
+```ini
+[diagnostics]
+raw_log=1
+```
+
+Remove the line or set it to `0` when finished. The switch persists across
+launches and upgrades. Test, logging and boot tracing builds enable the log
+themselves. This switch cannot enable test controls or memory dumps.
+
+Keep `runtime.log` private. A recorded crash can also produce
+`runtime.crash.log`. The next diagnostic launch moves a log without a
+closing line to `runtime.unfinished.log`. A forced exit can cause that too.
+Normal launches leave these files alone, so they may be old. Delete them
+after debugging. Uninstalling with settings removal also deletes them.
+Copy any reports you need before downgrading. Older versions cannot read
+the new binary recording.

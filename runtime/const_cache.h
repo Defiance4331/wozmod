@@ -375,19 +375,18 @@ static long __stdcall cached_set_indices(void *d, void *ib)
 
 static void const_cache_hook_device(void *dev)
 {
-    hook_slot(dev, 24, (void *)cached_create_cube);
-    hook_slot(dev, 25, (void *)cached_create_vol);
-    hook_slot(dev, 27, (void *)cached_create_ib);
-    hook_slot(dev, DEVICE_SET_TEXTURE, (void *)cached_set_texture);
-    hook_slot(dev, 69, (void *)cached_set_sampler_state);
-    hook_slot(dev, DEVICE_SET_VERTEX_SHADER_CONSTANT_F, (void *)cached_set_vs_const_f);
-    hook_slot(dev, 95, (void *)cached_get_vs_const_f);
-    hook_slot(dev, 96, (void *)cached_set_vs_const_i);
-    hook_slot(dev, 102, (void *)cached_set_stream_freq);
-    hook_slot(dev, 104, (void *)cached_set_indices);
-    hook_slot(dev, DEVICE_SET_PIXEL_SHADER_CONSTANT_F, (void *)cached_set_ps_const_f);
-    hook_slot(dev, 110, (void *)cached_get_ps_const_f);
-    const_cache_bind_device(dev);
+    stage_method(dev, 24, (void *)cached_create_cube);
+    stage_method(dev, 25, (void *)cached_create_vol);
+    stage_method(dev, 27, (void *)cached_create_ib);
+    stage_method(dev, DEVICE_SET_TEXTURE, (void *)cached_set_texture);
+    stage_method(dev, 69, (void *)cached_set_sampler_state);
+    stage_method(dev, DEVICE_SET_VERTEX_SHADER_CONSTANT_F, (void *)cached_set_vs_const_f);
+    stage_method(dev, 95, (void *)cached_get_vs_const_f);
+    stage_method(dev, 96, (void *)cached_set_vs_const_i);
+    stage_method(dev, 102, (void *)cached_set_stream_freq);
+    stage_method(dev, 104, (void *)cached_set_indices);
+    stage_method(dev, DEVICE_SET_PIXEL_SHADER_CONSTANT_F, (void *)cached_set_ps_const_f);
+    stage_method(dev, 110, (void *)cached_get_ps_const_f);
 }
 
 #endif

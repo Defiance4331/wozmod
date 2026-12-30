@@ -404,7 +404,9 @@ def test_settings_land_where_the_runtime_reads_them(tools):
                           (prep.REPO / "runtime/english_runtime.c").read_text(encoding="utf-8")))
     ini = configparser.ConfigParser()
     ini.read_string(prep.settings_ini([f"{key}={(allowed or ('70',))[0]}" for key, allowed in prep.SETTINGS.items()]))
-    assert {(section, key) for section in ini.sections() for key in ini[section]} == read
+    written = {(section, key) for section in ini.sections() for key in ini[section]}
+    release_only = {("diagnostics", "raw_log")}
+    assert written.isdisjoint(release_only) and written | release_only == read
 
 
 def test_contact_sheet_shows_each_screens_capture_beside_its_own_rows(tmp_path, monkeypatch):

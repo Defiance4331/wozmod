@@ -205,6 +205,7 @@ def test_uninstall_leaves_the_stock_folder_and_only_the_files_the_game_wrote_whe
         "wozmod/table.bin": hashlib.sha256(b"table").hexdigest(),
     } == files
     written = {"wozmod/settings.ini": b"player settings", "wozmod/runtime.log": b"log", "wozmod/runtime.crash.log": b"log"}
+    written["wozmod/runtime.unfinished.log"] = b"interrupted"
     written.update({"wozmod/reports/latest.txt": b"latest", "wozmod/reports/HOW TO REPORT A BUG.txt": b"guide",
                     "wozmod/reports/history/run-20000101-123456-789.txt": b"older"})
     (game / "wozmod/reports/history").mkdir(parents=True)
@@ -419,3 +420,13 @@ def test_history_never_claims_a_players_own_file(game, ok_inputs, tmp_path):
         install(game, _inputs(tmp_path), log=lambda _: None)
     uninstall(game, log=lambda _: None, keep_settings=False)
     assert note.read_bytes() == b"keep"
+
+
+def test_setup_cannot_remove_a_live_recording_or_its_lock(game, ok_inputs, tmp_path):
+    install(game, _inputs(tmp_path))
+    (game / "wozmod/session.lock").touch()
+    before = _tree(game)
+    for change in (lambda: install(game, _inputs(tmp_path)), lambda: uninstall(game, keep_settings=False)):
+        with pytest.raises(InstallError, match="Close the game"):
+            change()
+        assert _tree(game) == before

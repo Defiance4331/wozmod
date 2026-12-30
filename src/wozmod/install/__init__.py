@@ -24,6 +24,8 @@ from wozmod.progress import Progress
 MANIFEST = "wozmod/install.json"
 RECORD_FORMAT = 2
 RUNTIME_FILES = ("wozmod/settings.ini", "wozmod/runtime.log", "wozmod/runtime.crash.log",
+                 "wozmod/runtime.unfinished.log", "wozmod/invalid-session.bin",
+                 "wozmod/pending-close.bin", "wozmod/pending-fault.bin", "wozmod/pending-exit.bin",
                  "wozmod/session.bin", "wozmod/previous.bin", "wozmod/fault.bin", "wozmod/unfinished.bin")
 
 
@@ -393,6 +395,16 @@ def _remove(game: Path, files: dict[str, str]) -> dict[str, str]:
     return changed
 
 
+def _check_session(game: Path) -> None:
+    try:
+        (game / "wozmod/session.lock").lstat()
+    except FileNotFoundError:
+        return
+    except PermissionError:
+        pass
+    raise InstallError("Close the game before changing the installation. The session lock is in use.")
+
+
 def _unlock(game: Path, names, log) -> None:
     """Give the installed files the game folder's permissions before anything reads them: releases up to 0.2.1
     placed them so that only the account that installed them could open them (platform.match_folder_access)."""
@@ -471,6 +483,7 @@ def uninstall(game: Path, keep_settings: bool = True, log=print) -> dict[str, st
     game = Path(game)
     if not (game / MANIFEST).is_file():
         raise InstallError(f"no wozmod install in {game} ({MANIFEST} is missing)")
+    _check_session(game)
     files = read_manifest(game)
     version = installed_version(game)
     _unlock(game, files, log)
@@ -786,6 +799,7 @@ def install(game: Path, inputs: dict[str, Path], force: bool = False, log=print,
     if state == "downgrade" and not force:
         raise InstallError(f"wozmod {found or 'of an unknown version'} is installed in {game}. This is wozmod "
                            f"{VERSION}, so installing would go back to an older version. Pass --force to do that")
+    _check_session(game)
     known = {*old, MANIFEST, *_runtime_files(game)}
     foreign = [p.relative_to(game).as_posix() for p in [game / "d3d9.dll", *(game / "wozmod").rglob("*")]
                if p.is_file() and p.relative_to(game).as_posix() not in known]

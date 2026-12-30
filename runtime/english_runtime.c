@@ -106,6 +106,7 @@ struct tr_slot {
 };
 
 #include "enrt_data.h"
+#include "report_schema.h"
 #include "feature_guards.h"
 #include "startup_files.h"
 
@@ -2001,6 +2002,7 @@ static u32 plate_count;
 
 static WCHAR root[MAX_PATH];
 static HANDLE runtime_log = INVALID_HANDLE_VALUE;
+#define RAW_ENABLED (runtime_log != INVALID_HANDLE_VALUE)
 static int english;
 static u32 text_saved, voice_saved;
 #ifdef ENRT_TEST
@@ -2018,7 +2020,14 @@ static void note_value(const char *s, u32 value);
 /** Writes a line of text to runtime.log. */
 #define note_text(s) note_value(s, 0)
 static void note_line(const char *s, const u32 *value);
-static int write_at(u32 va, const u8 *bytes, u32 n);
+#include "patch_group.h"
+
+static struct patch_group startup_edits = {.executable = 1};
+
+static int write_at(u32 va, const u8 *bytes, u32 n)
+{
+    return patch_stage(&startup_edits, (void *)va, bytes, n);
+}
 static void put32(u8 *p, u32 v);
 
 static WCHAR *path(WCHAR *out, const WCHAR *name)
@@ -2032,6 +2041,23 @@ static WCHAR *path(WCHAR *out, const WCHAR *name)
 #include "incident.h"
 #include "private_dump.h"
 #include "crash_log.h"
+
+static void patch_emergency(void)
+{
+    incident_warning(WARNING_RESTORE);
+    RECORD(15, RUNTIME_END, 2);
+    TerminateProcess(GetCurrentProcess(), ERROR_WRITE_FAULT);
+}
+
+static int live_commit(struct patch_group *group, DWORD warning)
+{
+    enum patch_result result = patch_finish(group, 1);
+    if (result == PATCH_UNSAFE)
+        patch_emergency();
+    if (result != PATCH_OK)
+        incident_warning(warning);
+    return result == PATCH_OK;
+}
 
 static u8 *load(const WCHAR *name, u32 *size)
 {
@@ -2130,7 +2156,7 @@ static int index_entries(void)
                                         : HeapAlloc(GetProcessHeap(), 0, 256 * sizeof *loose);
                     if (!grown) {
                         FindClose(find);
-                        return note_value("refused: no memory for the list of wozmod's entries, at", loose_count), 0;
+                        return startup_problem(REASON_MEMORY), note_value("refused: no memory for the list of wozmod's entries, at", loose_count), 0;
                     }
                     room = loose ? 2 * room : 256;
                     loose = grown;
@@ -2342,26 +2368,26 @@ static int open_voices(void)
     int ok = 1;
     voice_bank = open_bank(VOICE_BANK, 0x10000, 2, &voice_table, &voice_ids);
     if (voice_bank == INVALID_HANDLE_VALUE)
-        ok = 0, note_text("refused: wozmod\\voice\\Voice.bin is missing or damaged");
+        ok = 0, startup_problem(REASON_VOICE), note_text("refused: wozmod\\voice\\Voice.bin is missing or damaged");
     else
         note_value("English voice ids:", voice_ids);
     slots = load(path(name, SLOTS_BANK), &slots_size);
     if (!slots_ok(slots, slots_size))
-        ok = 0, note_value("refused: wozmod\\voice\\Slots.bin is missing or damaged", slots_size);
+        ok = 0, startup_problem(REASON_SLOTS), note_value("refused: wozmod\\voice\\Slots.bin is missing or damaged", slots_size);
     else
         note_value("Slots.bin bytes:", slots_size);
     gains = load(path(name, GAINS_BANK), &gains_size);
     if (!gains_ok(gains, gains_size))
-        ok = 0, note_value("refused: wozmod\\voice\\Gains.bin is missing or damaged", gains_size);
+        ok = 0, startup_problem(REASON_GAINS), note_value("refused: wozmod\\voice\\Gains.bin is missing or damaged", gains_size);
     lips = load(path(name, LIPS_BANK), &lips_size);
     if (!lips_ok(lips, lips_size))
-        ok = 0, note_value("refused: wozmod\\voice\\Lips.bin is missing or damaged", lips_size);
+        ok = 0, startup_problem(REASON_LIPS), note_value("refused: wozmod\\voice\\Lips.bin is missing or damaged", lips_size);
     else
         note_value("Lips.bin bytes:", lips_size);
     se_bank = open_bank(SE_BANK, 0x7E, 4, &se_table, &se_banks);
     if (se_bank == INVALID_HANDLE_VALUE || !ReadFile(se_bank, &se_growth, 4, &got, 0) || got != 4 || !se_growth
         || se_growth > 0x8000000)
-        ok = 0, note_text("refused: wozmod\\voice\\SE.bin is missing or damaged");
+        ok = 0, startup_problem(REASON_EFFECTS), note_text("refused: wozmod\\voice\\SE.bin is missing or damaged");
     else
         note_value("English SE banks:", se_banks);
     return ok;
@@ -3190,7 +3216,7 @@ static int hires_bank_read(void)
     u32 head[4] = {0}, size, i, j = 0, b, ok, count;
     u32 *file_place = 0;
     if ((file = hires_open()) == INVALID_HANDLE_VALUE)
-        return note_text("refused: wozmod\\hires.bin is missing"), 0;
+        return startup_problem(REASON_ART), note_text("refused: wozmod\\hires.bin is missing"), 0;
     size = GetFileSize(file, 0);
     ok = hires_read(file, head, sizeof head) && head[0] == HIRES_MAGIC && head[1] <= HIRES_MAX
          && head[2] && head[2] <= HIRES_BANKS && head[3] <= HIRES_SHEETS;
@@ -3234,7 +3260,7 @@ static int hires_bank_read(void)
     if (!ok) {
         if (file_place)
             HeapFree(GetProcessHeap(), 0, file_place);
-        return note_value("refused: wozmod\\hires.bin is damaged, header", head[0]), 0;
+        return startup_problem(REASON_ART), note_value("refused: wozmod\\hires.bin is damaged, header", head[0]), 0;
     }
     hires_banks = head[2], hires_sheets = head[3];
     for (i = 0; i < count; i++) {
@@ -3277,7 +3303,7 @@ static int hires_bank_read(void)
         if (!fits) {
             if (file_place)
                 HeapFree(GetProcessHeap(), 0, file_place);
-            return note_value("refused: wozmod\\hires.bin is damaged, row", i), 0;
+            return startup_problem(REASON_ART), note_value("refused: wozmod\\hires.bin is damaged, row", i), 0;
         }
         if (!english && r->entry)
             continue;
@@ -3438,7 +3464,7 @@ static int prompts_check(void)
             whole = prompt_hires_whole(data, size) && prompt_hires_find(data, size, PROMPT_SCALE_PROBE, scales[0], &w)
                     && prompt_hires_find(data, size, PROMPT_SCALE_PROBE, scales[1], &w);
         if (!whole)
-            ok = 0, note_value("refused: missing or damaged prompt file (hires << 8 | family)",
+            ok = 0, startup_problem(REASON_PROMPTS), note_value("refused: missing or damaged prompt file (hires << 8 | family)",
                                (f / PAD_SETS << 8) | (1 + f % PAD_SETS));
         if (data)
             HeapFree(GetProcessHeap(), 0, data);
@@ -3455,10 +3481,10 @@ static int glyphs_read(void)
     WCHAR name[MAX_PATH];
     u32 size, head, i;
     if (!(glyph_data = load(path(name, L"glyphs.bin"), &size)))
-        return note_text("refused: wozmod\\glyphs.bin is missing"), 0;
+        return startup_problem(REASON_GLYPHS), note_text("refused: wozmod\\glyphs.bin is missing"), 0;
     head = size < 4 ? 0 : *(const u32 *)glyph_data;
     if (size < 4 || size - 4 < head || !gr_open(&glyph_font, glyph_data + 4 + head, size - 4 - head))
-        return note_text("refused: wozmod\\glyphs.bin is damaged"), 0;
+        return startup_problem(REASON_GLYPHS), note_text("refused: wozmod\\glyphs.bin is damaged"), 0;
     if (!english) {
         HeapFree(GetProcessHeap(), 0, glyph_data), glyph_data = 0;
         ZeroMemory(&glyph_font, sizeof glyph_font);
@@ -3469,7 +3495,7 @@ static int glyphs_read(void)
     glyph_sheet = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, head + GLYPH_SHEET * GLYPH_SHEET * 4);
     glyph_pixels = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, GLYPH_SHEET * GLYPH_SHEET * 4);
     if (!glyph_sheet || !glyph_pixels)
-        return note_text("refused: no memory for the glyph sheet"), 0;
+        return startup_problem(REASON_MEMORY), note_text("refused: no memory for the glyph sheet"), 0;
     for (i = 0; i < head; i++)
         glyph_sheet[i] = glyph_data[4 + i];
     return 1;
@@ -3651,16 +3677,19 @@ static void prompts_show(int set)
     u32 i;
     if (!prompts_ready || set == prompt_set)
         return;
+    struct patch_group icons = {.executable = 1};
+    patch_stage(&icons, (void *)CODE3_WIDE_DRAW, &code3_wide, 1);
+    patch_stage(&icons, (void *)CODE3_WIDE_MEASURE, &code3_wide, 1);
+    patch_stage(&icons, (void *)WIDE_LAST_DRAW, &wide_last, 1);
+    patch_stage(&icons, (void *)WIDE_LAST_MEASURE, &wide_last, 1);
+    patch_stage(&icons, (void *)CODE3_TEXELS, &texels, 1);
+    patch_stage(&icons, (void *)WIDE_TEXELS, &texels, 1);
+    if (!live_commit(&icons, WARNING_ICONS))
+        return;
     prompt_set = set;
     PAD_PROMPTS = (u8)(set != 0);
     for (i = 0; i < PROMPT_SLOTS; i++)
         PROMPT_TABLE[prompt_slot[i]] = prompt_handle[set][i];
-    write_at(CODE3_WIDE_DRAW, &code3_wide, 1);
-    write_at(CODE3_WIDE_MEASURE, &code3_wide, 1);
-    write_at(WIDE_LAST_DRAW, &wide_last, 1);
-    write_at(WIDE_LAST_MEASURE, &wide_last, 1);
-    write_at(CODE3_TEXELS, &texels, 1);
-    write_at(WIDE_TEXELS, &texels, 1);
 }
 
 
@@ -3932,7 +3961,7 @@ static void pad_connect(u32 id, u32 index)
         return;
     c->handle = mapped ? sdl.OpenGamepad(id) : sdl.OpenJoystick(id);
     if (!c->handle) {
-        note_value("pad: SDL open failed", id);
+        incident_warning(WARNING_PAD_OPEN), note_value("pad: SDL open failed", id);
         return;
     }
     type = mapped ? sdl.GetGamepadType(c->handle) : 0;
@@ -4081,7 +4110,7 @@ static void pads_scan(void)
     int n, j;
     u32 *ids = sdl.GetJoysticks(&n), i, count = PADS[0] ? (PADS[1] - PADS[0]) / 2 : 0;
     if (!ids) {
-        note_text("pad: SDL enumeration failed");
+        incident_warning(WARNING_PAD_LIST), note_text("pad: SDL enumeration failed");
         return;
     }
     for (i = count; i-- > 0;) {
@@ -4348,6 +4377,8 @@ static struct { char magic[16]; volatile u32 rate, sites, applied, ticks, period
 #include "sound_trace.h"
 #endif
 
+static int tr_out_of_memory;
+
 /** Builds the catalogue's thunks. Call once, before anything is patched: 0, once it has noted why, refuses the
     start. */
 static int tr_build(void)
@@ -4365,7 +4396,7 @@ static int tr_build(void)
     for (i = 0; i < TR_SLOTS; i++)
         tr_sym[TR_SYM_SLOT + i] = (u32)&tr_slot[i];
     if (!(p = VirtualAlloc(0, 0x10000, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE)))
-        return note_text("refused: true frame rate, no memory for its thunks"), 0;
+        return tr_out_of_memory = 1, note_text("refused: true frame rate, no memory for its thunks"), 0;
     for (i = 0; i < TR_SITES; i++) {
         const struct tr_site *s = &tr_sites[i];
         if (s->kind == TR_OPERAND)
@@ -4387,30 +4418,10 @@ static int tr_build(void)
 /** A tr.limit in presents a second that no game reaches, which switches the stock limiter off. */
 #define TR_LIMIT_OFF 1000
 
-/** Runs the battle at rate ticks a second; 60 puts the sites that are not for every rate back to their stock bytes.
-    Call between ticks only. */
-static void tr_apply(u32 rate)
+static void tr_prepare(struct patch_group *group, u32 rate)
 {
     u32 i, k;
     static u8 code[1024];
-    tr_set_rate(&tr, rate);
-    tr_touch_clear(&tr_touched);
-    tr_press_clear(&tr_pressed);
-    /* The stock limiter (0x5CA330) waits after each present: at the refresh's own rate, on top of VSYNC's wait, it
-       would now and then miss a refresh. */
-    if (rate != 60 && VSYNC_PACES(rate))
-        tr.limit = TR_LIMIT_OFF;
-#ifdef ENRT_TEST
-    rates_disarm_all();
-#endif
-    for (i = 0; i < TR_SLOTS; i++) {
-        double x = tr_slots[i].f64 ? *(const double *)tr_slots[i].va : *(const float *)tr_slots[i].va;
-        double y = tr_transform(tr_slots[i].transform, x, tr.step_d);
-        if (tr_slots[i].f64)
-            tr_slot[i].d = y, tr_stock_slot[i].d = x;
-        else
-            tr_slot[i].f = (float)y, tr_stock_slot[i].f = (float)x;
-    }
     for (i = 0; i < TR_SITES; i++) {
         const struct tr_site *s = &tr_sites[i];
 #ifdef ENRT_TEST
@@ -4432,11 +4443,44 @@ static void tr_apply(u32 rate)
             for (k = 5; k < s->len; k++)
                 code[k] = 0x90;
         }
-        write_at(s->va, code, s->len);
+        if (!patch_stage(group, (void *)s->va, code, s->len))
+            return;
+    }
+}
+
+static void tr_publish(u32 rate)
+{
+    u32 i;
+    tr_set_rate(&tr, rate);
+    tr_touch_clear(&tr_touched);
+    tr_press_clear(&tr_pressed);
+    /* The stock limiter (0x5CA330) waits after each present: at the refresh's own rate, on top of VSYNC's wait, it
+       would now and then miss a refresh. */
+    if (rate != 60 && VSYNC_PACES(rate))
+        tr.limit = TR_LIMIT_OFF;
+#ifdef ENRT_TEST
+    rates_disarm_all();
+#endif
+    for (i = 0; i < TR_SLOTS; i++) {
+        double x = tr_slots[i].f64 ? *(const double *)tr_slots[i].va : *(const float *)tr_slots[i].va;
+        double y = tr_transform(tr_slots[i].transform, x, tr.step_d);
+        if (tr_slots[i].f64)
+            tr_slot[i].d = y, tr_stock_slot[i].d = x;
+        else
+            tr_slot[i].f = (float)y, tr_stock_slot[i].f = (float)x;
     }
     FRAME_STEP = rate == 60 ? 1.0f : tr.step;
     TICK_RATE = rate;
     note_value("true frame rate: ticks a second", rate);
+}
+
+/** Apply timing edits between ticks. Advance the clock only after the complete set is installed. */
+static void tr_apply(u32 rate)
+{
+    struct patch_group group = {.executable = 1};
+    tr_prepare(&group, rate);
+    if (live_commit(&group, WARNING_RATE))
+        tr_publish(rate);
 }
 
 /** Moves the battle's clock on by one pass. Call from the message pump, outside any tick. */
@@ -4476,12 +4520,21 @@ static void tr_pump(void)
 #else
     n = SCENE == 2 || SCENE == 6 ? tr_wanted : 60;
 #endif
-    if (n != tr.rate)
+    static u32 failed;
+    if (failed != n)
+        failed = 0;
+    int change = n != tr.rate && !failed;
+    if (change) {
         tr_apply(n);
-    else if (tr.rate != 60)
-        tr_frame(&tr, (double)(now.QuadPart - was.QuadPart) / (double)hz.QuadPart);
-    else
-        tr_present(&tr);
+        if (n != tr.rate)
+            failed = n;
+    }
+    if (!change || failed) {
+        if (tr.rate != 60)
+            tr_frame(&tr, (double)(now.QuadPart - was.QuadPart) / (double)hz.QuadPart);
+        else
+            tr_present(&tr);
+    }
     was = now;
 #ifdef ENRT_TEST
     tr.limit = SCENE != 2 && SCENE != 6 && test_fast_menu && !test_input_held() ? TR_LIMIT_OFF : tr.rate;
@@ -4653,33 +4706,10 @@ static u32 musou_pose(const u8 *actor, u32 action)
 #endif
     return table[clip];
 }
-static void hook_slot(void *object, u32 slot, void *fn);
+#include "method_group.h"
 #include "const_cache.h"
 #include "early_z.h"
 #include "musou_draw.h"
-
-static int vtable_write(void **at, void *value)
-{
-    DWORD old;
-    if (!VirtualProtect(at, 4, PAGE_READWRITE, &old))
-        return 0;
-    *at = value;
-    VirtualProtect(at, 4, old, &old);
-    return 1;
-}
-
-static volatile LONG hook_spin;
-
-static void hook_slot(void *object, u32 slot, void *fn)
-{
-    while (InterlockedExchange(&hook_spin, 1))
-        YieldProcessor();
-    int ok = hook_put(&hooks, object, slot, fn, vtable_write);
-    InterlockedExchange(&hook_spin, 0);
-    if (!ok)
-        note_value("refused: could not hook vtable slot", slot);
-}
-
 
 #ifdef ENRT_LOG
 static void state_note(const char *kind, u32 index, u32 value)
@@ -4830,7 +4860,7 @@ static HWND present_window(HWND game)
                                                        bars_window, 0, GetModuleHandleW(0), 0) : 0;
         SetRectEmpty(&bars_at), SetRectEmpty(&picture_at);
         if (!picture_window) {
-            note_value("refused: borderless picture window", GetLastError());
+            incident_warning(WARNING_WINDOW), note_value("refused: borderless picture window", GetLastError());
             if (bars_window)
                 DestroyWindow(bars_window), bars_window = 0;
             return 0;
@@ -5042,6 +5072,10 @@ static long __stdcall create_device(void *d3d, u32 adapter, u32 type, void *wind
     present_d3d = d3d, present_adapter = adapter, present_params(params);
     result = REAL(create_device_fn, d3d, D3D_CREATE_DEVICE)(d3d, adapter, type, window, flags, params, device);
     EVENT(GRAPHICS, 0, result);
+    if (result < 0) {
+        incident_warning(WARNING_DEVICE);
+        RECORD(13, LAST_ERROR_ROW, 0, result, hfr_stats.presents);
+    }
     note_card(d3d, adapter, monitor_refresh());
 #ifdef ENRT_BOOTLOG
     {
@@ -5052,21 +5086,31 @@ static long __stdcall create_device(void *d3d, u32 adapter, u32 type, void *wind
         if (COM(d3d, D3D_GET_ADAPTER_DISPLAY_MODE, 3)(d3d, adapter, (u32)mode) >= 0)
             note_value("boot: adapter mode w << 16 | h", mode[0] << 16 | mode[1]),
                 note_value("boot: adapter refresh", mode[2]), note_value("boot: adapter format", mode[3]);
-        if (result >= 0)
-            hook_slot(*device, DEVICE_TEST_COOPERATIVE_LEVEL, (void *)boot_test);
     }
 #endif
 #ifdef ENRT_LOG
     note_value("display: device back buffer", ((u32 *)params)[PRESENT_BUFFER_W] << 16 | ((u32 *)params)[PRESENT_BUFFER_H]);
     note_value("display: device windowed", ((u32 *)params)[PRESENT_WINDOWED]);
-    if (result >= 0)
-        hook_slot(*device, DEVICE_CREATE_RENDER_TARGET, (void *)create_target),
-            hook_slot(*device, DEVICE_CREATE_DEPTH_STENCIL_SURFACE, (void *)create_depth);
 #endif
-    if (result >= 0)
-        hook_slot(*device, DEVICE_DRAW_INDEXED_PRIMITIVE, (void *)watch_draw),
-            hook_slot(*device, DEVICE_RESET, (void *)reset), hook_slot(*device, DEVICE_PRESENT, (void *)present),
-            const_cache_hook_device(*device), ez_hook_device(*device);
+    if (result >= 0) {
+        methods_begin(&hooks, *device);
+#ifdef ENRT_BOOTLOG
+        stage_method(*device, DEVICE_TEST_COOPERATIVE_LEVEL, (void *)boot_test);
+#endif
+#ifdef ENRT_LOG
+        stage_method(*device, DEVICE_CREATE_RENDER_TARGET, (void *)create_target);
+        stage_method(*device, DEVICE_CREATE_DEPTH_STENCIL_SURFACE, (void *)create_depth);
+#endif
+        stage_method(*device, DEVICE_DRAW_INDEXED_PRIMITIVE, (void *)watch_draw);
+        stage_method(*device, DEVICE_RESET, (void *)reset);
+        stage_method(*device, DEVICE_PRESENT, (void *)present);
+        const_cache_hook_device(*device);
+        ez_hook_device(*device);
+        if (graphics_end()) {
+            const_cache_bind_device(*device);
+            ez_bind_device(*device);
+        }
+    }
 #ifdef ENRT_BOOTLOG
     if (result >= 0) {
         void **vtable = *(void ***)*device;
@@ -6092,7 +6136,7 @@ static int always(u32 id, struct frame *f, u32 *replace)
             if (pads_ready)
                 pads_scan();
             else
-                note_value("pad: SDL3 unavailable", GetLastError());
+                incident_warning(WARNING_PAD_LIBRARY), note_value("pad: SDL3 unavailable", GetLastError());
         }
         maps_loaded |= 1u << f->arg[0];
         return 1;
@@ -6438,6 +6482,8 @@ u32 enrt_hook(u32 id, struct frame *f)
     is null. */
 static void note_line(const char *s, const u32 *value)
 {
+    if (!RAW_ENABLED)
+        return;
     char line[160], *p = line;
     DWORD written;
     while (*s && p < line + 140)
@@ -6447,8 +6493,8 @@ static void note_line(const char *s, const u32 *value)
         p = put_hex(p, *value, 8);
     }
     *p++ = '\r', *p++ = '\n';
-    if (runtime_log != INVALID_HANDLE_VALUE)
-        WriteFile(runtime_log, line, p - line, &written, 0);
+    if (!WriteFile(runtime_log, line, p - line, &written, 0) || written != (DWORD)(p - line))
+        incident_warning(WARNING_LOG_FAILED);
 }
 
 /** Writes a line that ends in value to runtime.log. A value of 0 means none: the line then ends with the text. */
@@ -6470,18 +6516,6 @@ static int hooked(const struct site *s)
 #else
     return english || !(s->flags & 1);
 #endif
-}
-
-static int write_at(u32 va, const u8 *bytes, u32 n)
-{
-    DWORD old;
-    u8 *p = (u8 *)va;
-    if (!VirtualProtect(p, n, PAGE_EXECUTE_READWRITE, &old))
-        return 0;
-    while (n--)
-        *p++ = *bytes++;
-    VirtualProtect((void *)va, p - (u8 *)va, old, &old);
-    return 1;
 }
 
 static void put32(u8 *p, u32 v)
@@ -7097,7 +7131,6 @@ static int motion_install(void)
 
 static int pose_parallel_install(void)
 {
-    pin_process_l3_ccd();
     return replace_function(0x41D050, pose_all_characters) && replace_function(0x41E2C0, pose_world_trees)
            && replace_function(0x4BE400, fast_motion_length) && replace_function(0x5F3829, fast_matrix_mul)
            && replace_function(0x620770, fast_scale_bones) && replace_function(0x5DABD0, fast_zero_blocks)
@@ -7151,9 +7184,7 @@ static int display_install(u8 *thunks)
     write_at(0x56D19F, &count, 1), write_at(0x56D1CC, &count, 1);
     write_at(0x56C803, (const u8 *)&labels, 4), write_at(0x56CB70, (const u8 *)&labels, 4);
     hud_install();
-    display_ok = 1;
-    display_size(size_at);
-    return 1;
+    return !startup_edits.result;
 }
 
 
@@ -7203,6 +7234,12 @@ static void guard_refused(unsigned feature, unsigned va)
 {
     char line[96], name[48];
     guard_name(wozmod_guards, feature, name, sizeof name);
+    for (unsigned i = 0; i < sizeof feature_names / sizeof *feature_names; i++)
+        if (!lstrcmpA(name, feature_names[i]))
+            startup_status.features[i / 32] |= 1u << (i % 32);
+    startup_problem(REASON_CONFLICT);
+    if (!RAW_ENABLED)
+        return;
     wsprintfA(line, "refused: %s, the code differs from stock at", name);
     note_value(line, va);
 }
@@ -7229,8 +7266,8 @@ static void note_version(void)
         }
         if (n == 3 && !*v) {
             SNAP(CONTENT, part[0], part[1], part[2]);
-            wsprintfA(line, "wozmod %s", version);
-            note_text(line);
+            if (RAW_ENABLED)
+                wsprintfA(line, "wozmod %s", version), note_text(line);
         }
     }
     if (json)
@@ -7257,14 +7294,21 @@ static int record_check(void)
             for (n = 0; file[n]; n++)
                 name[base + n] = file[n] == '/' ? '\\' : (WCHAR)(u8)file[n];
             name[base + n] = 0;
-            if (GetFileAttributesW(name) == INVALID_FILE_ATTRIBUTES)
-                missing++, wsprintfA(line, "refused: %s is missing", file), note_text(line);
+            if (GetFileAttributesW(name) == INVALID_FILE_ATTRIBUTES) {
+                missing++;
+                if (RAW_ENABLED)
+                    wsprintfA(line, "refused: %s is missing", file), note_text(line);
+            }
         }
     }
     if (json)
         HeapFree(GetProcessHeap(), 0, json);
+    if (missing) {
+        startup_status.missing = missing;
+        startup_problem(REASON_MISSING);
+    }
     if (next < 0)
-        return note_text("refused: wozmod\\install.json is missing or damaged"), 0;
+        return startup_problem(REASON_MANIFEST), note_text("refused: wozmod\\install.json is missing or damaged"), 0;
     return !missing;
 }
 
@@ -7275,38 +7319,43 @@ static int startup_checks(void)
 {
     u32 stamp = 0;
     int ok;
-    if (!guard_blob_ok(wozmod_guards) || !guard_build(wozmod_guards, (const u8 *)GetModuleHandleW(0), &stamp))
-        return note_value("refused: OROCHI_Z.exe is not version 1.00, build stamp", stamp), 0;
+    if (!guard_blob_ok(wozmod_guards))
+        return startup_problem(REASON_GUARDS), 0;
+    if (!guard_build(wozmod_guards, (const u8 *)GetModuleHandleW(0), &stamp))
+        return startup_problem(REASON_VERSION), note_value("refused: OROCHI_Z.exe is not version 1.00, build stamp", stamp), 0;
     ok = !guards_differ(wozmod_guards, live_at, guard_refused);
     ok &= record_check();
     if (!(enrt_table = load_table()))
-        ok = 0, note_text("refused: wozmod\\table.bin is missing or damaged");
+        ok = 0, startup_problem(REASON_TABLE), note_text("refused: wozmod\\table.bin is missing or damaged");
     ok &= glyphs_read();
     ok &= hires_bank_read();
     ok &= prompts_check();
     ok &= open_voices();
     ok &= index_entries();
-    ok &= tr_build();
+    if (!tr_build())
+        ok = 0, startup_problem(REASON_TIMING | (tr_out_of_memory ? REASON_MEMORY : 0));
     if (!(hook_stubs = VirtualAlloc(0, 48 * HOOK_COUNT + 64, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE))
         || !(hud_stubs = VirtualAlloc(0, HUD_STUB * HUD_CALLS, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE)))
-        ok = 0, note_text("refused: no memory for the hook stubs");
+        ok = 0, startup_problem(REASON_MEMORY), note_text("refused: no memory for the hook stubs");
     return ok;
 }
 
 
-static int patch(void)
+static int plan_patches(u32 *applied_hooks)
 {
     const u8 *e;
     u8 *p, jump[16];
     u32 i, j, widths = (u32)enrt_widths, count = 0;
-    distance_limits(0);
+    startup_edits.category = 1;
     for (e = enrt_edits; *e != 0xFF; e = EDIT_NEXT(e))
         if (wanted(*e) && !write_at(EDIT_VA(e), e + 7 + EDIT_LEN(e), EDIT_LEN(e)))
             return note_value("failed: could not write", EDIT_VA(e)), 0;
+    startup_edits.category = 2;
     if (!grow_sound_pool())
         return note_value("failed: could not write", SOUND_POOL_ALLOCATE), 0;
     if (!extend_game_heap())
         return note_value("failed: could not write", GAME_HEAP_FREE), 0;
+    startup_edits.category = 3;
     for (i = 0, p = hook_stubs; i < HOOK_COUNT; i++) {
         const struct site *s = &enrt_hooks[i];
         if (!hooked(s))
@@ -7319,7 +7368,10 @@ static int patch(void)
             return note_value("failed: could not write", s->va), 0;
         count++;
     }
-    display_install(hook_stubs + 48 * HOOK_COUNT);
+    startup_edits.category = 4;
+    if (!display_install(hook_stubs + 48 * HOOK_COUNT))
+        return 0;
+    startup_edits.category = 5;
     if (!weapon_slots_install() || !motion_install() || !pose_parallel_install() || !render_fast_install()
         || !visible_cells_install()
         || !squad_target_install() || !old_skeleton_install() || !props_install())
@@ -7332,8 +7384,35 @@ static int patch(void)
     }
     if (english && !write_at(WIDTH_POINTER, (const u8 *)&widths, 4))
         return note_value("failed: could not write", WIDTH_POINTER), 0;
-    tr_apply(60);
-    FlushInstructionCache(GetCurrentProcess(), 0, 0);
+    startup_edits.category = 6;
+    tr_prepare(&startup_edits, 60);
+    *applied_hooks = count;
+    return !startup_edits.result;
+}
+
+static int patch(void)
+{
+    u32 count = 0;
+    startup_phase(PHASE_APPLYING);
+    int planned = plan_patches(&count);
+    enum patch_result result = patch_finish(&startup_edits, planned);
+    if (!planned || result) {
+        startup_status.reasons |= REASON_PATCH;
+        startup_status.group = startup_edits.category;
+        startup_status.operation = result;
+        startup_status.error = startup_edits.error;
+        startup_phase(result == PATCH_UNSAFE ? PHASE_UNSAFE : PHASE_RESTORED);
+        if (result == PATCH_UNSAFE)
+            patch_emergency();
+        note_value("patch failed, operation", result);
+        return 0;
+    }
+    distance_limits(0);
+    display_ok = 1;
+    display_size(size_at);
+    pin_process_l3_ccd();
+    tr_publish(60);
+    startup_phase(PHASE_ACTIVE);
     note_value(english ? "installed: English text, hooks" : "installed: Japanese text, hooks", count);
     note_value("entries served:", loose_count);
     return 1;
@@ -7361,17 +7440,28 @@ static void install(HINSTANCE self)
     while (n && root[n - 1] != '\\' && root[n - 1] != '/')
         n--;
     lstrcpyW(root + n, L"wozmod\\");
-    keep_crash_log(path(name, L"runtime.log"), path(crash, L"runtime.crash.log"));
-    runtime_log = CreateFileW(name, GENERIC_WRITE, FILE_SHARE_READ, 0, CREATE_ALWAYS, 0, 0);
-    if (runtime_log != INVALID_HANDLE_VALUE)
-        incident_open(self);
-    crash_watch(note_line, name, crash);
+    int owner = incident_open(self);
+    path(name, L"settings.ini");
+#if defined(ENRT_TEST) || defined(ENRT_LOG) || defined(ENRT_BOOTLOG)
+    int raw = 1;
+#else
+    int raw = GetPrivateProfileStringW(L"diagnostics", L"raw_log", L"", value, 16, name) == 1 && value[0] == '1';
+#endif
+    if (owner && raw) {
+        keep_unfinished_log(path(name, L"runtime.log"), path(crash, L"runtime.unfinished.log"));
+        path(crash, L"runtime.crash.log");
+        runtime_log = CreateFileW(name, GENERIC_WRITE, FILE_SHARE_READ, 0, CREATE_ALWAYS, FILE_FLAG_OPEN_REPARSE_POINT, 0);
+        incident_warning(RAW_ENABLED ? WARNING_LOG_ON : WARNING_LOG_FAILED);
+    }
+    crash_watch(RAW_ENABLED ? note_line : NULL, name, crash);
     free_space_watch();
-    GetSystemTime(&now);
-    wsprintfA(started, "started %04u-%02u-%02u %02u:%02u:%02u UTC", now.wYear, now.wMonth, now.wDay, now.wHour,
-              now.wMinute, now.wSecond);
-    note_text(started);
-    crash_counts = note_counts;
+    if (RAW_ENABLED) {
+        GetSystemTime(&now);
+        wsprintfA(started, "started %04u-%02u-%02u %02u:%02u:%02u UTC", now.wYear, now.wMonth, now.wDay, now.wHour,
+                  now.wMinute, now.wSecond);
+        note_text(started);
+        crash_counts = note_counts;
+    }
     note_version(), note_system();
     GetPrivateProfileStringW(L"language", L"text", L"english", value, 16, path(name, L"settings.ini"));
     text_saved = !lstrcmpiW(value, L"japanese");
@@ -7384,6 +7474,7 @@ static void install(HINSTANCE self)
     english = !text_saved;
     SNAP(OPTIONS, text_saved, voice_saved, all_characters, long_distance, fov, 0);
     if (!startup_checks()) {
+        startup_phase(PHASE_REFUSED);
         note_text("wozmod is off: it patched nothing, and the game runs as stock");
         return;
     }
@@ -7424,6 +7515,15 @@ struct sound_stream {
 
 static struct sound_stream sound_streams[SOUND_STREAMS];
 static struct hooks sound_hooks;
+
+static int audio_methods(void *object, u32 slot, void *fn, u32 other, void *second)
+{
+    methods_begin(&sound_hooks, object);
+    stage_method(object, slot, fn);
+    stage_method(object, other, second);
+    return methods_end();
+}
+
 /** Guards sound_streams, which the game's threads and each DirectSound device's mixer thread use. */
 static CRITICAL_SECTION sound_lock;
 static u32 sound_tick;
@@ -7455,6 +7555,10 @@ static char *sound_tenths(char *p, int tenths)
 static void sound_note(const struct sound_stream *s)
 {
     static const char *const kinds[] = {"", "float32", "int16", "int24", "int32"};
+    if (!s->on)
+        incident_warning(WARNING_STREAM);
+    if (!RAW_ENABLED)
+        return;
     char line[160], *p = line;
     p += wsprintfA(p, "sound: stream ");
     p += s->format.kind ? wsprintfA(p, "%s", kinds[s->format.kind]) : wsprintfA(p, "tag 0x%x %u-bit", s->format.tag,
@@ -7531,15 +7635,18 @@ static HRESULT WINAPI sound_service(void *client, REFIID riid, void **out)
     if (SUCCEEDED(hr) && out && *out && IsEqualGUID(riid, &sound_iid_render)) {
         u32 i;
         EnterCriticalSection(&sound_lock);
-        if (!hook_put(&sound_hooks, *out, SOUND_GET_BUFFER, (void *)sound_get_buffer, vtable_write)
-            || !hook_put(&sound_hooks, *out, SOUND_RELEASE_BUFFER, (void *)sound_release_buffer, vtable_write))
-            note_text("refused: could not hook a render client; its stream plays at the mix level");
+        if (!audio_methods(*out, SOUND_GET_BUFFER, (void *)sound_get_buffer,
+                           SOUND_RELEASE_BUFFER, (void *)sound_release_buffer)) {
+            incident_warning(WARNING_STREAM), note_text("refused: could not hook a render client; its stream plays at the mix level");
+            LeaveCriticalSection(&sound_lock);
+            return hr;
+        }
         for (i = 0; i < SOUND_STREAMS && sound_streams[i].client != client; i++)
             ;
         if (i < SOUND_STREAMS)
             sound_streams[i].render = *out, sound_seen = 1, sound_note(&sound_streams[i]);
         else
-            note_text("sound: a stream made without the hooked Initialize plays at the mix level");
+            incident_warning(WARNING_STREAM), note_text("sound: a stream made without the hooked Initialize plays at the mix level");
         LeaveCriticalSection(&sound_lock);
     }
     return hr;
@@ -7575,11 +7682,10 @@ static void sound_attach(void)
     if (SUCCEEDED(hr)
         && GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
                               (LPCWSTR)*(void **)client, &module)
-        && hook_put(&sound_hooks, client, SOUND_INITIALIZE, (void *)sound_initialize, vtable_write)
-        && hook_put(&sound_hooks, client, SOUND_GET_SERVICE, (void *)sound_service, vtable_write))
+        && audio_methods(client, SOUND_INITIALIZE, (void *)sound_initialize, SOUND_GET_SERVICE, (void *)sound_service))
         sound_hooked = 1, note_text("sound: master stage hooked on the audio client");
     else
-        note_value("refused: sound: no audio client to hook; the game plays at the mix level", (u32)hr);
+        incident_warning(WARNING_AUDIO), note_value("refused: sound: no audio client to hook; the game plays at the mix level", (u32)hr);
     if (client)
         SOUND_CALL(client, UNKNOWN_RELEASE, ULONG(WINAPI *)(void *))(client);
     if (device)
@@ -7593,21 +7699,24 @@ static void sound_attach(void)
 
 static void *(WINAPI *system_create)(UINT);
 
-/** Loads Windows' own d3d9.dll. Call it from DllMain once the log is open: stock has that DLL loaded from its start,
+/** Loads Windows' own d3d9.dll. Call it from DllMain after startup checks: stock has that DLL loaded from its start,
     and capture tools look for it when the window shows (0x5CBFA0), before the first Direct3DCreate9 (0x5CA860). */
 static void system_load(void)
 {
     WCHAR name[MAX_PATH];
     UINT n = GetSystemDirectoryW(name, MAX_PATH - 10);
-    HMODULE system;
+    HMODULE system = NULL;
     if (n && n < MAX_PATH - 10) {
         lstrcpyW(name + n, L"\\d3d9.dll");
         if ((system = LoadLibraryW(name)))
             incident_module(3, system),
             system_create = (void *(WINAPI *)(UINT))GetProcAddress(system, "Direct3DCreate9");
     }
-    if (!system_create)
-        note_value("refused: Windows' own d3d9.dll did not load", GetLastError());
+    if (!system_create) {
+        DWORD error = n >= MAX_PATH - 10 ? ERROR_INSUFFICIENT_BUFFER : GetLastError();
+        graphics_failure(error, system ? WARNING_GRAPHICS_API : WARNING_GRAPHICS);
+        note_value("refused: Windows' own d3d9.dll did not load", error);
+    }
 }
 
 __declspec(dllexport) void *WINAPI Direct3DCreate9(UINT version)
@@ -7635,7 +7744,7 @@ __declspec(dllexport) int WINAPI D3DPERF_EndEvent(void)
 
 BOOL WINAPI DllMain(HINSTANCE self, DWORD reason, LPVOID reserved)
 {
-    if (reason == DLL_PROCESS_DETACH)
+    if (reason == DLL_PROCESS_DETACH && RAW_ENABLED)
         note_counts();
     if (reason == DLL_PROCESS_ATTACH) {
         DisableThreadLibraryCalls(self);
@@ -7645,10 +7754,10 @@ BOOL WINAPI DllMain(HINSTANCE self, DWORD reason, LPVOID reserved)
     if (reason == DLL_PROCESS_DETACH)
         battle_end("left", 0);
     if (reason == DLL_PROCESS_DETACH && sound_hooked && !sound_seen)
-        note_text("sound: no stream came through the hooked audio client; the game played at the mix level");
+        incident_warning(WARNING_STREAM), note_text("sound: no stream came through the hooked audio client; the game played at the mix level");
     if (reason == DLL_PROCESS_DETACH) {
         char line[96];
-        if (free_space_line(line))
+        if (RAW_ENABLED && free_space_line(line))
             note_text(line);
         incident_close(reserved ? 2 : 1);
         note_value(EXIT_LINE, reserved ? 2 : 1);

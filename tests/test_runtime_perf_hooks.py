@@ -33,10 +33,12 @@ enum {
 };
 
 #include "device_hooks.h"
-static struct hooks hooked;
-static int write_slot(void **at, void *value) { *at = value; return 1; }
-static void hook_slot(void *object, u32 slot, void *fn) { hook_put(&hooked, object, slot, fn, write_slot); }
-#define REAL(type, object, slot) ((type)hook_real(&hooked, object, slot))
+static struct hooks hooks;
+#define patch_emergency() ExitProcess(50)
+#define incident_warning(code) ExitProcess(51)
+#define note_text(s) ((void)0)
+#include "method_group.h"
+#define REAL(type, object, slot) ((type)hook_real(&hooks, object, slot))
 
 #include "const_cache.h"
 #include "early_z.h"
@@ -248,8 +250,17 @@ static void test_const_cache_and_lazy_rs(void)
 
     void *dev_obj = vt;
     void *dev = &dev_obj;
+    methods_begin(&hooks, dev);
+    stage_method(dev, 24, (void *)cached_create_cube);
+    stage_method(dev, HOOK_SLOTS, (void *)cached_create_vol);
+    CHECK(!methods_end() && !hooks.count && vt[24] == (void *)m_create_cube,
+          "invalid second slot left a partial vtable or registered an unhooked device");
+    methods_begin(&hooks, dev);
     const_cache_hook_device(dev);
     ez_hook_device(dev);
+    CHECK(graphics_end(), "device methods failed to commit");
+    const_cache_bind_device(dev);
+    ez_bind_device(dev);
 
     float span[4][4] = {{1,2,3,4},{5,6,7,8},{9,10,11,12},{13,14,15,16}};
     float iso[4] = {99,98,97,96};

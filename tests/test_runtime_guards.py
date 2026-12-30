@@ -349,7 +349,7 @@ int main(void)
 """
 
 
-def run_stand_in(dll: bytes, folder: Path, wine_prefix, test: str = "return 0;") -> Path:
+def run_stand_in(dll: bytes, folder: Path, wine_prefix, test: str = "return 0;", *, trace=False) -> Path:
     """The game folder of a stand-in game that loaded dll under Wine and ran test, which must return 0."""
     if not (shutil.which("i686-w64-mingw32-gcc") and shutil.which("wine")):
         pytest.skip("i686-w64-mingw32-gcc or wine absent")
@@ -359,23 +359,71 @@ def run_stand_in(dll: bytes, folder: Path, wine_prefix, test: str = "return 0;")
     (folder / "game.c").write_text(STAND_IN % test, encoding="utf-8")
     windows_probe.stand_in(folder / "game.c", game / "OROCHI_Z.exe")
     env = wine_prefix("mscoree,mshtml=;d3d9=n,b")
-    subprocess.run(["wine", str(game / "OROCHI_Z.exe")], cwd=game, env=env, check=True, capture_output=True)
+    if trace:
+        env = dict(env, WINEDEBUG="-all,+file")
+    result = subprocess.run(["wine", str(game / "OROCHI_Z.exe")], cwd=game, env=env, check=True, capture_output=True)
+    if trace:
+        paths = result.stderr.lower()
+        assert b"session.bin" in paths
+        assert not re.findall(rb"runtime(?:\.crash|\.unfinished)?\.log", paths)
     return game
 
 
-def test_a_run_wozmod_turns_off_logs_no_line_that_says_it_serves_anything(release, tmp_path, wine_prefix) -> None:
-    """Bug: a check logs what it found as if wozmod used it (the entry index's "entries served" line) before all the
-    checks have decided, so the log of a run that turned wozmod off reads as if wozmod were serving its files. The
-    release DLL runs under Wine in a stand-in game whose code differs from stock, with an install that has one entry
-    and none of the other files: besides its start, the PC, its refusals and its exit, the log holds the off line
-    only."""
+def test_normal_exit_after_refusal_cannot_look_like_a_working_install(release, tmp_path, wine_prefix) -> None:
+    """A startup refusal must survive normal exit without claiming hooks were installed or creating a raw log."""
     _, dll = release
     (tmp_path / "game/wozmod/entries").mkdir(parents=True)
     (tmp_path / "game/wozmod/entries/12.bin").write_bytes(b"entry")
-    lines = (run_stand_in(dll, tmp_path, wine_prefix) / "wozmod/runtime.log").read_text(encoding="ascii").splitlines()
-    assert any(line.startswith("refused: core, the code differs from stock at") for line in lines)
-    assert [line for line in lines[1:] if not line.startswith(("system: ", "refused: ", "process exit"))] == [
-        "wozmod is off: it patched nothing, and the game runs as stock"]
+    from wozmod.runtime.diagnostics import release_problems
+    folder = run_stand_in(dll, tmp_path, wine_prefix) / "wozmod"
+    text = (folder / "reports/latest.txt").read_text(encoding="ascii")
+    assert not release_problems((folder / "session.bin").read_bytes(), text, probe=True)
+    assert "Affected feature: core" in text and "Missing files" not in text
+    assert not list(folder.glob("runtime*.log"))
+
+
+def test_invalid_log_setting_leaves_all_old_logs_untouched(release, tmp_path, wine_prefix):
+    _, dll = release
+    folder = tmp_path / "game/wozmod"
+    folder.mkdir(parents=True)
+    (folder / "settings.ini").write_text("[diagnostics]\nraw_log=1x\n", encoding="ascii")
+    old = {"runtime.log": b"interrupted", "runtime.crash.log": b"confirmed"}
+    for name, data in old.items():
+        (folder / name).write_bytes(data)
+    run_stand_in(dll, tmp_path, wine_prefix, trace=True)
+    assert {f.name: f.read_bytes() for f in folder.glob("runtime*.log")} == old
+
+
+def test_unavailable_recording_does_not_suppress_requested_logging(release, tmp_path, wine_prefix):
+    _, dll = release
+    folder = tmp_path / "game/wozmod"
+    (folder / "session.bin").mkdir(parents=True)
+    (folder / "settings.ini").write_text("[diagnostics]\nraw_log=1\n", encoding="ascii")
+    run_stand_in(dll, tmp_path, wine_prefix)
+    assert "refused: core" in (folder / "runtime.log").read_text(encoding="ascii")
+    assert not (folder / "reports/latest.txt").exists()
+
+
+def test_explicit_diagnostics_keep_refusal_details_private(release, tmp_path, wine_prefix):
+    _, dll = release
+    folder = tmp_path / "game/wozmod"
+    folder.mkdir(parents=True)
+    (folder / "settings.ini").write_text("[diagnostics]\nraw_log=1\n", encoding="ascii")
+    run_stand_in(dll, tmp_path, wine_prefix)
+    text = (folder / "reports/latest.txt").read_text(encoding="ascii")
+    raw = (folder / "runtime.log").read_text(encoding="ascii")
+    assert "Private developer logging is enabled" in text and "refused:" not in text
+    assert "refused: core" in raw and "entries served:" not in raw
+
+
+def test_unwritable_raw_log_cannot_suppress_player_report(release, tmp_path, wine_prefix):
+    _, dll = release
+    folder = tmp_path / "game/wozmod"
+    (folder / "runtime.log").mkdir(parents=True)
+    (folder / "settings.ini").write_text("[diagnostics]\nraw_log=1\n", encoding="ascii")
+    run_stand_in(dll, tmp_path, wine_prefix)
+    text = (folder / "reports/latest.txt").read_text(encoding="ascii")
+    assert "logging was unavailable" in text and "Affected feature: core" in text
 
 
 def test_windows_own_d3d9_is_loaded_by_its_system_path_once_the_dll_is(release, tmp_path, wine_prefix) -> None:

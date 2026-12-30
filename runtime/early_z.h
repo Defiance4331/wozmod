@@ -806,10 +806,12 @@ static long __stdcall ez_create_texture(void *d, u32 w, u32 h, u32 levels, u32 u
                                      (u8)((usage & 0x400u) != 0),
                                      (u8)(always_opaque ? EZ_TEX_OPAQUE : EZ_TEX_UNKNOWN)};
             ez_spin_unlock(&ez_tex_spin);
-            hook_slot(*out, 2, (void *)ez_tex_release);
-            hook_slot(*out, 18, (void *)ez_tex_get_surface);
-            hook_slot(*out, 19, (void *)ez_tex_lock);
-            hook_slot(*out, 20, (void *)ez_tex_unlock);
+            methods_begin(&hooks, *out);
+            stage_method(*out, 2, (void *)ez_tex_release);
+            stage_method(*out, 18, (void *)ez_tex_get_surface);
+            stage_method(*out, 19, (void *)ez_tex_lock);
+            stage_method(*out, 20, (void *)ez_tex_unlock);
+            graphics_end();
         }
     }
     return res;
@@ -837,9 +839,11 @@ static long __stdcall ez_create_vb(void *d, u32 len, u32 usage, u32 fvf, u32 poo
             struct ez_vb *e = ez_vb_insert(*out);
             if (e)
                 *e = (struct ez_vb){*out, len, 0};
-            hook_slot(*out, 2, (void *)ez_vb_release);
-            hook_slot(*out, 11, (void *)ez_vb_lock);
-            hook_slot(*out, 12, (void *)ez_vb_unlock);
+            methods_begin(&hooks, *out);
+            stage_method(*out, 2, (void *)ez_vb_release);
+            stage_method(*out, 11, (void *)ez_vb_lock);
+            stage_method(*out, 12, (void *)ez_vb_unlock);
+            graphics_end();
         }
     }
     return res;
@@ -1350,8 +1354,12 @@ static long __stdcall ez_create_sb(void *d, u32 type, void **out)
     }
     ez_create_sb_fn fn = __builtin_expect(d == ez_dev, 1) ? ez_real_create_sb : REAL(ez_create_sb_fn, d, 59);
     long res = fn(d, type, out);
-    if (res >= 0 && out && *out)
-        hook_slot(*out, 4, (void *)ez_sb_capture), hook_slot(*out, 5, (void *)ez_sb_apply);
+    if (res >= 0 && out && *out) {
+        methods_begin(&hooks, *out);
+        stage_method(*out, 4, (void *)ez_sb_capture);
+        stage_method(*out, 5, (void *)ez_sb_apply);
+        graphics_end();
+    }
     return res;
 }
 
@@ -1376,34 +1384,42 @@ static long __stdcall ez_end_sb(void *d, void **out)
         const_cache_recording = 0;
     ez_end_sb_fn fn = __builtin_expect(d == ez_dev, 1) ? ez_real_end_sb : REAL(ez_end_sb_fn, d, 61);
     long res = fn(d, out);
-    if (res >= 0 && out && *out)
-        hook_slot(*out, 4, (void *)ez_sb_capture), hook_slot(*out, 5, (void *)ez_sb_apply);
+    if (res >= 0 && out && *out) {
+        methods_begin(&hooks, *out);
+        stage_method(*out, 4, (void *)ez_sb_capture);
+        stage_method(*out, 5, (void *)ez_sb_apply);
+        graphics_end();
+    }
     return res;
 }
 
 static void ez_hook_device(void *dev)
 {
-    hook_slot(dev, DEVICE_CREATE_TEXTURE, (void *)ez_create_texture);
-    hook_slot(dev, DEVICE_CREATE_VERTEX_BUFFER, (void *)ez_create_vb);
-    hook_slot(dev, DEVICE_UPDATE_TEXTURE, (void *)ez_update_texture);
-    hook_slot(dev, 43, (void *)ez_clear);
-    hook_slot(dev, 57, (void *)ez_set_rs);
-    hook_slot(dev, 58, (void *)ez_get_rs);
-    hook_slot(dev, 59, (void *)ez_create_sb);
-    hook_slot(dev, 60, (void *)ez_begin_sb);
-    hook_slot(dev, 61, (void *)ez_end_sb);
-    hook_slot(dev, 81, (void *)ez_draw_primitive);
-    hook_slot(dev, 83, (void *)ez_draw_primitive_up);
-    hook_slot(dev, 84, (void *)ez_draw_indexed_primitive_up);
-    hook_slot(dev, 86, (void *)ez_create_vdecl);
-    hook_slot(dev, 87, (void *)ez_set_vdecl);
-    hook_slot(dev, 89, (void *)ez_set_fvf);
-    hook_slot(dev, 91, (void *)ez_create_vs);
-    hook_slot(dev, 92, (void *)ez_set_vs);
-    hook_slot(dev, 100, (void *)ez_set_stream);
-    hook_slot(dev, 106, (void *)ez_create_ps);
-    hook_slot(dev, 107, (void *)ez_set_ps);
-    hook_slot(dev, 108, (void *)ez_get_ps);
+    stage_method(dev, DEVICE_CREATE_TEXTURE, (void *)ez_create_texture);
+    stage_method(dev, DEVICE_CREATE_VERTEX_BUFFER, (void *)ez_create_vb);
+    stage_method(dev, DEVICE_UPDATE_TEXTURE, (void *)ez_update_texture);
+    stage_method(dev, 43, (void *)ez_clear);
+    stage_method(dev, 57, (void *)ez_set_rs);
+    stage_method(dev, 58, (void *)ez_get_rs);
+    stage_method(dev, 59, (void *)ez_create_sb);
+    stage_method(dev, 60, (void *)ez_begin_sb);
+    stage_method(dev, 61, (void *)ez_end_sb);
+    stage_method(dev, 81, (void *)ez_draw_primitive);
+    stage_method(dev, 83, (void *)ez_draw_primitive_up);
+    stage_method(dev, 84, (void *)ez_draw_indexed_primitive_up);
+    stage_method(dev, 86, (void *)ez_create_vdecl);
+    stage_method(dev, 87, (void *)ez_set_vdecl);
+    stage_method(dev, 89, (void *)ez_set_fvf);
+    stage_method(dev, 91, (void *)ez_create_vs);
+    stage_method(dev, 92, (void *)ez_set_vs);
+    stage_method(dev, 100, (void *)ez_set_stream);
+    stage_method(dev, 106, (void *)ez_create_ps);
+    stage_method(dev, 107, (void *)ez_set_ps);
+    stage_method(dev, 108, (void *)ez_get_ps);
+}
+
+static void ez_bind_device(void *dev)
+{
     ez_dev = dev;
     ez_real_clear = REAL(ez_clear_fn, dev, 43);
     ez_real_rs = REAL(ez_set_rs_fn, dev, 57);

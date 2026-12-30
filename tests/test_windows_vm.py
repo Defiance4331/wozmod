@@ -10,26 +10,38 @@ import pytest
 pytestmark = pytest.mark.linux_only("the Windows machine runs on the Linux machine that builds the releases")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 
-UP = "started 2026-01-02 03:04:05 UTC\ninstalled: English text, hooks 0x0000008c\n"
-END = "process exit 0x00000002\n"
+def test_only_a_fresh_english_run_with_active_patches_and_no_fault_can_pass():
+    from wozmod.runtime import diagnostics
 
+    report = "Game closed normally\nwozmod started\nStarted 2026-01-02 03:04:05.000 UTC\n"
 
-def test_a_run_passes_only_on_the_log_of_a_healthy_english_game():
-    """Bug: the game reaches a battle and closes with wozmod off, in Japanese, or crashing on the way out, and the
-    release gets its receipt all the same."""
-    from windows_vm import log_problems
+    def check(phase=5, japanese=0, fault=False, closed=True, text=report, warnings=0):
+        data = bytearray(diagnostics.SIZE)
 
-    logs = {"healthy": UP + END, "off": "wozmod is off: it patched nothing\n" + END, "Japanese": UP.replace("English", "Japanese") + END,
-            "crash at the end": UP + "crash: exception 0xc0000005\n" + END, "killed": UP, "none": ""}
-    assert [name for name, log in logs.items() if not log_problems(log)] == ["healthy"]
+        def put(slot, kind, *values):
+            diagnostics.ROW.pack_into(data, slot * 64, slot + 1, 0, kind, *values, *[0] * (12 - len(values)), slot + 1)
+
+        put(0, 1, diagnostics.MAGIC, 0, 4, 0, 0, 2026, 1, 2, 3, 4, 5)
+        put(3, 4, japanese, 0, 0, 0, 0, 1)
+        put(14, 31, phase)
+        put(400, 32, warnings)
+        if closed:
+            put(9, 10, 2)
+        if fault:
+            put(8, 9, 1)
+        return diagnostics.release_problems(data, text)
+
+    cases = {"healthy": check(), "raw": check(warnings=1), "unknown": check(warnings=1 << 31), "failed": check(phase=4), "Japanese": check(japanese=1),
+             "crash": check(fault=True), "forced exit": check(closed=False), "old": check(text=report.replace("2026", "2025"))}
+    assert [name for name, problems in cases.items() if not problems] == ["healthy"]
 
 
 def test_read_script_allows_shared_writers_on_open_logs():
     """Bug: [IO.File]::ReadAllBytes opens with FileShare.Read only and fails with a sharing violation whenever
-    OROCHI_Z.exe still holds runtime.log open for writing."""
+    OROCHI_Z.exe still holds session.bin open for writing."""
     from windows_vm import read_script
 
-    script = read_script("C:\\Games\\MOZ\\wozmod\\runtime.log")
+    script = read_script("C:\\Games\\MOZ\\wozmod\\session.bin")
     assert "ReadAllBytes" not in script
     assert "[IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete" in script
     assert "finally { $ms.Dispose(); $fs.Dispose() }" in script

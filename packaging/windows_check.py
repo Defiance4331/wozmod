@@ -37,7 +37,6 @@ PINS = REPO / "packaging/windows-build.json"
 ZIP_NAME = re.compile(r"wozmod-(\d+\.\d+\.\d+)-windows\.zip")
 LINUX, INPUT = "Linux only: ", "WOZMOD_"
 SETUP_TITLE = "wozmod setup"
-OFF = "wozmod is off: it patched nothing, and the game runs as stock"
 
 
 def ffmpeg(folder: Path) -> Path:
@@ -142,9 +141,14 @@ def release(package: Path, probe: Path) -> list[str]:
         print(drew.stdout)
         if drew.returncode:
             found.append(f"the stand-in game ended with {drew.returncode:#x}: {drew.stdout.strip()[-300:]}")
-        log = game / "wozmod/runtime.log"
-        if not log.is_file() or OFF not in log.read_text(encoding="ascii", errors="replace").splitlines():
-            found.append("the release's d3d9.dll left no log of having run in the stand-in game")
+        from wozmod.runtime.diagnostics import release_problems
+        folder = game / "wozmod"
+        record = folder / "session.bin"
+        report = folder / "reports/latest.txt"
+        found.extend(release_problems(record.read_bytes() if record.exists() else b"",
+                                      report.read_text(encoding="ascii") if report.exists() else "", probe=True))
+        if list(folder.glob("runtime*.log")):
+            found.append("the release created a private developer log without consent")
     return found
 
 

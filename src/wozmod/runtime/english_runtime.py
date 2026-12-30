@@ -17,6 +17,7 @@ from wozmod.atomic import replacing
 from wozmod.version import __version__
 from wozmod.formats import pe
 
+from wozmod.runtime import diagnostics
 from .guards import blob, guard_list
 from .latin_font import LATIN_GLYPH
 from .layout import C_SOURCE, SOURCE
@@ -383,6 +384,9 @@ def data_header(exe: bytes, edits: list[tuple[int, str, list[tuple[int, bytes, b
         ids = [hook.id for hook, _ in table]
         _require(ids == list(range(ids[0], ids[0] + len(ids))), f"the {name} hook ids are not consecutive")
     chosen, guards = guard_list(exe, edits, hooks, defines, features)
+    if features is None:
+        unknown = {f.name for f in chosen} - set(diagnostics.FEATURES)
+        _require(not unknown, f"missing report identifiers for {sorted(unknown)}")
     records = bytearray()
     for group, _, group_edits in edits:
         for va, before, after in group_edits:
@@ -449,7 +453,8 @@ def compile_dll(output: Path, header: str, defines: tuple[str, ...] = (), *, cac
     if compiler_path is None:
         raise FileNotFoundError(f"{COMPILER} is missing: install the 32-bit MinGW-w64 compiler")
     shader = shader_header()
-    cached = _dll_cache_entry(compiler_path, flags, shader, header) if cache else None
+    schema = diagnostics.header()
+    cached = _dll_cache_entry(compiler_path, flags, shader, schema + header) if cache else None
     if cached is not None and cached.is_file():
         dll = cached.read_bytes()
         if dll[:2] == b"MZ":
@@ -461,6 +466,7 @@ def compile_dll(output: Path, header: str, defines: tuple[str, ...] = (), *, cac
         for header_file in C_SOURCE.parent.glob("*.h"):
             shutil.copyfile(header_file, Path(tmp, header_file.name))
         Path(tmp, "soldier_shader.h").write_text(shader, encoding="ascii")
+        Path(tmp, "report_schema.h").write_text(schema, encoding="ascii")
         Path(tmp, "enrt_data.h").write_text(header, encoding="utf-8")
         Path(tmp, "no-ident.ld").write_text(NO_IDENT_LD, encoding="ascii")
         subprocess.run([COMPILER, *flags, "-fopt-info-ipa-optimized=ipa.txt"], cwd=tmp, check=True)

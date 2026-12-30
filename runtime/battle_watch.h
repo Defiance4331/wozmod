@@ -1,3 +1,6 @@
+#ifndef RAW_ENABLED
+#define RAW_ENABLED 1
+#endif
 #include <tlhelp32.h>
 
 static struct battle_log battle;
@@ -52,7 +55,7 @@ static void battle_note(const char *line)
 /** Logs the battle's figures once, whichever threads call it and even when writing them faults. */
 static void battle_end(const char *how, u32 threads)
 {
-    if (__atomic_exchange_n(&battle.open, 0, __ATOMIC_SEQ_CST))
+    if (__atomic_exchange_n(&battle.open, 0, __ATOMIC_SEQ_CST) && RAW_ENABLED)
         battle_summary(&battle, how, battle_counter(), battle_up_seconds(), threads, battle_note);
 }
 
@@ -73,6 +76,8 @@ static void battle_begin(void)
     QueryPerformanceFrequency(&hz);
     distant_men = 0;
     battle_open(&battle, SCRIPT_STAGE, tr.rate, battle_counter(), hz.QuadPart);
+    if (!RAW_ENABLED)
+        return;
     p = battle_clock(battle_put(battle_count(battle_put(line, "battle: stage "), battle.stage, 1), " starts at "),
                      battle_up_seconds());
     p = battle_put(p, ", FRAME RATE ");
@@ -100,7 +105,7 @@ static void battle_pass(void)
 {
     u32 scene = SCENE;
     if (battle.open && ((scene != 2 && scene != 6 && scene != 7) || SCRIPT_STAGE != battle.stage))
-        battle_end("ended", battle_threads());
+        battle_end("ended", RAW_ENABLED ? battle_threads() : 0);
     if (!battle.open && scene == 2 && !battle_none_follow)
         battle_begin();
 }
@@ -120,6 +125,8 @@ static void battle_presented(long long entered, long long returned)
 #ifdef WOZMOD_INCIDENT_H
     EVENT(STALL, battle.stage, length);
 #endif
+    if (!RAW_ENABLED)
+        return;
     battle_stall(&battle, &p, length, line);
     note_text(line);
 }

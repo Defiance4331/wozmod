@@ -1,4 +1,4 @@
-"""The runtime keeps a crashed run's log (runtime/crash_log.h) before the next launch overwrites runtime.log, and logs
+"""The runtime keeps an interrupted run's log (runtime/crash_log.h) before the next launch overwrites runtime.log, and logs
 the session's least free address space (runtime/free_space.h)."""
 
 from __future__ import annotations
@@ -24,17 +24,18 @@ def wine(wine_prefix) -> dict[str, str]:
 
 
 @pytest.mark.skipif(os.environ.get("WOZMOD_RUNTIME_COMPILE") != "1", reason="set WOZMOD_RUNTIME_COMPILE=1")
-def test_only_a_crashed_runs_log_is_kept(tmp_path: Path, wine: dict[str, str]) -> None:
+def test_an_exit_line_before_the_end_cannot_hide_an_interruption(tmp_path: Path, wine: dict[str, str]) -> None:
     """Bugs: the tail is read from the start of the file (a clean log looks crashed), a clean log is kept too, or an
-    older runtime.crash.log blocks the rename (no MOVEFILE_REPLACE_EXISTING), so the newest crash is lost.
+    older runtime.unfinished.log blocks the rename (no MOVEFILE_REPLACE_EXISTING), so the newest crash is lost.
     RUN is longer than 64 bytes, as a real log is, so the exit line lies past the first 64."""
     if not (shutil.which("i686-w64-mingw32-gcc") and shutil.which("wine")):
         pytest.skip("i686-w64-mingw32-gcc or wine absent")
     (tmp_path / "keep.c").write_text('#include "crash_log.h"\n'
-                                     'int main(void) { keep_crash_log(L"runtime.log", L"runtime.crash.log"); return 0; }\n', encoding="utf-8")
+                                     'int main(void) { keep_unfinished_log(L"runtime.log", L"runtime.unfinished.log"); return 0; }\n', encoding="utf-8")
     subprocess.run(["i686-w64-mingw32-gcc", "-std=c11", "-O2", "-Wall", "-Werror", "-I", str(RUNTIME),
                     str(tmp_path / "keep.c"), "-o", str(tmp_path / "keep.exe")], check=True)
     cases = {
+        "exit followed by more output": ((CLEAN + b"more", None), (None, CLEAN + b"more")),
         "clean": ((CLEAN, None), (CLEAN, None)),
         "crashed": ((CRASHED, None), (None, CRASHED)),
         "crashed after an earlier crash": ((CRASHED, b"older crash"), (None, CRASHED)),
@@ -46,11 +47,11 @@ def test_only_a_crashed_runs_log_is_kept(tmp_path: Path, wine: dict[str, str]) -
         folder.mkdir()
         (folder / "runtime.log").write_bytes(log)
         if crash is not None:
-            (folder / "runtime.crash.log").write_bytes(crash)
+            (folder / "runtime.unfinished.log").write_bytes(crash)
         subprocess.run(["wine", str(tmp_path / "keep.exe")], cwd=folder, env=wine, check=True, capture_output=True,
                        timeout=60)
         got[name] = tuple((folder / f).read_bytes() if (folder / f).exists() else None
-                          for f in ("runtime.log", "runtime.crash.log"))
+                          for f in ("runtime.log", "runtime.unfinished.log"))
     assert got == {name: after for name, (_, after) in cases.items()}
 
 

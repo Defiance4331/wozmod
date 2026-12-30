@@ -1,3 +1,6 @@
+#ifndef RAW_ENABLED
+#define RAW_ENABLED 1
+#endif
 /** Lines of runtime.log about the player's PC, and lines a fault may ask for in every frame but that are written once.
     The includer defines note_value, which logs a line with a number, or without one for 0. */
 #ifndef WOZMOD_PC_LOG_H
@@ -30,8 +33,16 @@ static int first_note(const char *text, unsigned value)
 /** Logs a line the first time it comes with this value. */
 static void note_once(const char *text, unsigned value)
 {
-    if (first_note(text, value))
+    if (RAW_ENABLED && first_note(text, value))
         note_value(text, value);
+}
+
+static inline void soldier_problem(const char *text, unsigned value)
+{
+#ifdef WOZMOD_INCIDENT_H
+    incident_warning(WARNING_SOLDIERS);
+#endif
+    note_once(text, value);
 }
 
 /** Lets every line of note_once be written again: a Reset that worked gives the device a new start. */
@@ -47,7 +58,11 @@ static void note_pose_rows(unsigned rows, long result)
                       refused[] = "distant soldiers: Direct3D refused a pose texture of %u rows";
     const char *text = result < 0 ? refused : made;
     char line[96];
-    if (!first_note(text, rows))
+#ifdef WOZMOD_INCIDENT_H
+    if (result < 0)
+        incident_warning(WARNING_SOLDIERS);
+#endif
+    if (!RAW_ENABLED || !first_note(text, rows))
         return;
     wsprintfA(line, text, rows);
     note_value(line, result < 0 ? (unsigned)result : 0);
@@ -83,14 +98,16 @@ static void note_system(void)
     char line[160], name[49] __attribute__((aligned(4)));
     if (get)
         get(&windows);
-    wsprintfA(line, "system: Windows %u.%u.%u%s%.20s", (unsigned)windows.dwMajorVersion, (unsigned)windows.dwMinorVersion,
-              (unsigned)windows.dwBuildNumber, wine ? ", Wine " : "", wine ? wine() : "");
-    note_value(line, 0);
     GetSystemInfo(&system);
 #ifdef WOZMOD_INCIDENT_H
     SNAP(SYSTEM_INFO_ROW, windows.dwMajorVersion, windows.dwMinorVersion, windows.dwBuildNumber, !!wine,
          system.wProcessorArchitecture, system.dwNumberOfProcessors);
 #endif
+    if (!RAW_ENABLED)
+        return;
+    wsprintfA(line, "system: Windows %u.%u.%u%s%.20s", (unsigned)windows.dwMajorVersion, (unsigned)windows.dwMinorVersion,
+              (unsigned)windows.dwBuildNumber, wine ? ", Wine " : "", wine ? wine() : "");
+    note_value(line, 0);
     wsprintfA(line, "system: %s, %u logical processors", processor_name(name), (unsigned)system.dwNumberOfProcessors);
     note_value(line, 0);
 }
@@ -125,6 +142,8 @@ static void note_card(void *d3d, unsigned adapter, unsigned refresh)
     SNAP(CARD, result, card->vendor, card->device, card->version[3], card->version[2], card->version[1],
          card->version[0], refresh);
 #endif
+    if (!RAW_ENABLED)
+        return;
     if (result < 0)
         note_value("graphics card: unknown,", (unsigned)result);
     else {

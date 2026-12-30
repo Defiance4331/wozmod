@@ -389,7 +389,8 @@ def _run_rows(tmp_path: Path, vas: tuple[int, ...], rate: int, program: str, win
         "static u32 monitor_refresh(void) { return 60; }",
         "static int note_value(const char *s, u32 value) { return 0; }",
         "static int note_text(const char *s) { return 0; }",
-        "static int write_at(u32 va, const u8 *bytes, u32 n) { memcpy((void *)va, bytes, n); return 1; }",
+        '#include "patch_group.h"', "#define WARNING_RATE 0",
+        "static int live_commit(struct patch_group *g, DWORD warning) {return patch_finish(g,1)==PATCH_OK;}",
         source[source.index("static struct tr_clock tr = {"):source.index("/** Moves the battle's clock on by one")],
         program]), encoding="utf-8")
     subprocess.run(["i686-w64-mingw32-gcc", "-std=gnu11", "-w", "-Wl,--image-base,0x400000",
@@ -403,6 +404,30 @@ def _run_rows(tmp_path: Path, vas: tuple[int, ...], rate: int, program: str, win
 
 runs_rows = [pytest.mark.linux_only("runs the rows through MinGW and Wine"),
              pytest.mark.skipif(os.environ.get("WOZMOD_RUNTIME_COMPILE") != "1", reason="set WOZMOD_RUNTIME_COMPILE=1")]
+
+
+class TestTimingCommit:
+    pytestmark = runs_rows
+
+    def test_failed_change_keeps_the_previous_clock_and_game_step(self, tmp_path, wine_prefix):
+        lines = _run_rows(tmp_path, (0x41E00F,), 120, r"""
+int main(int argc, char **argv)
+{
+    DWORD old;
+    if (game > (u8 *)0x41E00F || !VirtualProtect(game, sizeof game, PAGE_EXECUTE_READWRITE, &old) || !tr_build())
+        return 1;
+    tr_apply(atoi(argv[1]));
+    float before = FRAME_STEP;
+    if (!VirtualProtect((void *)0x41E000, 4096, PAGE_NOACCESS, &old))
+        return 2;
+    tr_apply(60);
+    MEMORY_BASIC_INFORMATION page;
+    VirtualQuery((void *)0x41E000, &page, sizeof page);
+    printf("%u %.0f %d %d\n", tr.rate, TICK_RATE, FRAME_STEP == before, page.Protect == PAGE_NOACCESS);
+    return 0;
+}
+""", wine_prefix)
+        assert lines == ["120 120 1 1"]
 
 
 class TestHair:

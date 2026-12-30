@@ -206,19 +206,18 @@ normal `Full` setting so it still loads without the mod.
   **More info**, then **Run anyway**.
 - **The game is still in Japanese and the new settings are missing.** Make
   sure `d3d9.dll` is in the same folder as `OROCHI_Z.exe`. On Linux, add the
-  variables from [Extra steps on Linux](#extra-steps-on-linux). If those are
-  in place, open `wozmod/runtime.log`: if it ends with `wozmod is off`, check
-  the matching `"refused"` line right above it:
-  - **`refused: OROCHI_Z.exe is not version 1.00`** means the 1.01 update (or
-    another version) is installed. Reinstall the game from its disc without
-    the update, then run wozmod again.
-  - **`refused: frame rate, the code differs from stock at …`** (or another
-    feature name) means another mod changed `OROCHI_Z.exe` where wozmod
-    patches it. wozmod turns itself off completely rather than running half
-    broken. Restore the original `OROCHI_Z.exe` or remove that mod.
-  - **Any other `refused:` line** means a file wozmod needs did not match, so
-    the game is running unmodified. If it names a file inside `wozmod`, run
-    `wozmod-setup` again to repair it.
+  variables from [Extra steps on Linux](#extra-steps-on-linux). Close the game and open
+  `wozmod/reports/latest.txt`. Check the UTC start time and the startup
+  message near the top. The game can close normally even when wozmod
+  could not start.
+  - For an unsupported version, restore the original version 1.00 game
+    from disc without the update.
+  - If game code differs, restore the original `OROCHI_Z.exe` and check
+    for other mods that change the listed features.
+  - If installed files are missing or damaged, run setup again.
+  - If the report is missing, old, or says patching failed, follow
+    [How to report a bug](docs/reporting-bugs.md). You can file an issue
+    without an attachment.
 - **Black screen on startup (Linux).** The game needs to start in its own
   folder. If you added it to Steam as a non-Steam game, set **Start In** to
   the game folder.

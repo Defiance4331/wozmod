@@ -126,7 +126,7 @@ static int upload_poses(void *dev)
     long result = RC(pe_tex, 19, 5)(pe_tex, 0, (u32)&lock, (u32)&rect, 0);
     int ok = result >= 0;
     if (!ok)
-        note_once("distant soldiers: not drawn, their pose texture did not open", result);
+        soldier_problem("distant soldiers: not drawn, their pose texture did not open", result);
     else {
         volatile LONG err = 0;
         if (missing_count >= 8) {
@@ -150,13 +150,13 @@ static int upload_poses(void *dev)
                 upload_pose_entry(missing[i], &draw_pose, lock.bits, lock.pitch, first, &err);
         }
         if (err) {
-            note_once(err == 2 ? "distant soldiers: not drawn, a horse has no saddle"
+            soldier_problem(err == 2 ? "distant soldiers: not drawn, a horse has no saddle"
                                : "distant soldiers: not drawn, the game gave no pose for a model",
                       0);
             ok = 0;
         }
         if ((result = RC(pe_tex, 20, 2)(pe_tex, 0)) < 0) {
-            note_once("distant soldiers: not drawn, their pose texture did not close", result);
+            soldier_problem("distant soldiers: not drawn, their pose texture did not close", result);
             ok = 0;
         }
     }

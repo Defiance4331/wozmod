@@ -39,7 +39,7 @@ static int complete_row(const struct incident_record *r, DWORD kind)
 
 static int valid_run(const struct incident_record *r)
 {
-    return complete_row(r, RUN) && r->sequence == 1 && r->fields[0] == 0x574f5a01;
+    return complete_row(r, RUN) && r->sequence == 1 && (r->fields[0] == 0x574f5a01 || r->fields[0] == INCIDENT_MAGIC);
 }
 
 static int run_result(const struct incident_record *r)
@@ -105,9 +105,11 @@ static void report_guide(void)
 {
     static const char guide[] =
         "HOW TO REPORT A BUG\r\n\r\n"
+        "Reports are automatic. You can report a bug that happened only once.\r\n"
         "1. Close the game normally. After a crash or forced exit, restart once to recover the report.\r\n"
         "2. Review latest.txt (last completed or recovered run), last-crash.txt or last-unconfirmed-exit.txt.\r\n"
         "   Check the UTC start time. Older runs are in history. Reports include hardware and gameplay.\r\n"
+        "   The startup message says whether wozmod loaded, even if the game closed normally.\r\n"
         "   For setup failures on Windows, look in %APPDATA%\\wozmod for setup-failure.txt.\r\n"
         "3. Open https://github.com/Defiance4331/wozmod/issues/new/choose and choose Bug report.\r\n"
         "   Describe one bug, where and when it happened, steps, frequency and expected behaviour.\r\n"
@@ -270,7 +272,7 @@ static char *report_section(char *p, const struct incident_record *run, unsigned
 }
 
 /** Only at normal detach or on recovery, never in a fault handler or a frame hook. */
-static int save_incident(const struct incident_record *run)
+static int save_incident(const struct incident_record *run, int latest)
 {
     WCHAR dir[MAX_PATH], leaf[128];
     if (!valid_run(run) || !report_directory(path(dir, L"reports")))
@@ -284,6 +286,32 @@ static int save_incident(const struct incident_record *run)
                    "Exit unconfirmed. The game may have been forced to close. No crash was recorded.");
     p += wsprintfA(p, "Started %04u-%02u-%02u %02u:%02u:%02u.%03u UTC\r\nwozmod %u.%u.%u | DLL checksum %08x\r\n",
                    h[5], h[6], h[7], h[8], h[9], h[10], h[11], h[1], h[2], h[3], h[4]);
+    if (h[0] == INCIDENT_MAGIC && complete_row(run + 14, STARTUP_STATUS)) {
+        const DWORD *v = run[14].fields;
+        if (v[0] && v[0] <= sizeof phase_names / sizeof *phase_names)
+            p += wsprintfA(p, "%s\r\n", phase_names[v[0] - 1]);
+        for (unsigned i = 0; i < sizeof reason_names / sizeof *reason_names; i++)
+            if (v[1] & (1u << i))
+                p += wsprintfA(p, "%s\r\n", reason_names[i]);
+        for (unsigned i = 0; i < sizeof feature_names / sizeof *feature_names; i++)
+            if (v[2 + i / 32] & (1u << (i % 32)))
+                p += wsprintfA(p, "Affected feature: %s\r\n", feature_names[i]);
+        if (v[4])
+            p += wsprintfA(p, "Missing files: %u\r\n", v[4]);
+        if (v[5] && v[5] <= sizeof operation_names / sizeof *operation_names &&
+            v[7] && v[7] <= sizeof group_names / sizeof *group_names)
+            p += wsprintfA(p, "Patch failed: %s, %s (error %u)\r\n", group_names[v[7]-1], operation_names[v[5]-1], v[6]);
+    } else
+        p += wsprintfA(p, "Startup status unavailable\r\n");
+    if (h[0] == INCIDENT_MAGIC && complete_row(run + WARNING_SLOT, WARNINGS_ROW) &&
+        !((ULONGLONG)run[WARNING_SLOT].fields[0] >> (sizeof warning_names / sizeof *warning_names))) {
+        const DWORD *v = run[WARNING_SLOT].fields;
+        for (unsigned i = 0; i < sizeof warning_names / sizeof *warning_names; i++)
+            if (v[0] & (1u << i))
+                p += wsprintfA(p, "%s\r\n", warning_names[i]);
+        if (v[1])
+            p += wsprintfA(p, "Graphics error %u\r\n", v[1]);
+    }
     if (result == FAULT)
         p = detail_line(p, run + FAULT - 1);
     DWORD events = complete_row(run + CLOSED - 1, CLOSED) ? run[CLOSED - 1].fields[1] : 0;
@@ -308,7 +336,7 @@ static int save_incident(const struct incident_record *run)
         p += wsprintfA(p, "Display settings: %u x %u\r\n", d[0], d[1]);
     }
     p += wsprintfA(p, "\r\nTimeline (elapsed)\r\n00:00:00  Startup\r\n");
-    p = report_section(p, run, TIMELINE_START, RECORDS);
+    p = report_section(p, run, TIMELINE_START, WARNING_SLOT);
     if (result) {
         unsigned slot = result == RUNTIME_END ? 15 : result - 1;
         DWORD seconds = run[slot].elapsed / 1000;
@@ -316,12 +344,14 @@ static int save_incident(const struct incident_record *run)
                        result == CLOSED ? "Normal exit" : result == FAULT ? "Crash" : "Runtime termination");
     }
     p += wsprintfA(p, "\r\nTechnical details\r\n");
-    p = report_section(p, run, 1, INCIDENT_FIXED);
+    p = report_section(p, run, 1, 14);
+    if (complete_row(run + 15, RUNTIME_END))
+        p = detail_line(p, run + 15);
     p += wsprintfA(p, "\r\nRecent events (overwritten at least %u)\r\n", events > HISTORY ? events - HISTORY : 0);
     p = report_section(p, run, INCIDENT_FIXED, TIMELINE_START);
-    int saved = write_report(L"latest.txt", text, p - text);
+    int saved = !latest || write_report(L"latest.txt", text, p - text);
     if (result != CLOSED)
-        write_report(result ? L"last-crash.txt" : L"last-unconfirmed-exit.txt", text, p - text);
+        saved &= write_report(result ? L"last-crash.txt" : L"last-unconfirmed-exit.txt", text, p - text);
     wsprintfW(leaf, L"history\\run-%04u%02u%02u-%02u%02u%02u-%03u.txt", h[5], h[6], h[7], h[8], h[9], h[10], h[11]);
     if (!history_name(leaf + 8) || !report_path(dir, L"history") || !report_directory(dir) ||
         !write_report(leaf, text, p - text))

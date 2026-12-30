@@ -113,3 +113,17 @@ def test_menu_and_results_survive_without_a_stage_and_torn_transitions_stay_priv
     assert "Results" not in reports.read(tmp_path, "session", gameplay=False)
     (folder / "session.bin").write_bytes(data[:-1])
     assert not reports.read(tmp_path, "session")
+
+
+def test_truncated_new_run_cannot_pass_as_a_complete_older_report(tmp_path):
+    from wozmod.runtime import diagnostics
+
+    folder = tmp_path / "wozmod"
+    folder.mkdir()
+    data = bytearray(400 * 64)
+    struct.pack_into("<16I", data, 0, 1, 0, 1, diagnostics.MAGIC, *([0] * 11), 1)
+    (folder / "session.bin").write_bytes(data)
+    assert reports.read(tmp_path, "session") == ""
+    struct.pack_into("<I", data, 12, diagnostics.PREVIOUS)
+    (folder / "session.bin").write_bytes(data)
+    assert "Startup status unavailable" in reports.read(tmp_path, "session")
