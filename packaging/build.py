@@ -20,7 +20,9 @@ import os
 import shutil
 import subprocess
 import sys
+import sysconfig
 import tempfile
+import time
 import tomllib
 import zipfile
 from pathlib import Path
@@ -31,6 +33,7 @@ sys.path.insert(0, str(ROOT / "src"))
 import linux_sdk
 import notices
 import pins
+import release_check
 import separator_runtime
 import windows_imports
 OUT = ROOT / "build/packaging"
@@ -260,7 +263,93 @@ def write_release_zip(stage: Path, zip_path: Path) -> None:
                     shutil.copyfileobj(source, target)
 
 
+def _bwrap_command(args: argparse.Namespace) -> list[str]:
+    """Bubblewrap command that re-execs this Linux build under neutral /tmp/wozmod-build paths."""
+    sys.path.insert(0, str(ROOT / "tools"))
+    from checkout import inputs
+
+    mount = "/tmp/wozmod-build"
+    paths = inputs() | os.environ
+    if not all(paths.get(name) for name in ("WOZMOD_GAME", "WOZMOD_DONORS")):
+        raise SystemExit("Set WOZMOD_GAME and WOZMOD_DONORS in [tests] in work/harness.toml to build the release.")
+    game = Path(paths["WOZMOD_GAME"]).resolve()
+    donors = Path(paths["WOZMOD_DONORS"]).resolve()
+    assets = args.assets.resolve()
+    speech = args.speech.resolve()
+    separator = args.separator.resolve()
+    release_assets = pins.release_assets().resolve()
+    base_prefix = Path(sys.base_prefix).resolve()
+    cargo_home = Path(os.environ.get("CARGO_HOME") or Path.home() / ".cargo").resolve()
+    rustup_home = Path(os.environ.get("RUSTUP_HOME") or Path.home() / ".rustup").resolve()
+    site_dirs = sorted({Path(sysconfig.get_path(k)).resolve() for k in ("purelib", "platlib")})
+
+    cmd = [
+        "bwrap", "--bind", "/", "/", "--tmpfs", "/home",
+        "--dir", mount, "--dir", f"{mount}/user",
+        "--bind", str(ROOT.resolve()), f"{mount}/src",
+        "--ro-bind", str(assets), f"{mount}/assets",
+        "--ro-bind", str(speech), f"{mount}/speech",
+        "--ro-bind", str(separator), f"{mount}/separator",
+        "--ro-bind", str(game), f"{mount}/game",
+        "--ro-bind", str(donors), f"{mount}/donors",
+        "--ro-bind", str(release_assets), f"{mount}/release-assets",
+    ]
+    if cargo_home.is_dir():
+        cmd += ["--bind", str(cargo_home), f"{mount}/user/.cargo"]
+    if rustup_home.is_dir():
+        cmd += ["--ro-bind", str(rustup_home), f"{mount}/user/.rustup"]
+
+    if base_prefix != Path("/usr") and base_prefix.is_dir():
+        cmd += ["--ro-bind", str(base_prefix), f"{mount}/python"]
+        python_exe = f"{mount}/python/bin/{Path(sys.executable).resolve().name}"
+    else:
+        python_exe = sys.executable
+
+    pythonpath = []
+    for index, site_dir in enumerate(site_dirs):
+        if site_dir.is_dir() and site_dir != base_prefix and base_prefix not in site_dir.parents:
+            target = f"{mount}/site-packages-{index}"
+            cmd += ["--ro-bind", str(site_dir), target]
+            pythonpath.append(target)
+
+    path_env = f"{mount}/user/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    cmd += [
+        "--setenv", "HOME", f"{mount}/user",
+        "--setenv", "USER", "builder",
+        "--setenv", "LOGNAME", "builder",
+        "--setenv", "TZ", "UTC",
+        "--setenv", "PATH", path_env,
+        "--setenv", "CARGO_HOME", f"{mount}/user/.cargo",
+        "--setenv", "RUSTUP_HOME", f"{mount}/user/.rustup",
+        "--setenv", "WOZMOD_IN_BWRAP", "1",
+        "--setenv", "WOZMOD_BUILD_HOME", Path.home().as_posix(),
+        "--setenv", "WOZMOD_BUILD_USER", Path.home().name,
+        "--setenv", "WOZMOD_GAME", f"{mount}/game",
+        "--setenv", "WOZMOD_DONORS", f"{mount}/donors",
+        "--setenv", "WOZMOD_RELEASE_ASSETS", f"{mount}/release-assets",
+        "--setenv", "WOZMOD_HARNESS_CONFIG", "/dev/null",
+        "--chdir", f"{mount}/src",
+    ]
+    if pythonpath:
+        cmd += ["--setenv", "PYTHONPATH", os.pathsep.join(pythonpath)]
+    else:
+        cmd += ["--unsetenv", "PYTHONPATH"]
+
+    cmd += [
+        "--", python_exe, f"{mount}/src/packaging/build.py",
+        "--assets", f"{mount}/assets",
+        "--speech", f"{mount}/speech",
+        "--separator", f"{mount}/separator",
+    ]
+    if args.tag:
+        cmd += ["--tag", args.tag]
+    return cmd
+
+
 def main() -> int:
+    os.environ["TZ"] = "UTC"
+    if hasattr(time, "tzset"):
+        time.tzset()
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--assets", type=Path, required=True, help="folder with d3d9.dll and lettering.zip")
     parser.add_argument("--speech", type=Path, required=True, help="the speech model folder (voices/phones.py MODEL)")
@@ -268,6 +357,11 @@ def main() -> int:
                         help="the Dream voice separator's folder (voices/separation.py MODEL)")
     parser.add_argument("--tag", help="the release tag (for example v0.1.0); it must match the version in pyproject.toml")
     args = parser.parse_args()
+    if (not WINDOWS and not os.environ.get("WOZMOD_IN_BWRAP")
+            and os.environ.get("WOZMOD_NO_BWRAP") != "1" and shutil.which("bwrap")):
+        os.execvp("bwrap", _bwrap_command(args))
+    host_home = os.environ.pop("WOZMOD_BUILD_HOME", None)
+    host_user = os.environ.pop("WOZMOD_BUILD_USER", None)
     version = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
     if args.tag and args.tag != f"v{version}":
         raise SystemExit(f"tag {args.tag} does not match version {version} in pyproject.toml")
@@ -333,6 +427,9 @@ def main() -> int:
     write_step_keys(stage)
     zip_path = OUT / f"{name}.zip"
     write_release_zip(stage, zip_path)
+    if issues := release_check.check_release_zip(zip_path, home=host_home, user=host_user):
+        zip_path.unlink()
+        raise SystemExit("the release zip failed build hygiene checks:\n" + "\n".join(f"  - {item}" for item in issues))
     if WINDOWS and (wrong := windows_imports.missing(zip_path) | windows_imports.differing(zip_path)):
         zip_path.unlink()
         raise SystemExit("the zip's libraries would not all load with its own DLLs (a DLL one imports is not where "

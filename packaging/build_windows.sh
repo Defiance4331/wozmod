@@ -14,6 +14,7 @@
 # Downloads are pinned: Python below, packages in uv.lock (with hashes). ffmpeg is our own build (packaging/ffmpeg/), the
 # proven program in the main checkout's work/release-assets/, checked against packaging/pins.json.
 set -euo pipefail
+export TZ=UTC
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 
@@ -182,3 +183,9 @@ print(os.environ.get(sys.argv[1]) or checkout.inputs().get(sys.argv[1], ""))' "$
 done
 wine "$PY" packaging/build.py --assets "$(winpath "$ASSETS")" --speech "$(winpath "$SPEECH")" \
   --separator "$(winpath "$SEPARATOR")"
+VERSION=$(python3 -c "import tomllib; print(tomllib.load(open('$ROOT/pyproject.toml', 'rb'))['project']['version'])")
+ZIP="$ROOT/build/packaging/wozmod-${VERSION}-windows.zip"
+if ! python3 -I "$ROOT/packaging/release_check.py" "$ZIP"; then
+  rm -f "$ZIP"
+  exit 1
+fi

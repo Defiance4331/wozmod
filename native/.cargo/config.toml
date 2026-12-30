@@ -10,3 +10,6 @@ rustc-wrapper = ".cargo/remap-paths.sh"
 # before the wrapper, which a target folder would otherwise keep with the old paths in it. Rename it whenever the
 # wrapper's flags change.
 rustflags = ["--cfg", "wozmod_paths_remapped"]
+
+[target.x86_64-pc-windows-gnu]
+rustflags = ["--cfg", "wozmod_paths_remapped", "-C", "link-arg=-Wl,--no-insert-timestamp"]

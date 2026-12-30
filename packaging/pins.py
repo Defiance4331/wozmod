@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -47,6 +48,8 @@ def write_assets(dll: Path, lettering: Path) -> None:
 
 def release_assets() -> Path:
     """The main checkout's work/release-assets/, from it or any linked worktree (tools/checkout.py)."""
+    if override := os.environ.get("WOZMOD_RELEASE_ASSETS"):
+        return Path(override)
     sys.path.insert(0, str(ROOT / "tools"))
     from checkout import work
 

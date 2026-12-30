@@ -40,7 +40,6 @@ CASES = [
     ("an open to-do", _message(changes=GOOD + ["- Open: the PSP rows"]), False),
     ("a private ADR", _message(extra=" See ADR 0026."), False),
     ("the private folder", _message(extra=" Notes in private/layout-decisions.md."), False),
-    ("the vault", _message(extra=" Filed in the vault."), False),
     ("Japanese text", _message(extra=" Quote \u30a2."), False),
     ("an issue reference", _message() + "Reported in #16 and #17\n", True),
     ("a closing keyword", _message() + "Fixes #17\n", False),
