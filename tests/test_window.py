@@ -571,11 +571,13 @@ def test_the_scroll_bar_shows_only_while_the_content_does_not_fit(shown):
     """Bug: a scroll bar that never hides changes the window's look, or one that never shows leaves no way down."""
     win, root = shown
     root.deiconify()
-    _wait(root, lambda: root.winfo_height() == win.frame.winfo_reqheight())
+    _wait(root, lambda: root.winfo_viewable() and root.winfo_height() > 1
+          and root.winfo_height() == win.frame.winfo_reqheight())
     assert not win.scrollbar.winfo_manager()
-    root.geometry(f"{root.winfo_width()}x300")
+    width, height = root.winfo_width(), root.winfo_height()
+    root.geometry(f"{width}x300")
     _wait(root, lambda: win.scrollbar.winfo_manager() == "grid")
-    root.geometry(f"{root.winfo_width()}x{win.frame.winfo_reqheight() + 50}")
+    root.geometry(f"{width}x{height}")
     _wait(root, lambda: not win.scrollbar.winfo_manager())
 
 

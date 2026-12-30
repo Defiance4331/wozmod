@@ -114,10 +114,14 @@ def test_programs_start_without_a_console_of_their_own():
     """Bug: the DETACHED_PROCESS flag is dropped (or a caller's creationflags replace it), so the setup window opens
     a console window for each ffmpeg run, decryption program and build worker. The control, a start without the adapter,
     shows that the check can see a console."""
-    plain = subprocess.run([sys.executable, "-c", CONSOLE], capture_output=True, encoding="utf-8", check=True)
-    hidden = platform.run_hidden([sys.executable, "-c", CONSOLE], capture_output=True, encoding="utf-8", check=True,
+    # Run the base interpreter directly: on Windows a venv's Scripts/python.exe is a redirector shim that spawns the
+    # real python.exe without DETACHED_PROCESS, allocating a new console for the child:
+    # https://docs.python.org/3/library/venv.html
+    python = getattr(sys, "_base_executable", sys.executable)
+    plain = subprocess.run([python, "-c", CONSOLE], capture_output=True, encoding="utf-8", check=True)
+    hidden = platform.run_hidden([python, "-c", CONSOLE], capture_output=True, encoding="utf-8", check=True,
                                  creationflags=subprocess.CREATE_NEW_PROCESS_GROUP)
-    tree = platform.ProcessTree([sys.executable, "-c", CONSOLE], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+    tree = platform.ProcessTree([python, "-c", CONSOLE], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                 encoding="utf-8")
     try:
         started = tree.communicate(timeout=30)[0]

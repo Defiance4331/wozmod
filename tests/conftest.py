@@ -38,7 +38,8 @@ tempfile.tempdir = None
 C_LIBRARY = "C logic compiled for the host with cc; the Wine stand-in exes cover the DLL on Windows"
 FONT_PYTHON = ("draws with the font Python (the pinned renderer, tools/sdk/prepare-renderer), a developer tool; "
                "players get what it draws in lettering.zip")
-LINUX_FIXTURES = {"c_library": C_LIBRARY, "font_python": FONT_PYTHON}
+WINE_PREFIX = "runs stand-in Windows programs under Wine on Linux"
+LINUX_FIXTURES = {"c_library": C_LIBRARY, "font_python": FONT_PYTHON, "wine_prefix": WINE_PREFIX}
 REAL_WINDOWS = sys.platform == "win32" and not hasattr(ctypes.CDLL("ntdll"), "wine_get_version")
 SYSTEM_MARKS = {"linux_only": (sys.platform == "linux", "Linux only"),
                 "real_windows": (REAL_WINDOWS, "Windows only, not Wine")}
