@@ -24,8 +24,8 @@ All notable changes to wozmod are listed here, newest first.
   Switch Pro, Joy-Con and similar controllers.
 - Much sharper English lettering on menus, the HUD, stage names, chapters, battle popups, item pickups and
   completion badges, so everything stays crisp on large screens.
-- Updated officer banners and Dream cards with untouched Warriors Orochi 2 portraits (or PSP renders for
-  officers missing from Warriors Orochi 2) and sharp names on top. Mode, VS and kingdom emblem plates keep their
+- Updated officer banners and Dream cards with original Warriors Orochi 2 portraits (or PSP portraits for
+  officers not in Warriors Orochi 2) and sharp names on top. Mode, VS and kingdom emblem plates keep their
   original art.
 - With English text enabled, finishing a Warriors Orochi 1 or 2 story plays that game's English credits.
   Orochi's own ending keeps the Musou Orochi Z credits.
@@ -38,7 +38,7 @@ All notable changes to wozmod are listed here, newest first.
   mapped manually. Each controller is tracked separately when switching button prompts or reconnecting.
 - Menus use sharper artwork without bloating load times or memory.
 - Crowded battles use less memory and take less work to draw, especially with Full+ enabled.
-- Release downloads are smaller, installing is much faster, and Linux releases now run on older Linux systems.
+- Installing is much faster, and Linux releases now run on older Linux systems.
 - Updates are faster too: matching text, art, voices and movies are kept in place, and missing or damaged files
   are repaired automatically.
 
@@ -46,11 +46,13 @@ All notable changes to wozmod are listed here, newest first.
 
 - Night skies stay dark during the opening flyover with bloom enabled, including at Chi Bi
   ([#34](https://github.com/Defiance4331/wozmod/issues/34)).
-- Fixed crashes when one projectile triggers another and when the game uses more than 2 GB of memory
-  under Proton.
-- If a group of patches fails to load, wozmod rolls back changes in that group and reports the problem.
-- Hair and cloth keep moving through frame drops. Pausing above 60 FPS fades the screen to black.
-- Removed an extra frame of input delay for controllers and keyboards in both English and Japanese modes.
+- Chained projectiles and battles using more than 2 GB of memory under Proton no longer crash the game.
+- If part of the mod fails to apply at startup, wozmod undoes that part cleanly instead of leaving it
+  half-applied and notes what went wrong in the bug report.
+- Hair, plumes and capes swing smoothly through frame drops and above 60 FPS instead of streaking or snapping
+  straight.
+- Pausing and finishing a battle above 60 FPS fade smoothly to black instead of cutting straight to the menu.
+- Controller and keyboard inputs respond one frame sooner in both English and Japanese modes.
 - During True Musou close-ups, officers grip their weapon handles cleanly instead of missing the handle or
   clipping their fingers through it, including two of Gyūki's club handles. Every other move keeps its original
   animation.
