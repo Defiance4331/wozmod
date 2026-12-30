@@ -104,7 +104,7 @@ print(digest.hexdigest())
 if [ ! -f "$WORK/native.stamp" ] || [ "$(cat "$WORK/native.stamp")" != "$NATIVE_KEY" ] || ! compgen -G "$WORK/wheels/*.whl" >/dev/null; then
   rustup target add x86_64-pc-windows-gnu >/dev/null
   rm -f "$WORK"/wheels/*.whl
-  (cd "$ROOT/native" && CARGO_TARGET_DIR=$WORK/cargo-target \
+  (cd "$ROOT/native" && CARGO_TARGET_DIR=$WORK/cargo-target RUSTC_WRAPPER="$ROOT/native/.cargo/remap-paths.sh" \
     uvx --from "$MATURIN" maturin build --release --target x86_64-pc-windows-gnu -o "$WORK/wheels")
   wine "$PY" -m pip install -q --force-reinstall --no-deps "$(winpath "$(ls "$WORK"/wheels/*.whl)")"
   printf '%s\n' "$NATIVE_KEY" > "$WORK/native.stamp"
