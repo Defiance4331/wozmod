@@ -62,6 +62,7 @@ def test_failure_never_exports_exception_or_paths(tmp_path, monkeypatch):
     assert "check" in text and "permission" in text and "UNTRUSTED_TEXT" not in text
     reports.failure("install", ["check"], InstallError(f"{INPUTS['game'].label}: UNTRUSTED_TEXT movie200: another mod changed"))
     text = reports.read(None, "setup")
+    assert (tmp_path / "setup-failure.txt").read_text(encoding="ascii") == text
     assert "input=game" in text and "changed-movie200" in text and "UNTRUSTED_TEXT" not in text
     (tmp_path / "failure.txt").write_text("install check UNTRUSTED_TEXT", encoding="ascii")
     assert not reports.read(None, "setup")
@@ -87,3 +88,28 @@ def test_private_request_can_be_cancelled_without_reading_a_dump(tmp_path, monke
     assert not reports.read(tmp_path, "private")
     assert main(["private-dump", "--cancel"]) == 0
     assert not marker.exists() and dump.read_bytes() == b"UNTRUSTED_TEXT"
+
+
+def test_menu_and_results_survive_without_a_stage_and_torn_transitions_stay_private(tmp_path):
+    folder = tmp_path / "wozmod"
+    folder.mkdir()
+    data = bytearray(400 * 64)
+
+    def put(slot, seq, ms, kind, fields, complete=True):
+        struct.pack_into("<16I", data, slot * 64, seq, ms, kind, *fields, *[0] * (12 - len(fields)), seq if complete else 0)
+
+    put(0, 1, 0, 1, [0x574f5a01, 0, 4, 0, 1, 2026, 12, 5, 14, 30, 10, 125])
+    put(5, 12, 61000, 6, [10, 2, 0xffffffff])
+    put(272, 2, 30, 19, [0xffffffff, 0, 0, 0xffffffff])
+    put(273, 3, 1000, 30, [7, 1920, 1080, 1, *[0] * 7, 1])
+    put(274, 4, 50000, 17, [2, 98765], complete=False)
+    put(275, 11, 61000, 19, [2, 10, 2, 0xffffffff, *[0] * 7, 3])
+    (folder / "session.bin").write_bytes(data)
+    text = reports.read(tmp_path, "session")
+    assert "Started 2026-12-05 14:30:10.125 UTC" in text and "Last recorded scene: Results" in text
+    assert text.index("00:00:00  Menus") < text.index("Display 1920 x 1080") < text.index("00:01:01  Results")
+    assert "98765" not in text and "4294967295" not in text
+    assert "1920" not in reports.read(tmp_path, "session", hardware=False)
+    assert "Results" not in reports.read(tmp_path, "session", gameplay=False)
+    (folder / "session.bin").write_bytes(data[:-1])
+    assert not reports.read(tmp_path, "session")

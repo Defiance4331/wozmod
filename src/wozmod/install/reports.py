@@ -42,9 +42,13 @@ _FIELDS = {
     27: "prompt family",
     28: "line_loaded stage line tick",
     29: "last_graphics_failure operation result frame",
+    30: "setting key value height mode",
 }
+_SCENES = {0: "Menus", 1: "Loading", 2: "Battle", 3: "Leaving battle", 6: "Battle event",
+           7: "Pause menu", 10: "Results / post-battle menus"}
 _ROW = struct.Struct("<16I")
-_SIZE = 272 * _ROW.size
+_LEGACY_SIZE = 272 * _ROW.size
+_SIZE = 400 * _ROW.size
 _REASONS = {
     "permission": "Setup was denied access to a file or folder.",
     "missing": "A required file or folder was missing.",
@@ -89,8 +93,13 @@ def failure(action: str, running: list[str], error: Exception) -> None:
     try:
         target = remembered.settings_path().with_name("failure.txt")
         target.parent.mkdir(parents=True, exist_ok=True)
-        with replacing(target) as temp:
-            temp.write_text(" ".join([__version__, action, why, *steps, *roles]), encoding="ascii")
+        data = " ".join([__version__, action, why, *steps, *roles]).encode("ascii")
+        report = _setup(data)
+        if report:
+            with replacing(target) as temp:
+                temp.write_bytes(data)
+            with replacing(target.with_name("setup-failure.txt")) as temp:
+                temp.write_text(report, encoding="utf-8")
     except OSError:
         pass
 
@@ -141,6 +150,16 @@ def _describe(kind: int, values: list[int]) -> str:
             actor = ids[slot] if slot < 3 else "?"
             return "/".join(map(str, ids)) + f" active={actor}"
         return f"team stage={values[0]} P1={roster(1)} P2={roster(5)}"
+    if kind == 30:
+        key, value, height, mode = values[:4]
+        if key == 3 and not value:
+            return "Frame rate set to monitor refresh"
+        if key == 7:
+            return f"Display {value} x {height}, mode {mode}"
+        settings = ("Japanese text", "Japanese voices", "Field of view (%)", "Frame rate", "VSync",
+                    "Full+ characters", "Full+ distance", "Display", "Camera fix")
+        if key < len(settings):
+            return f"{settings[key]} set to {value}"
     if kind == 23:
         return f"menu input site game +{values[0]:#x}"
     if kind == 16:
@@ -149,10 +168,10 @@ def _describe(kind: int, values: list[int]) -> str:
 
 
 def _scene(state: list[int], team: list[int] | None) -> list[str]:
-    scene = {2: "Battle", 6: "Battle event", 7: "Pause menu"}.get(state[0])
+    scene = _SCENES.get(state[0], f"Scene {state[0]}")
     stage = state[2]
-    if not scene or stage == 0xffffffff:
-        return []
+    if stage == 0xffffffff:
+        return [f"Last recorded scene: {scene}"]
     lines = [f"Last recorded scene: {scene}, stage {stage}"]
     if team and team[0] == stage:
         for player, start in enumerate((1, 5), 1):
@@ -205,7 +224,7 @@ def read(game: Path | None, session: str, *, hardware: bool = True, gameplay: bo
         return ""
     if session == "setup":
         return _setup(data) if len(data) <= 256 else ""
-    if len(data) != _SIZE:
+    if len(data) not in (_LEGACY_SIZE, _SIZE):
         return ""
     header, *rows = _ROW.iter_unpack(data)
     if header[0] != 1 or header[2:4] != (1, 0x574f5a01):
@@ -213,13 +232,19 @@ def read(game: Path | None, session: str, *, hardware: bool = True, gameplay: bo
     if header[-1] != 1:
         return ""
     version = ".".join(map(str, header[4:7]))
-    lines, events = [], []
+    lines, events, transitions = [], [], []
     snapshots = {}
-    fixed = {13: 29, 15: 22}
+    fixed = {13: 29, 14: None, 15: 22}
     lost = count = 0
     outcome = "running or exit unconfirmed"
     for slot, (seq, ms, kind, *v, end) in enumerate(rows, 1):
         if not seq and not end:
+            continue
+        if kind == 30 and (not gameplay or not hardware):
+            continue
+        if slot >= 272:
+            if gameplay and seq and seq == end and kind in (14, 16, 17, 18, 19, 20, 23, 25, 30):
+                transitions.append((v[11], ms, kind, v))
             continue
         if seq != end or kind not in {*_FIELDS, 9} or (slot < 16 and kind != fixed.get(slot, slot + 1)
                                                       or slot >= 16 and (kind < 14 or kind in (22, 29))):
@@ -236,7 +261,28 @@ def read(game: Path | None, session: str, *, hardware: bool = True, gameplay: bo
         if slot < 16:
             snapshots[kind] = (ms, v)
         (lines if slot < 16 else events).append((seq, f"+{ms}ms {_describe(kind, v)}"))
-    result = [*_summary(snapshots, outcome), "", DETAILS,
+    timeline = []
+    if len(data) == _SIZE:
+        year, month, day, hour, minute, second, millis = header[8:15]
+        timeline.append(f"Started {year:04}-{month:02}-{day:02} {hour:02}:{minute:02}:{second:02}.{millis:03} UTC")
+    if transitions:
+        timeline.extend(("", "Timeline (elapsed)", "00:00:00  Startup"))
+        following = 0
+        for index, ms, kind, values in sorted(transitions):
+            if index > following:
+                timeline.append(f"... {index - following} transitions omitted ...")
+            following = index + 1
+            seconds = ms // 1000
+            stamp = f"{seconds // 3600:02}:{seconds // 60 % 60:02}:{seconds % 60:02}"
+            event = _describe(kind, values)
+            if kind == 17:
+                event = f"Settings, row {values[1]}"
+            elif kind == 19:
+                event = f"{_SCENES.get(values[1], 'Scene')} ({values[1]}), mode {values[2]}"
+                if values[3] != 0xffffffff:
+                    event += f", stage {values[3]}"
+            timeline.append(f"{stamp}  {event}")
+    result = [*_summary(snapshots, outcome), *timeline, "", DETAILS,
               f"wozmod {version} | DLL checksum {header[7]:08x} | {outcome}", *(line for _, line in sorted(lines)),
               "", f"Recent events (overwritten at least {max(0, count - 256)}, incomplete {lost})",
               *(line for _, line in sorted(events))]

@@ -2704,6 +2704,7 @@ static void language_input(u32 row, u32 repeat)
     if (INPUT_BLOCKED || row >= rows || !(repeat & 0x0C))
         return;
     *value ^= 1;
+    EVENT(SETTING_CHANGE, row ? SET_VOICE : SET_TEXT, *value);
     WritePrivateProfileStringW(L"language", row ? L"voice" : L"text", *value ? L"japanese" : L"english",
                                path(name, L"settings.ini"));
     GAME_SOUND(1, 0, 0x2CDC, 0x2CDC, 0x1000);
@@ -2764,6 +2765,7 @@ static void fov_input(u32 repeat)
         return;
     value[0] = '0' + fov / 100, value[1] = '0' + fov / 10 % 10, value[2] = '0' + fov % 10;
     WritePrivateProfileStringW(L"camera", L"fov", value, path(name, L"settings.ini"));
+    EVENT(SETTING_CHANGE, SET_FOV, fov);
     GAME_SOUND(1, 0, 0x2CDC, 0x2CDC, 0x1000);
 }
 
@@ -4183,6 +4185,7 @@ static void moving_fix_input(u32 repeat)
         return;
     moving_fix = !!(repeat & 0x08);
     WritePrivateProfileStringW(L"camera", L"moving_fix", moving_fix ? L"on" : L"off", path(name, L"settings.ini"));
+    EVENT(SETTING_CHANGE, SET_CAMERA, moving_fix);
     GAME_SOUND(1, 0, 0x2CDC, 0x2CDC, 0x1000);
 }
 #endif
@@ -4513,6 +4516,7 @@ static void fps_input(u32 repeat)
     else
         lstrcpyW(value, L"monitor");
     WritePrivateProfileStringW(L"display", L"fps", value, path(name, L"settings.ini"));
+    EVENT(SETTING_CHANGE, SET_FPS, r);
     GAME_SOUND(1, 0, 0x2CDC, 0x2CDC, 0x1000);
     if (!present_windowed)
         DISPLAY_APPLY((void *)DISPLAY_SETUP);
@@ -4526,6 +4530,7 @@ static void vsync_input(u32 repeat)
         return;
     vsync = !!(repeat & 0x08);
     WritePrivateProfileStringW(L"display", L"vsync", vsync ? L"on" : L"off", path(name, L"settings.ini"));
+    EVENT(SETTING_CHANGE, SET_VSYNC, vsync);
     GAME_SOUND(1, 0, 0x2CDC, 0x2CDC, 0x1000);
     DISPLAY_APPLY((void *)DISPLAY_SETUP);
     monitor_hz = monitor_refresh();
@@ -5720,6 +5725,7 @@ static int full_plus_step(int increase, u8 level, int *enabled, const WCHAR *key
     if (*enabled != all) {
         WCHAR name[MAX_PATH];
         *enabled = all;
+        EVENT(SETTING_CHANGE, enabled == &all_characters ? SET_CHARACTERS : SET_DISTANCE, all);
         WritePrivateProfileStringW(L"display", key, all ? L"1" : NULL, path(name, L"settings.ini"));
         if (same_byte)
             ((void (*)(int, int, int, int, int))0x512EB0)(1, 0, 0x2CDC, 0x2CDC, 0x1000);
@@ -6555,6 +6561,7 @@ static void display_save(void)
                                              [BORDERLESS] = L"borderless"};
     WCHAR name[MAX_PATH], value[16];
     size_name(value, size_at);
+    EVENT(SETTING_CHANGE, SET_DISPLAY, display_sizes[size_at][0], display_sizes[size_at][1], display_mode);
     WritePrivateProfileStringW(L"display", L"size", value, path(name, L"settings.ini"));
     if (display_mode != MODE_FROM_SAVE)
         WritePrivateProfileStringW(L"display", L"mode", mode_name[display_mode], name);
@@ -7643,7 +7650,7 @@ BOOL WINAPI DllMain(HINSTANCE self, DWORD reason, LPVOID reserved)
         char line[96];
         if (free_space_line(line))
             note_text(line);
-        SNAP(CLOSED, reserved ? 2 : 1, history_count);
+        incident_close(reserved ? 2 : 1);
         note_value(EXIT_LINE, reserved ? 2 : 1);
     }
     return TRUE;

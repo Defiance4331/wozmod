@@ -205,12 +205,16 @@ def test_uninstall_leaves_the_stock_folder_and_only_the_files_the_game_wrote_whe
         "wozmod/table.bin": hashlib.sha256(b"table").hexdigest(),
     } == files
     written = {"wozmod/settings.ini": b"player settings", "wozmod/runtime.log": b"log", "wozmod/runtime.crash.log": b"log"}
+    written.update({"wozmod/reports/latest.txt": b"latest", "wozmod/reports/HOW TO REPORT A BUG.txt": b"guide",
+                    "wozmod/reports/history/run-20000101-123456-789.txt": b"older"})
+    (game / "wozmod/reports/history").mkdir(parents=True)
     for name, data in written.items():
         (game / name).write_bytes(data)
+    install(game, _inputs(tmp_path), log=lambda _: None)
 
     assert uninstall(game, log=lambda _: None, keep_settings=keep_settings) == {}
 
-    assert _tree(game) == (before | {"wozmod": None} | written if keep_settings else before)
+    assert _tree(game) == (before | {"wozmod": None, "wozmod/reports": None, "wozmod/reports/history": None} | written if keep_settings else before)
 
 
 def test_the_version_in_the_code_is_the_version_of_the_release():
@@ -405,3 +409,13 @@ def test_a_wrong_donor_archive_ends_the_art_stage_with_an_install_error_naming_i
     with pytest.raises(InstallError) as caught:
         installer._menu_art(tmp_path / "game", donors.root, bundle, tmp_path / "art", tmp_path / "out", 1)
     assert str(caught.value) == f"Menu art: {title} disc: Wrong donor member hash: linkdata_ens.lnk"
+
+def test_history_never_claims_a_players_own_file(game, ok_inputs, tmp_path):
+    install(game, _inputs(tmp_path), log=lambda _: None)
+    note = game / "wozmod/reports/history/run-my-notes.txt"
+    note.parent.mkdir(parents=True)
+    note.write_bytes(b"keep")
+    with pytest.raises(InstallError, match="run-my-notes"):
+        install(game, _inputs(tmp_path), log=lambda _: None)
+    uninstall(game, log=lambda _: None, keep_settings=False)
+    assert note.read_bytes() == b"keep"

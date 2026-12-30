@@ -226,20 +226,12 @@ normal `Full` setting so it still loads without the mod.
   turning your controller into an Xbox controller. Turn Steam Input off for
   this game to see the matching icons, or leave it on if you prefer Steam's
   settings.
-- **Reporting a bug or crash.** In setup, select the game folder and click
-  **Report a problem**. Pick the affected run or the last setup failure.
-  Review the summary and scroll down for technical details. You can omit
-  hardware and gameplay details from both sections before you save.
-  Attach just the saved text file to your issue and say what went
-  wrong and what you expected. Nothing is uploaded automatically.
-  Keep raw logs, saves and memory dumps private.
-
-The latest run can still be open. An unconfirmed exit can mean the game
-was closed from outside. After restarting, check the previous crash or
-unconfirmed exit. The game keeps one local record of each kind and the
-previous normal exit. Each holds at most 256 recent events plus summaries.
-Older versions cannot produce these reports. Setup failures are kept
-separately on this computer.
+- **Reporting a bug or crash.** Close the game, or restart it once after
+  a crash or forced exit. Open `wozmod\reports` in the game folder.
+  Review the relevant text file and attach it to a
+  [bug report](https://github.com/Defiance4331/wozmod/issues/new/choose).
+  [How to report a bug](docs/reporting-bugs.md) shows which file to use,
+  including when setup fails. Nothing uploads automatically.
 
 To preview from the terminal, run `wozmod report --game GAME_FOLDER`.
 Choose `--session previous`, `--session fault`, or `--session unfinished`

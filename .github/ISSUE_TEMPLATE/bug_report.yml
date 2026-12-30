@@ -1,0 +1,64 @@
+name: Bug report
+description: Report a crash, setup problem or unexpected behaviour.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug! Please [search existing issues](https://github.com/Defiance4331/wozmod/issues) and check the [latest release](https://github.com/Defiance4331/wozmod/releases/latest) first. File one bug per issue.
+
+        [How to find and attach your report](https://github.com/Defiance4331/wozmod/blob/main/docs/reporting-bugs.md)
+  - type: input
+    id: version
+    attributes:
+      label: Which wozmod version and operating system are you using?
+      placeholder: e.g. v0.4.0 on Windows 11, or Fedora with Wine
+    validations:
+      required: true
+  - type: textarea
+    id: observed
+    attributes:
+      label: What happened?
+      description: Screenshots or a short video help with visual problems. Check them for personal information first.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+    validations:
+      required: true
+  - type: input
+    id: location
+    attributes:
+      label: Where did it happen?
+      description: Give the setup step, menu, movie or battle location. Include the approximate time into the session if known.
+      placeholder: About two minutes in, while changing display settings
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we reproduce it?
+      description: List what you did in order. If you are unsure, describe the last things you remember doing.
+    validations:
+      required: true
+  - type: dropdown
+    id: frequency
+    attributes:
+      label: How often does it happen?
+      options:
+        - Every time
+        - Sometimes
+        - Only once
+        - Unsure
+    validations:
+      required: true
+  - type: textarea
+    id: report
+    attributes:
+      label: Reviewed text report
+      description: |
+        Drag the relevant .txt file here or explain why it is unavailable. [Find the right report](https://github.com/Defiance4331/wozmod/blob/main/docs/reporting-bugs.md).
+        Issues are public. Review the file before attaching it. Keep logs, binary files, saves and memory dumps private.
+    validations:
+      required: true

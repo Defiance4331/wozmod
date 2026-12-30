@@ -27,6 +27,23 @@ RUNTIME_FILES = ("wozmod/settings.ini", "wozmod/runtime.log", "wozmod/runtime.cr
                  "wozmod/session.bin", "wozmod/previous.bin", "wozmod/fault.bin", "wozmod/unfinished.bin")
 
 
+def _runtime_files(game: Path) -> set[str]:
+    """Include only names reserved for reports, without following redirected folders on removal."""
+    names = set(RUNTIME_FILES)
+    reports = game / "wozmod/reports"
+    history = reports / "history"
+    for folder in (reports.parent, reports, history):
+        if folder.is_symlink() or folder.is_junction():
+            return set() if folder == reports.parent else names
+        if folder == reports:
+            names.update(f"wozmod/reports/{name}" for name in (
+                "HOW TO REPORT A BUG.txt", "latest.txt", "last-crash.txt", "last-unconfirmed-exit.txt", "writing.tmp"))
+    if history.is_dir():
+        names.update(path.relative_to(game).as_posix() for path in history.iterdir()
+                     if re.fullmatch(r"run-[0-9]{8}-[0-9]{6}-[0-9]{3}\.txt", path.name) and path.is_file())
+    return names
+
+
 _MOD_PATH = re.compile(r"d3d9\.dll|wozmod(/[A-Za-z0-9_][A-Za-z0-9_.-]*)+")
 
 
@@ -465,8 +482,10 @@ def uninstall(game: Path, keep_settings: bool = True, log=print) -> dict[str, st
     else:
         (game / MANIFEST).unlink()
     if not keep_settings:
-        for name in RUNTIME_FILES:
+        runtime = _runtime_files(game)
+        for name in runtime:
             (game / name).unlink(missing_ok=True)
+        _prune(game, runtime)
         log("removed your wozmod settings")
     _prune(game, [*files, MANIFEST])
     log(f"removed {len(files) - len(changed)} of {len(files)} installed files")
@@ -767,8 +786,9 @@ def install(game: Path, inputs: dict[str, Path], force: bool = False, log=print,
     if state == "downgrade" and not force:
         raise InstallError(f"wozmod {found or 'of an unknown version'} is installed in {game}. This is wozmod "
                            f"{VERSION}, so installing would go back to an older version. Pass --force to do that")
+    known = {*old, MANIFEST, *_runtime_files(game)}
     foreign = [p.relative_to(game).as_posix() for p in [game / "d3d9.dll", *(game / "wozmod").rglob("*")]
-               if p.is_file() and p.relative_to(game).as_posix() not in {*old, MANIFEST, *RUNTIME_FILES}]
+               if p.is_file() and p.relative_to(game).as_posix() not in known]
     if foreign:
         raise InstallError("these files were not written by the installer; move them away first:\n"
                            + "\n".join(foreign))
