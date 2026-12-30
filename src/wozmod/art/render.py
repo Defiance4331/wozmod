@@ -23,6 +23,7 @@ from .bundle import unique_object, write_bundle
 
 RECIPE = build.REPO / "data/art/lettering.json"
 RECIPE_VERSION = 2
+BATCH_SHARD = 24
 TEXT_SOURCES = (build.REPO / "data/art/menu_textures.json",
                 build.REPO / "data/art/menu_visuals.json",
                 build.REPO / "data/art/hires_extra.json")
@@ -267,11 +268,17 @@ def _render_full(producer, request: dict, folder: Path) -> tuple[Image.Image, di
         return image.convert("L"), {}
 
 
-def _render_batch(producer, requests: dict[str, dict], kind: str) -> dict[str, tuple]:
+def _batch_shards(requests: dict[str, dict], kind: str, jobs: int) -> list[tuple[str, list[tuple[str, dict]]]]:
     ordered = [(identity, {name: value for name, value in request.items() if name != "kind"})
                for identity, request in sorted(requests.items()) if request["kind"] == kind]
     if not ordered:
-        return {}
+        return []
+    ordered.sort(key=lambda item: (str(item[1].get("family") or item[1].get("style") or ""), item[0]))
+    shards = min(jobs, max(1, (len(ordered) + BATCH_SHARD - 1) // BATCH_SHARD))
+    return [(kind, ordered[index::shards]) for index in range(shards)]
+
+
+def _render_batch_shard(producer, kind: str, ordered: list[tuple[str, dict]]) -> dict[str, tuple]:
     drawn = getattr(producer, kind)([request for _, request in ordered])
     return {identity: layer for (identity, _), layer in zip(ordered, drawn, strict=True)}
 
@@ -301,18 +308,27 @@ def render(bundle: str | Path, jobs: int | None = None,
             layers = {identity: layer for identity in drawn if (layer := store.get(identity)) is not None}
             drawn = {identity: request for identity, request in drawn.items() if identity not in layers}
 
-        batch_kinds = ("native", "serif", "action", "ff")
+        batch_kinds = ("ff", "native", "serif", "action")
 
-        def draw(item: str) -> dict[str, tuple]:
-            if item.startswith("batch:"):
-                return _render_batch(producer, drawn, item.removeprefix("batch:"))
-            return {item: _render_full(producer, drawn[item], folder)}
+        def draw(item: tuple) -> tuple[str, object]:
+            tag = item[0]
+            if tag == "batch":
+                return "layers", _render_batch_shard(producer, item[1], item[2])
+            if tag == "outlines":
+                return "outlines", (store.outlines(lambda: producer.outlines(folder))
+                                    if store else producer.outlines(folder))
+            identity = item[1]
+            return "layers", {identity: _render_full(producer, drawn[identity], folder)}
 
-        full = [identity for identity, request in drawn.items() if request["kind"] not in batch_kinds]
-        batches = [f"batch:{kind}" for kind in batch_kinds
-                   if any(request["kind"] == kind for request in drawn.values())]
-        for part in ordered_map(draw, [*full, *batches], jobs):
-            layers.update(part)
+        batches = [("batch", kind, shard) for kind in batch_kinds
+                   for kind, shard in _batch_shards(drawn, kind, jobs)]
+        full = [("full", identity) for identity, request in drawn.items() if request["kind"] not in batch_kinds]
+        outlines = None
+        for tag, payload in ordered_map(draw, [*batches, ("outlines",), *full], jobs):
+            if tag == "outlines":
+                outlines = payload
+            else:
+                layers.update(payload)
         if store:
             for identity in drawn:
                 store.put(identity, layers[identity])
@@ -329,8 +345,8 @@ def render(bundle: str | Path, jobs: int | None = None,
                   for identity, (image, metrics) in layers.items()}
         if set(layers) != set(requests):
             raise ValueError("rendered lettering layers do not match the recipe")
-        outlines = store.outlines(lambda: producer.outlines(folder)) if store else producer.outlines(folder)
-        write_bundle(output, layers, recipe_sha256, frozenset() if full_width else metrics_only, outlines=outlines)
+        write_bundle(output, layers, recipe_sha256, frozenset() if full_width else metrics_only,
+                     outlines=outlines, jobs=jobs)
     return {"layers": len(requests), "drawn": len(drawn), "bytes": output.stat().st_size,
             "seconds": time.perf_counter() - started}
 

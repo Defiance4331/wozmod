@@ -1,6 +1,7 @@
 """Release builds use host GCC with AlmaLinux 8 headers, startup objects and libraries."""
 
 import hashlib
+import inspect
 import os
 import re
 import shutil
@@ -30,8 +31,23 @@ def package(name: str, digest: str) -> Path:
     return path
 
 
+def sdk_key(sdk: Path) -> str:
+    """Content key for the target SDK and host compiler toolchain."""
+    digest = hashlib.sha256(str(sdk.resolve()).encode("utf-8"))
+    digest.update(Path(__file__).with_name("alma8-sha256.txt").read_bytes())
+    digest.update(inspect.getsource(prepare).encode("utf-8"))
+    for tool in ("/usr/bin/gcc", "/usr/bin/ld"):
+        digest.update(subprocess.check_output([tool, "--version"]))
+    return digest.hexdigest()
+
+
 def prepare(sdk: Path) -> Path:
-    """Recreate the target from verified RPMs. Never run the RPMs' programs or scriptlets."""
+    """Recreate the target from verified RPMs when its key changed. Never run the RPMs' programs or scriptlets."""
+    stamp = sdk_key(sdk)
+    marker = sdk / ".sdk-key"
+    compiler = sdk / "bin/gcc"
+    if marker.is_file() and compiler.is_file() and marker.read_text(encoding="utf-8") == stamp:
+        return compiler
     if sdk.exists():
         shutil.rmtree(sdk)
     sdk.mkdir(parents=True)
@@ -41,7 +57,6 @@ def prepare(sdk: Path) -> Path:
                         "-s", r",^\./lib64/,./usr/lib64/,"], check=True)
     (sdk / "lib64").symlink_to("usr/lib64")
     # GCC 16 links libatomic by itself, the host's here: https://gcc.gnu.org/gcc-16/changes.html
-    compiler = sdk / "bin/gcc"
     compiler.parent.mkdir()
     compiler.write_text("""#!/bin/sh
 sdk=$(dirname "$0")/..
@@ -49,13 +64,14 @@ exec /usr/bin/gcc -fno-link-libatomic --sysroot="$sdk" \\
     -B"$sdk/usr/lib/gcc/x86_64-redhat-linux/8/" -B"$sdk/usr/lib64/" -march=x86-64 "$@"
 """, encoding="utf-8")
     compiler.chmod(0o755)
+    marker.write_text(stamp, encoding="utf-8")
     return compiler
 
 
 def build_native(sdk: Path) -> Path:
     """Keep Cargo's build scripts on the host and compile PocketSphinx for the release target."""
     compiler = str(prepare(sdk))
-    # Cargo does not notice a changed SDK, so the target folder must start empty:
+    # Cargo does not notice a changed SDK, so prepare wipes sdk (and target) whenever sdk_key changes:
     # https://doc.rust-lang.org/cargo/reference/build-scripts.html#change-detection
     target = sdk / "target"
     env = dict(os.environ, CARGO_TARGET_DIR=str(target), CARGO_BUILD_BUILD_DIR=str(sdk / "cargo"),

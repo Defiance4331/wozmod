@@ -50,3 +50,41 @@ def test_frozen_libraries_must_supply_the_requested_version(tmp_path):
     (target / "libvoice.so").unlink()
     with pytest.raises(SystemExit, match="unavailable library libvoice.so"):
         sdk.check(stage, tmp_path)
+
+
+def test_prepare_reuses_unchanged_sdk_and_wipes_target_when_key_changes(tmp_path, monkeypatch):
+    """Bug: prepare wipes Cargo's target directory on an unchanged SDK, or reuses a stale SDK and target directory
+    after the SDK inputs change or an earlier prepare was interrupted."""
+    target = tmp_path / "sdk"
+    extracts = []
+    stamp = ["key-v1"]
+    monkeypatch.setattr(sdk, "sdk_key", lambda path: stamp[0])
+    monkeypatch.setattr(sdk, "package", lambda name, digest: tmp_path / name)
+    monkeypatch.setattr(sdk.subprocess, "run", lambda cmd, check=True: extracts.append(cmd))
+
+    compiler = sdk.prepare(target)
+    assert compiler == target / "bin/gcc" and compiler.is_file()
+    first_count = len(extracts)
+    assert first_count > 0
+
+    stale = target / "target/stale"
+    stale.parent.mkdir(parents=True)
+    stale.write_text("cached", encoding="utf-8")
+
+    extracts.clear()
+    assert sdk.prepare(target) == compiler
+    assert extracts == []
+    assert stale.is_file()
+
+    stamp[0] = "key-v2"
+    assert sdk.prepare(target) == compiler
+    assert len(extracts) == first_count
+    assert not stale.exists()
+
+    stale.parent.mkdir(parents=True)
+    stale.write_text("interrupted", encoding="utf-8")
+    (target / ".sdk-key").unlink()
+    extracts.clear()
+    assert sdk.prepare(target) == compiler
+    assert len(extracts) == first_count
+    assert not stale.exists()

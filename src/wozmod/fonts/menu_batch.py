@@ -29,7 +29,7 @@ def render_requests(requests: list[dict], output_dir: Path) -> list[dict]:
         style["scale"] = float(request.get("scale", 1.0))
         image = render(request["text"], style)
         filename = f"{index:06d}.png"
-        image.save(output_dir / filename)
+        image.save(output_dir / filename, compress_level=1)
         manifest.append({"request": request, "index": index, "file": filename,
                          "metrics": dict(image.info), "size": list(image.size)})
     (output_dir / "manifest.json").write_text(

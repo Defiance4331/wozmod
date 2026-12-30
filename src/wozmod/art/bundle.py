@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import json
+import os
 import re
+import struct
 import zipfile
+import zlib
 from pathlib import Path
 
 from PIL import Image, ImageChops
@@ -12,6 +15,7 @@ from PIL._util import DeferredError
 
 from wozmod import native
 from wozmod.atomic import replacing
+from wozmod.workers import ordered_map
 
 FORMAT_VERSION = 5
 OUTLINES = "glyph-outlines.json"
@@ -79,10 +83,87 @@ def _zip_member(name: str) -> zipfile.ZipInfo:
     return member
 
 
+def _compress_lzma(item: tuple[str, bytes]) -> tuple[str, int, int, bytes]:
+    name, data = item
+    compressor = zipfile.LZMACompressor()
+    compressed = compressor.compress(data) + compressor.flush()
+    return name, zlib.crc32(data) & 0xFFFFFFFF, len(data), compressed
+
+
+def _encode_filename(member: zipfile.ZipInfo) -> tuple[bytes, int]:
+    try:
+        return member.filename.encode("ascii"), member.flag_bits
+    except UnicodeEncodeError:
+        return member.filename.encode("utf-8"), member.flag_bits | 0x800
+
+
+def _write_lzma_zip(path: Path, members: list[tuple[str, bytes]], jobs: int) -> None:
+    """Write a deterministic ZIP_LZMA archive with parallel member compression."""
+    entries: list[zipfile.ZipInfo] = []
+    with path.open("wb") as stream:
+        for name, crc, file_size, compressed in ordered_map(_compress_lzma, members, jobs):
+            member = _zip_member(name)
+            # PKZIP APPNOTE 4.4.4 bit 1 marks the LZMA end-of-stream marker:
+            # https://pkware.cachefly.net/webdocs/casestudies/APPNOTE.TXT
+            member.flag_bits |= 0x02
+            member.CRC = crc
+            member.file_size = file_size
+            member.compress_size = len(compressed)
+            member.header_offset = stream.tell()
+            zip64 = file_size > zipfile.ZIP64_LIMIT or member.compress_size > zipfile.ZIP64_LIMIT
+            stream.write(member.FileHeader(zip64))
+            stream.write(compressed)
+            entries.append(member)
+        start_dir = stream.tell()
+        for member in entries:
+            dt = member.date_time
+            dosdate = (dt[0] - 1980) << 9 | dt[1] << 5 | dt[2]
+            dostime = dt[3] << 11 | dt[4] << 5 | (dt[5] // 2)
+            extra = []
+            if member.file_size > zipfile.ZIP64_LIMIT or member.compress_size > zipfile.ZIP64_LIMIT:
+                extra.extend((member.file_size, member.compress_size))
+                file_size = compress_size = 0xFFFFFFFF
+            else:
+                file_size, compress_size = member.file_size, member.compress_size
+            if member.header_offset > zipfile.ZIP64_LIMIT:
+                extra.append(member.header_offset)
+                header_offset = 0xFFFFFFFF
+            else:
+                header_offset = member.header_offset
+            extra_data = member.extra
+            min_version = zipfile.LZMA_VERSION
+            if extra:
+                extra_data = struct.pack("<HH" + "Q" * len(extra), 1, 8 * len(extra), *extra) + extra_data
+                min_version = max(min_version, zipfile.ZIP64_VERSION)
+            filename, flag_bits = _encode_filename(member)
+            stream.write(struct.pack(
+                "<4s4B4HL2L5H2L", b"PK\x01\x02", max(min_version, member.create_version), member.create_system,
+                max(min_version, member.extract_version), member.reserved, flag_bits, member.compress_type,
+                dostime, dosdate, member.CRC, compress_size, file_size, len(filename), len(extra_data),
+                len(member.comment), 0, member.internal_attr, member.external_attr, header_offset))
+            stream.write(filename)
+            stream.write(extra_data)
+            stream.write(member.comment)
+        end_dir = stream.tell()
+        cd_count, cd_size, cd_offset = len(entries), end_dir - start_dir, start_dir
+        if cd_count > zipfile.ZIP_FILECOUNT_LIMIT or cd_offset > zipfile.ZIP64_LIMIT or cd_size > zipfile.ZIP64_LIMIT:
+            stream.write(struct.pack(
+                "<4sQ2H2L4Q", b"PK\x06\x06", 44, 45, 45, 0, 0, cd_count, cd_count, cd_size, cd_offset))
+            stream.write(struct.pack("<4sLQL", b"PK\x06\x07", 0, end_dir, 1))
+            cd_count = min(cd_count, 0xFFFF)
+            cd_size = min(cd_size, 0xFFFFFFFF)
+            cd_offset = min(cd_offset, 0xFFFFFFFF)
+        stream.write(struct.pack("<4s4H2LH", b"PK\x05\x06", 0, 0, cd_count, cd_count, cd_size, cd_offset, 0))
+
+
 def write_bundle(path: str | Path, layers: dict[str, tuple[Image.Image, dict]],
-                 recipe_sha256: str, metrics_only: frozenset[str] = frozenset(), *, outlines: bytes) -> None:
+                 recipe_sha256: str, metrics_only: frozenset[str] = frozenset(), *, outlines: bytes,
+                 jobs: int | None = None) -> None:
     """Write each layer's raw pixels (Image.tobytes), the glyph outlines and their checked index, deterministically;
     metrics_only keys get no pixels."""
+    jobs = (os.process_cpu_count() or 1) if jobs is None else jobs
+    if type(jobs) is not int or jobs < 1:
+        raise ValueError("bundle jobs must be a positive integer")
     _digest(recipe_sha256, "recipe")
     if not isinstance(outlines, bytes) or not outlines:
         raise ValueError("the bundle needs the glyph outlines")
@@ -127,11 +208,9 @@ def write_bundle(path: str | Path, layers: dict[str, tuple[Image.Image, dict]],
     index = _json_bytes({"format_version": FORMAT_VERSION,
                          "recipe_sha256": recipe_sha256,
                          "outlines_sha256": native.sha256_bytes(outlines), "layers": rows})
-    with replacing(path) as temporary, zipfile.ZipFile(temporary, "w") as archive:
-        archive.writestr(_zip_member("index.json"), index)
-        for name in sorted(payloads):
-            archive.writestr(_zip_member(name), payloads[name])
-        archive.writestr(_zip_member(OUTLINES), outlines)
+    members = [("index.json", index), *((name, payloads[name]) for name in sorted(payloads)), (OUTLINES, outlines)]
+    with replacing(path) as temporary:
+        _write_lzma_zip(temporary, members, jobs)
 
 
 def unique_object(pairs: list[tuple[str, object]], kind: str = "JSON") -> dict:

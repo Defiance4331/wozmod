@@ -301,3 +301,37 @@ def test_render_round_trips_serif_action_and_scaled_native_requests(tmp_path, mo
     assert layers[lettering.key(reqs[0])][0].getpixel((0, 0)) == (40, 50, 60, 255)
     assert layers[lettering.key(reqs[1])][0].getpixel((0, 0)) == (70, 80, 90, 255)
     assert layers[lettering.key(reqs[2])][0].getpixel((0, 0)) == (10, 20, 30, 255)
+
+
+def test_sharded_batch_render_matches_single_worker_bundle_bytes(tmp_path, monkeypatch, letters):
+    """Bug: sharding a large ff or native batch drops, reorders or mis-pairs a request across shards, or diverges from
+    a single-worker render."""
+    count = renderer.BATCH_SHARD + 6
+    texts = [f"ITEM_{index:02d}" for index in range(count)]
+    source = tmp_path / "text.json"
+    source.write_text(json.dumps(texts), encoding="utf-8")
+    monkeypatch.setattr(renderer, "TEXT_SOURCES", (source,))
+    recipe = tmp_path / "recipe.json"
+    monkeypatch.setattr(renderer, "RECIPE", recipe)
+    requests = {}
+    for index, text in enumerate(texts):
+        request = {"kind": "ff", "family": f"fam_{index % 3}", "text": text}
+        requests[lettering.key(request)] = {**request, "text": {"text_sha256": _digest(text)}}
+    recipe.write_text(json.dumps({"format_version": 2, "metrics_only": [], "requests": requests}), encoding="utf-8")
+
+    shard_sizes = []
+
+    def draw_ff(items):
+        shard_sizes.append(len(items))
+        return [(Image.new("RGBA", (4, 2), (int(item["text"][-2:]), len(item["family"]), 0, 255)),
+                 {"ink": [0, 0, 4, 2], "text": item["text"]}) for item in items]
+
+    letters(lambda r: (_ for _ in ()).throw(AssertionError(f"unexpected single produce: {r}")),
+            ff=draw_ff, outlines=lambda folder: b"outlines")
+    single, sharded = tmp_path / "single.zip", tmp_path / "sharded.zip"
+    renderer.render(single, jobs=1)
+    assert shard_sizes == [count]
+    shard_sizes.clear()
+    renderer.render(sharded, jobs=4)
+    assert len(shard_sizes) > 1 and sum(shard_sizes) == count
+    assert sharded.read_bytes() == single.read_bytes()

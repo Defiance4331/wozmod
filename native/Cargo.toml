@@ -29,15 +29,15 @@ sha2 = "0.10"
 cuda = []
 
 [build-dependencies]
-cc = "1.2"
+cc = { version = "1.2", features = ["parallel"] }
 flate2 = "1.1"
 sha2 = "0.10"
 tar = "0.4"
 
 [profile.release]
 opt-level = 3
-lto = true
-codegen-units = 1
+lto = "thin"
+codegen-units = 16
 # No symbol table: Python finds the module by its export, and the linker's own names spell out the build's folders
 # (the MinGW import libraries are named after the folder rustc made them in).
 strip = "symbols"

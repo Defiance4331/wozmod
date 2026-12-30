@@ -94,6 +94,21 @@ def test_bundle_bytes_cannot_change_with_layer_input_order(tmp_path):
     assert first.read_bytes() == second.read_bytes()
 
 
+def test_parallel_lzma_bundle_matches_stdlib_zipfile_bytes_across_worker_counts(tmp_path):
+    """Bug: parallel ZIP_LZMA assembly writes wrong headers, CRC or sizes, or varies with worker count, breaking ZIP
+    readers or the pinned lettering.zip digest."""
+    serial, parallel, reference = tmp_path / "serial.zip", tmp_path / "parallel.zip", tmp_path / "reference.zip"
+    data = layers()
+    write_bundle(serial, data, RECIPE_SHA256, outlines=OUTLINES, jobs=1)
+    write_bundle(parallel, data, RECIPE_SHA256, outlines=OUTLINES, jobs=4)
+    with zipfile.ZipFile(serial) as source, zipfile.ZipFile(reference, "w") as target:
+        for name in source.namelist():
+            target.writestr(bundle._zip_member(name), source.read(name))
+    expected = reference.read_bytes()
+    assert serial.read_bytes() == expected
+    assert parallel.read_bytes() == expected
+
+
 @pytest.mark.parametrize("bug, message", [
     ("dropped_layer", "members do not match"),
     ("misnamed_layer", "misnamed layer"),

@@ -68,26 +68,46 @@ fetch() {  # fetch URL SHA256 FILE
 # 1. Windows CPython from the python.org installer, run silently: the NuGet build has no tkinter,
 #    and the setup window needs Tcl/Tk (Include_tcltk=1). pip comes with it.
 if [ ! -f "$PY" ]; then
+  rm -f "$WORK/requirements.stamp" "$WORK/native.stamp"
   fetch "$PYTHON_URL" "$PYTHON_SHA256" "$WORK/dl/python-installer.exe"
   wine "$WORK/dl/python-installer.exe" /quiet InstallAllUsers=0 'TargetDir=C:\wozmod-python' Include_tcltk=1 \
     Include_pip=1 Include_doc=0 Include_dev=0 Include_test=0 Include_launcher=0 Include_tools=0 \
     Shortcuts=0 AssociateFiles=0 PrependPath=0 >/dev/null
 fi
-wine "$PY" -c "import tkinter" || { echo "the Windows Python has no tkinter" >&2; exit 1; }
-wine "$PY" -m ensurepip >/dev/null
 
 # 2. Python packages, exactly as locked (PyInstaller, Pillow, pytest), installed with their hashes
 (cd "$ROOT" && uv export --frozen --no-emit-project --no-emit-package wozmod-native --group build --group dev \
   --format requirements-txt -o "$WORK/requirements.txt" >/dev/null)
-wine "$PY" -m pip install -q --require-hashes --only-binary=:all: --no-warn-script-location -r "$(winpath "$WORK/requirements.txt")"
+REQ_KEY="$PYTHON_SHA256:$(sha256sum "$WORK/requirements.txt" | cut -d' ' -f1)"
+if [ ! -f "$WORK/requirements.stamp" ] || [ "$(cat "$WORK/requirements.stamp")" != "$REQ_KEY" ]; then
+  wine "$PY" -c "import tkinter" || { echo "the Windows Python has no tkinter" >&2; exit 1; }
+  wine "$PY" -m ensurepip >/dev/null
+  wine "$PY" -m pip install -q --require-hashes --only-binary=:all: --no-warn-script-location -r "$(winpath "$WORK/requirements.txt")"
+  printf '%s\n' "$REQ_KEY" > "$WORK/requirements.stamp"
+fi
 
 # 3. The Rust codecs, cross-built to an abi3 wheel with MinGW, and checked against the Python codecs under Wine
 export RUSTUP_TOOLCHAIN=stable
-rustup target add x86_64-pc-windows-gnu >/dev/null
-rm -f "$WORK"/wheels/*.whl
-(cd "$ROOT/native" && CARGO_TARGET_DIR=$WORK/cargo-target \
-  uvx --from "$MATURIN" maturin build --release --target x86_64-pc-windows-gnu -o "$WORK/wheels")
-wine "$PY" -m pip install -q --force-reinstall --no-deps "$(winpath "$(ls "$WORK"/wheels/*.whl)")"
+NATIVE_KEY=$(python3 -c '
+import hashlib, subprocess, sys
+from pathlib import Path
+native = Path(sys.argv[1])
+digest = hashlib.sha256(f"{sys.argv[2]}\0{sys.argv[3]}\0".encode())
+digest.update(subprocess.check_output(["rustc", "-V"]))
+digest.update(subprocess.check_output(["x86_64-w64-mingw32-gcc", "--version"]))
+for path in sorted(p for p in native.rglob("*") if p.is_file() and p.relative_to(native).parts[0] != "target"):
+    digest.update(f"\0{path.relative_to(native).as_posix()}\0".encode())
+    digest.update(hashlib.sha256(path.read_bytes()).digest())
+print(digest.hexdigest())
+' "$ROOT/native" "$MATURIN" "$PYTHON_SHA256")
+if [ ! -f "$WORK/native.stamp" ] || [ "$(cat "$WORK/native.stamp")" != "$NATIVE_KEY" ] || ! compgen -G "$WORK/wheels/*.whl" >/dev/null; then
+  rustup target add x86_64-pc-windows-gnu >/dev/null
+  rm -f "$WORK"/wheels/*.whl
+  (cd "$ROOT/native" && CARGO_TARGET_DIR=$WORK/cargo-target \
+    uvx --from "$MATURIN" maturin build --release --target x86_64-pc-windows-gnu -o "$WORK/wheels")
+  wine "$PY" -m pip install -q --force-reinstall --no-deps "$(winpath "$(ls "$WORK"/wheels/*.whl)")"
+  printf '%s\n' "$NATIVE_KEY" > "$WORK/native.stamp"
+fi
 (cd "$ROOT" && PYTHONPATH=$(winpath "$ROOT/src") wine "$PY" -m pytest -q -p no:cacheprovider tests/test_native_codecs.py \
   tests/test_voices_phones.py)
 # The phones the mouths come from must be the same on Windows as on Linux, to the bit (packaging/speech_digest.py).
