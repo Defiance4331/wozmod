@@ -51,7 +51,8 @@ pytestmark = pytest.mark.skipif(
 def release_files(tmp_path_factory) -> dict[str, Path]:
     """By installer flag: d3d9.dll built from this checkout by the release's own build, the speech model and Dream
     voice model folders the release carries, and lettering.zip: built the same way, or, when the install keeps the art step, the one its
-    reference build read (WOZMOD_LETTERING), as the art key names it."""
+    reference build read (WOZMOD_LETTERING), as the art key names it. When WOZMOD_FRESH_ASSETS holds verified fresh
+    assets built from the same tree by test_release_pins, reuse them rather than rebuilding both a second time."""
     spec = importlib.util.spec_from_file_location("release_assets", REPO / "packaging/release_assets.py")
     release_assets = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(release_assets)
@@ -59,7 +60,19 @@ def release_files(tmp_path_factory) -> dict[str, Path]:
     if KEPT:
         dll, lettering = release_assets.build_dll(game, folder), Path(os.environ["WOZMOD_LETTERING"])
     else:
-        dll, lettering = release_assets.build(game, Path(os.environ["WOZMOD_DONORS"]), folder)
+        dll = lettering = None
+        if fresh := os.environ.get("WOZMOD_FRESH_ASSETS"):
+            staged = Path(fresh)
+            pins_spec = importlib.util.spec_from_file_location("pins", REPO / "packaging/pins.py")
+            pins = importlib.util.module_from_spec(pins_spec)
+            pins_spec.loader.exec_module(pins)
+            cand_dll, cand_let = staged / "d3d9.dll", staged / "lettering.zip"
+            if (cand_dll.is_file() and cand_let.is_file() and (staged / "SDL3.dll").is_file()
+                    and all((p.stat().st_size, hashlib.sha256(p.read_bytes()).hexdigest()) == pins.asset_pin(p.name)
+                            for p in (cand_dll, cand_let))):
+                dll, lettering = cand_dll, cand_let
+        if dll is None:
+            dll, lettering = release_assets.build(game, Path(os.environ["WOZMOD_DONORS"]), folder)
     return {"dll": dll, "lettering": lettering, "speech": Path(os.environ["WOZMOD_SPEECH"]),
             "separator": Path(os.environ["WOZMOD_SEPARATOR"])}
 

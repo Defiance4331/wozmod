@@ -500,7 +500,8 @@ def plan(repo, base, tree, requested=()):
 
 def environment(repo, strict=False):
     env = {k: v for k, v in os.environ.items() if not k.startswith(("WOZMOD_REFERENCE_", "PYTEST_"))
-           and k not in ("WOZMOD_REQUIRE_INPUTS", "WOZMOD_STRICT_SELECTION", "WOZMOD_RELEASE", "PYTHONPATH")
+           and k not in ("WOZMOD_REQUIRE_INPUTS", "WOZMOD_STRICT_SELECTION", "WOZMOD_RELEASE",
+                         "WOZMOD_FRESH_ASSETS", "PYTHONPATH")
            and k.removeprefix("WOZMOD_") not in SWITCHES}
     env["WOZMOD_HARNESS_CONFIG"] = str(work(repo) / "harness.toml")
     if strict:
@@ -516,9 +517,15 @@ def references(repo, folder, tree, python, names):
     if "art" in names and (bundle := side_lettering(repo, folder, python, env)):
         env["WOZMOD_LETTERING"] = bundle
     keys = step_keys(python, folder, env, names)
+    builds = work(repo) / "verify/builds"
+    run_one = lambda name: build(python, folder, name, keys[name], tree, env, builds)
+    if len(names) > 1:
+        with ThreadPoolExecutor(max_workers=len(names)) as pool:
+            built = list(pool.map(run_one, names))
+    else:
+        built = [run_one(names[0])]
     result = {}
-    for name in names:
-        made, how = build(python, folder, name, keys[name], tree, env, work(repo) / "verify/builds")
+    for name, (made, how) in zip(names, built, strict=True):
         print(name, how, made, flush=True)
         result[f"WOZMOD_REFERENCE_{name.upper()}"] = str(made)
     if "art" in names and "WOZMOD_LETTERING" in env:
@@ -698,11 +705,14 @@ def release(repo, tree):
     packages = os.pathsep.join(str(Path(path).resolve()) for path in os.environ["WOZMOD_RELEASE"].split(os.pathsep))
     head = git(repo, "rev-parse", "HEAD")
     with temporary_tree(repo) as tmp:
+        fresh = Path(tmp) / "fresh-assets"
+        fresh.mkdir()
         with lock.holding("build", "release suite"):
             folder = export(repo, tree, Path(tmp) / "release")
             python = venv(repo, tree, folder, native=True)
             env = environment(repo, True) | export_env(repo, folder) | exported_path(folder)
-            env.update(WOZMOD_RELEASE=packages, WOZMOD_RELEASE_HEAD=head, WOZMOD_TRACKED_TREE=tree)
+            env.update(WOZMOD_RELEASE=packages, WOZMOD_RELEASE_HEAD=head, WOZMOD_TRACKED_TREE=tree,
+                       WOZMOD_FRESH_ASSETS=str(fresh))
             refs = references(repo, folder, tree, python, STEPS)
             parallel = ["-n", str(worker_capacity()), "--dist", "loadgroup"]
             result = pytest(folder, out / "suite", [*parallel, *(f"--omit-case={p}" for p in ALONE)], env | refs, python)

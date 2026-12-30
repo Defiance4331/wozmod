@@ -219,15 +219,34 @@ def test_release_isolates_measurements_and_does_not_start_windows_by_default(tmp
         assert folder != repo and (folder / "tests/test_suite.py").exists()
         assert env["WOZMOD_RELEASE_HEAD"] == _git(repo, "rev-parse", "HEAD").strip()
         assert env["WOZMOD_RELEASE"] == str(Path("packages").resolve()) and env["WOZMOD_STRICT_SELECTION"] == "1"
-        seen.append((env[machine_lock.HELD], env.get("WOZMOD_REFERENCE_ART"), args))
+        seen.append((env[machine_lock.HELD], env.get("WOZMOD_REFERENCE_ART"), env.get("WOZMOD_FRESH_ASSETS"), args))
         return {"summary": "ok", "verdict": "pass"}
 
     monkeypatch.setattr(verify, "pytest", check)
     assert verify.release(repo, verify.tree_id(repo)) == 0
     suite, measured = seen
-    assert suite[:2] == ("build", "fresh")
-    assert all(f"--omit-case={path}" in suite[2] for path in verify.ALONE)
-    assert measured == ("measure", None, ["-n0", *verify.ALONE])
+    assert suite[:2] == ("build", "fresh") and suite[2] and suite[2] == measured[2]
+    assert all(f"--omit-case={path}" in suite[3] for path in verify.ALONE)
+    assert measured[:2] == ("measure", None) and measured[3] == ["-n0", *verify.ALONE]
+
+
+def test_references_builds_multiple_steps_concurrently(tmp_path, monkeypatch):
+    """Bug: verify.references builds text, voices and art sequentially, adding their wall times together instead of
+    overlapping them as the installer does."""
+    import threading
+
+    barrier = threading.Barrier(3, timeout=5)
+    monkeypatch.setattr(verify, "prepare_reference", lambda repo, folder, names: {})
+    monkeypatch.setattr(verify, "side_lettering", lambda repo, folder, python, env: None)
+    monkeypatch.setattr(verify, "step_keys", lambda python, folder, env, names: {name: f"k-{name}" for name in names})
+
+    def concurrent_build(python, folder, name, key, tree, env, builds):
+        barrier.wait()
+        return tmp_path / name, "built in 0 s"
+
+    monkeypatch.setattr(verify, "build", concurrent_build)
+    result = verify.references(tmp_path, tmp_path, "tree", [sys.executable], ("text", "voices", "art"))
+    assert result == {f"WOZMOD_REFERENCE_{name.upper()}": str(tmp_path / name) for name in ("text", "voices", "art")}
 
 
 @pytest.mark.parametrize(("path", "required"), [

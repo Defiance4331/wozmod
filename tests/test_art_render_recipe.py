@@ -201,6 +201,7 @@ def test_a_render_from_a_partial_layer_cache_ships_the_bundle_a_full_render_does
     uncached render's; or it redraws layers the cache holds."""
     plain, drawn, producer = _cached_recipe(tmp_path, monkeypatch)
     letters(producer.pop("produce"), **producer)
+    monkeypatch.setattr(lettering, "font_python", lambda: "font-python")
     monkeypatch.setattr(renderer, "renderer_key", lambda python: "renderer")
     cache = tmp_path / "cache"
     renderer.render(tmp_path / "uncached.zip", jobs=2)

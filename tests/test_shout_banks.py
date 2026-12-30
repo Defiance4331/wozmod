@@ -5,7 +5,9 @@ import os
 import shutil
 import struct
 import subprocess
+import tempfile
 from concurrent.futures import ThreadPoolExecutor
+from itertools import batched
 from pathlib import Path
 
 import pytest
@@ -14,35 +16,36 @@ from wozmod.formats.shouts import (
     ShoutBankError, moz_se_banks, pool_growth, psp_se_entries, se_entries, se_plan, wo2_se_entries,
 )
 
-RATE, SPAN = 4000, 1 << 14
-
-
-def _decode(job: tuple[str, bytes]) -> list[float]:
-    form, data = job
-    pcm = subprocess.run(["ffmpeg", "-v", "error", "-f", form, "-i", "-", "-f", "s16le", "-ac", "1", "-ar", str(RATE), "-"],
-                         input=data, capture_output=True, check=True).stdout
-    return pcm
+RATE, SPAN, BATCH = 4000, 1 << 14, 16
 
 
 def _spectra(jobs: list[tuple[str, bytes]]):
     """Each clip's normalised spectrum, for cross-correlation by product."""
     import numpy as np
 
+    unique = list(dict.fromkeys(jobs))
+    after = ["-f", "s16le", "-ac", "1", "-ar", str(RATE)]
+
+    def decode_batch(part: tuple[tuple[str, bytes], ...]) -> list[bytes]:
+        with tempfile.TemporaryDirectory(prefix="wozmod-shout-test-") as folder:
+            command = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-filter_threads", "1"]
+            for k, (form, data) in enumerate(part):
+                Path(folder, f"{k}.in").write_bytes(data)
+                command += ["-f", form, "-i", str(Path(folder, f"{k}.in"))]
+            for k in range(len(part)):
+                command += ["-map", f"{k}:a", *after, str(Path(folder, f"{k}.out"))]
+            subprocess.run(command, capture_output=True, check=True, stdin=subprocess.DEVNULL)
+            return [Path(folder, f"{k}.out").read_bytes() for k in range(len(part))]
+
+    cached = {}
     with ThreadPoolExecutor(os.process_cpu_count()) as pool:
-        pcms = list(pool.map(_decode, jobs))
-    out = []
-    for pcm in pcms:
+        pcms = [pcm for out in pool.map(decode_batch, batched(unique, BATCH, strict=False)) for pcm in out]
+    for job, pcm in zip(unique, pcms, strict=True):
         x = np.frombuffer(pcm, dtype=np.int16)[:SPAN // 2].astype(np.float64)
         x -= x.mean() if len(x) else 0
         norm = np.linalg.norm(x)
-        out.append(np.fft.rfft(x / norm, SPAN) if len(x) >= 400 and norm else None)
-    return out
-
-
-def _same_recording(a, b) -> bool:
-    import numpy as np
-
-    return a is not None and b is not None and float(np.max(np.abs(np.fft.irfft(a * np.conj(b), SPAN)))) > 0.5
+        cached[job] = np.fft.rfft(x / norm, SPAN) if len(x) >= 400 and norm else None
+    return [cached[job] for job in jobs]
 
 
 @pytest.mark.skipif(os.environ.get("WOZMOD_SHOUT_BANKS") != "1" or not shutil.which("ffmpeg")
@@ -121,22 +124,55 @@ def test_every_english_shout_bank_plays_its_own_officers_recordings() -> None:
                 add(("x360", moz, k), *shout_file(disc, clip(disc, bank, j), banks[disc][bank][j][2]))
     spectra = _spectra(jobs)
     get = lambda key: spectra[at[key]] if key in at else None
+    import numpy as np
+
+    bank_ids = list(range(8, 104))
+    max_entries = max(entries.values())
+    conj_by_slot = {}
+    for language in ("ja", "en"):
+        slots = []
+        for k in range(max_entries):
+            present = [(idx, spec) for idx, bank in enumerate(bank_ids) if (spec := get((language, bank, k))) is not None]
+            if present:
+                idxs, specs = zip(*present, strict=True)
+                slots.append((np.array(idxs, dtype=np.intp), np.conj(np.stack(specs))))
+            else:
+                slots.append(None)
+        conj_by_slot[language] = slots
 
     def best(key, language: str) -> tuple[int | None, int]:
-        counts = {bank: sum(_same_recording(get((*key, k)), get((language, bank, k))) for k in range(entries[key[1]]))
-                  for bank in range(8, 104)}
-        bank = max(counts, key=counts.get)
-        return (bank if counts[bank] else None), counts[bank]
+        counts = np.zeros(len(bank_ids), dtype=np.int32)
+        slots = conj_by_slot[language]
+        for k in range(entries[key[1]]):
+            a = get((*key, k))
+            slot = slots[k]
+            if a is None or slot is None:
+                continue
+            idxs, conj = slot
+            hits = np.max(np.abs(np.fft.irfft(a * conj, SPAN, axis=-1)), axis=-1) > 0.5
+            counts[idxs] += hits
+        top = int(np.argmax(counts))
+        count = int(counts[top])
+        return (bank_ids[top] if count else None), count
 
-    numbered, english = {}, {}
-    for moz in officers:
+    def check_officer(moz: int):
+        ja_bad = en_bad = None
         bank, count = best(("moz", moz), "ja")
         if bank != moz - 1 or count * 2 < entries[moz]:
-            numbered[moz] = (bank, count)
+            ja_bad = (bank, count)
         if any(disc != "wo2-psp" for disc, _, _ in plan.get(moz, ())):
             bank, count = best(("x360", moz), "en")
             if count >= 3 and bank != moz - 1:
-                english[moz] = (bank, count)
+                en_bad = (bank, count)
+        return moz, ja_bad, en_bad
+
+    numbered, english = {}, {}
+    with ThreadPoolExecutor(os.process_cpu_count()) as pool:
+        for moz, ja_bad, en_bad in pool.map(check_officer, officers):
+            if ja_bad is not None:
+                numbered[moz] = ja_bad
+            if en_bad is not None:
+                english[moz] = en_bad
 
     assert (shared, same, disagree, numbered, english) == ({}, [], [], {}, {})
 

@@ -7,6 +7,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
+import checkout
 import pytest
 
 REPO = Path(__file__).resolve().parents[1]
@@ -16,7 +17,9 @@ REPO = Path(__file__).resolve().parents[1]
 def test_the_cuda_engine_still_compiles():
     """Bug: a change to the network's description or the separator's shared code (network.rs, separator.rs) breaks
     the CUDA engine, which no build compiles: turning it back on (native/src/cuda.rs) then starts with a repair."""
-    done = subprocess.run(["cargo", "check", "--quiet", "--features", "cuda"], cwd=REPO / "native", capture_output=True,
-                          text=True, encoding="utf-8")
+    env = {**os.environ,
+           "CARGO_TARGET_DIR": os.environ.get("CARGO_TARGET_DIR") or str(checkout.work() / "verify/cargo-target")}
+    done = subprocess.run(["cargo", "check", "--quiet", "--features", "cuda"], cwd=REPO / "native", env=env,
+                          capture_output=True, text=True, encoding="utf-8")
 
     assert done.returncode == 0, done.stderr[-4000:]

@@ -430,15 +430,16 @@ def test_contact_sheet_shows_each_screens_capture_beside_its_own_rows(tmp_path, 
     assert "2 screens, 3 rows, 1 failed" in page
 
 
-def test_wait_up_keeps_waiting_while_the_run_starts_but_fails_at_once_on_a_symlinked_run_path(tools, tmp_path):
+def test_wait_up_keeps_waiting_while_the_run_starts_but_fails_at_once_on_a_symlinked_run_path(tools, tmp_path, monkeypatch):
     """Bug: every ValueError counted as "not ready", so a bad run path waited out the whole boot timeout."""
+    monkeypatch.setattr(tools.run_check, "POLL", 0.02)
     running = SimpleNamespace(poll=lambda: None)
     root = tmp_path / "run"
     (root / "control").mkdir(parents=True)
     (root / "slot.json").write_text("{}", encoding="utf-8")
     began = time.monotonic()
-    assert tools.run_check.wait_up(root, running, 1) is False
-    assert time.monotonic() - began >= 1
+    assert tools.run_check.wait_up(root, running, 0.15) is False
+    assert time.monotonic() - began >= 0.15
     (tmp_path / "link").symlink_to(root)
     with pytest.raises(ValueError, match="symlinks"):
         tools.run_check.wait_up(tmp_path / "link", running, 2)
@@ -467,6 +468,7 @@ def test_boot_clock_starts_once_the_run_holds_a_slot_and_the_wait_names_the_hold
                                                                                     capsys):
     """Bugs: the wait for a busy slot counts against the boot limit, so a launch behind another game fails as never
     started; or the waiting launch cannot say who holds the slots (a free one listed, or a holder left out)."""
+    monkeypatch.setattr(tools.run_check, "POLL", 0.02)
     monkeypatch.setattr(tools.run_check.harness, "work", lambda: tmp_path / "work")
     monkeypatch.setattr(tools.run_check.harness.machine_lock, "work", lambda: tmp_path / "work")
     (tmp_path / "work").mkdir()
@@ -474,11 +476,11 @@ def test_boot_clock_starts_once_the_run_holds_a_slot_and_the_wait_names_the_hold
     assert tools.run_check.harness.slot_holders() == ["their-run (0 min)"]
     root = tmp_path / "work/runtime-tests/r1"
     (root / "control").mkdir(parents=True)
-    threading.Timer(1.2, lambda: (root / "slot.json").write_text("{}", encoding="utf-8")).start()
+    threading.Timer(0.2, lambda: (root / "slot.json").write_text("{}", encoding="utf-8")).start()
     began = time.monotonic()
-    assert tools.run_check.wait_up(root, SimpleNamespace(poll=lambda: None), 0.5) is False
+    assert tools.run_check.wait_up(root, SimpleNamespace(poll=lambda: None), 0.15) is False
     os.close(held)
-    assert time.monotonic() - began >= 1.7
+    assert time.monotonic() - began >= 0.35
     assert tools.run_check.harness.slot_holders() == []
 
 
@@ -490,6 +492,7 @@ def test_a_launch_waiting_behind_a_measuring_run_names_the_machine_lock_and_who_
     import subprocess
     import sys
 
+    monkeypatch.setattr(tools.run_check, "POLL", 0.02)
     lock = tools.run_check.harness.machine_lock
     monkeypatch.setattr(lock, "work", lambda: tmp_path / "work")
     monkeypatch.delenv(lock.HELD, raising=False)
@@ -497,9 +500,9 @@ def test_a_launch_waiting_behind_a_measuring_run_names_the_machine_lock_and_who_
     heavy = lock.hold("measure", "bench", 0.01)
     shared, install = [], []
     threading.Thread(target=lambda: shared.append(lock.hold("test", "a test run", 0.01)), daemon=True).start()
-    time.sleep(0.2)
+    time.sleep(0.05)
     threading.Thread(target=lambda: install.append(lock.hold("measure", "bench run 2", 0.01)), daemon=True).start()
-    time.sleep(0.2)
+    time.sleep(0.05)
     launch = subprocess.Popen([sys.executable, "-c", (
         f"import sys, time; sys.path.insert(0, {str(Path(lock.__file__).parent)!r}); import machine_lock; "
         f"machine_lock.work = lambda: __import__('pathlib').Path({str(tmp_path / 'work')!r}); "
@@ -517,7 +520,7 @@ def test_a_launch_waiting_behind_a_measuring_run_names_the_machine_lock_and_who_
             return waits(pid)
 
         monkeypatch.setattr(lock, "waits", ends_on_the_second_read)
-        assert tools.run_check.wait_slot(root, launch, 0.5) is False
+        assert tools.run_check.wait_slot(root, launch, 0.08) is False
     finally:
         launch.kill()
         launch.wait()

@@ -26,6 +26,24 @@ def world(tmp_path_factory):
     from wozmod.text.contexts import World, build_text_stage
 
     game, donors = Path(os.environ["WOZMOD_GAME"]), Path(os.environ["WOZMOD_DONORS"])
+    ref_text, ref_voices = os.environ.get("WOZMOD_REFERENCE_TEXT"), os.environ.get("WOZMOD_REFERENCE_VOICES")
+    text_mod = Path(ref_text) / "out/wozmod" if ref_text else None
+    voices_mod = Path(ref_voices) / "out/wozmod" if ref_voices else None
+    if (os.name == "posix" and text_mod and (text_mod / "table.bin").is_file()
+            and voices_mod and (voices_mod / "captions/voice").is_dir()
+            and (voices_mod / "voice/Voice.bin").is_file()):
+        stage = tmp_path_factory.mktemp("text-stage")
+        out_mod = stage / "wozmod"
+        for source in (text_mod, voices_mod):
+            for path in source.rglob("*"):
+                rel = path.relative_to(source)
+                target = out_mod / rel
+                if path.is_dir():
+                    target.mkdir(parents=True, exist_ok=True)
+                elif not target.exists():
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.symlink_to(path)
+        return World(game, donors, stage, REPO / "data/text")
     return World(game, donors, build_text_stage(game, donors, tmp_path_factory.mktemp("text-stage")), REPO / "data/text")
 
 

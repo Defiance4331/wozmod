@@ -69,6 +69,9 @@ def launch(root: Path, pad: str | None = None, size: str | None = None, video: b
                                 start_new_session=True, **extra)
 
 
+POLL = 0.5
+
+
 def wait_slot(root: Path, proc: subprocess.Popen, report: float = SLOT_REPORT) -> bool:
     """True once the run holds a game slot; meanwhile say every ``report`` seconds what it waits for: the machine
     (held by a measuring run, or by one ahead in line) before a slot, then the slots' holders. False when the run ended
@@ -84,7 +87,7 @@ def wait_slot(root: Path, proc: subprocess.Popen, report: float = SLOT_REPORT) -
         if due:
             print(f"run_check: waiting for {waits}", file=sys.stderr)
             reported = time.monotonic()
-        time.sleep(0.5)
+        time.sleep(POLL)
     return True
 
 
@@ -111,7 +114,7 @@ def wait_up(root: Path, proc: subprocess.Popen, seconds: float = START_WAIT) -> 
             if harness.ended(root) is None:
                 raise
             return False
-        time.sleep(0.5)
+        time.sleep(POLL)
     return False
 
 

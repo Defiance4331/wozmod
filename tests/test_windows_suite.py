@@ -133,6 +133,7 @@ def test_run_puts_wine_temp_in_tmp_and_disables_bytecode_writes(tmp_path, monkey
 
     def fake_run(cmd, cwd, env, stdout, stderr):
         seen.update(env)
+        seen["_cmd"] = cmd
         (out_dir / "junit.xml").write_text('<testsuites><testsuite><testcase classname="t" name="ok"/></testsuite></testsuites>',
                                            encoding="utf-8")
         return subprocess.CompletedProcess(cmd, 0)
@@ -147,5 +148,9 @@ def test_run_puts_wine_temp_in_tmp_and_disables_bytecode_writes(tmp_path, monkey
     assert "PYTHONPYCACHEPREFIX" not in seen
     assert seen["TEMP"].startswith("Z:\\tmp\\wozmod-win-tmp-")
     assert seen["TMP"] == seen["TEMP"]
+    assert "-p" in seen["_cmd"] and "no:hypothesispytest" in seen["_cmd"]
+    assert "-n" in seen["_cmd"] and "--dist" in seen["_cmd"] and "loadgroup" in seen["_cmd"]
+    assert "-n" not in windows_suite._pytest_args(["tests/test_one.py"])
+    assert windows_suite._pytest_args(["-n0"]) == ["-p", "no:hypothesispytest", "-n0"]
     temp_host = Path(seen["TEMP"].removeprefix("Z:").replace("\\", "/"))
     assert not temp_host.exists()

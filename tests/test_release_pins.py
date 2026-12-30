@@ -37,8 +37,19 @@ def test_each_release_pin_is_this_trees_fresh_build(artifact: str, tmp_path: Pat
     """Bug: the release commit carries a pin no fresh build of its tree matches: the release build
     (packaging/release_assets.py) was not run after a runtime or lettering change, or a compiler update moved the
     bytes since it ran. The zips would then ship files their own source cannot make again."""
-    data = BUILDS[artifact](tmp_path).read_bytes()
+    built = BUILDS[artifact](tmp_path)
+    data = built.read_bytes()
     found = (len(data), hashlib.sha256(data).hexdigest())
     pinned = pins.asset_pin(artifact)
     assert found == pinned, (f"{artifact}: a fresh build is {found}, the pin {pinned}: run packaging/release_assets.py "
                              "--build, which writes the pins, and play-test a new DLL")
+    if fresh := os.environ.get("WOZMOD_FRESH_ASSETS"):
+        target = Path(fresh)
+        target.mkdir(parents=True, exist_ok=True)
+        copies = [(built, target / artifact)]
+        if artifact == "d3d9.dll" and (sdl := built.with_name("SDL3.dll")).is_file():
+            copies.append((sdl, target / "SDL3.dll"))
+        for source, dest in copies:
+            part = dest.with_name(f".{dest.name}.{os.getpid()}.tmp")
+            part.write_bytes(source.read_bytes())
+            os.replace(part, dest)

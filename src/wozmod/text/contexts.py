@@ -270,6 +270,10 @@ class World:
         return {row["key"]: row for row in json.loads((self.data / "table.json").read_text(encoding="utf-8"))["rows"]}
 
     @cached_property
+    def linkdata1(self):
+        return archive(self.stock / "LINKDATA1")
+
+    @cached_property
     def linkdata2(self):
         return archive(self.stock / "LINKDATA2")
 
@@ -448,24 +452,52 @@ class World:
         stock = lambda t: int(t * CUE_TICKS / PAL_TICKS + 0.5)
         return [(stock(start), stock(end), text) for (start, end, _), text in zip(french, words, strict=True)]
 
-    def event_contexts(self, mode: str) -> list[Context]:
-        found = []
+    @cached_property
+    def _stock_events(self) -> dict[int, tuple]:
+        cached = {}
         for ordinal in range(177, 414):
             if ordinal not in self.linkdata2:
                 continue
             stock_data = self.linkdata2[ordinal]
-            served = served_entry(self.mod, LINKDATA2_FIRST + ordinal, mode)
-            data = served or stock_data
-            if not event_file(data):
+            if not event_file(stock_data):
                 continue
-            parsed, stock = event_scenes(data), event_scenes(stock_data)
-            windows, captions = parsed.windows, parsed.captions
-            texts = event_lines(data)
+            stock = event_scenes(stock_data)
             scene = self.scene_donor(ordinal, stock)
             stock_windows = dict(zip(_window_ids(ordinal, stock.windows),
                                      (Window(w.start, w.end, w.end_by, w.in_block) for w in stock.windows), strict=False))
             donor_windows = self._donor_windows(ordinal, stock) if event_voice(ordinal, 0) is not None else {}
             psp_lines = self._psp_event_lines(ordinal, stock)
+            cached[ordinal] = (stock_data, stock, event_lines(stock_data), scene, stock_windows, donor_windows, psp_lines)
+        return cached
+
+    def event_contexts(self, mode: str) -> list[Context]:
+        found = []
+        for ordinal in range(177, 414):
+            if ordinal not in self.linkdata2:
+                continue
+            entry = self._stock_events.get(ordinal)
+            served = served_entry(self.mod, LINKDATA2_FIRST + ordinal, mode)
+            if served is not None:
+                if not event_file(served):
+                    continue
+                parsed = event_scenes(served)
+                texts = event_lines(served)
+                if entry is not None:
+                    _, stock, _, scene, stock_windows, donor_windows, psp_lines = entry
+                else:
+                    stock_data = self.linkdata2[ordinal]
+                    stock = event_scenes(stock_data)
+                    scene = self.scene_donor(ordinal, stock)
+                    stock_windows = dict(zip(_window_ids(ordinal, stock.windows),
+                                             (Window(w.start, w.end, w.end_by, w.in_block) for w in stock.windows),
+                                             strict=False))
+                    donor_windows = self._donor_windows(ordinal, stock) if event_voice(ordinal, 0) is not None else {}
+                    psp_lines = self._psp_event_lines(ordinal, stock)
+            elif entry is not None:
+                _, parsed, texts, scene, stock_windows, donor_windows, psp_lines = entry
+            else:
+                continue
+            windows, captions = parsed.windows, parsed.captions
             ids = _window_ids(ordinal, windows)
             for k, w in enumerate(windows):
                 raw = w.text
@@ -541,9 +573,8 @@ class World:
         """One context per stage line and the bank flag of each speak command that speaks it (no stock line has
         two); a line no command speaks has no voice. A line with a voice slot plays the slot under the English voice;
         under the Japanese voice the stock take of its id plays, and the slot's donor line is its counterpart."""
-        from wozmod.text.script_alignment import moz_scripts
         found = []
-        scripts = moz_scripts(self.stock / "LINKDATA2")
+        scripts = self._dialogue.moz
         for ordinal, script in sorted(scripts.items()):
             voices = stage_line_voices(ordinal, script)
             for i, record in enumerate(script.dialog.records):
@@ -560,7 +591,7 @@ class World:
 
     def quote_contexts(self, mode: str) -> list[Context]:
         found = []
-        for t, table in enumerate(quote_tables(archive(self.stock / "LINKDATA1")[QUOTES_ENTRY])):
+        for t, table in enumerate(quote_tables(self.linkdata1[QUOTES_ENTRY])):
             for k, line in enumerate(table):
                 if not quote_slot_read(t, k) or (suffix := voice_suffix(line)) is None:
                     continue
@@ -573,14 +604,13 @@ class World:
     @cached_property
     def narration_voices(self) -> dict[int, list[int]]:
         """Each narration entry's line voice ids, in MESC order."""
-        exe, linkdata1 = (self.stock / "OROCHI_Z.exe").read_bytes(), archive(self.stock / "LINKDATA1")
-        return {entry: line_voices(exe, entry, linkdata1[entry]) for entry in DONOR_MESC}
+        exe = (self.stock / "OROCHI_Z.exe").read_bytes()
+        return {entry: line_voices(exe, entry, self.linkdata1[entry]) for entry in DONOR_MESC}
 
     def mesc_contexts(self, mode: str) -> list[Context]:
         found = []
-        linkdata1 = archive(self.stock / "LINKDATA1")
         for entry, voices in self.narration_voices.items():
-            for position, raw, voice_id in drawn_mesc_lines(entry, linkdata1[entry], voices):
+            for position, raw, voice_id in drawn_mesc_lines(entry, self.linkdata1[entry], voices):
                 clip, lines = self.clip_lines(voice_id, mode)
                 shown, key, row = self._shown("mesc", raw, voice_id if entry in VOICE_KEYED_MESC else None,
                                               english_voice=mode == "english")
@@ -607,13 +637,28 @@ def _event_files(ens) -> dict[int, bytes]:
 
 def audible_ends(world: World, clips: set[Clip], jobs: int | None = None) -> dict[Clip, float]:
     """The audible end of each donor clip by voice id's clip: the retimer's measure of the converted clip when the
-    text stage recorded it (build_text_stage), else measured on the donor clip decoded to 16 kHz mono."""
+    text stage recorded it (build_text_stage), else from a built Voice.bin when present, else measured on the donor
+    clip decoded to 16 kHz mono."""
     recorded = world.mod / "event-audible.json"
     if recorded.is_file():
         by_id = {int(i): end for i, end in json.loads(recorded.read_text(encoding="utf-8")).items()}
         by_clip = {clip: by_id[i] for i, clip in world.voices.items() if clip in clips and i in by_id}
         if set(by_clip) == set(clips):
             return by_clip
+    voice_bin = world.mod / "wozmod/voice/Voice.bin"
+    if voice_bin.is_file():
+        from wozmod.formats.audio import BankClips
+        from wozmod.voices.events import audible_end as event_audible_end, clip_pcm
+        clip_to_id = {}
+        for i, clip in world.voices.items():
+            if clip in clips:
+                clip_to_id.setdefault(clip, i)
+        if set(clip_to_id) == set(clips):
+            with BankClips(voice_bin) as bank:
+                if all(voice_id in bank for voice_id in clip_to_id.values()):
+                    selected = {voice_id: bank[voice_id] for voice_id in clip_to_id.values()}
+                    ends_by_id = {i: event_audible_end(pcm) for i, pcm in clip_pcm(selected, jobs).items()}
+                    return {clip: ends_by_id[voice_id] for clip, voice_id in clip_to_id.items()}
     from wozmod.formats.audio import decoded_clips, donor_clips
     from wozmod.voices.events import audible_end
     pcm = decoded_clips(donor_clips(world.banks, clips), 16000, jobs, "measuring voice clips")

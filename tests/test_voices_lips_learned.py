@@ -63,19 +63,47 @@ def test_learned_mouths_give_koeis_shapes_on_lines_they_did_not_learn_from(tmp_p
     0.006 less a frame). Measured 2026-11-16 with phones: agreement median 0.500 over 232 lines (0.395 without), F1 mean
     0.649. The floors leave room for another ffmpeg's decoding: agreement 0.45 is still 0.055 over the sound alone."""
     import wozmod.voices.build as build
-    from wozmod.formats.audio import decoded_clips
+    from wozmod import game_files
+    from wozmod.donors import WO1_X360, WO2_X360, DonorsFolder
+    from wozmod.formats.audio import decoded_clips, dialogue_banks, english_voice_clips
+    from wozmod.formats.linkdata import archive
+    from wozmod.formats.voice_ids import EVENT_VOICES
+    from wozmod.text.resolver import DonorResolver
+    from wozmod.text.script_alignment import EVENTS, donor_event_entries, wo2_x360
+    from wozmod.voices import phones
+    from wozmod.voices.lips import donor_lips, stock_lips, wo1_fits, x360_fits
 
-    class Captured(Exception):
-        pass
-
-    def capture(clips, *inputs):
-        raise Captured((dict(clips), *inputs))
-
-    monkeypatch.setattr(build, "english_lips", capture)
-    with pytest.raises(Captured) as caught:
-        build.build_voice_banks(Path(os.environ["WOZMOD_GAME"]), Path(os.environ["WOZMOD_DONORS"]),
-                                Path(os.environ["WOZMOD_SPEECH"]), Path(os.environ["WOZMOD_SEPARATOR"]), tmp_path)
-    clips, sources, stock, donors, _, texts, listener = caught.value.args[0]
+    stock_dir, donors_dir = Path(os.environ["WOZMOD_GAME"]), Path(os.environ["WOZMOD_DONORS"])
+    folders = DonorsFolder(donors_dir)
+    wo1, wo2, psp = folders.folder("wo1-x360"), folders.folder("wo2-x360"), folders.folder("wo2-psp")
+    maps = build.voice_maps(stock_dir, donors_dir)
+    wo2_donor = wo2_x360(wo2 / "linkdata_ens")
+    linkdata2 = game_files.archive(stock_dir / "LINKDATA2")
+    wo1_ens = archive(wo1 / "linkdata_ens")
+    stock_events = linkdata2.read([o for ordinals, _, _ in EVENTS for o in ordinals])
+    wo1_events = wo1_ens.read(donor_event_entries(WO1_X360.name))
+    wo2_events = wo2_donor.members(donor_event_entries(WO2_X360.name))
+    wo1_lip = donor_lips(wo1_events.values(), ">", *EVENT_VOICES[WO1_X360.name][1:])
+    wo2_lip = donor_lips(wo2_events.values(), wo2_donor.order, *EVENT_VOICES[WO2_X360.name][1:])
+    candidates = {v for v, r in maps.wo1.items() if r in wo1_lip} | {v for v, r in maps.wo2.items() if r in wo2_lip}
+    clips, sources, _ = english_voice_clips(
+        {WO1_X360.name: {v: r for v, r in maps.wo1.items() if v in candidates},
+         WO2_X360.name: {v: r for v, r in maps.wo2.items() if v in candidates},
+         "wo2-psp": {}},
+        dialogue_banks(wo1=wo1, wo2=wo2, psp=psp / build.PSP_VOICES),
+        game_files.voices(stock_dir),
+    )
+    stock_bases = [(EVENT_VOICES[source][0], stock_events[o]) for ordinals, source, _ in EVENTS for o in ordinals]
+    stock = stock_lips(stock_bases)
+    donors = {
+        "wo1-x360": (maps.wo1, wo1_lip, wo1_fits),
+        "wo2-x360": (maps.wo2, wo2_lip, x360_fits),
+        "wo2-psp": (maps.psp, {}, x360_fits),
+    }
+    texts = build.said(clips, sources, {WO1_X360.name: (maps.wo1, wo1_events.values(), ">"),
+                                        WO2_X360.name: (maps.wo2, wo2_events.values(), wo2_donor.order)},
+                       stock_bases, DonorResolver(donors_dir))
+    listener = phones.Listener(Path(os.environ["WOZMOD_SPEECH"]))
     own, faces = own_blocks(clips, sources, stock, donors)
     some = {voice: clips[voice] for voice in own}
     sound, heard = decoded_clips(some, native.LIP_SPEECH_RATE), decoded_clips(some, native.PHONE_RATE)

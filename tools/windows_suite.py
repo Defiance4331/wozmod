@@ -273,6 +273,22 @@ def summary(junit: Path) -> tuple[str, int]:
     return "\n".join(lines) + "\n", counts["failure"] + counts["error"]
 
 
+def _pytest_args(arguments: list[str]) -> list[str]:
+    """Run full-suite Wine invocations in parallel with xdist and skip the unused Hypothesis summary hook."""
+    extra = ["-p", "no:hypothesispytest"]
+    has_workers = any(arg in ("-n", "--numprocesses") or arg.startswith(("-n", "--numprocesses=")) for arg in arguments)
+    if has_workers:
+        return [*extra, *arguments]
+    targets = [arg for arg in arguments if not arg.startswith("-")]
+    if not targets or "tests" in targets or len(targets) >= 8:
+        override = os.environ.get("WOZMOD_WINDOWS_WORKERS")
+        workers = int(override) if override and override.isdecimal() and int(override) >= 1 else min(
+            8, max(1, (os.process_cpu_count() or 1) // 2))
+        if workers > 1:
+            extra += ["-n", str(workers), "--dist", "loadgroup"]
+    return [*extra, *arguments]
+
+
 def run(tree: Path, out: Path, arguments: list[str]) -> int:
     env = environment(tree)
     out.mkdir(parents=True, exist_ok=True)
@@ -289,8 +305,8 @@ def run(tree: Path, out: Path, arguments: list[str]) -> int:
                         **path_lists(wine))
             pytest = subprocess.run(["wine", PYTHON, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-rs",
                                      "-p", "verify_cases", f"--record-cases={windows(out / 'cases.json')}",
-                                     f"--junitxml={windows(junit)}", *arguments], cwd=tree, env=wine, stdout=log,
-                                    stderr=subprocess.STDOUT)
+                                     f"--junitxml={windows(junit)}", *_pytest_args(arguments)], cwd=tree, env=wine,
+                                    stdout=log, stderr=subprocess.STDOUT)
     finally:
         shutil.rmtree(win_tmp, ignore_errors=True)
         shutil.rmtree(copy)

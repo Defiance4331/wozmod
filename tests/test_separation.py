@@ -195,12 +195,12 @@ def test_what_an_engine_runs_ahead_of_its_check_counts_only_once_it_passes():
     expected, _, _ = _run([])
     near = np.frombuffer(_Net(scale=1.0005).run(_spectrum(3), 1, 3), "<f4").tobytes()
 
-    finished, how, log = _run([_engine("GPU", lambda: _Net(scale=1.0005))], cpu=0.3)
+    finished, how, log = _run([_engine("GPU", lambda: _Net(scale=1.0005))], cpu=0.05)
     assert sum("on the GPU" in line and "held for the check" in line for line in log) >= 2
     assert how == "GPU (1 chunks on the CPU, 11 on another engine)"
     assert finished[0] == expected[0] and finished[3] == [near] and all(len(masks) == 1 for masks in finished.values())
 
-    finished, how, log = _run([_engine("GPU", lambda: _Net(scale=1.1))], cpu=0.3)
+    finished, how, log = _run([_engine("GPU", lambda: _Net(scale=1.1))], cpu=0.05)
     assert sum("on the GPU" in line and "held for the check" in line for line in log) >= 2
     assert finished == expected and how == "CPU (12 chunks on the CPU, 0 on another engine)"
 

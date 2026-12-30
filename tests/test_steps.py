@@ -135,7 +135,7 @@ def _start_a_child_and_hang(out: Path) -> None:
 @pytest.mark.slow_first
 def test_a_worker_that_does_not_stop_is_killed_together_with_what_it_started(tmp_path, monkeypatch):
     """Bug: only the worker is killed, so its ffmpeg (or its own pool) keeps running after Cancel."""
-    monkeypatch.setattr(steps, "GRACE", 1)
+    monkeypatch.setattr(steps, "GRACE", 0.25)
     _fake(monkeypatch, _start_a_child_and_hang, "voices")
     found = manifest.manifests()
     python = Path(sys.executable).name.removesuffix(".exe")
@@ -145,9 +145,9 @@ def test_a_worker_that_does_not_stop_is_killed_together_with_what_it_started(tmp
     with pytest.raises(Cancelled):
         steps.run({"voices": {"out": tmp_path / "voices"}}, progress, None)
     heartbeat = tmp_path / "voices/heartbeat"
-    time.sleep(0.5)
+    time.sleep(0.15)
     stopped_at = heartbeat.read_text(encoding="utf-8")
-    time.sleep(0.5)
+    time.sleep(0.15)
     assert heartbeat.read_text(encoding="utf-8") == stopped_at
 
 

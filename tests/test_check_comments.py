@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 import check_comments
+import pytest
 
 CHECK = Path(check_comments.__file__)
 CASES = [
@@ -55,6 +56,7 @@ def test_only_the_kept_kinds_of_comment_pass() -> None:
     assert wrong == []
 
 
+@pytest.mark.linux_only("the Windows run has no git on its path; the pre-commit hook runs on the contributor's host")
 def test_a_commit_answers_only_for_the_comments_it_stages(tmp_path) -> None:
     """Bugs: the working file is read instead of the index, or a comment that lost its proof passes because its own
     line did not change."""

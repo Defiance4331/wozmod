@@ -253,7 +253,7 @@ def test_every_open_candidate_in_the_stock_exe_has_a_verdict():
     reachability rule calls unreachable an instruction the oracle saw run, and its row goes stale."""
     if not (Path(os.environ["WOZMOD_GHIDRA"]) / frame_tie.DUMP).exists():
         pytest.skip(f"no {frame_tie.DUMP} in WOZMOD_GHIDRA")
-    result = frame_tie.load_census()
+    result = frame_tie.load_census(frame_tie.CACHE)
     rows = frame_tie.read_ledger()
     gone, old = frame_tie.missing(result.candidates, rows), frame_tie.stale(result.candidates, rows)
     assert not gone, f"{len(gone)} open candidates without a verdict, first {[hex(c.va) for c in gone[:10]]}"

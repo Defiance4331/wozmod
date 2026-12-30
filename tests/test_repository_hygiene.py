@@ -274,25 +274,46 @@ def _pyinstaller_members(data: bytes, prefix: str):
                 yield f"{prefix}{name}!{mod_name}", zlib.decompress(raw[mpos:mpos + mlen])
 
 
-def _members(archive: zipfile.ZipFile, prefix: str = ""):
-    """(name, bytes) of every member, nested zips and PyInstaller archives opened in place."""
-    for name in archive.namelist():
-        data = archive.read(name)
-        if name.lower().endswith(".zip"):
-            with zipfile.ZipFile(io.BytesIO(data)) as inner:
-                yield from _members(inner, f"{prefix}{name}!")
-        else:
-            yield prefix + name, data
-            if PYINSTALLER_MAGIC in data:
-                yield from _pyinstaller_members(data, f"{prefix}{name}!")
-
-
 def _pinned_speech_file(name: str, data: bytes) -> bool:
     """True for a release member under _internal/speech/ that is exactly the model file voices/phones.py pins."""
     from wozmod.voices.phones import MODEL
 
     _, _, inside = name.partition("/_internal/speech/")
     return bool(inside) and MODEL.get(inside) == (len(data), hashlib.sha256(data).hexdigest())
+
+
+_TEXT_SUFFIXES = {".json", ".md", ".txt", ".ini"}
+_FORBIDDEN_RELEASE_SUFFIXES = PAYLOAD_SUFFIXES - {".dll", ".exe", ".png", ".zip"}
+
+
+def _check_game_member(full: str, suffix: str, data: bytes, offending: list[str]) -> None:
+    if _pinned_speech_file(full, data):
+        return
+    if suffix in _FORBIDDEN_RELEASE_SUFFIXES:
+        offending.append(full)
+    elif suffix in _TEXT_SUFFIXES:
+        text = data.decode("utf-8", "replace")
+        if suffix == ".json":
+            text = json.dumps(json.loads(text), ensure_ascii=False)
+        if JAPANESE.search(text) or PRIVATE.search(text):
+            offending.append(full)
+
+
+def _scan_game_content(archive: zipfile.ZipFile, prefix: str, offending: list[str], *, nested: bool = False) -> None:
+    for name in archive.namelist():
+        full = prefix + name
+        suffix = Path(name).suffix.lower()
+        if suffix == ".zip":
+            with zipfile.ZipFile(io.BytesIO(archive.read(name))) as inner:
+                _scan_game_content(inner, f"{full}!", offending, nested=True)
+            continue
+        if nested and suffix not in _FORBIDDEN_RELEASE_SUFFIXES and suffix not in _TEXT_SUFFIXES:
+            continue
+        data = archive.read(name)
+        _check_game_member(full, suffix, data, offending)
+        if not nested and PYINSTALLER_MAGIC in data:
+            for inner_name, inner_data in _pyinstaller_members(data, f"{full}!"):
+                _check_game_member(inner_name, Path(inner_name).suffix.lower(), inner_data, offending)
 
 
 @pytest.mark.skipif(not os.environ.get("WOZMOD_RELEASE"), reason="set WOZMOD_RELEASE to release zips (os.pathsep list)")
@@ -302,18 +323,7 @@ def test_release_zips_carry_no_game_files_or_game_text() -> None:
     offending = []
     for release in os.environ["WOZMOD_RELEASE"].split(os.pathsep):
         with zipfile.ZipFile(release) as archive:
-            for name, data in _members(archive):
-                suffix = Path(name).suffix.lower()
-                if _pinned_speech_file(name, data):
-                    continue
-                if suffix in PAYLOAD_SUFFIXES - {".dll", ".exe", ".png", ".zip"}:
-                    offending.append(f"{release}!{name}")
-                elif suffix in (".json", ".md", ".txt", ".ini"):
-                    text = data.decode("utf-8", "replace")
-                    if suffix == ".json":
-                        text = json.dumps(json.loads(text), ensure_ascii=False)
-                    if JAPANESE.search(text) or PRIVATE.search(text):
-                        offending.append(f"{release}!{name}")
+            _scan_game_content(archive, f"{release}!", offending)
 
     assert offending == []
 
@@ -325,8 +335,33 @@ def _build_machine_paths(release: Path) -> list[str]:
     machine = Path.home().as_posix()
     found = re.compile(b"|".join(re.escape(machine.replace("/", separator).encode(encoding))
                                  for separator in "/\\_" for encoding in ("utf-8", "utf-16-le")), re.IGNORECASE)
+
+    def scan(archive: zipfile.ZipFile, prefix: str = "") -> list[str]:
+        hits = []
+        for name in archive.namelist():
+            data = archive.read(name)
+            if name.lower().endswith(".zip"):
+                key = (hashlib.sha256(data).hexdigest(), machine)
+                cached = _NESTED_PATH_CACHE.get(key)
+                if cached is None:
+                    with zipfile.ZipFile(io.BytesIO(data)) as inner:
+                        cached = scan(inner, "")
+                    _NESTED_PATH_CACHE[key] = cached
+                hits.extend(f"{prefix}{name}!{hit}" for hit in cached)
+            else:
+                if found.search(data):
+                    hits.append(prefix + name)
+                if PYINSTALLER_MAGIC in data:
+                    for inner_name, inner_data in _pyinstaller_members(data, f"{prefix}{name}!"):
+                        if found.search(inner_data):
+                            hits.append(inner_name)
+        return hits
+
     with zipfile.ZipFile(release) as archive:
-        return [name for name, data in _members(archive) if found.search(data)]
+        return scan(archive)
+
+
+_NESTED_PATH_CACHE: dict[tuple[str, str], list[str]] = {}
 
 
 def _synthetic_pyinstaller(modules: dict[str, bytes]) -> bytes:
@@ -457,18 +492,30 @@ def test_release_zips_use_fixed_timestamps() -> None:
     assert found == []
 
 
+def _own_binary_kind(base: str) -> str | None:
+    if base in ("d3d9.dll", "wozmod-setup.exe"):
+        return "c"
+    if base in ("ffmpeg", "ffmpeg.exe") or base.startswith(("wozmod_native", "wozmod_voice", "libwozmod_voice")):
+        return "ident"
+    return None
+
+
 def _compiler_metadata(release: Path) -> list[str]:
     """Own compiled release binaries still carrying GCC ident strings or C DWARF debug sections."""
     found = []
+
+    def check(archive: zipfile.ZipFile, prefix: str = "") -> None:
+        for name in archive.namelist():
+            if name.lower().endswith(".zip"):
+                with zipfile.ZipFile(io.BytesIO(archive.read(name))) as inner:
+                    check(inner, f"{prefix}{name}!")
+            elif kind := _own_binary_kind(Path(name).name.lower()):
+                data = archive.read(name)
+                if b"GCC:" in data or (kind == "c" and b".debug_" in data):
+                    found.append(prefix + name)
+
     with zipfile.ZipFile(release) as archive:
-        for name, data in _members(archive):
-            base = Path(name).name.lower()
-            if base in ("d3d9.dll", "wozmod-setup.exe"):
-                if b"GCC:" in data or b".debug_" in data:
-                    found.append(name)
-            elif base in ("ffmpeg", "ffmpeg.exe") or base.startswith(("wozmod_native", "wozmod_voice", "libwozmod_voice")):
-                if b"GCC:" in data:
-                    found.append(name)
+        check(archive)
     return found
 
 
@@ -491,14 +538,32 @@ def test_release_binaries_strip_compiler_metadata() -> None:
              for name in _compiler_metadata(Path(release))]
     assert found == []
 
-def _donor_strings(root: Path) -> set[str]:
-    """Every string the games show, case and spacing folded: their ENS archives, the PSP pool, and the program
-    strings the text table and the art data point at (a program's other bytes, such as shader code, are not text)."""
+def _donor_archive_strings(root: Path, resolver) -> set[str]:
+    """All folded strings from the immutable donor ENS archives and PSP pool, cached under work/verify/."""
+    import inspect
+
+    import checkout
     from wozmod.formats.linkdata import parse_wo1_index
     from wozmod.formats.scripts import donor_text
-    from wozmod.text.resolver import DonorResolver
 
-    resolver, found = DonorResolver(root), set()
+    inputs = [
+        root / "wo1-x360/linkdata_ens.idx",
+        root / "wo1-x360/linkdata_ens.lnk",
+        root / "wo2-x360/linkdata_ens.idx",
+        root / "wo2-x360/linkdata_ens.lnk",
+        root / "wo2-psp/PSP_GAME/USRDIR/LINKDATA_NA.FNS",
+    ]
+    digest = hashlib.sha256()
+    for path in inputs:
+        st = path.stat()
+        digest.update(f"{path.resolve()}\0{st.st_size}\0{st.st_mtime_ns}\n".encode("utf-8"))
+    for func in (_donor_archive_strings, donor_text, type(resolver).psp_pool):
+        digest.update(inspect.getsource(func).encode("utf-8"))
+    cache = checkout.work() / "verify/donor-strings" / f"{digest.hexdigest()[:24]}.json"
+    if cache.is_file():
+        return set(json.loads(cache.read_bytes()))
+
+    found: set[str] = set()
 
     def strings(data: bytes, decode):
         for match in re.finditer(rb"(?:(?<=\0)|^)[^\0]{2,}", data):
@@ -518,6 +583,20 @@ def _donor_strings(root: Path) -> set[str]:
             except ValueError:
                 continue
     found |= {" ".join(text.casefold().split()) for text in resolver.psp_pool() if text}
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    part = cache.with_name(f".{cache.name}.{os.getpid()}.tmp")
+    part.write_bytes(json.dumps(sorted(found)).encode("utf-8"))
+    os.replace(part, cache)
+    return found
+
+
+def _donor_strings(root: Path) -> set[str]:
+    """Every string the games show, case and spacing folded: their ENS archives, the PSP pool, and the program
+    strings the text table and the art data point at (a program's other bytes, such as shader code, are not text)."""
+    from wozmod.text.resolver import DonorResolver
+
+    resolver = DonorResolver(root)
+    found = _donor_archive_strings(root, resolver)
     table = json.loads((REPO / "data/text/table.json").read_text(encoding="utf-8"))
     pointers = [*_strings(table, refs=True),
                 *(edit[2] for row in table["rows"] for edit in row.get("edits", []) if isinstance(edit[2], list)),

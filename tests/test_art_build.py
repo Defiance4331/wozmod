@@ -866,11 +866,19 @@ def test_a_partial_build_writes_the_entries_the_install_build_writes(tmp_path, b
     elsewhere.mkdir()
     other = {**os.environ, "LC_ALL": "C", "LANG": "C", "TZ": "Pacific/Kiritimati", "PYTHONHASHSEED": "4242",
              "PYTHONUTF8": "0"}
-    partial = subprocess.run([sys.executable, "-m", "wozmod.art.build", "--game", str(game),
-                              "--wo1-x360-donor", str(donors / "wo1-x360/linkdata_ens"),
-                              "--wo2-x360-donor", str(donors / "wo2-x360/linkdata_ens"), "--text-donors", str(donors),
-                              "--entries", *map(str, PARTIAL), "--entries-dir", str(tmp_path / "partial"), "--jobs", "1"],
-                             capture_output=True, text=True, encoding="utf-8", cwd=elsewhere, env=other)
+    cli = ["--game", str(game), "--wo1-x360-donor", str(donors / "wo1-x360/linkdata_ens"),
+           "--wo2-x360-donor", str(donors / "wo2-x360/linkdata_ens"), "--text-donors", str(donors),
+           "--entries", *map(str, PARTIAL), "--entries-dir", str(tmp_path / "partial"), "--jobs", "1"]
+    bundle = Path(os.environ.get("WOZMOD_LETTERING", ""))
+    if bundle.is_file():
+        runner = ("import sys; from pathlib import Path; "
+                  "from wozmod.art import build, bundle, lettering; "
+                  "layers, outlines = bundle.read_bundle(Path(sys.argv[1])); "
+                  "exec('with lettering.using(layers, outlines):\\n raise SystemExit(build.main(sys.argv[2:]))')")
+        command = [sys.executable, "-c", runner, str(bundle), *cli]
+    else:
+        command = [sys.executable, "-m", "wozmod.art.build", *cli]
+    partial = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", cwd=elsewhere, env=other)
     assert partial.returncode == 0, partial.stdout[-2000:] + partial.stderr[-4000:]
     install = built("art", tmp_path / "art") / "out/wozmod/entries"
     assert [n for n in PARTIAL if (tmp_path / f"partial/{n}.bin").read_bytes() != (install / f"{n}.bin").read_bytes()] == []

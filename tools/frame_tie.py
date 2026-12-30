@@ -180,13 +180,8 @@ def _decoder() -> capstone.Cs:
     return md
 
 
-def decode_one(md: capstone.Cs, code: bytes, va: int) -> Insn | None:
-    """The instruction at va, or None when code does not decode. A first operand in memory counts as written unless
-    READS_FIRST names the instruction."""
-    try:
-        i = next(md.disasm(code, va, 1))
-    except StopIteration:
-        return None
+def _build_insn(i) -> Insn:
+    va = i.address
     mnem = i.mnemonic
     base = mnem.split()[-1]
     ops = i.operands
@@ -249,6 +244,16 @@ def decode_one(md: capstone.Cs, code: bytes, va: int) -> Insn | None:
     return Insn(va, i.size, f"{mnem} {i.op_str}".strip(), tuple(flow), call, indirect, table, tuple(writes),
                 reads_dest, constant, idempotent, tuple(pointers), tuple(disps), tuple(regs_written), zeroes,
                 mnem in FCONST, ebp_frame, ebp_write)
+
+
+def decode_one(md: capstone.Cs, code: bytes, va: int) -> Insn | None:
+    """The instruction at va, or None when code does not decode. A first operand in memory counts as written unless
+    READS_FIRST names the instruction."""
+    try:
+        i = next(md.disasm(code, va, 1))
+    except StopIteration:
+        return None
+    return _build_insn(i)
 
 
 @dataclass
@@ -394,6 +399,24 @@ def decode(image: Image, dump: Dump) -> Code:
     ranges = sorted([r for body in dump.bodies.values() for r in body] + dump.unowned)
     for lo, hi in ranges:
         va = lo
+        if image.in_text(va):
+            off = va - TEXT_LO
+            end_off = min(hi - TEXT_LO + 15, size)
+            for i in md.disasm(text[off:end_off], va):
+                if i.address != va or va > hi:
+                    break
+                if va in code.insns:
+                    va += code.insns[va].size
+                    continue
+                ins_off = va - TEXT_LO
+                if any(owner[k] for k in range(ins_off, min(ins_off + i.size, size))):
+                    break
+                ins = _build_insn(i)
+                for k in range(ins_off, ins_off + ins.size):
+                    owner[k] = ins_off + 1
+                code.insns[va] = ins
+                code.found["ghidra"] += 1
+                va += ins.size
         while va <= hi:
             ins = put(va, "ghidra")
             if ins is None:
@@ -996,8 +1019,10 @@ def load_census(cache: Path | None = None) -> Census:
     result = census(Image.load(exe), parse_dump(dump), sites)
     if cache:
         cache.parent.mkdir(parents=True, exist_ok=True)
-        cache.write_text(json.dumps({"key": key, "holes": result.holes, "reach": result.reach, "candidates": [
+        part = cache.with_name(f".{cache.name}.{os.getpid()}.tmp")
+        part.write_text(json.dumps({"key": key, "holes": result.holes, "reach": result.reach, "candidates": [
             [c.va, c.fn, c.in_function, c.klass, c.rmw, c.text, list(c.write)] for c in result.candidates]}), encoding="utf-8")
+        os.replace(part, cache)
     return result
 
 
