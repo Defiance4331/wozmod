@@ -21,6 +21,7 @@ libloading = "0.8"
 ash = { version = "=0.38.0", default-features = false, features = ["loaded", "std"] }
 half = "2"
 num_cpus = "1"
+sha2 = "0.10"
 
 [features]
 # The CUDA engine of the Dream voice separator (src/cuda.rs, which says how to turn it back on). Off: no release and

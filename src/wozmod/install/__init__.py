@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import re
@@ -80,8 +79,9 @@ def worker_count() -> int:
 
 
 def _sha256(path: Path) -> str:
-    with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
+    from wozmod import native
+
+    return native.sha256_file(path)
 
 
 @dataclass(frozen=True)

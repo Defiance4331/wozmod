@@ -13,7 +13,8 @@ tcl_zips = [(str(zip_file), ".") for zip_file in (Path(sys.base_prefix) / "tcl")
 # - numpy and cairo: only the lettering render (wozmod.fonts, run on the developer machine) imports them;
 # - Pillow's optional native modules, each imported in a try block that Pillow falls back from: AVIF, WebP, fonts,
 #   colour management, Tk images, ImageMath and ImageMorph. The install reads and writes PNG with Pillow's core;
-# - ssl and its OpenSSL library: an install makes no connection (tests/test_no_downloads.py). hashlib keeps libcrypto.
+# - ssl and its OpenSSL libraries: an install makes no connection (tests/test_no_downloads.py). On Windows, excluding
+#   _hashlib also drops libcrypto-3.dll; hot SHA-256 paths use wozmod_native and stdlib hashlib falls back to _sha2.
 EXCLUDES = ["numpy", "cairo", "fontforge", "PIL._avif", "PIL._webp", "PIL._imagingft", "PIL._imagingcms",
             "PIL._imagingtk", "PIL._imagingmath", "PIL._imagingmorph", "ssl", "_ssl"]
 # One program, as the console program wozmod was: wozmod-setup, which packaging/build.py adds beside it (a small
@@ -21,6 +22,8 @@ EXCLUDES = ["numpy", "cairo", "fontforge", "PIL._avif", "PIL._webp", "PIL._imagi
 linux = sys.platform == "linux"
 if linux:
     EXCLUDES.append("wozmod_native")  # ignore any development wheel
+else:
+    EXCLUDES.append("_hashlib")
 program = Analysis(
     [str(root / "src/wozmod/__main__.py")],
     pathex=[str(root / "src")],

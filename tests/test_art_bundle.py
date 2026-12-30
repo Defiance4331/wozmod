@@ -52,11 +52,38 @@ def test_bundle_round_trip_cannot_drop_edge_pixels_or_layer_metrics(tmp_path):
         "label/squish": ("RGBA", (2, 1), [(3, 5, 7, 11), (13, 17, 19, 23)], {"height": 1}),
     }
     with zipfile.ZipFile(first) as archive:
+        mask_sha = hashlib.sha256(layers()["mask/full"][0].tobytes()).hexdigest()
+        color_sha = hashlib.sha256(layers()["label/squish"][0].tobytes()).hexdigest()
         assert set(archive.namelist()) == {
             "index.json", "glyph-outlines.json",
-            "layers/" + hashlib.sha256(b"mask/full").hexdigest() + ".raw",
-            "layers/" + hashlib.sha256(b"label/squish").hexdigest() + ".raw",
+            f"layers/{mask_sha}.raw",
+            f"layers/{color_sha}.raw",
         }
+
+
+def test_bundle_deduplicates_identical_layers_and_trims_transparent_borders_losslessly(tmp_path):
+    """Bug: duplicate pixel payloads are stored twice, or trimming drops edge pixels, alters nonzero RGB under
+    transparent borders, or corrupts uniform layers."""
+    padded = Image.new("RGBA", (8, 6), (105, 40, 41, 0))
+    padded.putpixel((3, 2), (10, 20, 30, 255))
+    padded.putpixel((5, 4), (40, 50, 60, 128))
+    blank = Image.new("RGBA", (4, 3), (2, 0, 33, 0))
+    path = tmp_path / "bundle.zip"
+    write_bundle(path, {
+        "a": (padded, {"n": 1}),
+        "b": (padded.copy(), {"n": 2}),
+        "blank": (blank, {"n": 3}),
+    }, RECIPE_SHA256, outlines=OUTLINES)
+    with zipfile.ZipFile(path) as archive:
+        raw_members = [n for n in archive.namelist() if n.startswith("layers/")]
+        assert len(raw_members) == 2
+        cropped_len = 3 * 3 * 4
+        assert sorted(archive.getinfo(n).file_size for n in raw_members) == [0, cropped_len]
+    restored, _ = read_bundle(path, RECIPE_SHA256)
+    assert restored["a"][0].tobytes() == padded.tobytes()
+    assert restored["b"][0].tobytes() == padded.tobytes()
+    assert restored["blank"][0].tobytes() == blank.tobytes()
+    assert restored["a"][1] == {"n": 1} and restored["b"][1] == {"n": 2}
 
 
 def test_bundle_bytes_cannot_change_with_layer_input_order(tmp_path):
@@ -78,6 +105,7 @@ def test_bundle_bytes_cannot_change_with_layer_input_order(tmp_path):
     ("duplicate_logical_key", "duplicate layer key"),
     ("wrong_declared_mode", "mode or size mismatch"),
     ("wrong_declared_size", "mode or size mismatch"),
+    ("box_outside_size", "invalid layer box"),
     ("truncated_layer", "mode or size mismatch"),
     ("missing_index", "missing bundle index"),
     ("duplicate_json_field", "duplicate JSON key"),
@@ -100,7 +128,8 @@ def test_bundle_corruption_cannot_silently_ship_a_dropped_or_wrong_layer(tmp_pat
         row["path"] = "layers/misnamed.raw"
         members = [(row["path"] if name == previous else name, data) for name, data in members]
     elif bug == "wrong_layer_hash":
-        row["sha256"] = "0" * 64
+        members = [(name, (data[:-1] + bytes([data[-1] ^ 1])) if name == row["path"] else data)
+                   for name, data in members]
     elif bug == "wrong_format_version":
         index["format_version"] = 1
     elif bug == "wrong_recipe_identity":
@@ -113,12 +142,19 @@ def test_bundle_corruption_cannot_silently_ship_a_dropped_or_wrong_layer(tmp_pat
         index["layers"].append(row.copy())
     elif bug == "wrong_declared_mode":
         row["mode"] = "RGB"
+        row["fill"] = row["fill"][:3]
     elif bug == "wrong_declared_size":
-        row["size"][0] += 1
+        row["size"][0] -= 1
+        row["box"][2] -= 1
+    elif bug == "box_outside_size":
+        row["size"][0] -= 1
     elif bug == "truncated_layer":
         data = dict(members)[row["path"]][:-1]
-        row["sha256"] = hashlib.sha256(data).hexdigest()
-        members = [(name, data if name == row["path"] else payload) for name, payload in members]
+        new_sha = hashlib.sha256(data).hexdigest()
+        old_path = row["path"]
+        row["sha256"] = new_sha
+        row["path"] = f"layers/{new_sha}.raw"
+        members = [(row["path"], data) if name == old_path else (name, payload) for name, payload in members]
     elif bug == "missing_index":
         members = members[1:]
     elif bug == "boolean_format_version":

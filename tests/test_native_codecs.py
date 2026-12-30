@@ -172,3 +172,19 @@ def test_native_dxt5_edit_does_not_borrow_a_base_block_from_beyond_the_base_edge
 
     assert native.dxt5_encode_edit(rgba, 8, 8, base.decode_rgba(), base.payload, 4, 8) == expected
     assert expected[16:32] != bytes(16)
+
+
+def test_native_sha256_matches_hashlib_across_block_and_chunk_boundaries(tmp_path) -> None:
+    """Bug: native SHA-256 truncates a read chunk, mishandles a 64-byte block boundary, or formats uppercase hex."""
+    import hashlib
+
+    rng = random.Random(20261230)
+    samples = [b"", b"a", b"x" * 63, b"x" * 64, b"x" * 65, b"x" * 128, rng.randbytes(65_537), rng.randbytes(300_000)]
+    for i, data in enumerate(samples):
+        expected = hashlib.sha256(data).hexdigest()
+        assert native.sha256_bytes(data) == expected
+        path = tmp_path / f"sample-{i}.bin"
+        path.write_bytes(data)
+        assert native.sha256_file(str(path)) == expected
+    with pytest.raises(OSError):
+        native.sha256_file(str(tmp_path / "missing.bin"))

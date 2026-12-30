@@ -204,9 +204,50 @@ def write_step_keys(stage: Path) -> None:
             raise SystemExit(f"the packaged {step} key does not match the files just built")
 
 
+def _strip_linux_stage(stage: Path) -> None:
+    """Drop redundant Pillow symlinks and non-loadable debug/relocation sections from bundled Linux ELF libraries."""
+    internal = stage / "_internal"
+    for entry in sorted(internal.iterdir()):
+        if entry.is_symlink() and os.readlink(entry).startswith("pillow.libs/"):
+            entry.unlink()
+    for path in sorted(internal.rglob("*")):
+        if not path.is_file() or path.is_symlink():
+            continue
+        with path.open("rb") as stream:
+            if stream.read(4) != b"\x7fELF":
+                continue
+        mode = path.stat().st_mode
+        if not (mode & 0o200):
+            path.chmod(mode | 0o200)
+        subprocess.run(["strip", "--strip-unneeded", str(path)], check=True)
+        subprocess.run(["objcopy", "-R", ".rela.text", "-R", ".rela.rodata", "-R", ".rela.eh_frame",
+                        "-R", ".rela.data", "-R", ".rela.data.rel.ro", "-R", ".comment", str(path)], check=True)
+        if not (mode & 0o200):
+            path.chmod(mode)
+
+
+def _pack_musou_recipes(stage: Path) -> None:
+    """Replace the 88 staged True Musou JSON recipes with one lossless packed file."""
+    from wozmod.art import musou
+
+    folder = stage / "_internal/data/art/musou"
+    index = json.loads((folder / "index.json").read_text(encoding="utf-8"))
+    recipes = {name: json.loads((folder / name).read_text(encoding="utf-8")) for name in index}
+    packed = musou.pack_recipes(recipes)
+    if musou.unpack_recipes(packed) != recipes:
+        raise SystemExit("packed True Musou recipes did not round-trip identically")
+    (folder / Path(musou.PACKED).name).write_bytes(packed)
+    for name in index:
+        (folder / name).unlink()
+
+
+def _already_compressed(path: Path) -> bool:
+    return path.name == "lettering.zip" or path.suffix.lower() == ".zst"
+
+
 def write_release_zip(stage: Path, zip_path: Path) -> None:
     """Pack stage into zip_path with a fixed DOS timestamp so release archive metadata is deterministic."""
-    with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as bundle:
+    with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as bundle:
         for path in sorted(stage.rglob("*")):
             info = zipfile.ZipInfo.from_file(path, path.relative_to(stage.parent))
             info.date_time = ZIP_TIMESTAMP
@@ -214,7 +255,7 @@ def write_release_zip(stage: Path, zip_path: Path) -> None:
                 info.compress_type = zipfile.ZIP_STORED
                 bundle.writestr(info, b"")
             else:
-                info.compress_type = zipfile.ZIP_DEFLATED
+                info.compress_type = zipfile.ZIP_STORED if _already_compressed(path) else zipfile.ZIP_DEFLATED
                 with path.open("rb") as source, bundle.open(info, "w") as target:
                     shutil.copyfileobj(source, target)
 
@@ -244,6 +285,15 @@ def main() -> int:
     stage = BUILD / "stage" / name
     shutil.rmtree(BUILD / "stage", ignore_errors=True)
     shutil.copytree(BUILD / "dist/wozmod", stage, symlinks=True)
+    internal = stage / "_internal"
+    codecs = list(internal.rglob("wozmod_native*"))
+    if not codecs:
+        raise SystemExit("the packaged program lacks the Rust codecs")
+    if not WINDOWS and (codecs != [internal / module.name] or sha256(codecs[0]) != sha256(module)):
+        raise SystemExit("PyInstaller did not freeze the Linux release module")
+    if not WINDOWS:
+        _strip_linux_stage(stage)
+    _pack_musou_recipes(stage)
     from wozmod import resources
 
     bundled_ffmpeg = resources.bundled_ffmpeg(stage / "_internal")
@@ -265,13 +315,9 @@ def main() -> int:
     add_separator(args.separator, stage)
     add_notices(stage)
 
-    codecs = list((stage / "_internal").rglob("wozmod_native*"))
-    if not codecs or not bundled_ffmpeg.is_file():
-        raise SystemExit("the packaged program lacks the Rust codecs or ffmpeg")
-    internal = stage / "_internal"
+    if not bundled_ffmpeg.is_file():
+        raise SystemExit("the packaged program lacks ffmpeg")
     if not WINDOWS:
-        if codecs != [internal / module.name] or sha256(codecs[0]) != sha256(module):
-            raise SystemExit("PyInstaller did not freeze the Linux release module")
         linux_sdk.check(stage, sdk)
     for codec in internal.rglob("wozmod_native*.pyd"):
         windows_imports.bundle(codec, separator_runtime.wheel(

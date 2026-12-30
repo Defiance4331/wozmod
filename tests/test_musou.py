@@ -121,6 +121,37 @@ unsigned int select_clip(unsigned int who, unsigned int act, unsigned char *part
     assert len(seen) == 350
 
 
+def test_packed_recipes_round_trip_exact_integers_and_reject_truncation(tmp_path):
+    """Bug: spline prediction or byte transposition alters a coefficient, drops a follow-up fit, or accepts
+    truncated packed data."""
+    sample_recipes = {
+        "01.json": {
+            "bank": 100, "model": 200, "action": 199, "source": 1, "first": 2,
+            "grids": [[500_000_000, -1]],
+            "fits": [
+                {"27": [[0, [63651, -1729859, 7848594, -7912219], [96743, -1535127, 4583515, -1729977]], None, 330]},
+                {"27": [[0, [-92250614512095, 685027113594776, 0, -1], [0, 0, 0, 0]]]},
+            ],
+            "follow": {
+                "action": 197, "source": 3, "grids": [[-1]],
+                "fits": [{"33": [[0, [1, -2, 3, -4]]]}],
+            },
+        },
+    }
+    packed = musou.pack_recipes(sample_recipes)
+    assert musou.unpack_recipes(packed) == sample_recipes
+    folder = tmp_path / "musou"
+    folder.mkdir()
+    (folder / "index.json").write_text(json.dumps({"01.json": []}), encoding="utf-8")
+    (folder / Path(musou.PACKED).name).write_bytes(packed)
+    assert musou.load_recipes(folder) == sample_recipes
+    with pytest.raises(ValueError):
+        musou.unpack_recipes(musou.zstd.compress(b"BAD!"))
+    raw = musou.zstd.decompress(packed)
+    with pytest.raises(ValueError, match="Truncated"):
+        musou.unpack_recipes(musou.zstd.compress(raw[:-1]))
+
+
 @pytest.mark.skipif(os.environ.get("WOZMOD_ART_COMPOSE") != "1", reason="set WOZMOD_ART_COMPOSE=1 for the installed art build")
 def test_installed_grips_extend_only_the_animation_directory(tmp_path, built):
     """Unused clips and duplicate offsets stay intact."""

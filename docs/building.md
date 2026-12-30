@@ -54,7 +54,7 @@ Run `uv sync --extra native --group build`, then:
    after hashing. Only the fingerprints go into the installer metadata. Run each build through
    `python3 tools/machine_lock.py`.
 
-   For Linux use the generic x86-64 python-build-standalone build named in
+   For Linux use the generic x86-64 `install_only_stripped` python-build-standalone build named in
    `packaging/python/linux/licences.json`. Set `UV_PROJECT_ENVIRONMENT=work/freeze` and run
    `uv sync --frozen --group build --python <path to that Python>` in a clean shell without
    `LD_LIBRARY_PATH`. Install GCC 16, binutils, bsdtar, curl and Rust with rust-src and rust-docs.

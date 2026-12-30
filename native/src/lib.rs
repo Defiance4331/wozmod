@@ -582,8 +582,54 @@ fn dxt5_encode_edit<'py>(
     Ok(PyBytes::new(py, &out))
 }
 
+fn hex_digest(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for &b in bytes {
+        out.push(HEX[(b >> 4) as usize] as char);
+        out.push(HEX[(b & 0xf) as usize] as char);
+    }
+    out
+}
+
+#[pyfunction]
+fn sha256_bytes(py: Python<'_>, data: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = if data.len() >= 65_536 {
+        py.detach(|| Sha256::digest(data))
+    } else {
+        Sha256::digest(data)
+    };
+    hex_digest(&digest)
+}
+
+#[pyfunction]
+fn sha256_file(py: Python<'_>, path: &str) -> PyResult<String> {
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+    let path = path.to_owned();
+    let digest = py
+        .detach(|| -> std::io::Result<[u8; 32]> {
+            let mut file = std::fs::File::open(&path)?;
+            let mut hasher = Sha256::new();
+            let mut buf = vec![0u8; 262_144];
+            loop {
+                let n = file.read(&mut buf)?;
+                if n == 0 {
+                    break;
+                }
+                hasher.update(&buf[..n]);
+            }
+            Ok(hasher.finalize().into())
+        })
+        .map_err(PyErr::from)?;
+    Ok(hex_digest(&digest))
+}
+
 #[pymodule]
 fn wozmod_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    module.add_function(wrap_pyfunction!(sha256_bytes, module)?)?;
+    module.add_function(wrap_pyfunction!(sha256_file, module)?)?;
     module.add_function(wrap_pyfunction!(lzp2_encode_stream, module)?)?;
     module.add_function(wrap_pyfunction!(lzp2_decode_stream, module)?)?;
     module.add_function(wrap_pyfunction!(dxt5_encode, module)?)?;

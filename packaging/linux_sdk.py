@@ -77,7 +77,7 @@ def readelf(path: Path, flags: str = "-WdhVn") -> str:
 
 def check(stage: Path, sdk: Path) -> None:
     """Resolve each ELF dependency against the frozen program and target, never the build machine."""
-    search = (stage / "_internal", sdk / "usr/lib64")
+    search = (stage / "_internal", stage / "_internal/pillow.libs", sdk / "usr/lib64")
     versions = {}
     for path in stage.rglob("*"):
         if not path.is_file():

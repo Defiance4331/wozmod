@@ -4,8 +4,8 @@
     "sha256": "855e56d79b405206748378ee47bd305fe7c898506e01f828887b3d580600cc20"
   },
   "lettering.zip": {
-    "size": 47074215,
-    "sha256": "cdb92e1f5fed4a553cbf7e44c8242f29a277c32856fac6c156e8fb6659232e99"
+    "size": 44399443,
+    "sha256": "308945d65fae47cd58e7b404c69cc4cd2d83204695732685170495e2c737d904"
   },
   "ffmpeg": {
     "build": "wozmod's own static ffmpeg (packaging/ffmpeg/build.sh): FFmpeg n8.1.3-9-g29e619e767 with libvorbis, libogg and libsoxr, LGPL 2.1 or later",

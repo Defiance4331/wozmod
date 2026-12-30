@@ -402,6 +402,12 @@ def test_release_zip_packer_pins_timestamps_and_keeps_executable_bits(tmp_path) 
     data = stage / "sub/info.txt"
     data.write_text("hello", encoding="utf-8")
     data.chmod(0o644)
+    stored = stage / "sub/lettering.zip"
+    stored.write_bytes(b"PK\x05\x06" + bytes(18))
+    packed = stage / "sub/recipes.zst"
+    packed.write_bytes(b"zstd")
+    base_lib = stage / "sub/base_library.zip"
+    base_lib.write_bytes(b"A" * 2048)
     os.utime(launcher, (1_700_000_000, 1_700_000_000))
     os.utime(data, (1_700_000_000, 1_700_000_000))
     archive_path = tmp_path / "out.zip"
@@ -409,9 +415,37 @@ def test_release_zip_packer_pins_timestamps_and_keeps_executable_bits(tmp_path) 
     assert _non_fixed_zip_times(archive_path) == []
     with zipfile.ZipFile(archive_path) as archive:
         assert archive.read("wozmod-test/sub/info.txt") == b"hello"
+        assert archive.getinfo("wozmod-test/sub/lettering.zip").compress_type == zipfile.ZIP_STORED
+        assert archive.getinfo("wozmod-test/sub/recipes.zst").compress_type == zipfile.ZIP_STORED
+        assert archive.getinfo("wozmod-test/sub/base_library.zip").compress_type == zipfile.ZIP_DEFLATED
         if os.name == "posix":
             mode = stat.S_IMODE(archive.getinfo("wozmod-test/wozmod-setup").external_attr >> 16)
             assert mode & 0o111 == 0o111
+
+
+@TREE
+def test_linux_stage_strips_debug_info_and_redundant_pillow_symlinks(tmp_path) -> None:
+    """Bug: packaging/build.py ships duplicate Pillow shared libraries via symlinks or leaves DWARF debug info
+    in Linux shared libraries."""
+    spec = importlib.util.spec_from_file_location("packaging_build", REPO / "packaging/build.py")
+    build = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(build)
+    stage = tmp_path / "wozmod-linux"
+    pillow = stage / "_internal/pillow.libs"
+    pillow.mkdir(parents=True)
+    src = tmp_path / "tiny.c"
+    src.write_text("int exported(void) { return 42; }\n", encoding="utf-8")
+    lib = pillow / "libtiny.so"
+    subprocess.run(["gcc", "-g", "-shared", "-fPIC", "-o", str(lib), str(src)], check=True)
+    link = stage / "_internal/libtiny.so"
+    link.symlink_to("pillow.libs/libtiny.so")
+    before = subprocess.check_output(["readelf", "-SW", str(lib)], text=True, encoding="utf-8")
+    assert ".debug_info" in before
+    build._strip_linux_stage(stage)
+    assert not link.exists()
+    assert lib.is_file()
+    after = subprocess.check_output(["readelf", "-SW", str(lib)], text=True, encoding="utf-8")
+    assert ".debug_info" not in after
 
 
 @pytest.mark.skipif(not os.environ.get("WOZMOD_RELEASE"), reason="set WOZMOD_RELEASE to release zips (os.pathsep list)")

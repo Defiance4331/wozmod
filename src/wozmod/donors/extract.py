@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-import hashlib
 import os
 import shutil
 from pathlib import Path
 from typing import Callable, Iterable
 
+from wozmod import native
 from wozmod.discs.common import DiscError
 from wozmod.discs.iso9660 import Iso9660
 from wozmod.discs.xdvdfs import Xdvdfs
@@ -18,11 +18,9 @@ from .inventory import DONORS, Donor, DonorFile
 
 def verify_file(path: Path | str, identity: DonorFile) -> Path:
     path = Path(path)
-    with path.open("rb") as stream:
-        if os.fstat(stream.fileno()).st_size != identity.size:
-            raise DiscError(f"Wrong donor member size: {identity.path}")
-        digest = hashlib.file_digest(stream, "sha256").hexdigest()
-    if digest != identity.sha256:
+    if path.stat().st_size != identity.size:
+        raise DiscError(f"Wrong donor member size: {identity.path}")
+    if native.sha256_file(path) != identity.sha256:
         raise DiscError(f"Wrong donor member hash: {identity.path}")
     return path
 

@@ -7,7 +7,6 @@ result bound to the packaged voice program, its inputs and the recorded inventor
 
 from __future__ import annotations
 
-import hashlib
 import importlib.metadata
 import importlib.util
 import json
@@ -21,7 +20,7 @@ from functools import lru_cache
 from pathlib import Path
 from platform import machine
 
-from wozmod import platform, resources
+from wozmod import native, platform, resources
 from wozmod.install import manifest
 from wozmod.install.manifest import Manifest, StepKeyError
 
@@ -30,7 +29,7 @@ RELEASE_SCHEME = 4
 
 
 def digest(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
+    return native.sha256_bytes(data)
 
 
 def key(document) -> str:
@@ -38,8 +37,7 @@ def key(document) -> str:
 
 
 def _file_digest(path: Path) -> str:
-    with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
+    return native.sha256_file(path)
 
 
 ONLY_STEP_USING_NATIVE_FILE = {

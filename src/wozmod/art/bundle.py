@@ -2,23 +2,23 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 import zipfile
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageChops
 from PIL._util import DeferredError
 
+from wozmod import native
 from wozmod.atomic import replacing
 
-FORMAT_VERSION = 4
+FORMAT_VERSION = 5
 OUTLINES = "glyph-outlines.json"
 _SHA256 = re.compile(r"[0-9a-f]{64}\Z")
 _MODES = {"L", "LA", "RGB", "RGBA"}
 _INDEX_FIELDS = {"format_version", "recipe_sha256", "outlines_sha256", "layers"}
-_LAYER_FIELDS = {"key", "path", "sha256", "mode", "size", "metrics"}
+_LAYER_FIELDS = {"key", "path", "sha256", "mode", "size", "box", "fill", "metrics"}
 
 
 def _digest(value: object, name: str) -> str:
@@ -43,8 +43,8 @@ class MetricsOnly(Image.Image):
         return self
 
 
-def _layer_path(key: str) -> str:
-    return f"layers/{hashlib.sha256(key.encode('utf-8')).hexdigest()}.raw"
+def _layer_path(digest: str) -> str:
+    return f"layers/{digest}.raw"
 
 
 def _json_bytes(value: object) -> bytes:
@@ -96,20 +96,41 @@ def write_bundle(path: str | Path, layers: dict[str, tuple[Image.Image, dict]],
         if min(image.size) <= 0:
             raise ValueError(f"invalid layer image size for {key}")
         rows.append({"key": key, "path": None, "sha256": None, "mode": image.mode,
-                     "size": list(image.size), "metrics": _metrics(metrics)})
+                     "size": list(image.size), "box": None, "fill": None, "metrics": _metrics(metrics)})
     shipped = [row for row in rows if row["key"] not in metrics_only]
-    payloads = []
+    payloads: dict[str, bytes] = {}
     for row in shipped:
-        payload = layers[row["key"]][0].tobytes()
-        row["path"], row["sha256"] = _layer_path(row["key"]), hashlib.sha256(payload).hexdigest()
-        payloads.append((row["path"], payload))
+        image = layers[row["key"]][0]
+        corner = image.getpixel((0, 0))
+        if image.mode in {"RGBA", "LA"} and corner[-1] == 0:
+            bg, fill = corner, list(corner)
+            is_zero = all(channel == 0 for channel in corner)
+        elif image.mode == "L":
+            bg, fill, is_zero = 0, 0, True
+        else:
+            bg = (0,) * len(image.mode)
+            fill, is_zero = list(bg), True
+        if is_zero:
+            box = image.getbbox(alpha_only=False)
+        else:
+            box = ImageChops.difference(image, Image.new(image.mode, image.size, bg)).getbbox(alpha_only=False)
+        if box is None:
+            crop_box = [0, 0, 0, 0]
+            payload = b""
+        else:
+            crop_box = list(box)
+            payload = (image if box == (0, 0, *image.size) else image.crop(box)).tobytes()
+        digest = native.sha256_bytes(payload)
+        member = _layer_path(digest)
+        row["path"], row["sha256"], row["box"], row["fill"] = member, digest, crop_box, fill
+        payloads.setdefault(member, payload)
     index = _json_bytes({"format_version": FORMAT_VERSION,
                          "recipe_sha256": recipe_sha256,
-                         "outlines_sha256": hashlib.sha256(outlines).hexdigest(), "layers": rows})
+                         "outlines_sha256": native.sha256_bytes(outlines), "layers": rows})
     with replacing(path) as temporary, zipfile.ZipFile(temporary, "w") as archive:
         archive.writestr(_zip_member("index.json"), index)
-        for name, payload in payloads:
-            archive.writestr(_zip_member(name), payload)
+        for name in sorted(payloads):
+            archive.writestr(_zip_member(name), payloads[name])
         archive.writestr(_zip_member(OUTLINES), outlines)
 
 
@@ -162,18 +183,34 @@ def read_bundle(path: str | Path, expected_recipe_sha256: str | None = None
                 key = row["key"]
                 if not isinstance(key, str) or not key or key in rows:
                     raise ValueError("invalid or duplicate layer key")
-                if row["path"] is None and row["sha256"] is None:
-                    pass
-                elif row["path"] != _layer_path(key):
-                    raise ValueError(f"misnamed layer: {key}")
-                else:
-                    _digest(row["sha256"], "layer")
                 if not isinstance(row["mode"], str) or row["mode"] not in _MODES:
                     raise ValueError(f"unsupported layer image mode: {key}")
                 size = row["size"]
                 if (not isinstance(size, list) or len(size) != 2
                         or any(type(value) is not int or value <= 0 for value in size)):
                     raise ValueError(f"invalid layer image size: {key}")
+                if row["path"] is None and row["sha256"] is None and row["box"] is None and row["fill"] is None:
+                    pass
+                else:
+                    if row["sha256"] is None or row["path"] is None or row["box"] is None or row["fill"] is None:
+                        raise ValueError(f"invalid layer declaration: {key}")
+                    _digest(row["sha256"], "layer")
+                    if row["path"] != _layer_path(row["sha256"]):
+                        raise ValueError(f"misnamed layer: {key}")
+                    box = row["box"]
+                    if (not isinstance(box, list) or len(box) != 4
+                            or any(type(value) is not int for value in box)
+                            or (box != [0, 0, 0, 0]
+                                and not (0 <= box[0] < box[2] <= size[0] and 0 <= box[1] < box[3] <= size[1]))):
+                        raise ValueError(f"invalid layer box: {key}")
+                    fill = row["fill"]
+                    channels = len(row["mode"])
+                    if channels == 1:
+                        if type(fill) is not int or not 0 <= fill <= 255:
+                            raise ValueError(f"invalid layer fill: {key}")
+                    elif (not isinstance(fill, list) or len(fill) != channels
+                          or any(type(value) is not int or not 0 <= value <= 255 for value in fill)):
+                        raise ValueError(f"invalid layer fill: {key}")
                 row["metrics"] = _metrics(row["metrics"])
                 rows[key] = row
                 if row["path"] is not None:
@@ -181,20 +218,34 @@ def read_bundle(path: str | Path, expected_recipe_sha256: str | None = None
             if set(names) != declared:
                 raise ValueError("bundle members do not match declared layers")
             outlines = archive.read(OUTLINES)
-            if hashlib.sha256(outlines).hexdigest() != index["outlines_sha256"]:
+            if native.sha256_bytes(outlines) != index["outlines_sha256"]:
                 raise ValueError("glyph outlines SHA-256 mismatch")
+            verified: dict[str, bytes] = {}
             result = {}
             for key, row in rows.items():
                 if row["path"] is None:
                     result[key] = MetricsOnly(key, row["mode"], tuple(row["size"])), row["metrics"]
                     continue
-                payload = archive.read(row["path"])
-                if hashlib.sha256(payload).hexdigest() != row["sha256"]:
-                    raise ValueError(f"layer SHA-256 mismatch: {key}")
+                member = row["path"]
+                payload = verified.get(member)
+                if payload is None:
+                    payload = archive.read(member)
+                    if native.sha256_bytes(payload) != row["sha256"]:
+                        raise ValueError(f"layer SHA-256 mismatch: {key}")
+                    verified[member] = payload
                 width, height = row["size"]
-                if len(payload) != width * height * len(row["mode"]):
+                x0, y0, x1, y1 = row["box"]
+                crop_w, crop_h = x1 - x0, y1 - y0
+                if len(payload) != crop_w * crop_h * len(row["mode"]):
                     raise ValueError(f"layer mode or size mismatch: {key}")
-                result[key] = Image.frombytes(row["mode"], (width, height), payload), row["metrics"]
+                if row["box"] == [0, 0, width, height]:
+                    image = Image.frombytes(row["mode"], (width, height), payload)
+                else:
+                    fill = tuple(row["fill"]) if isinstance(row["fill"], list) else row["fill"]
+                    image = Image.new(row["mode"], (width, height), fill)
+                    if payload:
+                        image.paste(Image.frombytes(row["mode"], (crop_w, crop_h), payload), (x0, y0))
+                result[key] = image, row["metrics"]
             return result, outlines
     except (zipfile.BadZipFile, RuntimeError, OSError) as error:
         raise ValueError("invalid lettering bundle") from error

@@ -11,7 +11,10 @@ art step to read the lettering faces.
 
 from __future__ import annotations
 
+import hashlib
 import os
+import sys
+from pathlib import Path
 
 try:
     if os.environ.get("WOZMOD_NATIVE") == "0":
@@ -19,3 +22,20 @@ try:
     import wozmod_native as module
 except ImportError:
     module = None
+
+
+def sha256_bytes(data: bytes | bytearray | memoryview) -> str:
+    """Lowercase hex SHA-256 of data, using the native SHA-256 when loaded."""
+    if module is not None:
+        return module.sha256_bytes(data)
+    return hashlib.sha256(data).hexdigest()
+
+
+def sha256_file(path: str | os.PathLike[str]) -> str:
+    """Lowercase hex SHA-256 of a file, using the native streaming SHA-256 when loaded."""
+    if module is not None:
+        fspath = os.fspath(path)
+        sys.audit("open", fspath, "rb", 0)
+        return module.sha256_file(fspath)
+    with Path(path).open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()

@@ -42,7 +42,6 @@ first chunk's numbers, any error's text, each chunk's time with the device's sha
 
 from __future__ import annotations
 
-import hashlib
 import json
 import queue
 import os
@@ -134,9 +133,8 @@ def pinned_problem(folder: Path, files: dict[str, tuple[int, str]]) -> str | Non
         path = folder / name
         if not path.is_file():
             return f"{name} is missing"
-        with path.open("rb") as stream:
-            if path.stat().st_size != size or hashlib.file_digest(stream, "sha256").hexdigest() != sha256:
-                return f"{name} is not the supported file (wrong size or SHA-256)"
+        if path.stat().st_size != size or native.sha256_file(path) != sha256:
+            return f"{name} is not the supported file (wrong size or SHA-256)"
     return None
 
 

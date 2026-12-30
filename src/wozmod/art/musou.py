@@ -8,15 +8,19 @@ relative to the PC curve (or to the bind pose for an absent channel).
 
 from __future__ import annotations
 
+from array import array
+from bisect import bisect_right
+from compression import zstd
 import json
 import struct
-from bisect import bisect_right
 from pathlib import Path
 
 from wozmod import game_files, resources
 
 SCALE = 10**10
 RECIPES = resources.root() / "data/art/musou"
+PACKED = "data/art/musou/recipes.zst"
+_PACKED_MAGIC = b"MSO1"
 Curve = tuple[list[tuple[float, ...]], tuple[float, ...]]
 
 
@@ -207,10 +211,139 @@ def rebuild(bank: bytes, model: bytes, recipe: dict) -> bytes:
     return append_clips(bank, clips)
 
 
+def _pack_section(section: dict, residuals: array) -> dict:
+    fits = []
+    for entry in section["fits"]:
+        packed_entry = {}
+        for bone, changes in entry.items():
+            packed_changes = []
+            for rule in changes:
+                if not isinstance(rule, list):
+                    packed_changes.append(rule)
+                    continue
+                grid, *segments = rule
+                packed_changes.append([grid, len(segments)])
+                pa = pb = pc = pd = 0
+                for i, (a, b, c, d) in enumerate(segments):
+                    if i == 0:
+                        da, db, dc, dd = a, b, c, d
+                    else:
+                        da = a - pa
+                        db = b - (3 * pa + pb)
+                        dc = c - (3 * pa + 2 * pb + pc)
+                        dd = d - (pa + pb + pc + pd)
+                    residuals.append(da << 1 if da >= 0 else ((-da) << 1) - 1)
+                    residuals.append(db << 1 if db >= 0 else ((-db) << 1) - 1)
+                    residuals.append(dc << 1 if dc >= 0 else ((-dc) << 1) - 1)
+                    residuals.append(dd << 1 if dd >= 0 else ((-dd) << 1) - 1)
+                    pa, pb, pc, pd = a, b, c, d
+            packed_entry[bone] = packed_changes
+        fits.append(packed_entry)
+    return {**section, "fits": fits}
+
+
+def _unpack_section(section: dict, residuals: memoryview, cursor: list[int]) -> dict:
+    fits = []
+    pos = cursor[0]
+    for entry in section["fits"]:
+        unpacked_entry = {}
+        for bone, changes in entry.items():
+            unpacked_changes = []
+            for rule in changes:
+                if not isinstance(rule, list):
+                    unpacked_changes.append(rule)
+                    continue
+                grid, count = rule
+                segments = [grid]
+                pa = pb = pc = pd = 0
+                for i in range(count):
+                    ua = residuals[pos]
+                    ub = residuals[pos + 1]
+                    uc = residuals[pos + 2]
+                    ud = residuals[pos + 3]
+                    pos += 4
+                    da = -(ua >> 1) - 1 if ua & 1 else ua >> 1
+                    db = -(ub >> 1) - 1 if ub & 1 else ub >> 1
+                    dc = -(uc >> 1) - 1 if uc & 1 else uc >> 1
+                    dd = -(ud >> 1) - 1 if ud & 1 else ud >> 1
+                    if i == 0:
+                        a, b, c, d = da, db, dc, dd
+                    else:
+                        a = pa + da
+                        b = 3 * pa + pb + db
+                        c = 3 * pa + 2 * pb + pc + dc
+                        d = pa + pb + pc + pd + dd
+                    segments.append([a, b, c, d])
+                    pa, pb, pc, pd = a, b, c, d
+                unpacked_changes.append(segments)
+            unpacked_entry[bone] = unpacked_changes
+        fits.append(unpacked_entry)
+    cursor[0] = pos
+    return {**section, "fits": fits}
+
+
+def pack_recipes(recipes: dict[str, dict]) -> bytes:
+    """Losslessly pack True Musou recipes into a single zstd-compressed C2-spline residual stream."""
+    residuals = array("Q")
+    meta = {}
+    for name in sorted(recipes):
+        recipe = recipes[name]
+        packed = _pack_section(recipe, residuals)
+        if follow := recipe.get("follow"):
+            packed["follow"] = _pack_section(follow, residuals)
+        meta[name] = packed
+    meta_bytes = json.dumps(meta, separators=(",", ":"), sort_keys=True).encode("ascii")
+    raw = residuals.tobytes()
+    segments = len(residuals) // 4
+    transposed = b"".join(raw[lane::32] for lane in range(32))
+    header = _PACKED_MAGIC + struct.pack("<II", len(meta_bytes), segments)
+    return zstd.compress(header + meta_bytes + transposed, level=19)
+
+
+def unpack_recipes(data: bytes) -> dict[str, dict]:
+    """Decode recipes written by pack_recipes() back to their exact JSON-equivalent dicts."""
+    payload = zstd.decompress(data)
+    if len(payload) < 12 or payload[:4] != _PACKED_MAGIC:
+        raise ValueError("Invalid packed True Musou recipes header")
+    meta_len, segments = struct.unpack_from("<II", payload, 4)
+    lanes_start = 12 + meta_len
+    if len(payload) != lanes_start + segments * 32:
+        raise ValueError("Truncated packed True Musou recipes payload")
+    meta = json.loads(payload[12:lanes_start].decode("ascii"))
+    raw = bytearray(segments * 32)
+    lanes = memoryview(payload)[lanes_start:]
+    for lane in range(32):
+        raw[lane::32] = lanes[lane * segments : (lane + 1) * segments]
+    residuals = array("Q")
+    residuals.frombytes(raw)
+    cursor = [0]
+    result = {}
+    for name in sorted(meta):
+        recipe = meta[name]
+        unpacked = _unpack_section(recipe, memoryview(residuals), cursor)
+        if follow := recipe.get("follow"):
+            unpacked["follow"] = _unpack_section(follow, memoryview(residuals), cursor)
+        result[name] = unpacked
+    if cursor[0] != len(residuals):
+        raise ValueError("Packed True Musou recipes segment count mismatch")
+    return result
+
+
+def load_recipes(folder: Path | None = None) -> dict[str, dict]:
+    """Load all True Musou recipes from folder's packed archive if present, else its individual JSON files."""
+    folder = Path(folder) if folder is not None else resources.root() / "data/art/musou"
+    packed = folder / Path(PACKED).name
+    if packed.is_file():
+        return unpack_recipes(packed.read_bytes())
+    names = json.loads((folder / "index.json").read_text(encoding="utf-8"))
+    return {name: json.loads((folder / name).read_text(encoding="utf-8")) for name in names}
+
+
 def build(game: Path, entries: Path) -> None:
     stock = game_files.archive(game / "LINKDATA1")
+    recipes = load_recipes(RECIPES)
     for name in json.loads((RECIPES / "index.json").read_text(encoding="utf-8")):
-        recipe = json.loads((RECIPES / name).read_text(encoding="utf-8"))
+        recipe = recipes[name]
         key = recipe["bank"]
         result = rebuild(stock[key], stock[recipe["model"]], recipe)
         with (entries / f"{key}.bin").open("xb") as f:
