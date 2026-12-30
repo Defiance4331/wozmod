@@ -477,27 +477,31 @@ def test_test_mailbox_screen_wait_and_say(tmp_path, monkeypatch):
 
 
 def test_stage_scripts_name_the_dialog_and_notice_records(tmp_path, monkeypatch):
-    import ctypes
-    import mmap
-    import os
+    import builtins
     import struct
 
-    monkeypatch.setattr(harness, "game_pid", os.getpid)
-    memory = mmap.mmap(-1, 0x400, flags=mmap.MAP_PRIVATE | mmap.MAP_ANONYMOUS | 0x40)
-    base = ctypes.addressof(ctypes.c_char.from_buffer(memory))
+    mem_file = tmp_path / "mem.bin"
+    memory = bytearray(0x400)
+    mem_file.write_bytes(memory)
+    real_open = builtins.open
+    monkeypatch.setattr(harness, "game_pid", lambda: 4242)
+    monkeypatch.setattr(builtins, "open",
+                        lambda file, *a, **kw: real_open(mem_file if file == "/proc/4242/mem" else file, *a, **kw))
+    base = 0x100
     globals_ = {"STAGE": base, "STAGE_DATA": base + 4, "SCRIPT_TABLE": base + 8, "SCRIPT_EVENTS": base + 16}
     for name, address in globals_.items():
         monkeypatch.setattr(harness, name, address)
     with pytest.raises(RuntimeError, match="not in a battle"):
         harness.perform(tmp_path, {"action": "scripts"})
     scripts, events = base + 0x40, base + 0x20
-    struct.pack_into("<5I", memory, 0, 1, 0xBEEF, scripts, 2, events)
-    struct.pack_into("<2I", memory, 0x4C, 0x20, 0x40)
-    struct.pack_into("<2I", memory, 0x20, scripts + 0x100, scripts + 0x140)
-    memory[0x60:0x66] = bytes([1, 2, 0, 0, 1, 2])
-    memory[0x80:0x86] = bytes([0, 7, 0, 1, 0, 1])
-    struct.pack_into("<16H", memory, 0x140, 0x26, 59, 6, 1, 0, 0, 1, 0, 0x25, 42, 55, 0, 0, 0, 0, 0)
-    struct.pack_into("<8H", memory, 0x180, 0x0A, 1, 0, 0, 0, 0, 0, 0)
+    struct.pack_into("<5I", memory, base, 1, 0xBEEF, scripts, 2, events)
+    struct.pack_into("<2I", memory, base + 0x4C, 0x20, 0x40)
+    struct.pack_into("<2I", memory, base + 0x20, scripts + 0x100, scripts + 0x140)
+    memory[base + 0x60:base + 0x66] = bytes([1, 2, 0, 0, 1, 2])
+    memory[base + 0x80:base + 0x86] = bytes([0, 7, 0, 1, 0, 1])
+    struct.pack_into("<16H", memory, base + 0x140, 0x26, 59, 6, 1, 0, 0, 1, 0, 0x25, 42, 55, 0, 0, 0, 0, 0)
+    struct.pack_into("<8H", memory, base + 0x180, 0x0A, 1, 0, 0, 0, 0, 0, 0)
+    mem_file.write_bytes(memory)
     assert harness.perform(tmp_path, {"action": "scripts"}) == {"stage": 1, "scripts": [
         {"index": 0, "type": 2, "fired": True, "queued": True, "dialogs": [6], "notices": [42]},
         {"index": 1, "type": 7, "fired": False, "queued": False, "dialogs": [], "notices": []}]}
