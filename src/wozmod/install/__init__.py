@@ -838,7 +838,24 @@ def install(game: Path, inputs: dict[str, Path], force: bool = False, log=print,
             checked()
             progress.checkpoint()
             progress.begin("place")
-            built = {p.relative_to(out).as_posix(): _sha256(p) for p in sorted(out.rglob("*")) if p.is_file()}
+            copied_movies = set(reuse.movies)
+            built_paths = sorted(p for p in out.rglob("*") if p.is_file())
+            built: dict[str, str] = {}
+            to_hash: list[tuple[str, Path]] = []
+            for path in built_paths:
+                name = path.relative_to(out).as_posix()
+                if name in copied_movies and name in reuse.pins:
+                    built[name] = reuse.pins[name]
+                else:
+                    to_hash.append((name, path))
+            if len(to_hash) > 1 and jobs > 1:
+                with ThreadPoolExecutor(min(len(to_hash), jobs, 8)) as pool:
+                    digests = list(pool.map(_sha256, (path for _, path in to_hash)))
+                for (name, _), digest in zip(to_hash, digests, strict=True):
+                    built[name] = digest
+            else:
+                for name, path in to_hash:
+                    built[name] = _sha256(path)
             if duplicates := reuse.kept.keys() & built.keys():
                 raise InstallError(f"two build steps wrote {min(duplicates)}")
             files = reuse.kept | built

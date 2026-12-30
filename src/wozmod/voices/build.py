@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from pathlib import Path
 
-from wozmod import game_files
+from wozmod import game_files, platform
+from wozmod.progress import report
+from wozmod.workers import ordered_map
 from wozmod.donors import WO1_X360, WO2_PSP, WO2_X360, DonorsFolder
 from wozmod.formats.audio import (
     BankClips, VoiceBankError, decoded_clips, dialogue_banks, english_voice_bank, english_voice_clips, parse_kovs_record,
@@ -125,6 +128,17 @@ def said(clips: dict[int, bytes], sources: dict[int, str], donor_events: dict, s
     return found | phones.shown_lines(stock_events, shown, resolver)
 
 
+OVERLAP_MIN_FREE = 8 * (1 << 30)
+
+
+def _can_overlap(jobs: int) -> bool:
+    """True when overlapping CPU clip encoding with Dream separation and Dream movies fits in available RAM."""
+    if jobs <= 1:
+        return False
+    mem = platform.memory()
+    return mem is None or mem[1] >= OVERLAP_MIN_FREE
+
+
 def build_voice_banks(stock: Path, donors: Path, speech: Path, separator: Path, output_dir: Path,
                       jobs: int | None = None) -> None:
     """Write voice/Voice.bin, voice/Gains.bin, voice/Slots.bin, voice/Lips.bin and voice/SE.bin, the English Dream movies in
@@ -136,6 +150,7 @@ def build_voice_banks(stock: Path, donors: Path, speech: Path, separator: Path, 
     The Z Dream takes get the PSP dialogue's gain (voice_gains) as its stereo clips do: with it they play about as far
     over their stock takes as the Xbox 360 English does."""
     stock, donors, speech, output_dir = Path(stock), Path(donors), Path(speech), Path(output_dir)
+    worker_jobs = jobs or os.process_cpu_count() or 1
     folders = DonorsFolder(donors)
     wo1, wo2, psp = folders.folder("wo1-x360"), folders.folder("wo2-x360"), folders.folder("wo2-psp")
     maps = voice_maps(stock, donors)
@@ -144,13 +159,30 @@ def build_voice_banks(stock: Path, donors: Path, speech: Path, separator: Path, 
     linkdata1, linkdata2 = game_files.archive(stock / "LINKDATA1"), game_files.archive(stock / "LINKDATA2")
     wo1_ens = archive(wo1 / "linkdata_ens")
     stock_clips = game_files.voices(stock)
-    clips, sources, stereo = english_voice_clips(
-        {WO1_X360.name: one, WO2_X360.name: two, WO2_PSP.name: three},
-        dialogue_banks(wo1=wo1, wo2=wo2, psp=psp / PSP_VOICES), stock_clips, jobs,
-        stock_ids={s.slot: s.voices[0] for s in slots.values()},
-    )
     dream_events = linkdata2.read(list(DREAM_EVENTS))
-    dream_takes = build_dream_events(stock_clips, psp, dream_events, Path(separator), jobs)[0]
+    banks = dialogue_banks(wo1=wo1, wo2=wo2, psp=psp / PSP_VOICES)
+    stock_ids = {s.slot: s.voices[0] for s in slots.values()}
+    overlap = _can_overlap(worker_jobs)
+    if overlap:
+        clip_jobs = max(1, worker_jobs - 2) if worker_jobs > 3 else worker_jobs
+        movie_jobs = min(worker_jobs, len(DREAM_MOVIES))
+        tasks = [
+            lambda: english_voice_clips(
+                {WO1_X360.name: one, WO2_X360.name: two, WO2_PSP.name: three},
+                banks, stock_clips, clip_jobs, stock_ids=stock_ids,
+            ),
+            lambda: build_dream_events(stock_clips, psp, dream_events, Path(separator), worker_jobs,
+                                       report_progress=False)[0],
+            lambda: build_dream_movies(stock, psp, output_dir, jobs=movie_jobs, report_progress=False),
+        ]
+        (clips, sources, stereo), dream_takes, _ = list(ordered_map(lambda fn: fn(), tasks, 3))
+        report("voices", "writing voice banks", 0.85)
+    else:
+        clips, sources, stereo = english_voice_clips(
+            {WO1_X360.name: one, WO2_X360.name: two, WO2_PSP.name: three},
+            banks, stock_clips, jobs, stock_ids=stock_ids,
+        )
+        dream_takes = build_dream_events(stock_clips, psp, dream_events, Path(separator), jobs)[0]
     for voice, record in dream_takes.items():
         if voice in clips:
             raise VoiceBankError(f"voice id {voice} has both a {sources[voice]} clip and a Z Dream scene's take")
@@ -190,4 +222,5 @@ def build_voice_banks(stock: Path, donors: Path, speech: Path, separator: Path, 
         ps2_members(psp / PSP_SHOUTS, [PSP_ENGLISH_SHOUTS])[PSP_ENGLISH_SHOUTS], jobs,
     )
     (destination / "SE.bin").write_bytes(bank)
-    build_dream_movies(stock, psp, output_dir)
+    if not overlap:
+        build_dream_movies(stock, psp, output_dir, jobs=min(worker_jobs, len(DREAM_MOVIES)))

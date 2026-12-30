@@ -88,8 +88,13 @@ class StockBytes:
     def strings(self, key) -> Strings:
         """Every NUL-ended string (STRING), by key(string) (None: none), the first string of each key."""
         found: dict = {}
+        seen: set[bytes] = set()
         for match in STRING.finditer(self._data):
-            if (keyed := key(match.group())) and keyed[0] not in found:
+            raw = match.group()
+            if raw in seen:
+                continue
+            seen.add(raw)
+            if (keyed := key(raw)) and keyed[0] not in found:
                 found[keyed[0]] = (keyed[1], match.start(), match.end())
         return Strings(self, found)
 

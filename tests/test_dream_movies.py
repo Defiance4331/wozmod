@@ -204,3 +204,38 @@ def test_turning_down_ends_at_the_loudest_passing_gain_in_few_encodes_however_th
             wrong.append(f"{key}: {len(encodes[key])} encodes")
     assert finished["quiet"][1] == 1.0 and encodes["quiet"] == [1.0]
     assert wrong == []
+
+
+def test_parallel_dream_movies_preserves_order_and_voice_overlap_respects_ram_gate(tmp_path, monkeypatch):
+    """Bug: parallel build_dream_movies returns gains out of DREAM_MOVIES order or drops a movie, or
+    voices.build._can_overlap overlaps tasks at 1 worker or on low-RAM systems."""
+    from wozmod import platform
+    from wozmod.voices import build as voice_build, dream_movies
+
+    gib = 1 << 30
+    monkeypatch.setattr(platform, "memory", lambda: (16 * gib, 10 * gib))
+    assert not voice_build._can_overlap(1)
+    assert voice_build._can_overlap(4)
+    monkeypatch.setattr(platform, "memory", lambda: (8 * gib, 4 * gib))
+    assert not voice_build._can_overlap(4)
+
+    stock, psp, out = tmp_path / "stock", tmp_path / "psp", tmp_path / "out"
+    (stock / "movie").mkdir(parents=True)
+    for name, rel in dream_movies.DREAM_MOVIES.items():
+        (stock / "movie" / f"{name}.wmv").write_bytes(name.encode())
+        src = psp / rel
+        src.parent.mkdir(parents=True, exist_ok=True)
+        src.write_bytes(b"pmf:" + name.encode())
+
+    def fake_build(name, stock_bytes, pmf_bytes, target, *, report_progress=True):
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(stock_bytes + b"+" + pmf_bytes)
+        return 0.75 if name == "movie200" else 0.5
+
+    monkeypatch.setattr(dream_movies, "build_dream_movie", fake_build)
+    serial = dream_movies.build_dream_movies(stock, psp, out / "serial", jobs=1)
+    parallel = dream_movies.build_dream_movies(stock, psp, out / "parallel", jobs=2)
+    assert list(parallel.items()) == list(serial.items()) == [("movie200", 0.75), ("movie201", 0.5)]
+    for name in dream_movies.DREAM_MOVIES:
+        assert (out / "parallel/movie/voice" / f"{name}.wmv").read_bytes() == (
+            out / "serial/movie/voice" / f"{name}.wmv").read_bytes()

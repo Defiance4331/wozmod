@@ -260,6 +260,8 @@ def _notices_agree(a: tuple, b: tuple) -> bool:
 
 
 def _command_likeness(a: Event, b: Event) -> float:
+    if a.tokens == b.tokens:
+        return 1.0
     return SequenceMatcher(None, a.tokens, b.tokens, autojunk=False).ratio() if a.tokens or b.tokens else 1.0
 
 
@@ -277,6 +279,8 @@ class StageMoments:
         self.stock = events(stock, lambda p: persons.get(p, ("stock", p)), notices.get, on_team, False, mine)
         self.donor = events(donor, lambda p: p, lambda r: r, None, wo1, donors)
         self._depth = 0
+        self._cmd_cache: dict[tuple[int, int], float] = {}
+        self._unmatched_cache: dict[tuple[int, int, int], bool | None] | None = None
         by_speakers = defaultdict(list)
         for d in self.donor:
             by_speakers[d.speakers].append(d)
@@ -287,7 +291,11 @@ class StageMoments:
             for d in by_speakers.get(m.speakers, []):
                 if _notices_agree(m.notices, d.notices) and (m.speakers or set(m.tokens) & set(d.tokens)
                                                              or not m.tokens):
-                    self.candidates[m.index, d.index] = _command_likeness(m, d)
+                    self.candidates[m.index, d.index] = self._likeness(m, d)
+        self._has_ran = [any(leaf.type == RAN for leaf in _leaves(m.cond)) for m in self.stock]
+        self._static_score: dict[tuple[int, int], float] | None = None
+        self._ran_candidates = [(pair, commands) for pair, commands in self.candidates.items()
+                                if self._has_ran[pair[0]]]
         self.best: dict[int, int] | None = None
         self.refs: dict[int, int] = {}
         for _ in range(ROUNDS):
@@ -300,21 +308,44 @@ class StageMoments:
         self.refs = dict(self.best)
         self._solve()
 
+    def _likeness(self, a: Event, b: Event) -> float:
+        key = (a.index, b.index)
+        score = self._cmd_cache.get(key)
+        if score is None:
+            score = _command_likeness(a, b)
+            self._cmd_cache[key] = score
+        return score
+
     def _tree(self, a: Node, b: Node, refs: dict[int, int] | None) -> float:
         """Likeness of a stock tree a and a donor tree b in [0, 1]; references compare through refs (None: any)."""
-        if isinstance(a, Constant) or isinstance(b, Constant):
+        ta, tb = type(a), type(b)
+        if ta is Constant or tb is Constant:
             return 1.0 if a == b else 0.0
-        if isinstance(a, Leaf) and isinstance(b, Leaf):
+        if ta is Leaf and tb is Leaf:
             return self._leaf(a, b, refs)
-        kinds = {node.kind for node in (a, b) if isinstance(node, Group)}
-        kind = kinds.pop() if len(kinds) == 1 else AND
-        ours = a.children if isinstance(a, Group) and a.kind == kind else (a,)
-        theirs = b.children if isinstance(b, Group) and b.kind == kind else (b,)
+        if ta is Group and tb is Group:
+            kind = a.kind if a.kind == b.kind else AND
+            ours = a.children if a.kind == kind else (a,)
+            theirs = b.children if b.kind == kind else (b,)
+        elif ta is Group:
+            kind, ours, theirs = a.kind, a.children, (b,)
+        else:
+            kind, ours, theirs = b.kind, (a,), b.children
         used, total = set(), 0.0
         for x in ours:
             best, at = 0.0, None
+            x_leaf = type(x) is Leaf
+            x_type = x.type if x_leaf else -1
             for j, y in enumerate(theirs):
-                if j not in used and (s := self._tree(x, y, refs)) > best:
+                if j in used:
+                    continue
+                if x_leaf and type(y) is Leaf:
+                    if x_type != y.type:
+                        continue
+                    s = self._leaf(x, y, refs)
+                else:
+                    s = self._tree(x, y, refs)
+                if s > best:
                     best, at = s, j
             if at is not None:
                 used.add(at)
@@ -326,40 +357,55 @@ class StageMoments:
     def _leaf(self, a: Leaf, b: Leaf, refs: dict[int, int] | None) -> float:
         if a.type != b.type:
             return 0.0
-        same, refs_agree, unknown = 0.0, True, False
-        for x, y in zip(a.words, b.words, strict=True):
-            if not isinstance(x, EventReference):
-                same += x == y
-            elif refs is not None and x.index not in refs:
-                deep = self._unmatched_reference(x.index, y.index, refs)
+        aw, bw = a.words, b.words
+        if a.type != RAN:
+            if aw == bw:
+                return 1.0
+            same = sum(x == y for x, y in zip(aw, bw, strict=True))
+            return 0.5 + 0.5 * same / len(aw) - 0.1
+        x0, y0 = aw[0], bw[0]
+        unknown = False
+        if type(x0) is EventReference:
+            if refs is not None and x0.index not in refs:
+                deep = self._unmatched_reference(x0.index, y0.index, refs)
                 if deep is None:
                     unknown = True
-                    same += 1
+                    same = 1.0
+                elif deep:
+                    same = 1.0
                 else:
-                    refs_agree &= deep
-                    same += deep
+                    return 0.0
             else:
-                good = refs is None or refs.get(x.index) == y.index
-                refs_agree &= good
-                same += good
-        if not refs_agree:
-            return 0.0
+                if refs is not None and refs.get(x0.index) != y0.index:
+                    return 0.0
+                same = 1.0
+            same += sum(x == y for x, y in zip(aw[1:], bw[1:], strict=True))
+        else:
+            if aw == bw:
+                return 1.0
+            same = float(sum(x == y for x, y in zip(aw, bw, strict=True)))
         if unknown:
-            return 0.5 if same == len(a.words) else 0.3
-        return 1.0 if same == len(a.words) else 0.5 + 0.5 * same / len(a.words) - 0.1
+            return 0.5 if same == len(aw) else 0.3
+        return 1.0 if same == len(aw) else 0.5 + 0.5 * same / len(aw) - 0.1
 
     def _unmatched_reference(self, i: int, j: int, refs: dict[int, int]) -> bool | None:
         """A referenced stock event with no match against the donor's: True when their triggers and commands are
         alike (two levels deep), else None (unknown: MOZ often restructures the referenced event)."""
         if self._depth >= 2 or i >= len(self.stock) or j >= len(self.donor) or not self.stock[i].live:
             return None
+        key = (i, j, self._depth)
+        if self._unmatched_cache is not None and key in self._unmatched_cache:
+            return self._unmatched_cache[key]
         m, d = self.stock[i], self.donor[j]
         self._depth += 1
         try:
-            return True if self._trigger(m.cond, d.cond, refs) * (0.7 + 0.3 * _command_likeness(m, d)) >= ALIKE \
+            result = True if self._trigger(m.cond, d.cond, refs) * (0.7 + 0.3 * self._likeness(m, d)) >= ALIKE \
                 else None
         finally:
             self._depth -= 1
+        if self._unmatched_cache is not None:
+            self._unmatched_cache[key] = result
+        return result
 
     def _trigger(self, a: Node, b: Node, refs: dict[int, int] | None) -> float:
         """_tree, or for a stock trigger that is an OR (MOZ rejoins its branches), the best of its branches."""
@@ -390,14 +436,29 @@ class StageMoments:
 
     def _score(self, refs: dict[int, int] | None) -> None:
         self._depth = 0
-        inlined = {m.index: self._inlined(m.cond, refs or {}, 2) for m in self.stock if m.live}
-        self.score: dict[tuple[int, int], float] = {}
-        for (i, j), commands in self.candidates.items():
-            t = self._trigger(self.stock[i].cond, self.donor[j].cond, refs)
-            e = inlined.get(i)
-            if e is not None and e != self.stock[i].cond and any(_ran(x) is None for x in _leaves(e)):
-                t = max(t, 0.95 * self._within(e, self.donor[j].cond, refs))
-            self.score[i, j] = t * (0.7 + 0.3 * commands)
+        self._unmatched_cache = {}
+        try:
+            if self._static_score is None:
+                inlined = {m.index: self._inlined(m.cond, refs or {}, 2) for m in self.stock if m.live and self._has_ran[m.index]}
+                self.score = {}
+                for (i, j), commands in self.candidates.items():
+                    t = self._trigger(self.stock[i].cond, self.donor[j].cond, refs)
+                    e = inlined.get(i)
+                    if e is not None and e != self.stock[i].cond and any(_ran(x) is None for x in _leaves(e)):
+                        t = max(t, 0.95 * self._within(e, self.donor[j].cond, refs))
+                    self.score[i, j] = t * (0.7 + 0.3 * commands)
+                self._static_score = {pair: score for pair, score in self.score.items() if not self._has_ran[pair[0]]}
+            else:
+                inlined = {m.index: self._inlined(m.cond, refs or {}, 2) for m in self.stock if m.live and self._has_ran[m.index]}
+                self.score = dict(self._static_score)
+                for (i, j), commands in self._ran_candidates:
+                    t = self._trigger(self.stock[i].cond, self.donor[j].cond, refs)
+                    e = inlined.get(i)
+                    if e is not None and e != self.stock[i].cond and any(_ran(x) is None for x in _leaves(e)):
+                        t = max(t, 0.95 * self._within(e, self.donor[j].cond, refs))
+                    self.score[i, j] = t * (0.7 + 0.3 * commands)
+        finally:
+            self._unmatched_cache = None
 
     def _ranked(self, i: int) -> list[tuple[float, int]]:
         return sorted(((s, j) for (a, j), s in self.score.items() if a == i), reverse=True)
@@ -434,61 +495,69 @@ class StageMoments:
         gates a speak on a notice event that ran on the trigger)."""
         taken, matched, refs = set(matches), set(matches.values()), self.refs
         found = {}
-        for d in self.donor:
-            if not d.speakers or d.index in matched:
-                continue
-            best = None
-            for h in self.stock:
-                if not h.live or h.index in taken or (h.speakers and len(h.speakers) >= len(d.speakers)):
+        self._unmatched_cache = {}
+        try:
+            for d in self.donor:
+                if not d.speakers or d.index in matched:
                     continue
-                if d.speakers[:len(h.speakers)] != h.speakers:
-                    continue
-                if (head := self._trigger(h.cond, d.cond, refs)) < ALIKE:
-                    continue
-                chain, at = [(h, 0)], len(h.speakers)
+                best = None
+                for h in self.stock:
+                    if not h.live or h.index in taken or (h.speakers and len(h.speakers) >= len(d.speakers)):
+                        continue
+                    if d.speakers[:len(h.speakers)] != h.speakers:
+                        continue
+                    if (head := self._trigger(h.cond, d.cond, refs)) < ALIKE:
+                        continue
+                    chain, at = [(h, 0)], len(h.speakers)
 
-                def follows(m: Event, ids: set[int]) -> bool:
-                    rest = _without_ran(m.cond, ids)
-                    return rest != m.cond and self._within(rest, d.cond, refs) >= ALIKE
+                    def follows(m: Event, ids: set[int]) -> bool:
+                        rest = _without_ran(m.cond, ids)
+                        return rest != m.cond and self._within(rest, d.cond, refs) >= ALIKE
 
-                while at < len(d.speakers):
-                    ids = {x.index for x, _ in chain}
-                    grew = True
-                    while grew:
-                        grew = False
-                        for m in self.stock:
-                            if m.live and not m.speakers and m.index not in ids and m.index not in taken \
-                                    and self.best.get(m.index) is None and follows(m, ids):
-                                chain.append((m, at))
-                                ids.add(m.index)
-                                grew = True
-                    piece = next((m for m in self.stock if m.live and m.speakers and m.index not in taken
-                                  and m.index not in ids and d.speakers[at:at + len(m.speakers)] == m.speakers
-                                  and (follows(m, ids) or max(self._trigger(m.cond, d.cond, refs),
-                                                              self._within(m.cond, d.cond, refs)) >= ALIKE)), None)
-                    if piece is None:
-                        break
-                    chain.append((piece, at))
-                    at += len(piece.speakers)
-                if at == len(d.speakers) and (best is None or head > best[0]):
-                    best = (head, chain)
-            if best:
-                found[d.index] = [(m.index, at) for m, at in best[1]]
-                taken |= {m.index for m, _ in best[1]}
+                    while at < len(d.speakers):
+                        ids = {x.index for x, _ in chain}
+                        grew = True
+                        while grew:
+                            grew = False
+                            for m in self.stock:
+                                if m.live and not m.speakers and m.index not in ids and m.index not in taken \
+                                        and self.best.get(m.index) is None and follows(m, ids):
+                                    chain.append((m, at))
+                                    ids.add(m.index)
+                                    grew = True
+                        piece = next((m for m in self.stock if m.live and m.speakers and m.index not in taken
+                                      and m.index not in ids and d.speakers[at:at + len(m.speakers)] == m.speakers
+                                      and (follows(m, ids) or max(self._trigger(m.cond, d.cond, refs),
+                                                                  self._within(m.cond, d.cond, refs)) >= ALIKE)), None)
+                        if piece is None:
+                            break
+                        chain.append((piece, at))
+                        at += len(piece.speakers)
+                    if at == len(d.speakers) and (best is None or head > best[0]):
+                        best = (head, chain)
+                if best:
+                    found[d.index] = [(m.index, at) for m, at in best[1]]
+                    taken |= {m.index for m, _ in best[1]}
+        finally:
+            self._unmatched_cache = None
         return found
 
     def _gameplay_pieces(self, refs: dict[int, int]) -> dict[int, int]:
         """Live silent stock events with no match whose commands are all commands of one voiced donor event with a
         like trigger (the gameplay half MOZ split off a speaking event): event to that donor event, for references."""
         found = {}
-        for m in self.stock:
-            if not m.live or m.speakers or m.index in refs or not m.tokens:
-                continue
-            tokens = Counter(m.tokens)
-            ranked = sorted(((s, d.index) for d in self.donor if d.speakers and not tokens - Counter(d.tokens)
-                             if (s := self._trigger(m.cond, d.cond, refs)) >= ALIKE), reverse=True)
-            if ranked and (len(ranked) == 1 or ranked[1][0] < ranked[0][0]):
-                found[m.index] = ranked[0][1]
+        self._unmatched_cache = {}
+        try:
+            for m in self.stock:
+                if not m.live or m.speakers or m.index in refs or not m.tokens:
+                    continue
+                tokens = Counter(m.tokens)
+                ranked = sorted(((s, d.index) for d in self.donor if d.speakers and not tokens - Counter(d.tokens)
+                                 if (s := self._trigger(m.cond, d.cond, refs)) >= ALIKE), reverse=True)
+                if ranked and (len(ranked) == 1 or ranked[1][0] < ranked[0][0]):
+                    found[m.index] = ranked[0][1]
+        finally:
+            self._unmatched_cache = None
         return found
 
     def _twins(self) -> None:

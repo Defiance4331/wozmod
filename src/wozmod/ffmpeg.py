@@ -8,7 +8,7 @@ from itertools import batched
 from pathlib import Path
 
 from wozmod import platform, resources
-from wozmod.progress import report
+from wozmod.progress import check_cancelled, report
 from wozmod.workers import ordered_map
 
 
@@ -43,7 +43,10 @@ def each(jobs: Iterable[tuple[list[str], bytes, list[str]]], count: int, workers
 
     def progress(part: tuple) -> None:
         finished[0] += len(part)
-        report("voices", label, span[0] + (span[1] - span[0]) * finished[0] / count, (finished[0], count))
+        if label:
+            report("voices", label, span[0] + (span[1] - span[0]) * finished[0] / count, (finished[0], count))
+        else:
+            check_cancelled()
 
     for outputs in ordered_map(batch, batched(jobs, BATCH, strict=False), workers or os.process_cpu_count(), progress):
         yield from outputs

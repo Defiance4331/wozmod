@@ -22,9 +22,9 @@ def test_builder_reads_extracted_donor_folders_and_writes_both_sparse_banks_unde
     import wozmod.voices.build
 
     movies, scenes, take = [], [], kovs(96)
-    monkeypatch.setattr(wozmod.voices.build, "build_dream_movies", lambda *folders: movies.append(folders))
+    monkeypatch.setattr(wozmod.voices.build, "build_dream_movies", lambda *folders, **_: movies.append(folders))
     monkeypatch.setattr(wozmod.voices.build, "build_dream_events",
-                        lambda *given: scenes.append(given) or ({0xAF3 + 241: take}, {}))
+                        lambda *given, **_: scenes.append(given) or ({0xAF3 + 241: take}, {}))
     from wozmod.text.script_alignment import DREAM_TEAMS
     monkeypatch.setattr(wozmod.voices.build.DonorsFolder, "program", lambda self, disc: bytes(DREAM_TEAMS + 6 * 28))
     stock, donors, output = tmp_path / "stock", tmp_path / "donors", tmp_path / "mod"

@@ -13,9 +13,9 @@ from itertools import pairwise
 DONOR_LETTERS = {0xB2: "ï", 0xD3: "Ō", 0xD4: "ō", 0xD5: "Ū", 0xD6: "ū"}
 SECTIONS = struct.Struct("<5I")
 DIALOG_SUFFIX = re.compile(rb"@[0-9]{4}$")
-EVENT_LINE = re.compile(rb"\xff{4}(.{2})(.{2})([^\0]+)\0", re.S)
+EVENT_LINE = re.compile(rb"\xff\xff\xff\xff(.{2})(.{2})([^\0]+)\0", re.S)
 LEAD = rb"[\x81-\x9f\xe0-\xfc]"
-EVENT_TEXT = re.compile(rb"\xff{4}(?:(" + LEAD + rb"[^\0]*)|.{4}(" + LEAD + rb"[^\0]*))\0", re.S)
+EVENT_TEXT = re.compile(rb"\xff\xff\xff\xff(?:(" + LEAD + rb"[^\0]*)|.{4}(" + LEAD + rb"[^\0]*))\0", re.S)
 KANA_KANJI = re.compile(r"[\u3040-\u30ff\u4e00-\u9fff]")
 
 

@@ -6,6 +6,7 @@ import bisect
 import errno
 import io
 import os
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO, Iterator
@@ -125,10 +126,10 @@ class ExtentStream(io.RawIOBase):
             self._position += count
         return written
 
-    def copy_into(self, target: BinaryIO) -> Iterator[int]:
+    def copy_into(self, target: BinaryIO, on_chunk: Callable[[bytes], object] | None = None) -> Iterator[int]:
         """Copy the whole file to the end of `target`, yielding each count copied. The kernel copies it where it can,
         sharing the image's blocks where the filesystem allows (btrfs and XFS do for block-aligned ranges); reads and
-        writes take over elsewhere (another filesystem, Windows)."""
+        writes take over elsewhere (another filesystem, Windows), feeding each chunk to `on_chunk` when given."""
         self._checkClosed()
         target.flush()
         copied = 0
@@ -143,6 +144,8 @@ class ExtentStream(io.RawIOBase):
                     self.seek(0)
                     while chunk := self.read(1 << 20):
                         target.write(chunk)
+                        if on_chunk is not None:
+                            on_chunk(chunk)
                         yield len(chunk)
                     return
                 if not count:

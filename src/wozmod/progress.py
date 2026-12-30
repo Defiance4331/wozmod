@@ -45,13 +45,18 @@ def attach(sink, cancel) -> None:
     _last.clear()
 
 
+def check_cancelled() -> None:
+    """Raise Cancelled when the player cancelled the install."""
+    if _cancel is not None and _cancel.is_set():
+        raise Cancelled()
+
+
 def report(stage: str, label: str, fraction: float, counts: tuple[int, int] | None = None) -> None:
     """Say what a stage is doing: fraction of the stage done (0 to 1), and optionally (done, total) to show.
 
     Raises Cancelled when the player cancelled, so a long loop that reports stops by itself.
     """
-    if _cancel is not None and _cancel.is_set():
-        raise Cancelled()
+    check_cancelled()
     if _sink is None:
         return
     now = time.monotonic()

@@ -46,7 +46,7 @@ from wozmod.formats.audio import OnDemand, decoded_clips, vorbis_records
 from wozmod.formats.voice_ids import event_voice
 from wozmod.formats.events import EVENT_TICKS, event_scenes
 from wozmod.formats.pmf import START_PADDING, audio_tracks
-from wozmod.progress import report
+from wozmod.progress import check_cancelled, report
 from wozmod.workers import ordered_map
 from wozmod.text.movie_captions import CUE_TICKS
 from wozmod.text.psp_alignment import PSP_EVENT_CAPTIONS
@@ -306,7 +306,7 @@ def _voice_at_rate(stereo: bytes) -> array:
 
 
 def build_dream_events(stock: StockVoices, psp: Path, events: dict[int, bytes], separator: Path,
-                       jobs: int | None = None) -> tuple[dict[int, bytes], dict[int, SceneVoices]]:
+                       jobs: int | None = None, *, report_progress: bool = True) -> tuple[dict[int, bytes], dict[int, SceneVoices]]:
     """The English take of each Z Dream line as a voice bank record (KOVS) by voice id, and what each scene gave,
     from the stock game's clips, the extracted WO2 PSP disc, the stock event files 402-413 and the separator's model
     folder (separation.MODEL); jobs caps the ffmpeg processes and the separator's threads."""
@@ -314,7 +314,8 @@ def build_dream_events(stock: StockVoices, psp: Path, events: dict[int, bytes], 
         raise DreamEventError("the Dream scenes need the wozmod-native package (uv sync --extra native)")
     lines = {o: scene_lines(o, events[o]) for o in DREAM_EVENTS}
     voices = sorted({line.voice for found in lines.values() for line in found})
-    pcm = decoded_clips(stock.clips(voices), RATE, jobs, "cutting the Dream scenes", (0.8, 0.805), "f32le")
+    cutting_label = "cutting the Dream scenes" if report_progress else ""
+    pcm = decoded_clips(stock.clips(voices), RATE, jobs, cutting_label, (0.8, 0.805), "f32le")
     clips = {}
     for v in voices:
         clips[v] = array("f")
@@ -327,8 +328,11 @@ def build_dream_events(stock: StockVoices, psp: Path, events: dict[int, bytes], 
 
         def said(_) -> None:
             finished[0] += 1
-            report("voices", label, span[0] + (span[1] - span[0]) * min(finished[0], len(order)) / len(order),
-                   (min(finished[0], len(order)), len(order)))
+            if report_progress:
+                report("voices", label, span[0] + (span[1] - span[0]) * min(finished[0], len(order)) / len(order),
+                       (min(finished[0], len(order)), len(order)))
+            else:
+                check_cancelled()
         return said
 
     def place_scene(o: int) -> tuple[Placed, bytes]:
@@ -341,9 +345,11 @@ def build_dream_events(stock: StockVoices, psp: Path, events: dict[int, bytes], 
         found[o], sounds[str(o)] = each, sound
     spans = {str(o): [(a * separation.RATE // RATE, -(-b * separation.RATE // RATE)) for a, b in found[o].wanted]
              for o in order}
-    separated = separation.separate(
-        sounds, spans, separator, jobs,
-        lambda done, total: report("voices", "separating the Dream voices", 0.81 + 0.035 * done / total, (done, total)))
+    sep_progress = (
+        (lambda done, total: report("voices", "separating the Dream voices", 0.81 + 0.035 * done / total, (done, total)))
+        if report_progress else (lambda done, total: check_cancelled())
+    )
+    separated = separation.separate(sounds, spans, separator, jobs, sep_progress)
     del sounds
 
     def cut(o: int) -> SceneVoices:
@@ -356,16 +362,18 @@ def build_dream_events(stock: StockVoices, psp: Path, events: dict[int, bytes], 
             if v in takes:
                 raise DreamEventError(f"voice id {v} is spoken in two Z Dream scenes")
             takes[v] = take
-    records, gains = finished_takes(takes, jobs)
+    records, gains = finished_takes(takes, jobs, report_progress=report_progress)
     for scene in scenes.values():
         scene.gains = {v: gains[v] for v in scene.takes}
     return records, scenes
 
 
-def finished_takes(takes: dict[int, array], jobs: int | None = None) -> tuple[dict[int, bytes], dict[int, float]]:
+def finished_takes(takes: dict[int, array], jobs: int | None = None, *,
+                   report_progress: bool = True) -> tuple[dict[int, bytes], dict[int, float]]:
     """Each take (mono 32-bit float at RATE) as a voice bank record (KOVS) by voice id, and the gain it was given:
     turned down only as far as the game's 16-bit decode of the record needs (dream_movies.under_full_scale)."""
     spans = iter([(0.848, 0.85)])
+    label = "cutting the Dream scenes" if report_progress else ""
 
     def encode(gains: dict[int, float]) -> dict[int, tuple[bytes, float]]:
         def source(v: int) -> tuple[list[str], bytes, str]:
@@ -373,9 +381,9 @@ def finished_takes(takes: dict[int, array], jobs: int | None = None) -> tuple[di
             return (["-f", "f32le", "-ar", str(RATE), "-ch_layout", "mono"], takes[v].tobytes(),
                     (f"volume={g!r}:precision=float," if g != 1 else "") + "asetpts=round(N/SR/TB)")
 
-        records = vorbis_records(OnDemand(list(gains), source), jobs, "cutting the Dream scenes",
+        records = vorbis_records(OnDemand(list(gains), source), jobs, label,
                                  next(spans, (0.85, 0.85)))
-        pcm = decoded_clips(records, RATE, jobs, "cutting the Dream scenes", (0.85, 0.85), "f32le")
+        pcm = decoded_clips(records, RATE, jobs, label, (0.85, 0.85), "f32le")
         peaks = [max(map(abs, array("f", pcm[v])), default=0.0) for v in gains]
         return dict(zip(gains, zip((records[v] for v in gains), peaks, strict=True), strict=True))
 

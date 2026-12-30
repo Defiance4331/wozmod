@@ -2,19 +2,22 @@
 
 from __future__ import annotations
 
+import struct
 from collections import ChainMap
 from pathlib import Path
 
 from wozmod import game_files
 from wozmod.formats.voice_ids import event_voice
 from wozmod.formats.pe import pointer_strings
-from wozmod.formats.scripts import EVENT_TEXT, event_lines, mesc_blocks, quote_tables, quote_text
+from wozmod.formats.scripts import (
+    EVENT_TEXT, ScriptError, event_lines, mesc_blocks, parse_script, quote_tables, quote_text,
+)
 
 from .keys import english_voice_form, event_voice_form, stock_key
 from .build import NAME_PARTS, NAME_TABLE, TableBuildError
-from .inventory import EVENTS, inventory
+from .inventory import CAPTIONS, EVENTS, JAPANESE, MESC_SITES, MESSAGE_COUNT, MESSAGES, SCANNED
 from .narration_voices import VOICE_KEYED, line_voices
-from .script_alignment import QUOTES, moz_scripts
+from .script_alignment import QUOTES
 
 
 def stage_line_form(text: bytes, stage: int, line: int) -> bytes:
@@ -33,43 +36,67 @@ def stock_strings(stock: Path) -> ChainMap:
     line (camp talk) are listed with their voice id the same way, and a spoken stage line with its stage and line.
     Last come the exe's other strings (game_files.StockBytes.strings), which only a lookup reads."""
     found: dict[str, bytes] = {}
+    seen: set[bytes] = set()
 
     def add(value: bytes) -> None:
+        if value in seen:
+            return
+        seen.add(value)
         if keyed := stock_key(value):
             found[keyed[0]] = keyed[1]
 
-    for source in inventory(stock).values():
-        for value in source:
+    def add_japanese(value: bytes) -> None:
+        if value not in seen and JAPANESE.search(value) and value.strip(b" \n\x81\x40"):
             add(value)
+
     linkdata2 = game_files.archive(stock / "LINKDATA2")
-    for ordinal, data in linkdata2.read(o for o in EVENTS if o in linkdata2).items():
-        for index, value in event_lines(data).items():
-            add(value)
-            if (voice := event_voice(ordinal, index)) is not None:
-                add(event_voice_form(value, voice))
-                add(english_voice_form(value, voice))
-        for match in EVENT_TEXT.finditer(data):
-            add(match.group(1) or match.group(2))
+    for ordinal, data in linkdata2.read(
+            o for o in sorted(SCANNED) if o in linkdata2 and (linkdata2.parts(o) == 1 or o in EVENTS)).items():
+        if ordinal in CAPTIONS and len(data) >= 4:
+            count = struct.unpack_from("<I", data)[0]
+            for text in data[4 + 8 * count:].split(b"\0")[:count]:
+                add_japanese(text)
+            continue
+        if ordinal in EVENTS:
+            for index, value in event_lines(data).items():
+                add(value)
+                if (voice := event_voice(ordinal, index)) is not None:
+                    add(event_voice_form(value, voice))
+                    add(english_voice_form(value, voice))
+            for match in EVENT_TEXT.finditer(data):
+                add(match.group(1) or match.group(2))
+            continue
+        if data[:4] == b"\x04\0\0\0":
+            try:
+                script = parse_script(data)
+            except ScriptError:
+                continue
+            for record in script.notices.records:
+                add(record.text_bytes)
+            for line, record in enumerate(script.dialog.records):
+                add(record.text_bytes)
+                if record.dialog_suffix:
+                    add(record.value[2:])
+                    add(stage_line_form(record.value[2:], ordinal, line))
     linkdata1 = game_files.archive(stock / "LINKDATA1")
     exe = game_files.exe(stock)
-    for entry in (e for e in VOICE_KEYED if e in linkdata1):
-        data = linkdata1[entry]
-        if lines := [line for block in mesc_blocks(data) for line in block]:
-            for value, voice in zip(lines, line_voices(exe, entry, data), strict=True):
-                add(event_voice_form(value, voice))
-                add(english_voice_form(value, voice))
-    for stage, script in moz_scripts(stock / "LINKDATA2").items():
-        for record in script.notices.records:
-            add(record.text_bytes)
-        for line, record in enumerate(script.dialog.records):
-            add(record.text_bytes)
-            if record.dialog_suffix:
-                add(record.value[2:])
-                add(stage_line_form(record.value[2:], stage, line))
+    ld1_data = linkdata1.read([*MESC_SITES, QUOTES[0]])
+    for entry in MESC_SITES:
+        data = ld1_data[entry]
+        blocks = mesc_blocks(data)
+        for block in blocks:
+            for text in block:
+                add_japanese(text)
+        if entry in VOICE_KEYED:
+            if lines := [line for block in blocks for line in block]:
+                for value, voice in zip(lines, line_voices(exe, entry, data), strict=True):
+                    add(event_voice_form(value, voice))
+                    add(english_voice_form(value, voice))
+    for value in pointer_strings(exe, MESSAGES, MESSAGE_COUNT, 4):
+        add_japanese(value)
     for value in pointer_strings(exe, NAME_TABLE, NAME_PARTS, 8):
         add(value)
-    quote_data = linkdata1[QUOTES[0]]
-    for table in quote_tables(quote_data):
+    for table in quote_tables(ld1_data[QUOTES[0]]):
         for line in table:
             add(line[2:])
             add(quote_text(line))

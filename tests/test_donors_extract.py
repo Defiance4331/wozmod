@@ -89,3 +89,55 @@ def test_members_are_built_in_a_folder_with_the_destinations_permissions(tmp_pat
     finally:
         os.umask(mask)
     assert seen and set(seen) == {(tmp_path / "output" / "plain").stat().st_mode}
+
+
+def test_streamed_hash_verifies_without_reread_on_fallback_and_parallel_verifies_otherwise(tmp_path, monkeypatch):
+    """Bug: falling back from copy_file_range skips hashing or re-reads every staged byte from disk, or parallel
+    verification of copy_file_range members misses a hash mismatch."""
+    import errno
+    import struct
+    from wozmod.donors import extract as extract_mod
+
+    sector = 2048
+    first, second = b"authored-alpha-1", b"authored-bravo-2"
+    image = bytearray(36 * sector)
+    descriptor = memoryview(image)[32 * sector:33 * sector]
+    descriptor[:20] = descriptor[-20:] = b"MICROSOFT*XBOX*MEDIA"
+    struct.pack_into("<II", descriptor, 20, 33, sector)
+    rec_a = struct.pack("<HHIIBB", 0, 5, 34, len(first), 0x20, 5) + b"a.bin"
+    rec_b = struct.pack("<HHIIBB", 0, 0, 35, len(second), 0x20, 5) + b"b.bin"
+    image[33 * sector:33 * sector + len(rec_a)] = rec_a
+    image[33 * sector + 20:33 * sector + 20 + len(rec_b)] = rec_b
+    image[34 * sector:34 * sector + len(first)] = first
+    image[35 * sector:35 * sector + len(second)] = second
+    disc_path = tmp_path / "two-file.iso"
+    disc_path.write_bytes(image)
+
+    donor = Donor("synthetic", "xdvdfs", (
+        DonorFile("a.bin", "a.bin", len(first), hashlib.sha256(first).hexdigest()),
+        DonorFile("b.bin", "b.bin", len(second), hashlib.sha256(second).hexdigest()),
+    ))
+    bad_donor = Donor("synthetic", "xdvdfs", (
+        DonorFile("a.bin", "a.bin", len(first), hashlib.sha256(first).hexdigest()),
+        DonorFile("b.bin", "b.bin", len(second), "0" * 64),
+    ))
+
+    with monkeypatch.context() as patch:
+        def no_cfr(*args):
+            raise OSError(errno.ENOSYS, "no copy_file_range")
+
+        verify_calls = []
+        patch.setattr(os, "copy_file_range", no_cfr, raising=False)
+        patch.setattr(extract_mod, "verify_file", lambda *a: verify_calls.append(a))
+        out = tmp_path / "fallback"
+        extract_donor(disc_path, donor, out)
+        assert verify_calls == []
+        assert (out / "a.bin").read_bytes() == first and (out / "b.bin").read_bytes() == second
+        with pytest.raises(DiscError, match="hash"):
+            extract_donor(disc_path, bad_donor, tmp_path / "fallback-bad")
+
+    out_par = tmp_path / "parallel"
+    extract_donor(disc_path, donor, out_par)
+    assert (out_par / "a.bin").read_bytes() == first and (out_par / "b.bin").read_bytes() == second
+    with pytest.raises(DiscError, match="hash"):
+        extract_donor(disc_path, bad_donor, tmp_path / "parallel-bad")

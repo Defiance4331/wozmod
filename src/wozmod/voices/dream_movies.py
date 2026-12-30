@@ -23,7 +23,8 @@ from pathlib import Path
 
 from wozmod import game_files, native, platform, resources
 from wozmod.formats.pmf import audio_tracks
-from wozmod.progress import report
+from wozmod.progress import check_cancelled, report
+from wozmod.workers import ordered_map
 
 DREAM_MOVIES = {"movie200": "PSP_GAME/USRDIR/movie/MEV_201.pmf", "movie201": "PSP_GAME/USRDIR/movie/MEV_202.pmf"}
 ENGLISH, JAPANESE = 0, 1
@@ -164,7 +165,7 @@ def encode_under_full_scale(video: Path, english: Path, target: Path) -> float:
     return gain
 
 
-def build_dream_movie(name: str, stock: bytes, pmf: bytes, target: Path) -> float:
+def build_dream_movie(name: str, stock: bytes, pmf: bytes, target: Path, *, report_progress: bool = True) -> float:
     """Write the English Dream movie `name` to target from the stock movie's bytes and its PSP movie's; return the
     gain the English track was given."""
     tracks = audio_tracks(pmf)
@@ -177,16 +178,29 @@ def build_dream_movie(name: str, stock: bytes, pmf: bytes, target: Path) -> floa
         lag = offset(reference, decoded(folder / "japanese.wav", 1, ("-f", "wav")), name)
         (folder / "english.f32").write_bytes(placed(decoded(folder / "english.wav", 2, ("-f", "wav")), lag,
                                                     len(reference) // 4))
-        report("voices", "converting audio", 0.9)
+        if report_progress:
+            report("voices", "converting audio", 0.9)
+        else:
+            check_cancelled()
         target.parent.mkdir(parents=True, exist_ok=True)
         return encode_under_full_scale(folder / "stock.wmv", folder / "english.f32", target)
 
 
-def build_dream_movies(stock: Path, psp: Path, output_dir: Path) -> dict[str, float]:
+def build_dream_movies(stock: Path, psp: Path, output_dir: Path, jobs: int = 1, *,
+                       report_progress: bool = True) -> dict[str, float]:
     """Write movie/voice/movie200.wmv and movie201.wmv below output_dir (the wozmod folder) from the stock game
     folder and the extracted WO2 PSP disc; return each movie's English gain."""
     if not hasattr(native.module, "xcorr_lag"):
         raise DreamMovieError("the Dream movies need the wozmod-native package (uv sync --extra native)")
-    return {name: build_dream_movie(name, game_files.whole(stock / "movie" / f"{name}.wmv"), (psp / source).read_bytes(),
-                                    output_dir / "movie/voice" / f"{name}.wmv")
-            for name, source in DREAM_MOVIES.items()}
+    items = list(DREAM_MOVIES.items())
+
+    def build_one(item: tuple[str, str]) -> tuple[str, float]:
+        name, source = item
+        gain = build_dream_movie(name, game_files.whole(stock / "movie" / f"{name}.wmv"), (psp / source).read_bytes(),
+                                 output_dir / "movie/voice" / f"{name}.wmv", report_progress=report_progress)
+        return name, gain
+
+    workers = min(max(jobs, 1), len(items))
+    if workers > 1:
+        return dict(ordered_map(build_one, items, workers))
+    return dict(build_one(item) for item in items)
