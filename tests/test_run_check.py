@@ -498,16 +498,25 @@ def test_a_launch_waiting_behind_a_measuring_run_names_the_machine_lock_and_who_
     monkeypatch.delenv(lock.HELD, raising=False)
     (tmp_path / "work").mkdir()
     heavy = lock.hold("measure", "bench", 0.01)
+    line = tmp_path / "work" / lock.LINE
+
+    def wait_for(predicate) -> None:
+        deadline = time.monotonic() + 5
+        while not predicate():
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
+
     shared, install = [], []
     threading.Thread(target=lambda: shared.append(lock.hold("test", "a test run", 0.01)), daemon=True).start()
-    time.sleep(0.05)
+    wait_for(lambda: line.is_dir() and any(p.name.endswith("-test") and not p.name.startswith(".") for p in line.iterdir()))
     threading.Thread(target=lambda: install.append(lock.hold("measure", "bench run 2", 0.01)), daemon=True).start()
-    time.sleep(0.05)
+    wait_for(lambda: any(p.name.endswith("-measure") and not p.name.startswith(".") for p in line.iterdir()))
     launch = subprocess.Popen([sys.executable, "-c", (
         f"import sys, time; sys.path.insert(0, {str(Path(lock.__file__).parent)!r}); import machine_lock; "
         f"machine_lock.work = lambda: __import__('pathlib').Path({str(tmp_path / 'work')!r}); "
         "machine_lock.hold('game', 'the game', 0.01); time.sleep(30)")], env={k: v for k, v in os.environ.items() if k != lock.HELD})
     try:
+        wait_for(lambda: lock.waits(launch.pid) is not None)
         root = tmp_path / "work/runtime-tests/r1"
         root.mkdir(parents=True)
         reads, waits = [], lock.waits

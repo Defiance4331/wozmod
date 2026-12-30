@@ -35,7 +35,9 @@ def test_arms_alternate_and_a_waiting_game_goes_in_between_two_runs(monkeypatch,
         "held = machine_lock.hold('game', 'a game', 0.01)  # queues while the first run holds the machine\n"
         f"open({str(order)!r}, 'a').write('game\\n')")],
         env={key: value for key, value in os.environ.items() if key != machine_lock.HELD})
-    first = f"touch {tmp_path / 'started'}; sleep 0.15; echo A >> {order}"
+    line = tmp_path / "work" / machine_lock.LINE
+    wait_game = f'i=0; while [ $i -lt 500 ]; do for f in "{line}"/*-game; do [ -e "$f" ] && break 2; done; sleep 0.01; i=$((i+1)); done'
+    first = f'touch "{tmp_path / "started"}"; {wait_game}; echo A >> "{order}"'
     assert bench.main(["--runs", "2", f"A={first}", f"B=echo B >> {order}"]) == 0
     assert game.wait(5) == 0
     assert order.read_text(encoding="utf-8").split() == ["A", "game", "B", "A", "B"]
