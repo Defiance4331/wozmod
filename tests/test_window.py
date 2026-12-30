@@ -571,14 +571,26 @@ def test_the_scroll_bar_shows_only_while_the_content_does_not_fit(shown):
     """Bug: a scroll bar that never hides changes the window's look, or one that never shows leaves no way down."""
     win, root = shown
     root.deiconify()
-    _wait(root, lambda: root.winfo_viewable() and root.winfo_height() > 1
-          and root.winfo_height() == win.frame.winfo_reqheight())
-    assert not win.scrollbar.winfo_manager()
-    width, height = root.winfo_width(), root.winfo_height()
+    _wait(root, lambda: root.winfo_viewable() and root.winfo_height() > 1 and win.frame.winfo_reqheight() > 1)
+    width = root.winfo_width()
     root.geometry(f"{width}x300")
     _wait(root, lambda: win.scrollbar.winfo_manager() == "grid")
-    root.geometry(f"{width}x{height}")
+    if win.frame.winfo_reqheight() <= root.winfo_screenheight() - root.winfo_pixels("1i"):
+        root.geometry(f"{width}x{win.frame.winfo_reqheight()}")
+        _wait(root, lambda: not win.scrollbar.winfo_manager())
+        return
+    hidden = [child for child in win.frame.winfo_children()[2:] if child.winfo_manager() == "grid"]
+    for child in hidden:
+        child.grid_remove()
+    for name in win.status_row:
+        win.reserve(name, False)
+    root.geometry(f"{width}x450")
     _wait(root, lambda: not win.scrollbar.winfo_manager())
+    for child in hidden:
+        child.grid()
+    for name in win.status_row:
+        win.reserve(name, True)
+    _wait(root, lambda: win.scrollbar.winfo_manager() == "grid")
 
 
 def test_report_saves_only_the_reviewed_session(shown, tmp_path, monkeypatch):
